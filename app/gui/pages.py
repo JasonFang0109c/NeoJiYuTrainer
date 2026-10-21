@@ -1,18 +1,21 @@
 """按功能组织的 Fluent 工作页面。"""
+from pathlib import Path
+
 
 from importlib.metadata import version
 
 from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QHeaderView,
-                               QHBoxLayout, QSizePolicy, QTableWidgetItem,
+                               QHBoxLayout, QLabel, QSizePolicy, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, FluentIcon as FIF,
-                            PlainTextEdit, PushButton, RadioButton, SearchLineEdit,
-                            TableWidget, Theme, qconfig, setFont)
-
+                            HyperlinkButton, LineEdit, MessageBox, PlainTextEdit,
+                            PrimaryPushButton, PushButton, RadioButton, SearchLineEdit,
+                            StrongBodyLabel, TableWidget, Theme, TitleLabel, qconfig, setFont)
 from cli import main as core
-from .components import TargetControls, TaskFooter, page_heading, tool_button
+from .components import (SectionCard, TargetControls, TaskFooter, page_heading,
+                          tool_button)
 
 
 def table_widget(headers, parent):
@@ -42,13 +45,17 @@ class NetworkPage(Page):
     def __init__(self, name, title, state, button_text, parent=None):
         super().__init__(name, parent)
         page_heading(self.vbox, title)
-        self.targets = TargetControls(state, self)
-        self.vbox.addWidget(self.targets)
-        self.body = QVBoxLayout()
-        self.body.setSpacing(10)
-        self.vbox.addLayout(self.body, 1)
-        self.footer = TaskFooter(button_text, self)
-        self.vbox.addWidget(self.footer)
+        self.target_card = SectionCard(self)
+        self.targets = TargetControls(state, self.target_card)
+        self.target_card.body.addWidget(self.targets)
+        self.vbox.addWidget(self.target_card)
+        self.content_card = SectionCard(self, spacing=10)
+        self.body = self.content_card.body
+        self.vbox.addWidget(self.content_card, 1)
+        self.footer_card = SectionCard(self, spacing=0, margins=(8, 8, 8, 8))
+        self.footer = TaskFooter(button_text, self.footer_card)
+        self.footer_card.body.addWidget(self.footer)
+        self.vbox.addWidget(self.footer_card)
 
     def set_busy(self, busy, cancellable=False):
         self.targets.setEnabled(not busy)
@@ -59,11 +66,11 @@ class MessagePage(NetworkPage):
     def __init__(self, state, parent=None):
         super().__init__("message", "文本消息", state, "发送消息", parent)
         row = QHBoxLayout()
-        row.addWidget(BodyLabel("消息正文", self))
+        row.addWidget(BodyLabel("消息正文", self.content_card))
         row.addStretch()
-        self.import_button = tool_button(FIF.FOLDER, "导入 UTF-8 文本", self, self._request_import)
-        self.save_button = tool_button(FIF.SAVE, "保存消息正文", self, self._request_save)
-        self.clear_button = tool_button(FIF.DELETE, "清空消息", self, lambda: self.editor.clear())
+        self.import_button = tool_button(FIF.FOLDER, "导入 UTF-8 文本", self.content_card, self._request_import)
+        self.save_button = tool_button(FIF.SAVE, "保存消息正文", self.content_card, self._request_save)
+        self.clear_button = tool_button(FIF.DELETE, "清空消息", self.content_card, lambda: self.editor.clear())
         for button in [self.import_button, self.save_button, self.clear_button]:
             row.addWidget(button)
         self.body.addLayout(row)
@@ -113,9 +120,9 @@ class CommandPage(NetworkPage):
     def __init__(self, state, parent=None):
         super().__init__("command", "远程命令", state, "发送命令", parent)
         row = QHBoxLayout()
-        row.addWidget(BodyLabel("命令正文", self))
+        row.addWidget(BodyLabel("命令正文", self.content_card))
         row.addStretch()
-        self.clear_button = tool_button(FIF.DELETE, "清空命令", self, lambda: self.editor.clear())
+        self.clear_button = tool_button(FIF.DELETE, "清空命令", self.content_card, lambda: self.editor.clear())
         row.addWidget(self.clear_button)
         self.body.addLayout(row)
         self.editor = PlainTextEdit(self)
@@ -147,7 +154,7 @@ class DevicePage(NetworkPage):
     def __init__(self, state, parent=None):
         super().__init__("device", "设备操作", state, "执行重启", parent)
         row = QHBoxLayout()
-        row.addWidget(BodyLabel("操作", self))
+        row.addWidget(BodyLabel("操作", self.content_card))
         self.reboot = RadioButton("重启", self)
         self.shutdown = RadioButton("关机", self)
         self.group = QButtonGroup(self)
@@ -162,7 +169,7 @@ class DevicePage(NetworkPage):
         row.addWidget(self.shutdown)
         row.addStretch()
         self.body.addLayout(row)
-        self.preview_title = BodyLabel("目标预览", self)
+        self.preview_title = BodyLabel("目标预览", self.content_card)
         self.body.addWidget(self.preview_title)
         self.preview = table_widget(["目标地址", "UDP 端口"], self)
         self.preview.setSelectionMode(QAbstractItemView.NoSelection)
@@ -183,8 +190,9 @@ class DevicePage(NetworkPage):
 
     def update_preview(self):
         target = self.targets.state.values["target"].strip()
+        matched = self.targets.state.aliases.match(target)
         try:
-            hosts = core.get_ip(target) if target else []
+            hosts = core.get_ip(self.targets.state.resolve_target(target)) if target else []
         except ValueError:
             hosts = []
         self.preview.setRowCount(len(hosts))
@@ -192,7 +200,8 @@ class DevicePage(NetworkPage):
             self.preview.setItem(row, 0, QTableWidgetItem(host))
             self.preview.setItem(row, 1, QTableWidgetItem(str(self.targets.state.values["port"])))
             self.preview.setRowHeight(row, 36)
-        self.preview_title.setText("目标预览（%d）" % len(hosts))
+        alias_text = "，备注：%s" % matched[0] if matched else ""
+        self.preview_title.setText("目标预览（%d%s）" % (len(hosts), alias_text))
 
     def action(self):
         return "r" if self.reboot.isChecked() else "s"
@@ -201,6 +210,214 @@ class DevicePage(NetworkPage):
         super().set_busy(busy, cancellable)
         self.reboot.setEnabled(not busy)
         self.shutdown.setEnabled(not busy)
+
+
+class AliasPage(Page):
+    def __init__(self, state, parent=None):
+        super().__init__("aliases", parent)
+        self.state = state
+        self.store = state.aliases
+        self._editing_name = None
+        self.count_label = CaptionLabel("0 条备注", self)
+        page_heading(self.vbox, "设备备注", self.count_label)
+        hint = CaptionLabel(
+            "先为 IPv4 添加备注名，再在任意远程操作的目标地址中直接填写备注名。"
+            "修改备注后，已引用的目标会自动同步。", self)
+        hint.setWordWrap(True)
+        form_card = SectionCard(self, spacing=14)
+        form_card.body.addWidget(hint)
+        form = QHBoxLayout()
+        form.setSpacing(12)
+        name_column = QVBoxLayout()
+        name_column.setSpacing(6)
+        name_column.addWidget(CaptionLabel("备注名", self))
+        self.name_input = LineEdit(self)
+        self.name_input.setPlaceholderText("例如：教室 A 讲台")
+        self.name_input.setClearButtonEnabled(True)
+        name_column.addWidget(self.name_input)
+        address_column = QVBoxLayout()
+        address_column.setSpacing(6)
+        address_column.addWidget(CaptionLabel("IP 地址", self))
+        self.address_input = LineEdit(self)
+        self.address_input.setPlaceholderText("例如：192.168.1.10")
+        self.address_input.setClearButtonEnabled(True)
+        address_column.addWidget(self.address_input)
+        self.save_button = PrimaryPushButton("添加备注", self)
+        self.save_button.setIcon(FIF.ADD)
+        self.save_button.setMinimumWidth(112)
+        self.cancel_button = PushButton("取消", self)
+        self.cancel_button.setIcon(FIF.CANCEL)
+        self.cancel_button.setMinimumWidth(84)
+        self.cancel_button.hide()
+        form.addLayout(name_column, 1)
+        form.addLayout(address_column, 1)
+        form.addWidget(self.save_button, 0, Qt.AlignBottom)
+        form.addWidget(self.cancel_button, 0, Qt.AlignBottom)
+        form_card.body.addLayout(form)
+        self.vbox.addWidget(form_card)
+
+        self.table_card = SectionCard(self, spacing=0, margins=(0, 0, 0, 0))
+        self.table = table_widget(["备注名", "IP 地址"], self.table_card)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table_card.body.addWidget(self.table)
+        self.vbox.addWidget(self.table_card, 1)
+
+        action_card = SectionCard(self, spacing=0, margins=(16, 12, 16, 12))
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
+        self.status = CaptionLabel("", self)
+        self.status.setMinimumWidth(0)
+        self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.status.setWordWrap(True)
+        self.status.hide()
+        self.use_button = PushButton("设为当前目标", self)
+        self.use_button.setIcon(FIF.SEND)
+        self.edit_button = PushButton("修改", self)
+        self.edit_button.setIcon(FIF.EDIT)
+        self.delete_button = PushButton("删除", self)
+        self.delete_button.setIcon(FIF.DELETE)
+        action_row.addWidget(self.status, 1)
+        for button in (self.use_button, self.edit_button, self.delete_button):
+            button.setEnabled(False)
+            action_row.addWidget(button)
+        action_card.body.addLayout(action_row)
+        self.vbox.addWidget(action_card)
+
+        self.save_button.clicked.connect(lambda checked=False: self.save())
+        self.cancel_button.clicked.connect(lambda checked=False: self.cancel_edit())
+        self.use_button.clicked.connect(lambda checked=False: self.use_selected())
+        self.edit_button.clicked.connect(lambda checked=False: self.edit_selected())
+        self.delete_button.clicked.connect(lambda checked=False: self.delete_selected())
+        self.name_input.returnPressed.connect(self.save)
+        self.address_input.returnPressed.connect(self.save)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.table.cellDoubleClicked.connect(lambda row, column: self.edit_selected())
+        self.store.changed.connect(self._refresh_table)
+        self._refresh_table()
+        if self.store.load_error:
+            self._set_status(self.store.load_error, error=True)
+        else:
+            self._set_status("备注会保存在本机，重启后仍然可用。")
+
+    def _selected_name(self):
+        row = self.table.currentRow()
+        item = self.table.item(row, 0) if row >= 0 else None
+        return item.text() if item is not None else ""
+
+    def _select_name(self, name):
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None and item.text().casefold() == str(name).casefold():
+                self.table.setCurrentCell(row, 0)
+                return
+
+    def _selection_changed(self):
+        selected = bool(self._selected_name())
+        for button in (self.use_button, self.edit_button, self.delete_button):
+            button.setEnabled(selected)
+
+    def _refresh_table(self):
+        selected = self._selected_name()
+        items = self.store.items()
+        self.table.setRowCount(len(items))
+        for row, (name, address) in enumerate(items):
+            self.table.setItem(row, 0, QTableWidgetItem(name))
+            self.table.setItem(row, 1, QTableWidgetItem(address))
+            self.table.setRowHeight(row, 36)
+            if name == selected or name == self._editing_name:
+                self.table.setCurrentCell(row, 0)
+        self.count_label.setText("%d 条备注" % len(items))
+        self._selection_changed()
+
+    def _set_status(self, text, error=False):
+        self.status.setText(text)
+        self.status.setStyleSheet("color: #c42b1c;" if error else "")
+        self.status.setVisible(bool(text))
+
+    def _reset_form(self):
+        self._editing_name = None
+        self.name_input.clear()
+        self.address_input.clear()
+        self.name_input.setError(False)
+        self.address_input.setError(False)
+        self.save_button.setText("添加备注")
+        self.save_button.setIcon(FIF.ADD)
+        self.cancel_button.hide()
+
+    def cancel_edit(self):
+        self._reset_form()
+        self._set_status("")
+
+    def save(self):
+        name = self.name_input.text().strip()
+        address = self.address_input.text().strip()
+        try:
+            if self._editing_name is None:
+                self.store.add(name, address)
+                action = "已添加备注「%s」" % name
+            else:
+                original = self._editing_name
+                self.store.update(original, name, address)
+                action = "已修改备注「%s」" % name
+        except (OSError, ValueError) as error:
+            message = str(error)
+            self.name_input.setError("备注名" in message)
+            self.address_input.setError("IP" in message or "地址" in message)
+            self._set_status(message, error=True)
+            return
+        self._reset_form()
+        self._select_name(name)
+        self._set_status(action)
+
+    def edit_selected(self):
+        name = self._selected_name()
+        if not name:
+            return
+        matched = self.store.match(name)
+        if matched is None:
+            return
+        self._editing_name = matched[0]
+        self.name_input.setText(matched[0])
+        self.address_input.setText(matched[1])
+        self.name_input.setError(False)
+        self.address_input.setError(False)
+        self.save_button.setText("保存修改")
+        self.save_button.setIcon(FIF.SAVE)
+        self.cancel_button.show()
+        self.name_input.setFocus()
+        self.name_input.selectAll()
+
+    def use_selected(self):
+        name = self._selected_name()
+        matched = self.store.match(name) if name else None
+        if matched is None:
+            return
+        self.state.set_value("target", matched[0])
+        self._set_status("已将「%s」（%s）设为当前目标" % matched)
+
+    def delete_selected(self):
+        name = self._selected_name()
+        matched = self.store.match(name) if name else None
+        if matched is None:
+            return
+        dialog = MessageBox(
+            "删除设备备注",
+            "确定删除备注「%s」（%s）？当前目标如果引用该备注，也会被清空。" % matched,
+            self,
+        )
+        dialog.yesButton.setText("删除")
+        dialog.cancelButton.setText("取消")
+        if not dialog.exec():
+            return
+        try:
+            self.store.remove(matched[0])
+        except (OSError, ValueError) as error:
+            self._set_status(str(error), error=True)
+            return
+        if self._editing_name == matched[0]:
+            self._reset_form()
+        self._set_status("已删除备注「%s」" % matched[0])
 
 
 class LocalPage(Page):
@@ -218,14 +435,18 @@ class LocalPage(Page):
         self.copy_button = tool_button(FIF.COPY, "复制本机 IP", self, self.copyRequested.emit)
         self.copy_button.setEnabled(False)
         row.addWidget(self.copy_button)
-        self.vbox.addLayout(row)
-        self.vbox.addWidget(BodyLabel("Student 监听端口", self))
-        self.port_table = table_widget(["协议", "端口"], self)
+        self.content_card = SectionCard(self)
+        self.content_card.body.addLayout(row)
+        self.content_card.body.addWidget(BodyLabel("Student 监听端口", self.content_card))
+        self.port_table = table_widget(["协议", "端口"], self.content_card)
         self.port_table.setColumnWidth(0, 140)
-        self.vbox.addWidget(self.port_table, 1)
-        self.footer = TaskFooter("查询本机", self, FIF.SEARCH)
+        self.content_card.body.addWidget(self.port_table, 1)
+        self.vbox.addWidget(self.content_card, 1)
+        self.footer_card = SectionCard(self, spacing=0, margins=(8, 8, 8, 8))
+        self.footer = TaskFooter("查询本机", self.footer_card, FIF.SEARCH)
         self.footer.cancel_button.hide()
-        self.vbox.addWidget(self.footer)
+        self.footer_card.body.addWidget(self.footer)
+        self.vbox.addWidget(self.footer_card)
 
     def set_result(self, ip, ports):
         self.ip_label.setText(ip or "未获取")
@@ -251,18 +472,22 @@ class FirewallPage(Page):
         self.action_box.addItems(["阻断连接", "恢复允许"])
         self.action_box.setMinimumWidth(170)
         row.addWidget(self.action_box)
-        self.vbox.addLayout(row)
-        self.vbox.addWidget(BodyLabel("操作结果", self))
-        self.result_table = table_widget(["操作", "结果", "输出"], self)
+        self.content_card = SectionCard(self)
+        self.content_card.body.addLayout(row)
+        self.content_card.body.addWidget(BodyLabel("操作结果", self.content_card))
+        self.result_table = table_widget(["操作", "结果", "输出"], self.content_card)
         self.result_table.setColumnWidth(0, 180)
         self.result_table.setColumnWidth(1, 80)
         self.result_table.horizontalHeader().setStretchLastSection(True)
         self.result_table.setWordWrap(True)
         self.result_table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.vbox.addWidget(self.result_table, 1)
-        self.footer = TaskFooter("应用规则", self, FIF.CERTIFICATE)
+        self.content_card.body.addWidget(self.result_table, 1)
+        self.vbox.addWidget(self.content_card, 1)
+        self.footer_card = SectionCard(self, spacing=0, margins=(8, 8, 8, 8))
+        self.footer = TaskFooter("应用规则", self.footer_card, FIF.CERTIFICATE)
         self.footer.cancel_button.hide()
-        self.vbox.addWidget(self.footer)
+        self.footer_card.body.addWidget(self.footer)
+        self.vbox.addWidget(self.footer_card)
 
     def action(self):
         return "block" if self.action_box.currentIndex() == 0 else "allow"
@@ -318,14 +543,16 @@ class LogPage(Page):
         toolbar.addWidget(self.category)
         for button in [self.cancel_button, export_button, clear_button]:
             toolbar.addWidget(button)
-        self.vbox.addLayout(toolbar)
-        self.table = table_widget(["时间", "功能", "级别", "内容"], self)
+        self.content_card = SectionCard(self, spacing=10)
+        self.content_card.body.addLayout(toolbar)
+        self.table = table_widget(["时间", "功能", "级别", "内容"], self.content_card)
         self.table.setColumnWidth(0, 105)
         self.table.setColumnWidth(1, 105)
         self.table.setColumnWidth(2, 75)
-        self.vbox.addWidget(self.table, 1)
-        self.count_label = CaptionLabel("0 条记录", self)
-        self.vbox.addWidget(self.count_label)
+        self.content_card.body.addWidget(self.table, 1)
+        self.count_label = CaptionLabel("0 条记录", self.content_card)
+        self.content_card.body.addWidget(self.count_label)
+        self.vbox.addWidget(self.content_card, 1)
         store.added.connect(self._append_entry)
         store.cleared.connect(self._clear_entries)
 
@@ -378,7 +605,8 @@ class SettingsPage(Page):
         self.theme_box.setMinimumWidth(180)
         self.theme_box.currentIndexChanged.connect(self._select_theme)
         row.addWidget(self.theme_box)
-        self.vbox.addLayout(row)
+        settings_card = SectionCard(self, spacing=18)
+        settings_card.body.addLayout(row)
         reset_row = QHBoxLayout()
         reset_row.addWidget(BodyLabel("连接参数", self))
         reset_row.addStretch()
@@ -395,16 +623,13 @@ class SettingsPage(Page):
         self.reset_button.setIcon(FIF.SYNC)
         self.reset_button.clicked.connect(lambda checked=False: self.resetRequested.emit())
         reset_row.addWidget(self.reset_button)
-        self.vbox.addLayout(reset_row)
-        self.vbox.addSpacing(12)
-        self.vbox.addWidget(BodyLabel("组件版本", self))
-        for title, package in [("PySide6", "PySide6"), ("Fluent Widgets", "PySide6-Fluent-Widgets")]:
-            version_row = QHBoxLayout()
-            version_row.addWidget(CaptionLabel(title, self))
-            version_row.addStretch()
-            version_row.addWidget(CaptionLabel(version(package), self))
-            self.vbox.addLayout(version_row)
+        settings_card.body.addLayout(reset_row)
+        self.vbox.addWidget(settings_card)
+
         self.vbox.addStretch()
+
+    def _select_theme(self, index):
+        self.themeRequested.emit([Theme.LIGHT, Theme.DARK, Theme.AUTO][index])
 
     def show_reset_undo(self, callback):
         self.reset_undo_callback = callback
@@ -422,5 +647,48 @@ class SettingsPage(Page):
         self.reset_hint.hide()
         self.reset_undo.hide()
 
-    def _select_theme(self, index):
-        self.themeRequested.emit([Theme.LIGHT, Theme.DARK, Theme.AUTO][index])
+
+class AboutPage(Page):
+    def __init__(self, parent=None):
+        super().__init__("about", parent)
+        page_heading(self.vbox, "关于")
+        icon_path = Path(__file__).resolve().parents[2] / "assets" / "app.svg"
+        icon = QIcon(str(icon_path)).pixmap(112, 112)
+        icon_label = QLabel(self)
+        icon_label.setPixmap(icon)
+        icon_label.setFixedSize(112, 112)
+        icon_label.setAlignment(Qt.AlignCenter)
+        icon_row = QHBoxLayout()
+        icon_row.addStretch()
+        icon_row.addWidget(icon_label)
+        icon_row.addStretch()
+        card = SectionCard(self, spacing=14)
+        card.body.addLayout(icon_row)
+        title = TitleLabel("JiYu Attack Next", card)
+        title.setAlignment(Qt.AlignCenter)
+        card.body.addWidget(title)
+        subtitle = BodyLabel("极域学生端 UDP 控制报文测试工具", card)
+        subtitle.setAlignment(Qt.AlignCenter)
+        card.body.addWidget(subtitle)
+        card.body.addSpacing(8)
+        for label, url, text, icon in [
+            ("作者", "https://github.com/JasonFang0109c", "JasonFang0109c", FIF.GITHUB),
+            ("上游仓库", "https://github.com/ht0Ruial/Jiyu_udp_attack", "https://github.com/ht0Ruial/Jiyu_udp_attack", FIF.LINK),
+        ]:
+            row = QHBoxLayout()
+            row.addWidget(BodyLabel(label, card))
+            button = HyperlinkButton(url, text, card, icon=icon)
+            button.setMaximumWidth(button.sizeHint().width())
+            row.addWidget(button)
+            row.addStretch()
+            card.body.addLayout(row)
+        card.body.addSpacing(12)
+        card.body.addWidget(BodyLabel("组件版本", card))
+        for title, package in [("PySide6", "PySide6"), ("Fluent Widgets", "PySide6-Fluent-Widgets")]:
+            version_row = QHBoxLayout()
+            version_row.addWidget(CaptionLabel(title, card))
+            version_row.addStretch()
+            version_row.addWidget(CaptionLabel(version(package), card))
+            card.body.addLayout(version_row)
+        self.vbox.addWidget(card)
+        self.vbox.addStretch()
