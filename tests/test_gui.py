@@ -1,20 +1,23 @@
 import os
+import json
+import shutil
 import socket
 import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent, QSettings
+from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 from qfluentwidgets import FluentWindow, Theme, qconfig
 
 from app.gui import app as gui
-from app.gui import components
+from app.gui import components, models
 
 
 class GuiTests(unittest.TestCase):
@@ -28,12 +31,14 @@ class GuiTests(unittest.TestCase):
         guard = patch.object(socket, "socket", side_effect=AssertionError("禁止真实网络通信"))
         guard.start()
         self.addCleanup(guard.stop)
-        self.settings_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.settings_dir.cleanup)
-        self.settings_path = os.path.join(self.settings_dir.name, "settings.ini")
-        settings = QSettings(self.settings_path, QSettings.IniFormat)
-        self.alias_store = gui.DeviceAliasStore(settings=settings)
-        self.window = gui.MainWindow(alias_store=self.alias_store)
+        self.temp_root = Path("build") / ("jiyu-gui-test-%d" % id(self))
+        self.temp_root.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: shutil.rmtree(self.temp_root, ignore_errors=True))
+        self.data_dir = self.temp_root / "JiYuAttackNextData"
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.settings_path = str(self.data_dir / "settings.ini")
+        self.alias_store = gui.DeviceAliasStore(settings=QSettings(self.settings_path, QSettings.IniFormat))
+        self.window = gui.MainWindow(alias_store=self.alias_store, data_dir=self.data_dir)
         self.message = self.window.pages["message"]
         self.command = self.window.pages["command"]
         self.device = self.window.pages["device"]
@@ -60,11 +65,11 @@ class GuiTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.application.processEvents()
 
-    def test_fluent_window_has_nine_function_pages(self):
+    def test_fluent_window_has_ten_function_pages(self):
         self.assertIsInstance(self.window, FluentWindow)
         self.assertEqual(self.window.windowTitle(), gui.APP_NAME)
         self.assertFalse(self.window.windowIcon().isNull())
-        self.assertEqual(self.window.stackedWidget.count(), 9)
+        self.assertEqual(self.window.stackedWidget.count(), 10)
         self.assertEqual(self.window.current_page(), "message")
         self.assertEqual(self.state.values["target"], "")
         self.assertEqual(self.state.values["port"], 4705)
@@ -77,6 +82,7 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(about.objectName(), "about")
         links = [button.getUrl().toString() for button in about.findChildren(gui.HyperlinkButton)]
         self.assertIn("https://github.com/JasonFang0109c", links)
+        self.assertIn("https://github.com/JasonFang0109c/jiyu_attack_next", links)
         self.assertIn("https://github.com/ht0Ruial/Jiyu_udp_attack", links)
         self.assertNotIn("https://github.com/JasonFang0109c", [
             button.text() for button in about.findChildren(gui.HyperlinkButton)
@@ -84,6 +90,15 @@ class GuiTests(unittest.TestCase):
         self.assertIn("JasonFang0109c", [
             button.text() for button in about.findChildren(gui.HyperlinkButton)
         ])
+        for key in ("author", "repository", "upstream"):
+            self.assertEqual(about.cards[key].objectName(), "aboutInfoCard")
+            self.assertEqual(about.cards[key].borderRadius, 12)
+        self.assertEqual(about.cards["repository"].detail.text(),
+                         "https://github.com/JasonFang0109c/jiyu_attack_next")
+        hero = about.findChild(QWidget, "aboutHero")
+        self.assertIsNotNone(hero)
+        self.assertNotIsInstance(hero, components.SectionCard)
+        self.assertFalse(hero.findChildren(components.SectionCard))
 
     def test_every_page_uses_rounded_section_cards(self):
         for page in self.window.pages.values():
@@ -105,6 +120,7 @@ class GuiTests(unittest.TestCase):
         self.assertLessEqual(abs(menu_center - icon_center), 1)
         gap = icon.mapTo(self.window, icon.rect().topLeft()).x() - menu.mapTo(self.window, menu.rect().topRight()).x()
         self.assertGreaterEqual(gap, 5)
+
     def test_sidebar_routes_preserve_drafts(self):
         self.message.editor.setPlainText("测试通知")
         self.command.editor.setPlainText("whoami")
@@ -117,7 +133,8 @@ class GuiTests(unittest.TestCase):
     def test_device_alias_can_be_added_edited_used_and_removed(self):
         page = self.window.pages["aliases"]
         page.name_input.setText("教室 A")
-        page.address_input.setText("192.168.1.10")
+        for edit, text in zip(page.address_input.segments, ("192", "168", "1", "10")):
+            edit.setText(text)
         page.save_button.click()
         self.assertEqual(self.alias_store.match("教室 a"), ("教室 A", "192.168.1.10"))
         self.assertEqual(page.table.item(0, 1).text(), "192.168.1.10")
@@ -130,10 +147,14 @@ class GuiTests(unittest.TestCase):
 
         page.edit_button.click()
         page.name_input.setText("一号机房")
-        page.address_input.setText("192.168.1.11")
+        for edit, text in zip(page.address_input.segments, ("192", "168", "1", "11")):
+            edit.setText(text)
         page.save_button.click()
         self.assertEqual(self.state.values["target"], "一号机房")
         self.assertEqual(self.alias_store.match("一号机房"), ("一号机房", "192.168.1.11"))
+        self.assertEqual(self.message.targets.target_input.text(), "192.168.1.11")
+        self.assertEqual([edit.text() for edit in self.message.targets.target_input.segments],
+                         ["192", "168", "1", "11"])
 
         page.table.setCurrentCell(0, 0)
         with patch.object(gui.MessageBox, "exec", return_value=1):
@@ -141,30 +162,94 @@ class GuiTests(unittest.TestCase):
         self.assertIsNone(self.alias_store.match("一号机房"))
         self.assertEqual(self.state.values["target"], "")
 
-    def test_device_alias_is_persisted_and_resolved_for_remote_send(self):
-        self.alias_store.add("机房", "10.0.0.8")
-        reloaded = gui.DeviceAliasStore(
-            settings=QSettings(self.settings_path, QSettings.IniFormat))
-        self.assertEqual(reloaded.match("机房"), ("机房", "10.0.0.8"))
+    def test_device_alias_supports_ranges_and_is_persisted(self):
+        page = self.window.pages["aliases"]
+        page.name_input.setText("机房范围")
+        for edit, text in zip(page.address_input.segments, ("10", "0", "0", "1-10")):
+            edit.setText(text)
+        page.save_button.click()
+        self.assertEqual(self.alias_store.match("机房范围"), ("机房范围", "10.0.0.1-10"))
+        self.assertEqual(page.table.item(0, 1).text(), "10.0.0.1-10")
 
-        self.state.set_value("target", "机房")
-        self.message.editor.setPlainText("测试备注发送")
+        reloaded = gui.DeviceAliasStore(settings=QSettings(self.settings_path, QSettings.IniFormat))
+        self.assertEqual(reloaded.match("机房范围"), ("机房范围", "10.0.0.1-10"))
+        self.state.set_value("target", "机房范围")
         options = self.window._options_for_page("message")
-        self.assertEqual(options.target, "10.0.0.8")
-        self.assertEqual(self.message.targets.target_count.text(), "1 个目标")
-        with patch.object(gui.core, "execute_send", return_value=1) as runner:
-            self.window.start_send("message")
-            self.wait_for(lambda: self.window.thread is None)
-        self.assertEqual(runner.call_args.args[0].target, "10.0.0.8")
-        self.assertIn("解析为 10.0.0.8", self.window.logs.entries[-2].message)
+        self.assertEqual(options.target, "10.0.0.1-10")
+        self.assertEqual(self.message.targets.target_count.text(), "10 个目标")
 
-    def test_target_has_device_picker_and_manual_address_still_works(self):
+    def test_alias_address_advances_on_enter_and_enters_four_segments(self):
+        page = self.window.pages["aliases"]
+        self.window.show()
+        self.window.show_page("aliases")
+        self.application.processEvents()
+        page.name_input.setFocus()
+        page.name_input.setText("回车设备")
+        QTest.keyClick(page.name_input, Qt.Key_Return)
+        self.application.processEvents()
+        self.assertTrue(page.address_input.segments[0].hasFocus())
+        for index, text in enumerate(("10", "1", "2")):
+            page.address_input.segments[index].setText(text)
+            QTest.keyClick(page.address_input.segments[index], Qt.Key_Return)
+            self.application.processEvents()
+        self.assertTrue(page.address_input.segments[3].hasFocus())
+        page.address_input.segments[3].setText("20")
+        QTest.keyClick(page.address_input.segments[3], Qt.Key_Return)
+        self.application.processEvents()
+        self.assertEqual(self.alias_store.match("回车设备"), ("回车设备", "10.1.2.20"))
+
+    def test_portable_paths_are_based_on_executable_directory(self):
+        executable = Path(self.temp_root) / "portable" / "JiYuAttackNext.exe"
+        data_dir = models.portable_data_dir(executable)
+        self.assertEqual(data_dir, executable.parent.resolve() / models.DATA_DIRECTORY_NAME)
+        self.assertEqual(models.portable_log_path(data_dir), data_dir / models.LOG_FILE_NAME)
+        self.assertTrue(models.portable_settings(data_dir).fileName().endswith(models.SETTINGS_FILE_NAME))
+
+    def test_runtime_logs_are_persisted_and_loaded(self):
+        self.window.logs.clear()
+        self.window.logs.add("应用", "第一行\n第二行", "成功")
+        log_path = self.data_dir / models.LOG_FILE_NAME
+        self.assertTrue(log_path.exists())
+        records = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(records[-1]["message"], "第一行\n第二行")
+        reloaded = models.LogStore(log_path=log_path)
+        self.assertEqual(reloaded.entries[-1].message, "第一行\n第二行")
+        self.assertEqual(reloaded.entries[-1].level, "成功")
+        self.window.logs.clear()
+        self.assertEqual(log_path.read_text(encoding="utf-8"), "")
+
+    def test_target_has_four_ipv4_segments_and_manual_address_still_works(self):
         targets = self.message.targets
         self.assertEqual(targets.device_button.text(), "选择设备")
         self.assertEqual(targets.device_button.parentWidget(), targets)
-        targets.target_input.setText("192.168.1.20")
+        self.assertEqual(len(targets.target_input.segments), 4)
+        for edit, text in zip(targets.target_input.segments, ("192", "168", "1", "20")):
+            edit.setText(text)
+        self.assertEqual(targets.target_input.text(), "192.168.1.20")
         self.assertEqual(self.state.values["target"], "192.168.1.20")
         self.assertEqual(targets.target_count.text(), "1 个目标")
+
+    def test_ipv4_segments_advance_on_enter_and_accept_last_segment_forms(self):
+        targets = self.message.targets
+        segments = targets.target_input.segments
+        self.window.show()
+        self.window.show_page("message")
+        self.application.processEvents()
+        segments[0].setFocus()
+        for edit, text in zip(segments[:3], ("10", "49", "151")):
+            edit.setText(text)
+            QTest.keyClick(edit, Qt.Key_Return)
+            self.application.processEvents()
+        self.assertTrue(segments[3].hasFocus())
+        segments[3].setText("1-10")
+        self.assertEqual(self.state.values["target"], "10.49.151.1-10")
+        self.assertEqual(targets.target_count.text(), "10 个目标")
+        segments[3].setText("0/24")
+        self.assertEqual(self.state.values["target"], "10.49.151.0/24")
+        self.assertEqual(targets.target_count.text(), "254 个目标")
+        QTest.keyClick(segments[3], Qt.Key_Return)
+        self.application.processEvents()
+        self.assertTrue(targets.port_input.hasFocus())
 
     def test_device_picker_lists_aliases_and_selects_target(self):
         self.alias_store.add("教室 A", "192.168.1.10")
@@ -178,7 +263,9 @@ class GuiTests(unittest.TestCase):
         finally:
             dialog.deleteLater()
         targets.state.set_value("target", "一号机房")
-        self.assertEqual(targets.target_input.text(), "一号机房")
+        self.assertEqual(targets.target_input.text(), "192.168.1.11")
+        self.assertEqual([edit.text() for edit in targets.target_input.segments],
+                         ["192", "168", "1", "11"])
         self.assertIn("192.168.1.11", targets.alias_hint.text())
 
     def test_device_picker_handles_no_aliases(self):
@@ -189,12 +276,14 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.state.values["target"], "")
 
     def test_connection_fields_are_shared_between_pages(self):
-        self.command.targets.target_input.setText("模拟目标")
+        self.command.targets.target_input.setText("10.0.0.8")
         self.message.targets.port_input.setValue(8800)
         self.device.targets.loop_input.setValue(3)
         self.command.targets.interval_input.setValue(0.5)
         for page in self.window.network_pages:
-            self.assertEqual(page.targets.target_input.text(), "模拟目标")
+            self.assertEqual(page.targets.target_input.text(), "10.0.0.8")
+            self.assertEqual([edit.text() for edit in page.targets.target_input.segments],
+                             ["10", "0", "0", "8"])
             self.assertEqual(page.targets.port_input.value(), 8800)
             self.assertEqual(page.targets.loop_input.value(), 3)
             self.assertEqual(page.targets.interval_input.value(), 0.5)
@@ -272,7 +361,7 @@ class GuiTests(unittest.TestCase):
     def test_invalid_target_does_not_start_worker(self):
         self.message.footer.send_button.click()
         self.assertIsNone(self.window.thread)
-        self.assertTrue(self.message.targets.target_input.isError())
+        self.assertTrue(self.message.targets.target_input.segments[-1].isError())
         self.assertIn("目标地址", self.message.footer.status.text())
 
     def test_oversized_command_is_rejected_before_worker(self):
@@ -282,6 +371,43 @@ class GuiTests(unittest.TestCase):
             self.window.start_send("command")
         self.assertIsNone(self.window.thread)
         self.assertIn("超过报文容量", self.command.footer.status.text())
+
+    def test_file_page_selects_file_and_starts_transfer(self):
+        page = self.window.pages["file"]
+        self.assertEqual(page.objectName(), "file")
+        self.assertEqual(page.targets.loop_input.isVisibleTo(page), False)
+        source = self.temp_root / "报告.txt"
+        source.write_text("测试文件", encoding="utf-8")
+        page.set_file(source, source.stat().st_size)
+        self.state.set_value("target", "模拟目标")
+
+        def fake_transfer(target, port, path, listen_ip, timeout, cancel_event=None, report=None):
+            report("目标正在下载文件：50%")
+            report("目标正在下载文件：100%")
+            return {"name": "报告.txt", "size": 8, "target": target, "listen_ip": listen_ip}
+
+        with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
+            with patch.object(gui.core, "transfer_file", side_effect=fake_transfer) as transfer:
+                self.window.start_file_transfer()
+                self.wait_for(lambda: self.window.thread is None)
+        transfer.assert_called_once()
+        self.assertEqual(page.progress.value(), 100)
+        self.assertIn("文件已传送到目标桌面", page.footer.status.text())
+        self.assertEqual(self.window.logs.entries[-1].category, "文件传送")
+        self.assertEqual(self.window.logs.entries[-1].level, "成功")
+
+    def test_file_page_requires_file_and_single_target(self):
+        page = self.window.pages["file"]
+        self.window.start_file_transfer()
+        self.assertIsNone(self.window.thread)
+        self.assertIn("请先选择要传送的文件", page.footer.status.text())
+        source = self.temp_root / "报告.txt"
+        source.write_text("测试文件", encoding="utf-8")
+        page.set_file(source, source.stat().st_size)
+        self.state.set_value("target", "192.168.1.1-2")
+        self.window.start_file_transfer()
+        self.assertIsNone(self.window.thread)
+        self.assertIn("单个目标", page.footer.status.text())
 
     def test_worker_completes_and_reenables_controls(self):
         self.state.set_value("target", "模拟目标")
@@ -356,6 +482,7 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(page.result_table.item(0, 0).text(), "目标规则")
         self.assertEqual(page.result_table.item(0, 1).text(), "成功")
         self.assertEqual(page.result_table.item(0, 2).text(), "已更新 6 规则。\n确定。")
+
     def test_log_search_filter_export_and_clear(self):
         store = self.window.logs
         store.clear()

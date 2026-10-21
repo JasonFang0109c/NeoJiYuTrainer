@@ -45,7 +45,7 @@ jiyu_attack_next/
 
 - `cli/main.py` 同时提供独立 CLI 和可复用的报文接口，不依赖 `app/` 或 PySide6。
 - `app/gui/app.py` 基于 `FluentWindow` 实现侧边导航、任务调度与页面联动。
-- `app/gui/pages.py` 按消息、命令、设备、设备备注、本机信息、防火墙、日志、设置和关于拆分页面。
+- `app/gui/pages.py` 按消息、命令、设备、文件传送、设备备注、本机信息、防火墙、日志、设置和关于拆分页面。
 - `app/gui/components.py` 提供跨页面同步的连接参数和统一任务栏。
 - `app/gui/models.py` 保存连接状态、持久化设备备注，并提供可筛选的日志记录。
 - `app/gui/workers.py` 执行后台发送和本机工具任务，通过信号更新界面。
@@ -59,6 +59,7 @@ jiyu_attack_next/
 | `.venv/` | Python 虚拟环境 | 保留供开发和构建使用 |
 | `build/` | 构建缓存、转换后的图标、测试临时目录与截图 | 验证结束后可删除，按需重新生成 |
 | `output/` | 最终 EXE | 保留需要运行或分发的产物 |
+| `JiYuAttackNextData/` | 便携数据目录：EXE 同级生成，保存 `settings.ini` 与 `runtime.log`；源码运行时位于项目根目录 | 需要保留配置时随 EXE 一起移动，删除后恢复默认 |
 | `__pycache__/` | Python 字节码缓存 | 可删除，不影响源码 |
 
 这些生成目录均已通过 `.gitignore` 排除。根目录不保留重复的旧入口文件或遗留截图。

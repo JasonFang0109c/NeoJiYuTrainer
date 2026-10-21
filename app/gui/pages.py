@@ -11,11 +11,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QHeaderView,
                                QVBoxLayout, QWidget)
 from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, FluentIcon as FIF,
                             HyperlinkButton, LineEdit, MessageBox, PlainTextEdit,
-                            PrimaryPushButton, PushButton, RadioButton, SearchLineEdit,
-                            StrongBodyLabel, TableWidget, Theme, TitleLabel, qconfig, setFont)
+                            PrimaryPushButton, ProgressBar, PushButton, RadioButton,
+                            SearchLineEdit, StrongBodyLabel, TableWidget, Theme, TitleLabel,
+                            qconfig, setFont)
 from cli import main as core
-from .components import (SectionCard, TargetControls, TaskFooter, page_heading,
-                          tool_button)
+from .components import (Ipv4TargetInput, SectionCard, TargetControls, TaskFooter,
+                          page_heading, tool_button)
 
 
 def table_widget(headers, parent):
@@ -212,6 +213,75 @@ class DevicePage(NetworkPage):
         self.shutdown.setEnabled(not busy)
 
 
+class FilePage(Page):
+    chooseRequested = Signal()
+
+    def __init__(self, state, parent=None):
+        super().__init__("file", parent)
+        page_heading(self.vbox, "文件传送")
+        self.target_card = SectionCard(self)
+        self.targets = TargetControls(state, self.target_card, show_round_options=False)
+        self.target_card.body.addWidget(self.targets)
+        self.vbox.addWidget(self.target_card)
+        self.content_card = SectionCard(self, spacing=12)
+        row = QHBoxLayout()
+        row.addWidget(BodyLabel("待传送文件", self.content_card))
+        row.addStretch()
+        self.choose_button = tool_button(FIF.FOLDER, "选择文件", self.content_card, self.chooseRequested.emit)
+        row.addWidget(self.choose_button)
+        self.content_card.body.addLayout(row)
+        self.file_name = BodyLabel("尚未选择文件", self.content_card)
+        self.file_name.setWordWrap(True)
+        self.content_card.body.addWidget(self.file_name)
+        self.file_detail = CaptionLabel("选择任意本地文件，目标电脑将下载到当前用户桌面。", self.content_card)
+        self.file_detail.setWordWrap(True)
+        self.content_card.body.addWidget(self.file_detail)
+        self.progress = ProgressBar(self.content_card)
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.hide()
+        self.content_card.body.addWidget(self.progress)
+        self.progress_text = CaptionLabel("", self.content_card)
+        self.progress_text.hide()
+        self.content_card.body.addWidget(self.progress_text)
+        hint = CaptionLabel(
+            "目标电脑需要能访问本机 IP 与文件传送端口；传送期间请保持本页任务运行。"
+            "目标需允许执行远程命令，并由系统 cmd 下载文件。", self.content_card)
+        hint.setWordWrap(True)
+        self.content_card.body.addWidget(hint)
+        self.content_card.body.addStretch()
+        self.vbox.addWidget(self.content_card, 1)
+        self.footer_card = SectionCard(self, spacing=0, margins=(8, 8, 8, 8))
+        self.footer = TaskFooter("传送文件", self.footer_card, FIF.SEND)
+        self.footer_card.body.addWidget(self.footer)
+        self.vbox.addWidget(self.footer_card)
+        self.path = ""
+        self.size = 0
+
+    def set_file(self, path, size):
+        self.path = str(path)
+        self.size = int(size)
+        self.file_name.setText(Path(path).name)
+        self.file_name.setToolTip(str(path))
+        self.file_detail.setText("%s · %s" % (core.format_size(size), path))
+
+    def set_progress(self, percent):
+        self.progress.show()
+        self.progress_text.show()
+        self.progress.setValue(max(0, min(100, int(percent))))
+        self.progress_text.setText("目标下载进度：%d%%" % max(0, min(100, int(percent))))
+
+    def reset_progress(self):
+        self.progress.setValue(0)
+        self.progress.hide()
+        self.progress_text.hide()
+
+    def set_busy(self, busy, cancellable=False):
+        self.targets.setEnabled(not busy)
+        self.choose_button.setEnabled(not busy)
+        self.footer.set_busy(busy, cancellable)
+
+
 class AliasPage(Page):
     def __init__(self, state, parent=None):
         super().__init__("aliases", parent)
@@ -238,9 +308,9 @@ class AliasPage(Page):
         address_column = QVBoxLayout()
         address_column.setSpacing(6)
         address_column.addWidget(CaptionLabel("IP 地址", self))
-        self.address_input = LineEdit(self)
-        self.address_input.setPlaceholderText("例如：192.168.1.10")
-        self.address_input.setClearButtonEnabled(True)
+        self.address_input = Ipv4TargetInput(
+            self, object_name="aliasAddressInput", field_label="备注 IP 地址")
+        self.address_input.setToolTip("支持单个 IPv4、末段范围和 /24 网段")
         address_column.addWidget(self.address_input)
         self.save_button = PrimaryPushButton("添加备注", self)
         self.save_button.setIcon(FIF.ADD)
@@ -250,7 +320,7 @@ class AliasPage(Page):
         self.cancel_button.setMinimumWidth(84)
         self.cancel_button.hide()
         form.addLayout(name_column, 1)
-        form.addLayout(address_column, 1)
+        form.addLayout(address_column)
         form.addWidget(self.save_button, 0, Qt.AlignBottom)
         form.addWidget(self.cancel_button, 0, Qt.AlignBottom)
         form_card.body.addLayout(form)
@@ -289,8 +359,8 @@ class AliasPage(Page):
         self.use_button.clicked.connect(lambda checked=False: self.use_selected())
         self.edit_button.clicked.connect(lambda checked=False: self.edit_selected())
         self.delete_button.clicked.connect(lambda checked=False: self.delete_selected())
-        self.name_input.returnPressed.connect(self.save)
-        self.address_input.returnPressed.connect(self.save)
+        self.name_input.returnPressed.connect(lambda: self.address_input.segments[0].setFocus())
+        self.address_input.nextFieldRequested.connect(self.save)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.cellDoubleClicked.connect(lambda row, column: self.edit_selected())
         self.store.changed.connect(self._refresh_table)
@@ -298,7 +368,7 @@ class AliasPage(Page):
         if self.store.load_error:
             self._set_status(self.store.load_error, error=True)
         else:
-            self._set_status("备注会保存在本机，重启后仍然可用。")
+            self._set_status("备注保存在程序数据目录，重启后仍然可用。")
 
     def _selected_name(self):
         row = self.table.currentRow()
@@ -546,7 +616,7 @@ class LogPage(Page):
         self.content_card = SectionCard(self, spacing=10)
         self.content_card.body.addLayout(toolbar)
         self.table = table_widget(["时间", "功能", "级别", "内容"], self.content_card)
-        self.table.setColumnWidth(0, 105)
+        self.table.setColumnWidth(0, 165)
         self.table.setColumnWidth(1, 105)
         self.table.setColumnWidth(2, 75)
         self.content_card.body.addWidget(self.table, 1)
@@ -555,6 +625,8 @@ class LogPage(Page):
         self.vbox.addWidget(self.content_card, 1)
         store.added.connect(self._append_entry)
         store.cleared.connect(self._clear_entries)
+        for entry in self.store.entries:
+            self._append_entry(entry)
 
     @Slot(object)
     def _append_entry(self, entry):
@@ -648,47 +720,87 @@ class SettingsPage(Page):
         self.reset_undo.hide()
 
 
+class AboutInfoCard(SectionCard):
+    """关于页中每一项独立的信息卡片。"""
+
+    def __init__(self, label, value, parent=None, url=None, icon=None):
+        super().__init__(parent, spacing=0, margins=(18, 12, 18, 12))
+        self.setObjectName("aboutInfoCard")
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        row.addWidget(BodyLabel(label, self))
+        row.addStretch()
+        if url is None:
+            detail = BodyLabel(value, self)
+            detail.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            row.addWidget(detail)
+        else:
+            detail = HyperlinkButton(url, value, self, icon=icon)
+            detail.setMaximumWidth(detail.sizeHint().width())
+            row.addWidget(detail)
+        self.body.addLayout(row)
+        self.label = label
+        self.detail = detail
+
+
 class AboutPage(Page):
     def __init__(self, parent=None):
         super().__init__("about", parent)
         page_heading(self.vbox, "关于")
+        content = QVBoxLayout()
+        content.setSpacing(12)
+
+        hero = QWidget(self)
+        hero.setObjectName("aboutHero")
+        hero_body = QVBoxLayout(hero)
+        hero_body.setContentsMargins(20, 18, 20, 18)
+        hero_body.setSpacing(8)
         icon_path = Path(__file__).resolve().parents[2] / "assets" / "app.svg"
-        icon = QIcon(str(icon_path)).pixmap(112, 112)
-        icon_label = QLabel(self)
+        icon = QIcon(str(icon_path)).pixmap(96, 96)
+        icon_label = QLabel(hero)
         icon_label.setPixmap(icon)
-        icon_label.setFixedSize(112, 112)
+        icon_label.setFixedSize(96, 96)
         icon_label.setAlignment(Qt.AlignCenter)
         icon_row = QHBoxLayout()
         icon_row.addStretch()
         icon_row.addWidget(icon_label)
         icon_row.addStretch()
-        card = SectionCard(self, spacing=14)
-        card.body.addLayout(icon_row)
-        title = TitleLabel("JiYu Attack Next", card)
+        hero_body.addLayout(icon_row)
+        title = TitleLabel("JiYu Attack Next", hero)
         title.setAlignment(Qt.AlignCenter)
-        card.body.addWidget(title)
-        subtitle = BodyLabel("极域学生端 UDP 控制报文测试工具", card)
+        hero_body.addWidget(title)
+        subtitle = BodyLabel("极域学生端 UDP 控制报文测试工具", hero)
         subtitle.setAlignment(Qt.AlignCenter)
-        card.body.addWidget(subtitle)
-        card.body.addSpacing(8)
-        for label, url, text, icon in [
-            ("作者", "https://github.com/JasonFang0109c", "JasonFang0109c", FIF.GITHUB),
-            ("上游仓库", "https://github.com/ht0Ruial/Jiyu_udp_attack", "https://github.com/ht0Ruial/Jiyu_udp_attack", FIF.LINK),
+        hero_body.addWidget(subtitle)
+        content.addWidget(hero)
+
+        self.cards = {}
+        for key, label, url, text, icon in [
+            ("author", "作者", "https://github.com/JasonFang0109c", "JasonFang0109c", FIF.GITHUB),
+            ("repository", "GitHub 仓库", "https://github.com/JasonFang0109c/jiyu_attack_next",
+             "https://github.com/JasonFang0109c/jiyu_attack_next", FIF.GITHUB),
+            ("upstream", "上游仓库", "https://github.com/ht0Ruial/Jiyu_udp_attack",
+             "https://github.com/ht0Ruial/Jiyu_udp_attack", FIF.LINK),
         ]:
-            row = QHBoxLayout()
-            row.addWidget(BodyLabel(label, card))
-            button = HyperlinkButton(url, text, card, icon=icon)
-            button.setMaximumWidth(button.sizeHint().width())
-            row.addWidget(button)
-            row.addStretch()
-            card.body.addLayout(row)
-        card.body.addSpacing(12)
-        card.body.addWidget(BodyLabel("组件版本", card))
-        for title, package in [("PySide6", "PySide6"), ("Fluent Widgets", "PySide6-Fluent-Widgets")]:
+            card = AboutInfoCard(label, text, self, url=url, icon=icon)
+            self.cards[key] = card
+            content.addWidget(card)
+
+        versions = SectionCard(self, spacing=8, margins=(18, 12, 18, 12))
+        versions.setObjectName("aboutVersionsCard")
+        heading = BodyLabel("组件版本", versions)
+        versions.body.addWidget(heading)
+        self.versions = {}
+        for title_text, package in [("PySide6", "PySide6"),
+                                    ("Fluent Widgets", "PySide6-Fluent-Widgets")]:
             version_row = QHBoxLayout()
-            version_row.addWidget(CaptionLabel(title, card))
+            version_row.addWidget(CaptionLabel(title_text, versions))
             version_row.addStretch()
-            version_row.addWidget(CaptionLabel(version(package), card))
-            card.body.addLayout(version_row)
-        self.vbox.addWidget(card)
-        self.vbox.addStretch()
+            value = CaptionLabel(version(package), versions)
+            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            version_row.addWidget(value)
+            versions.body.addLayout(version_row)
+            self.versions[title_text] = value
+        content.addWidget(versions)
+        content.addStretch()
+        self.vbox.addLayout(content)
