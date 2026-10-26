@@ -1,18 +1,26 @@
+import shutil
 import sys
+import threading
+import time
+import traceback
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QCoreApplication, QEvent, QLocale, Qt, QTimer, Slot
+from PySide6.QtCore import QCoreApplication, QEvent, QLocale, QSettings, Qt, QTimer, Slot
 from PySide6.QtGui import QColor, QFont, QIcon
-from PySide6.QtWidgets import QApplication, QFileDialog
-from qfluentwidgets import (CaptionLabel, Dialog, FluentIcon as FIF, FluentTranslator,
-                            HyperlinkButton, FluentWindow, InfoBar, InfoBarPosition,
-                            NavigationItemPosition, Theme, setTheme, setThemeColor)
+from PySide6.QtWidgets import QApplication, QFileDialog, QSystemTrayIcon
+from qfluentwidgets import (Action, CaptionLabel, Dialog, FluentIcon as FIF,
+                            FluentTranslator, HyperlinkButton, FluentWindow, InfoBar,
+                            InfoBarPosition, NavigationItemPosition, SystemTrayMenu,
+                            Theme, setTheme, setThemeColor)
 
 from cli import main as core
-from .models import (DATA_DIRECTORY_NAME, SETTINGS_FILE_NAME, ConnectionState,
-                     DeviceAliasStore, LogStore, portable_data_dir, portable_log_path,
-                     portable_settings)
+from .models import (CLOSE_BEHAVIOR_QUIT, CLOSE_BEHAVIOR_SETTINGS_KEY,
+                     CLOSE_BEHAVIOR_TRAY, DATA_DIRECTORY_NAME,
+                     DEFAULT_CLOSE_BEHAVIOR, FIRST_CLOSE_PROMPT_SETTINGS_KEY,
+                     SETTINGS_FILE_NAME, ConnectionState, DeviceAliasStore,
+                     LogLevel, LogStore, normalize_close_behavior, normalize_log_level,
+                     portable_data_dir, portable_log_path, portable_settings)
 from .pages import (AboutPage, AliasPage, CommandPage, DevicePage, FilePage,
                     FirewallPage, LocalPage, LogPage, MessagePage, SettingsPage)
 from .workers import SendWorker, TaskWorker
@@ -39,24 +47,37 @@ def app_icon():
 
 
 class MainWindow(FluentWindow):
-    def __init__(self, alias_store=None, data_dir=None):
+    def __init__(self, alias_store=None, data_dir=None, enable_tray=True):
         super().__init__()
         self.data_dir = Path(data_dir).resolve() if data_dir is not None else portable_data_dir()
+        self.settings = portable_settings(self.data_dir)
         if alias_store is None:
-            alias_store = DeviceAliasStore(settings=portable_settings(self.data_dir))
+            alias_store = DeviceAliasStore(settings=self.settings)
         self.thread = None
         self.worker = None
         self.active_cancel = None
         self.active_kind = ""
+        self.active_started_at = None
         self.close_after_task = False
-        self._reset_undo = None
-        self._reset_undo_timer = None
+        self.enable_tray = bool(enable_tray)
+        self.close_behavior = self._load_close_behavior()
+        if not self.enable_tray:
+            self.close_behavior = CLOSE_BEHAVIOR_QUIT
+        self._settings_error = getattr(self, "_close_behavior_error", "")
+        self.first_close_prompt_shown = self._load_first_close_prompt_shown()
+        self._quit_requested = False
+        self._first_close_dialog_open = False
+        self.tray_icon = None
+        self.tray_menu = None
         self.connection_state = ConnectionState(alias_store, parent=self)
         self.alias_store = self.connection_state.aliases
+        self.alias_store.changed.connect(self._aliases_changed)
         self.logs = LogStore(self, log_path=portable_log_path(self.data_dir))
+        self._configure_file_logging()
         self.setWindowTitle(APP_NAME)
         self.titleBar.hBoxLayout.setContentsMargins(6, 0, 0, 0)
         self.setWindowIcon(app_icon())
+        self._setup_tray()
         self.setMicaEffectEnabled(False)
         self.setCustomBackgroundColor("#f5f6f8", "#202020")
         self.setMinimumSize(960, 640)
@@ -71,7 +92,7 @@ class MainWindow(FluentWindow):
             "local": LocalPage(self),
             "firewall": FirewallPage(self),
             "logs": LogPage(self.logs, self),
-            "settings": SettingsPage(self),
+            "settings": SettingsPage(self.logs, self.close_behavior, self),
             "about": AboutPage(self),
         }
         self.network_pages = [self.pages[key] for key in ("message", "command", "device")]
@@ -79,9 +100,66 @@ class MainWindow(FluentWindow):
                                                  self.pages["firewall"]]
         self._build_navigation()
         self._connect_actions()
-        self.logs.add("应用", "界面已就绪")
+        self.logs.info(
+            "应用",
+            "界面已就绪",
+            details="数据目录：%s；关闭行为：%s；运行等级：%s；Python：%s；日志格式：规范文本" % (
+                self.data_dir, self.close_behavior, self.logs.minimum_level,
+                sys.version.split()[0]),
+        )
         if self.logs.storage_error:
+            self.logs.warning("运行日志", self.logs.storage_error)
             self._notify("运行日志", self.logs.storage_error, "警告")
+        if self._settings_error:
+            self.logs.warning("设置", self._settings_error)
+
+    def _load_close_behavior(self):
+        self._close_behavior_error = ""
+        raw = self.settings.value(CLOSE_BEHAVIOR_SETTINGS_KEY, DEFAULT_CLOSE_BEHAVIOR)
+        try:
+            return normalize_close_behavior(raw)
+        except ValueError:
+            self._close_behavior_error = "关闭窗口行为配置无效，已恢复默认托盘模式"
+            return DEFAULT_CLOSE_BEHAVIOR
+
+    def _load_first_close_prompt_shown(self):
+        value = self.settings.value(FIRST_CLOSE_PROMPT_SETTINGS_KEY, False)
+        if isinstance(value, str):
+            return value.strip().casefold() in ("1", "true", "yes", "on")
+        return bool(value)
+
+    def _save_first_close_prompt_shown(self):
+        self.first_close_prompt_shown = True
+        self.settings.setValue(FIRST_CLOSE_PROMPT_SETTINGS_KEY, True)
+        self.settings.sync()
+
+    def _setup_tray(self):
+        if not self.enable_tray:
+            return
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            self.logs.warning("系统托盘", "系统托盘不可用，关闭窗口将直接退出")
+            return
+
+        self.tray_icon = QSystemTrayIcon(self.windowIcon(), self)
+        self.tray_icon.setToolTip(APP_NAME)
+        self.tray_menu = SystemTrayMenu(parent=self)
+        self.tray_menu.addActions([
+            Action("显示主窗口", triggered=self.show_from_tray),
+            Action("退出", triggered=self.quit_from_tray),
+        ])
+        self.tray_icon.setContextMenu(self.tray_menu)
+        self.tray_icon.activated.connect(self._tray_activated)
+        self.tray_icon.show()
+
+    def _configure_file_logging(self):
+        """启动时写入本次运行环境，便于从日志复现问题。"""
+        self.logs.add(
+            "运行日志",
+            "日志系统已初始化",
+            LogLevel.INFO,
+            "日志文件：%s；线程：%s；GUI 版本：%s" % (
+                self.logs.log_path or "未启用", threading.current_thread().name, APP_NAME),
+        )
 
     def _build_navigation(self):
         self.navigationInterface.setExpandWidth(200)
@@ -116,44 +194,16 @@ class MainWindow(FluentWindow):
         message = self.pages["message"]
         message.importRequested.connect(self.import_message)
         message.saveRequested.connect(self.save_message)
-        self.pages["logs"].exportRequested.connect(self.export_logs)
+        self.pages["logs"].exportSelectedRequested.connect(self.export_selected_logs)
+        self.pages["logs"].deleteSelectedRequested.connect(self.delete_selected_logs)
         self.pages["logs"].cancelRequested.connect(self.cancel_task)
         self.pages["settings"].themeRequested.connect(self.set_theme)
-        self.pages["settings"].resetRequested.connect(self.reset_connection_parameters)
+        self.pages["settings"].closeBehaviorRequested.connect(self.set_close_behavior)
+        self.pages["settings"].logLevelRequested.connect(self.set_log_level)
+        self.pages["settings"].clearDataRequested.connect(self.clear_data)
 
     def show_page(self, key):
         self.switchTo(self.pages[key])
-
-    def _restore_after_reset(self, values):
-        self._cancel_reset_timer()
-        self.connection_state.restore(values)
-        self._notify("已撤销", "连接参数已恢复为修改前的值", "信息")
-
-    def _cancel_reset_timer(self):
-        timer = getattr(self, "_reset_undo_timer", None)
-        if timer is not None:
-            timer.stop()
-        pending = getattr(self, "_reset_undo", None)
-        if pending is not None:
-            pending.hide()
-            self.pages["settings"].hide_reset_undo()
-        self._reset_undo = None
-        self._reset_undo_timer = None
-
-    def reset_connection_parameters(self):
-        current = self.connection_state.snapshot()
-        if current == self.connection_state.DEFAULTS:
-            self.connection_state.reset()
-            self._notify("参数已是默认值", "目标地址为空，端口 4705，1 轮，间隔 22 秒", "信息")
-            return
-        self._cancel_reset_timer()
-        self.connection_state.reset()
-        self._reset_undo = self.pages["settings"].show_reset_undo(
-            lambda: self._restore_after_reset(current))
-        self._reset_undo_timer = QTimer(self)
-        self._reset_undo_timer.setSingleShot(True)
-        self._reset_undo_timer.timeout.connect(self._cancel_reset_timer)
-        self._reset_undo_timer.start(8000)
 
     def current_page(self):
         return self.stackedWidget.currentWidget().objectName()
@@ -161,14 +211,18 @@ class MainWindow(FluentWindow):
     def _notify(self, title, message, level="信息"):
         if self.close_after_task:
             return
+        if not self.isVisible() and self.tray_icon is not None:
+            self.tray_icon.showMessage(
+                title, str(message), QSystemTrayIcon.MessageIcon.Information, 4000)
+            return
         function = {"错误": InfoBar.error, "成功": InfoBar.success, "警告": InfoBar.warning}.get(level, InfoBar.info)
         function(title=title, content=message, orient=Qt.Horizontal, isClosable=True,
                  position=InfoBarPosition.TOP_RIGHT, duration=4000, parent=self)
 
-    def _confirm(self, title, content):
+    def _confirm(self, title, content, confirm_text="确认执行"):
         dialog = Dialog(title, content, self)
         dialog.setFixedSize(520, 280)
-        dialog.yesButton.setText("确认执行")
+        dialog.yesButton.setText(confirm_text)
         dialog.cancelButton.setText("取消")
         return bool(dialog.exec())
 
@@ -192,17 +246,19 @@ class MainWindow(FluentWindow):
             page.targets.target_input.setError(True)
             page.targets.target_input.setFocus()
             alias_name = self.connection_state.values["target"].strip()
+            details = "输入目标：%s；端口：%d；异常：%s" % (
+                alias_name or "（空）", options.port, error)
             if self.connection_state.aliases.match(alias_name) is None:
-                self._validation_error(kind, str(error))
+                self._validation_error(kind, str(error), details)
             else:
-                self._validation_error(kind, "设备备注对应的 IP 无效")
+                self._validation_error(kind, "设备备注对应的 IP 无效", details)
             return
         try:
             core.validate_options(options)
             if options.command:
                 core.pkg_sendlist("-c", options.command)
         except (ValueError, UnicodeError) as error:
-            self._validation_error(kind, str(error))
+            self._validation_error(kind, str(error), "发送参数校验失败：%s" % error)
             return
         target_text = self.connection_state.format_target()
         target_input_text = self.connection_state.values["target"].strip()
@@ -211,6 +267,9 @@ class MainWindow(FluentWindow):
             content = "目标：%s\nUDP 端口：%d\n设备数量：%d\n操作：%s" % (
                 target_text, options.port, len(hosts), action)
             if not self._confirm("确认%s" % action, content):
+                self.logs.info(CATEGORIES[kind], "用户取消了%s确认" % action,
+                               "目标：%s；端口：%d；设备数量：%d" % (
+                                   target_text, options.port, len(hosts)))
                 return
         options.cancel_event = Event()
         self.active_cancel = options.cancel_event
@@ -220,12 +279,18 @@ class MainWindow(FluentWindow):
         else:
             message = "开始发送：%s，端口 %d，%d 轮" % (
                 target_text, options.port, options.loops)
-        self.logs.add(CATEGORIES[kind], message)
+        payload = options.message if kind == "message" else options.command
+        details = "功能：%s；目标：%s；设备数：%d；端口：%d；轮数：%d；间隔：%s；负载长度：%d" % (
+            CATEGORIES[kind], options.target, len(hosts), options.port, options.loops,
+            options.interval, len(payload or ""))
+        self.logs.info(CATEGORIES[kind], message, details)
+        self.logs.debug(CATEGORIES[kind], "发送参数快照", details)
         self._begin_task(kind, SendWorker(options, core.execute_send), self._send_finished, self._send_failed)
 
-    def _validation_error(self, kind, message):
+    def _validation_error(self, kind, message, details=""):
         self.pages[kind].footer.set_status(message)
-        self.logs.add(CATEGORIES[kind], message, "警告")
+        self.logs.warning(CATEGORIES[kind], message,
+                          details or "功能：%s；校验未通过" % CATEGORIES[kind])
         self._notify("请检查参数", message, "警告")
 
     def choose_transfer_file(self):
@@ -235,11 +300,14 @@ class MainWindow(FluentWindow):
         try:
             size = Path(filename).stat().st_size
         except OSError as error:
+            self.logs.error(CATEGORIES["file"], "无法读取待传送文件",
+                            "文件：%s；异常：%s" % (filename, error))
             self._notify("无法读取文件", str(error), "错误")
             return
         self.pages["file"].set_file(filename, size)
         self.pages["file"].footer.set_status("已选择：%s" % Path(filename).name)
-        self.logs.add(CATEGORIES["file"], "已选择文件：%s（%s）" % (filename, core.format_size(size)))
+        self.logs.info(CATEGORIES["file"], "已选择文件：%s（%s）" % (filename, core.format_size(size)),
+                       "文件路径：%s；字节数：%d" % (filename, size))
 
     def start_file_transfer(self):
         if self.thread is not None:
@@ -267,11 +335,15 @@ class MainWindow(FluentWindow):
                 "确认传送文件",
                 "目标：%s\n文件：%s\n大小：%s\n目标保存位置：当前用户桌面" % (
                     target, source.name, core.format_size(source.stat().st_size))):
+            self.logs.info(CATEGORIES["file"], "用户取消了文件传送确认",
+                           "目标：%s；文件：%s" % (target, source))
             return
         cancel_event = Event()
         self.active_cancel = cancel_event
         page.reset_progress()
-        self.logs.add(CATEGORIES["file"], "开始传送：%s → %s" % (source.name, target))
+        self.logs.info(CATEGORIES["file"], "开始传送：%s → %s" % (source.name, target),
+                       "文件：%s；字节数：%d；端口：%d；超时：120 秒" % (
+                           source, source.stat().st_size, self.connection_state.values["port"]))
         self._begin_task(
             "file",
             TaskWorker(core.transfer_file, target, self.connection_state.values["port"],
@@ -285,22 +357,27 @@ class MainWindow(FluentWindow):
         message = "文件已传送到目标桌面：%s（%s）" % (
             result["name"], core.format_size(result["size"]))
         page.footer.set_status(message)
-        self.logs.add(CATEGORIES["file"], message, "成功")
+        self.logs.info(CATEGORIES["file"], message, "目标：%s；文件：%s；字节数：%s" % (
+            result["target"], result["name"], result["size"]))
         self._notify("文件传送完成", message, "成功")
 
-    @Slot(str)
-    def _file_failed(self, message):
-        level = "信息" if message == "操作已取消" else "错误"
+    @Slot(str, str)
+    def _file_failed(self, message, details=""):
+        cancelled = message == "操作已取消"
         page = self.pages["file"]
         page.reset_progress()
         page.footer.set_status(message)
-        self.logs.add(CATEGORIES["file"], message, level)
-        self._notify("传送已取消" if level == "信息" else "文件传送失败", message, level)
+        if cancelled:
+            self.logs.info(CATEGORIES["file"], message, details)
+        else:
+            self.logs.error(CATEGORIES["file"], message, details)
+        self._notify("传送已取消" if cancelled else "文件传送失败", message,
+                     "信息" if cancelled else "错误")
 
     def start_local_probe(self):
         if self.thread is not None:
             return
-        self.logs.add("本机信息", "开始查询")
+        self.logs.info("本机信息", "开始查询本机 IP 与监听端口")
         self._begin_task("local", TaskWorker(probe_local), self._probe_finished, self._local_failed)
 
     def start_firewall(self):
@@ -309,12 +386,14 @@ class MainWindow(FluentWindow):
         action = self.pages["firewall"].action()
         action_name = "阻断连接" if action == "block" else "恢复允许"
         if not self._confirm("确认防火墙操作", "在本机对 StudentMain.exe 规则执行“%s”？" % action_name):
+            self.logs.info("防火墙", "用户取消了防火墙操作", "操作：%s" % action_name)
             return
-        self.logs.add("防火墙", "开始操作：%s" % action_name)
+        self.logs.info("防火墙", "开始操作：%s" % action_name, "操作代码：%s" % action)
         self._begin_task("firewall", TaskWorker(apply_firewall, action), self._firewall_finished, self._local_failed)
 
     def _begin_task(self, kind, worker, finished, failed):
         self.active_kind = kind
+        self.active_started_at = time.monotonic()
         self.thread = worker
         self.worker = worker
         worker.setParent(self)
@@ -333,7 +412,7 @@ class MainWindow(FluentWindow):
         for key in ("local", "firewall"):
             self.pages[key].footer.set_busy(busy)
         self.pages["firewall"].action_box.setEnabled(not busy)
-        self.pages["settings"].reset_button.setEnabled(not busy)
+        self.pages["settings"].clear_data_button.setEnabled(not busy)
         self.pages["logs"].cancel_button.setEnabled(busy and self.active_cancel is not None)
         for key, page in self.pages.items():
             if key in CATEGORIES and key != self.active_kind:
@@ -345,7 +424,7 @@ class MainWindow(FluentWindow):
 
     @Slot(str)
     def _task_progress(self, message):
-        self.logs.add(CATEGORIES[self.active_kind], message)
+        self.logs.debug(CATEGORIES[self.active_kind], message, "任务函数进度回调")
         self.pages[self.active_kind].footer.set_status(message)
         if self.active_kind == "file" and "下载文件：" in message:
             try:
@@ -358,15 +437,22 @@ class MainWindow(FluentWindow):
     def _send_finished(self, count):
         message = "本机已发送 %d 个报文" % count
         self.pages[self.active_kind].footer.set_status(message)
-        self.logs.add(CATEGORIES[self.active_kind], message, "成功")
+        self.logs.info(CATEGORIES[self.active_kind], message,
+                       "已发送报文数：%d；耗时：%.3f 秒" % (count, time.monotonic() - self.active_started_at))
         self._notify("发送完成", message, "成功")
 
-    @Slot(str)
-    def _send_failed(self, message):
-        level = "信息" if message == "操作已取消" else "错误"
+    @Slot(str, str)
+    def _send_failed(self, message, details=""):
+        cancelled = message == "操作已取消"
         self.pages[self.active_kind].footer.set_status(message)
-        self.logs.add(CATEGORIES[self.active_kind], message, level)
-        self._notify("发送已取消" if level == "信息" else "发送失败", message, level)
+        details = "耗时：%.3f 秒；%s" % (
+            time.monotonic() - self.active_started_at, details or "无异常堆栈")
+        if cancelled:
+            self.logs.info(CATEGORIES[self.active_kind], message, details)
+        else:
+            self.logs.error(CATEGORIES[self.active_kind], message, details)
+        self._notify("发送已取消" if cancelled else "发送失败", message,
+                     "信息" if cancelled else "错误")
 
     @Slot(object)
     def _probe_finished(self, result):
@@ -374,7 +460,9 @@ class MainWindow(FluentWindow):
         self.pages["local"].set_result(ip, ports)
         message = "查询完成，发现 %d 个监听端口" % len(ports)
         self.pages["local"].footer.set_status(message)
-        self.logs.add("本机信息", "本机 IP：%s；监听端口：%s" % (ip, ", ".join(ports) or "未发现"), "成功")
+        self.logs.info("本机信息", "本机 IP：%s；监听端口：%s" % (ip, ", ".join(ports) or "未发现"),
+                       "IP：%s；端口数：%d；耗时：%.3f 秒" % (
+                           ip, len(ports), time.monotonic() - self.active_started_at))
 
     @Slot(object)
     def _firewall_finished(self, results):
@@ -394,13 +482,20 @@ class MainWindow(FluentWindow):
                 command, code, stdout, stderr = result
                 output = stdout or stderr
                 success = code == 0
-            self.logs.add("防火墙", "%s\n%s" % (command, output), "成功" if success else "错误")
+            message_text = "%s\n%s" % (command, output)
+            if success:
+                self.logs.info("防火墙", message_text, "命令执行成功")
+            else:
+                self.logs.error("防火墙", message_text, "命令执行失败")
         self._notify("防火墙", message, "警告" if failed else "成功")
 
-    @Slot(str)
-    def _local_failed(self, message):
+    @Slot(str, str)
+    def _local_failed(self, message, details=""):
         self.pages[self.active_kind].footer.set_status(message)
-        self.logs.add(CATEGORIES[self.active_kind], message, "错误")
+        self.logs.error(CATEGORIES[self.active_kind], message,
+                        "耗时：%.3f 秒；%s" % (
+                            time.monotonic() - self.active_started_at,
+                            details or "无异常堆栈"))
         self._notify("操作失败", message, "错误")
 
     def cancel_task(self):
@@ -410,13 +505,17 @@ class MainWindow(FluentWindow):
             for page in self.task_pages:
                 page.footer.cancel_button.setEnabled(False)
             self.pages["logs"].cancel_button.setEnabled(False)
-            self.logs.add(CATEGORIES[self.active_kind], "已请求取消")
+            self.logs.warning(CATEGORIES[self.active_kind], "已请求取消",
+                              "任务：%s；耗时：%.3f 秒" % (
+                                  CATEGORIES[self.active_kind],
+                                  time.monotonic() - self.active_started_at))
 
     @Slot()
     def _thread_finished(self):
         self.thread = None
         self.worker = None
         self.active_cancel = None
+        self.active_started_at = None
         if self.close_after_task:
             QTimer.singleShot(0, self.close)
         else:
@@ -434,7 +533,10 @@ class MainWindow(FluentWindow):
             page.editor.setPlainText(text)
             page.filename.setText(page.filename.fontMetrics().elidedText(Path(filename).name, Qt.ElideMiddle, 225))
             page.filename.setToolTip(filename)
+            self.logs.info("应用", "消息文本已导入",
+                           "文件：%s；字符数：%d" % (filename, len(text)))
         except (OSError, UnicodeError) as error:
+            self.logs.error("应用", "导入消息失败", "文件：%s；异常：%s" % (filename, error))
             self._notify("导入失败", str(error), "错误")
 
     def save_message(self):
@@ -442,28 +544,215 @@ class MainWindow(FluentWindow):
         if filename:
             self._save_text(filename, self.pages["message"].editor.toPlainText())
 
-    def export_logs(self):
-        filename, _ = QFileDialog.getSaveFileName(self, "导出日志", "运行日志.txt", "文本文件 (*.txt)")
+    @Slot(object)
+    def export_selected_logs(self, entries):
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "导出选中日志", "运行日志-选中.txt", "文本文件 (*.txt)")
         if filename:
-            self._save_text(filename, self.pages["logs"].export_text())
+            self._save_text(filename, self.pages["logs"].export_text(entries))
+
+    @Slot(object)
+    def delete_selected_logs(self, uids):
+        if not uids:
+            return
+        if not self._confirm("删除选中日志", "确定删除选中的 %d 条运行日志？此操作会同步更新日志文件。" % len(uids)):
+            self.logs.info("运行日志", "用户取消了日志删除", "待删除记录数：%d" % len(uids))
+            return
+        removed = self.logs.remove_entries(uids)
+        self.logs.info("运行日志", "已删除选中日志", "删除记录数：%d" % len(removed))
+
+    @Slot(str)
+    def set_log_level(self, level):
+        previous = self.logs.minimum_level
+        normalized = normalize_log_level(level)
+        self.logs.set_level(normalized)
+        self.logs.warning("运行日志", "运行日志等级已调整",
+                          "原等级：%s；新等级：%s" % (previous, normalized))
 
     def _save_text(self, filename, text):
         try:
             Path(filename).write_text(text, encoding="utf-8-sig")
         except OSError as error:
+            self.logs.error("应用", "保存文本失败", "文件：%s；异常：%s" % (filename, error))
             self._notify("保存失败", str(error), "错误")
         else:
+            self.logs.info("应用", "文本已保存", "文件：%s；字符数：%d" % (filename, len(text)))
             self._notify("已保存", Path(filename).name, "成功")
 
     def copy_local_ip(self):
-        QApplication.clipboard().setText(self.pages["local"].ip_label.text())
+        ip = self.pages["local"].ip_label.text()
+        QApplication.clipboard().setText(ip)
+        self.logs.info("本机信息", "本机 IP 已复制", "IP：%s" % ip)
         self._notify("已复制", "本机 IP 已复制到剪贴板", "成功")
 
     @Slot(object)
     def set_theme(self, theme):
         setTheme(theme, save=False)
+        self.logs.info("应用", "界面主题已切换", "主题：%s" % theme)
+
+    @Slot(str)
+    def set_close_behavior(self, behavior):
+        try:
+            normalized = normalize_close_behavior(behavior)
+        except ValueError as error:
+            self.logs.error("设置", "关闭窗口行为保存失败", "输入：%s；异常：%s" % (
+                behavior, error))
+            self._notify("设置保存失败", str(error), "错误")
+            return
+        previous = self.close_behavior
+        self.close_behavior = normalized
+        self.settings.setValue(CLOSE_BEHAVIOR_SETTINGS_KEY, normalized)
+        self.settings.sync()
+        if self.settings.status() != QSettings.NoError:
+            self.logs.error("设置", "关闭窗口行为保存失败",
+                            "设置文件：%s；状态：%s" % (
+                                self.settings.fileName(), self.settings.status()))
+            self.close_behavior = previous
+            self._notify("设置保存失败", "无法写入设置文件", "错误")
+            return
+        self.logs.info("设置", "关闭窗口行为已更新",
+                       "原行为：%s；新行为：%s" % (previous, normalized))
+
+    def _tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
+                      QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.show_from_tray()
+
+    def show_from_tray(self):
+        self.show()
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.raise_()
+        self.activateWindow()
+        self.logs.info("系统托盘", "从系统托盘恢复主窗口")
+
+    def quit_from_tray(self):
+        self._first_close_dialog_open = False
+        if self.tray_icon is not None:
+            self.tray_icon.hide()
+        self.quit_application()
+        if self.isVisible():
+            self.logs.info("系统托盘", "退出请求将在当前任务结束后执行",
+                           "任务：%s" % (self.active_kind or "无"))
+
+    def _hide_to_tray(self):
+        if self.tray_icon is None:
+            return False
+        self.tray_icon.show()
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.hide()
+        self.logs.info("系统托盘", "窗口已隐藏到系统托盘",
+                       "关闭行为：保留在系统托盘")
+        return True
+
+    def _ask_first_close_behavior(self):
+        self._first_close_dialog_open = True
+        dialog = Dialog(
+            "关闭窗口",
+            "是否在关闭窗口时最小化到系统托盘？\n"
+            "最小化后后台任务继续运行，可从托盘恢复窗口。",
+            self,
+        )
+        dialog.setFixedSize(520, 280)
+        dialog.windowTitleLabel.hide()
+        dialog.yesButton.setText("最小化到托盘")
+        dialog.cancelButton.setText("直接退出")
+        try:
+            minimize_to_tray = bool(dialog.exec())
+        finally:
+            self._first_close_dialog_open = False
+        self._save_first_close_prompt_shown()
+        behavior = CLOSE_BEHAVIOR_TRAY if minimize_to_tray else CLOSE_BEHAVIOR_QUIT
+        self.set_close_behavior(behavior)
+        self.pages["settings"].set_close_behavior(behavior)
+        self.logs.info("设置", "首次关闭窗口行为已选择",
+                       "行为：%s" % behavior)
+        return behavior
+
+    def quit_application(self):
+        """请求退出应用，不触发关闭到托盘的首次询问。"""
+        self._quit_requested = True
+        self.close()
+
+    def _remove_tray(self, destroy=True):
+        if self.tray_icon is not None:
+            self.tray_icon.hide()
+            if destroy:
+                self.tray_icon.deleteLater()
+            self.tray_icon = None
+        if self.tray_menu is not None:
+            if destroy:
+                self.tray_menu.deleteLater()
+            self.tray_menu = None
+
+    @Slot()
+    def clear_data(self):
+        if self.thread is not None:
+            self._notify("无法清除数据", "请等待当前任务结束后再试", "警告")
+            return
+        confirmed = self._confirm(
+            "清除本地数据",
+            "将删除 JiYuAttackNextData 文件夹中的设备备注、界面设置和运行日志。\n"
+            "此操作无法撤销。",
+            "确认清除",
+        )
+        if not confirmed:
+            self.logs.info("关于", "用户取消了清除本地数据")
+            return
+        self.logs.info("关于", "开始清除本地数据", "目录：%s" % self.data_dir)
+        target = self.data_dir
+        log_path = self.logs.log_path
+        self.logs.log_path = None
+        self._remove_tray(destroy=False)
+        self.tray_icon = None
+        self.tray_menu = None
+        try:
+            if target.exists():
+                resolved = target.resolve()
+                if resolved == Path(resolved.anchor) or resolved == Path.cwd().resolve():
+                    raise OSError("拒绝删除非数据目录路径：%s" % resolved)
+                shutil.rmtree(resolved)
+        except OSError as error:
+            self.logs.log_path = log_path
+            if self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable():
+                self._setup_tray()
+            self.logs.error("关于", "清除本地数据失败",
+                            "目录：%s；异常：%s" % (target, error))
+            self._notify("清除数据失败", str(error), "错误")
+            return
+        # 删除成功后本次运行不再写入旧日志文件，避免重新创建数据目录。
+        self.logs.log_path = None
+        self.alias_store.clear(persist=False)
+        self.connection_state.reset()
+        self.logs.clear(persist=False)
+        self.settings = portable_settings(self.data_dir)
+        self.close_behavior = DEFAULT_CLOSE_BEHAVIOR
+        self.first_close_prompt_shown = False
+        self.pages["settings"].set_close_behavior(DEFAULT_CLOSE_BEHAVIOR)
+        if self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable():
+            self._setup_tray()
+        self.logs.info("关于", "本地数据已清除",
+                       "目录：%s；关闭行为已恢复默认托盘模式；本次运行文件日志暂停" % self.data_dir)
+        self._notify("数据已清除", "已删除 JiYuAttackNextData 文件夹并恢复默认设置", "成功")
+
+    def _aliases_changed(self):
+        self.logs.info("应用", "设备备注已更新", "当前备注数：%d" % len(self.alias_store.items()))
 
     def closeEvent(self, event):
+        selected_behavior = None
+        if (not self._quit_requested and self.tray_icon is not None
+                and self.enable_tray
+                and not self.first_close_prompt_shown
+                and not self._first_close_dialog_open):
+            selected_behavior = self._ask_first_close_behavior()
+            if selected_behavior == CLOSE_BEHAVIOR_QUIT:
+                self._quit_requested = True
+
+        effective_behavior = selected_behavior or self.close_behavior
+        if not self._quit_requested and effective_behavior == CLOSE_BEHAVIOR_TRAY:
+            event.ignore()
+            self._hide_to_tray()
+            return
+
         if self.thread is not None and self.thread.isRunning():
             self.close_after_task = True
             self.cancel_task()
@@ -471,7 +760,9 @@ class MainWindow(FluentWindow):
             return
         for page in self.task_pages:
             page.footer.ring.stop()
-        self._cancel_reset_timer()
+        self.logs.info("应用", "应用退出",
+                       "关闭行为：%s" % self.close_behavior)
+        self._remove_tray()
         super().closeEvent(event)
 
 
@@ -493,13 +784,31 @@ def main():
     application = QApplication(sys.argv)
     configure_application(application)
     window = MainWindow()
+    install_exception_logging(window.logs)
     window.show()
     result = application.exec()
-    window.close()
+    window.quit_application()
+    if window.isVisible():
+        window.hide()
     window.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     application.processEvents()
     return result
+
+
+def install_exception_logging(store):
+    """把未捕获异常写入运行日志，保留原始异常钩子行为。"""
+    previous_hook = sys.excepthook
+
+    def handle_exception(exception_type, exception, tb):
+        try:
+            details = "".join(traceback.format_exception(exception_type, exception, tb))
+            store.error("应用", "未捕获异常：%s" % exception, details)
+        finally:
+            previous_hook(exception_type, exception, tb)
+
+    sys.excepthook = handle_exception
+    return previous_hook
 
 
 if __name__ == "__main__":
