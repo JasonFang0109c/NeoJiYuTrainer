@@ -10,7 +10,7 @@
 
 ---
 
-CLI 版可从 Nightly Build 下载 [**JiYuAttackNext-cli.py**](https://github.com/JasonFang0109c/jiyu_attack_next/releases/download/nightly/JiYuAttackNext-cli.py)。该文件仅依赖 Python 标准库，可以单独保存到任意目录使用，无需安装 GUI 依赖。
+CLI 版目前从 [Nightly Build](https://github.com/JasonFang0109c/jiyu_attack_next/releases/tag/nightly) 下载 **JiYuAttackNext-cli.py**，正式版发布后也可从 [最新正式版](https://github.com/JasonFang0109c/jiyu_attack_next/releases/latest) 获取。该文件仅依赖 Python 标准库，可以单独保存到任意目录使用，无需安装 GUI 依赖。正式版偏稳定，nightly 随 `main` 更新，两者版本号格式见[版本规范](../dev/VERSIONING.md)。
 
 > **提示**
 > 单文件即可运行，不需要克隆仓库，也不需要安装 PySide6。相对文件路径按终端当前工作目录解析。
@@ -44,7 +44,10 @@ CLI 版可从 Nightly Build 下载 [**JiYuAttackNext-cli.py**](https://github.co
 
 ```powershell
 python JiYuAttackNext-cli.py -h
+python JiYuAttackNext-cli.py --version
 ```
+
+`--version` 输出脚本自身的版本号（例如 `0.1.0`），用于确认下载到的版本；版本号规则见[版本规范](../dev/VERSIONING.md)。
 
 通用格式：
 
@@ -61,6 +64,7 @@ python JiYuAttackNext-cli.py -ip <目标地址> [-p <目标端口>] <功能参�
 | 参数 | 类型 | 默认值 | 用途与说明 |
 | --- | --- | --- | --- |
 | `-h` / `--help` | 开关 | 无 | 显示帮助并退出 |
+| `-V` / `--version` | 开关 | 无 | 显示版本号并退出 |
 | `-ip` | 字符串 | 无 | 目标地址，支持单个 IPv4、同网段末段范围及 `/24` |
 | `-p` | 整数 | `4705` | 目标 UDP 端口 |
 | `-msg` | 字符串 | 无 | 发送文本消息，保留多行内容；超长文本自动分条 |
