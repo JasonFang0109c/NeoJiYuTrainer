@@ -1,7 +1,9 @@
+import io
 import shutil
 import socket
 import unittest
 import urllib.request
+from contextlib import redirect_stdout
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -221,14 +223,191 @@ class CoreTests(unittest.TestCase):
             source.write_bytes(b"hello")
             result = self.core.validate_file_transfer("192.168.1.10", 4705, str(source))
             self.assertEqual(result, source.resolve())
-            with self.assertRaisesRegex(ValueError, "单个目标"):
-                self.core.validate_file_transfer("192.168.1.1-2", 4705, str(source))
+            self.assertEqual(
+                self.core.validate_file_transfer("192.168.1.1-2", 4705, str(source)),
+                source.resolve())
+            self.assertEqual(
+                self.core.validate_file_transfer("192.168.1.0/24", 4705, str(source)),
+                source.resolve())
+            with self.assertRaisesRegex(ValueError, "IP 格式错误"):
+                self.core.validate_file_transfer("192.168.1.10-1", 4705, str(source))
             with self.assertRaisesRegex(ValueError, "文件不存在"):
                 self.core.validate_file_transfer("192.168.1.10", 4705, str(source) + ".missing")
             with self.assertRaisesRegex(ValueError, "文件"):
                 self.core.validate_file_transfer("192.168.1.10", 4705, str(directory))
             with self.assertRaisesRegex(ValueError, "端口"):
                 self.core.validate_file_transfer("192.168.1.10", 0, str(source))
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_file_transfer_supports_multiple_targets(self):
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        directory = self.test_root / "multi-target"
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+        try:
+            source = directory / "payload.bin"
+            payload = b"multi-mode-payload"
+            source.write_bytes(payload)
+            reported = []
+            sent_hosts = []
+
+            def fake_send(packets, target, port, loops, interval,
+                          report=None, cancel_event=None):
+                sent_hosts.append(target)
+                command = bytes(
+                    packets[0][self.core.COMMAND_OFFSET:]).decode(
+                        "utf-16le").split("\x00", 1)[0]
+                bootstrap_url = command.split('-o "%TEMP%\\jyt.cmd" "', 1)[1].split('"', 1)[0]
+                with urllib.request.urlopen(bootstrap_url, timeout=5) as response:
+                    script = response.read().decode("utf-8-sig")
+                file_url = script.split(
+                    'curl.exe -fsSL --noproxy "*" --retry 2 -o "%PART%" "', 1)[1].split('"', 1)[0]
+                with urllib.request.urlopen(file_url, timeout=5) as response:
+                    self.assertEqual(response.read(), payload)
+                return 1
+
+            with patch.object(self.core, "send", side_effect=fake_send):
+                result = self.core.transfer_file(
+                    "192.168.1.1-3", 4705, str(source), listen_ip="127.0.0.1",
+                    timeout=5, report=reported.append)
+            self.assertEqual(sent_hosts, ["192.168.1.1", "192.168.1.2", "192.168.1.3"])
+            self.assertEqual(result["targets"], sent_hosts)
+            self.assertEqual(result["transferred"], sent_hosts)
+            self.assertIsNone(result["port"])
+            self.assertTrue(any("全部 3 个目标" in message for message in reported))
+            self.assertTrue(any("目标 2/3（192.168.1.2）" in message for message in reported))
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_file_transfer_continues_after_one_target_fails(self):
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        directory = self.test_root / "multi-failure"
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+        try:
+            source = directory / "payload.bin"
+            source.write_bytes(b"partial-payload")
+            requested = []
+
+            def fake_send(packets, target, port, loops, interval,
+                          report=None, cancel_event=None):
+                if target.endswith(".1"):
+                    return 1
+                requested.append(target)
+                command = bytes(
+                    packets[0][self.core.COMMAND_OFFSET:]).decode(
+                        "utf-16le").split("\x00", 1)[0]
+                bootstrap_url = command.split('-o "%TEMP%\\jyt.cmd" "', 1)[1].split('"', 1)[0]
+                with urllib.request.urlopen(bootstrap_url, timeout=5) as response:
+                    script = response.read().decode("utf-8-sig")
+                file_url = script.split(
+                    'curl.exe -fsSL --noproxy "*" --retry 2 -o "%PART%" "', 1)[1].split('"', 1)[0]
+                with urllib.request.urlopen(file_url, timeout=5) as response:
+                    self.assertEqual(response.read(), b"partial-payload")
+                return 1
+
+            with patch.object(self.core, "send", side_effect=fake_send):
+                with self.assertRaisesRegex(RuntimeError, "完成 1/2 个目标") as failure:
+                    self.core.transfer_file(
+                        "192.168.1.1-2", 4705, str(source), listen_ip="127.0.0.1",
+                        timeout=0.2, attempts=1, retry_delay=0)
+            self.assertIn("192.168.1.1", str(failure.exception))
+            self.assertEqual(requested, ["192.168.1.2"])
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_file_transfer_cli_reports_multiple_targets(self):
+        result = {
+            "name": "report.pdf",
+            "size": 10,
+            "target": "192.168.1.1-2",
+            "targets": ["192.168.1.1", "192.168.1.2"],
+            "transferred": ["192.168.1.1", "192.168.1.2"],
+            "listen_ip": "192.168.1.20",
+            "port": None,
+        }
+        arguments = SimpleNamespace(
+            ip="192.168.1.1-2", p=4705, file="report.pdf",
+            file_ip=None, file_timeout=120)
+        buffer = io.StringIO()
+        with patch.object(self.core, "transfer_file", return_value=result):
+            with redirect_stdout(buffer):
+                self.assertEqual(self.core.run_file_transfer(arguments), 0)
+        self.assertIn("2 个目标桌面", buffer.getvalue())
+
+    def test_collect_transfer_items_expands_folders(self):
+        directory = self.test_root / "collect"
+        shutil.rmtree(directory, ignore_errors=True)
+        (directory / "包" / "子目录").mkdir(parents=True)
+        try:
+            (directory / "包" / "a.txt").write_text("a", encoding="utf-8")
+            (directory / "包" / "子目录" / "b.bin").write_bytes(b"bb")
+            (directory / "单.txt").write_text("c", encoding="utf-8")
+            items = self.core.collect_transfer_items(
+                [directory / "包", directory / "单.txt", directory / "包" / "a.txt"])
+            relatives = [relative for _, relative, _ in items]
+            self.assertEqual(relatives, ["包/a.txt", "包/子目录/b.bin", "单.txt"])
+            self.assertEqual([size for _, _, size in items], [1, 2, 1])
+            with self.assertRaisesRegex(ValueError, "文件夹中没有可传送的文件"):
+                empty = directory / "空"
+                empty.mkdir()
+                self.core.collect_transfer_items([empty])
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_bootstrap_script_restores_folder_structure(self):
+        script = self.core.build_items_bootstrap_script(
+            [("素材/说明.txt", 3), ("素材/第二章/示例.docx", 5)],
+            ["http://192.168.1.10:1/f/t", "http://192.168.1.10:1/f/t/1"],
+            desktop_dir=r"C:\Users\测试\Desktop")
+        self.assertIn('if not exist "%DESKTOP%\\素材" mkdir', script)
+        self.assertIn('if not exist "%DESKTOP%\\素材\\第二章" mkdir', script)
+        self.assertIn('set "TARGET=%DESKTOP%\\素材\\第二章\\示例.docx"', script)
+        self.assertEqual(script.count("curl.exe"), 2)
+        with self.assertRaisesRegex(ValueError, "不一致"):
+            self.core.build_items_bootstrap_script([("a.txt", 1)], [])
+
+    def test_file_transfer_serves_multiple_selected_files(self):
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        directory = self.test_root / "multi-file"
+        shutil.rmtree(directory, ignore_errors=True)
+        (directory / "资料" / "子").mkdir(parents=True)
+        try:
+            (directory / "资料" / "a.txt").write_text("aaa", encoding="utf-8")
+            (directory / "资料" / "子" / "b.txt").write_text("bbbb", encoding="utf-8")
+            payloads = {}
+            reported = []
+
+            def fake_send(packets, target, port, loops, interval,
+                          report=None, cancel_event=None):
+                command = bytes(packets[0][self.core.COMMAND_OFFSET:]).decode(
+                    "utf-16le").split("\x00", 1)[0]
+                bootstrap_url = command.split('-o "%TEMP%\\jyt.cmd" "', 1)[1].split('"', 1)[0]
+                with urllib.request.urlopen(bootstrap_url, timeout=5) as response:
+                    script = response.read().decode("utf-8-sig")
+                for line in script.splitlines():
+                    if not line.startswith("curl.exe"):
+                        continue
+                    file_url = line.split('-o "%PART%" "', 1)[1].rstrip('"')
+                    with urllib.request.urlopen(file_url, timeout=5) as response:
+                        payloads[file_url.rsplit("/", 1)[-1]] = response.read()
+                return 1
+
+            items = self.core.collect_transfer_items([directory / "资料"])
+            with patch.object(self.core, "send", side_effect=fake_send):
+                result = self.core.transfer_file(
+                    "192.168.1.10", 4705, None, listen_ip="127.0.0.1",
+                    timeout=5, report=reported.append,
+                    items=[(str(path), relative) for path, relative, _ in items])
+            self.assertEqual(sorted(payloads.values()), [b"aaa", b"bbbb"])
+            self.assertEqual(result["file_count"], 2)
+            self.assertEqual(result["files"], ["资料/a.txt", "资料/子/b.txt"])
+            self.assertEqual(result["size"], 7)
+            self.assertEqual(result["name"], "2 个文件")
         finally:
             shutil.rmtree(directory, ignore_errors=True)
 
@@ -256,6 +435,73 @@ class CoreTests(unittest.TestCase):
         with patch.object(socket, "socket", return_value=first):
             self.assertEqual(self.core.detect_local_ip("10.0.0.8"), "10.0.0.20")
         self.assertEqual(first.connect.call_args.args[0], ("10.0.0.8", 9))
+
+    def test_local_ip_detection_ignores_tun_route_source(self):
+        tun = MagicMock()
+        tun.__enter__.return_value = tun
+        tun.getsockname.return_value = ("198.18.0.0", 50000)
+        with patch.object(socket, "socket", return_value=tun), \
+                patch.object(socket, "getaddrinfo", return_value=[
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.0.0", 0)),
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.49.151.27", 0)),
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("172.22.16.1", 0)),
+                ]):
+            self.assertEqual(self.core.detect_local_ip("10.49.131.30"), "10.49.151.27")
+        self.assertFalse(self.core._is_usable_local_address("198.18.0.0"))
+        self.assertFalse(self.core._is_usable_local_address("127.0.0.1", "192.168.1.10"))
+        self.assertTrue(self.core._is_usable_local_address("127.0.0.1", "127.0.0.1"))
+
+    def test_file_transfer_retries_udp_command_until_target_requests_file(self):
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        directory = self.test_root / "retry"
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+        try:
+            source = directory / "payload.bin"
+            source.write_bytes(b"retry-payload")
+            sends = []
+            server_holder = []
+
+            def fake_send(packets, target, port, loops, interval, report=None, cancel_event=None):
+                sends.append((target, port))
+                if len(sends) == 2:
+                    server = server_holder[0]
+                    with urllib.request.urlopen(server.file_url("127.0.0.1"), timeout=5) as response:
+                        self.assertEqual(response.read(), b"retry-payload")
+                return 1
+
+            original_init = self.core.FileTransferServer.__init__
+
+            def capture_server(server, *args, **kwargs):
+                original_init(server, *args, **kwargs)
+                server_holder.append(server)
+
+            with patch.object(self.core, "send", side_effect=fake_send), \
+                    patch.object(self.core.FileTransferServer, "__init__", capture_server):
+                self.core.transfer_file(
+                    "192.168.1.10", 4705, str(source), listen_ip="127.0.0.1",
+                    timeout=5, attempts=3, retry_delay=0.01)
+            self.assertEqual(len(sends), 2)
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_file_transfer_timeout_reports_connection_stage(self):
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        directory = self.test_root / "timeout-stage"
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+        try:
+            source = directory / "payload.bin"
+            source.write_bytes(b"data")
+            with patch.object(self.core, "send", return_value=1):
+                with self.assertRaisesRegex(RuntimeError, "目标未访问文件服务.*发送端 IP"):
+                    self.core.transfer_file(
+                        "192.168.1.10", 4705, str(source), listen_ip="127.0.0.1",
+                        timeout=0.2, attempts=1)
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
 
     def test_file_transfer_uses_http_server_and_sends_command(self):
         self.network_guard.stop()
