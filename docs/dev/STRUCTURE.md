@@ -1,4 +1,13 @@
-# 项目结构
+<div align="center">
+<h1>项目结构</h1>
+<p>
+   <img alt="Python 3.13" src="https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=212121">
+   <img alt="PySide6" src="https://img.shields.io/badge/GUI-PySide6-41CD52?style=for-the-badge&logo=qt&logoColor=white&labelColor=212121">
+</p>
+<p><a href="../../README.md">← 返回项目首页</a> 丨 <a href="BUILD.md">EXE 构建</a> 丨 <a href="CONTRIBUTING.md">开发与提交规范</a></p>
+</div>
+
+---
 
 根目录只保留仓库首页、依赖清单与 Git 配置。应用实现、独立脚本、测试、构建脚本及详细文档按用途分类。
 
@@ -10,40 +19,40 @@ jiyu_attack_next/
 |-- README.md                     # 基础介绍与文档导航
 |-- requirements.txt              # GUI 与构建依赖
 |-- cli/
-|   `-- main.py                    # 独立脚本版，仅使用标准库
+|   `-- main.py                   # 独立脚本版，仅使用标准库
 |-- app/                          # 图形应用包
 |   |-- __init__.py
-|   |-- __main__.py                # 应用包入口
+|   |-- __main__.py               # 应用包入口
 |   `-- gui/
 |       |-- __init__.py
-|       |-- __main__.py            # GUI 与打包入口
-|       |-- app.py                 # Fluent 窗口、导航、单实例与交互
-|       |-- build_info.py          # 读取打包构建时间
-|       |-- components.py          # 共用目标参数与任务栏
-|       |-- models.py              # 连接状态、设备备注与结构化运行日志
-|       |-- pages.py               # 功能页面
-|       `-- workers.py             # 后台任务
+|       |-- __main__.py           # GUI 与打包入口
+|       |-- app.py                # Fluent 窗口、导航、单实例与交互
+|       |-- build_info.py         # 读取打包构建时间
+|       |-- components.py         # 共用目标参数与任务栏
+|       |-- models.py             # 连接状态、设备备注与结构化运行日志
+|       |-- pages.py              # 功能页面
+|       `-- workers.py            # 后台任务
 |-- tests/
 |   |-- __init__.py
-|   |-- test_core.py               # 协议与发送接口测试
-|   |-- test_entry.py              # 独立脚本与启动入口测试
-|   |-- test_gui.py                # 界面与线程生命周期测试
-|   |-- test_nightly_workflow.py   # Nightly Build 工作流配置测试
-|   `-- verify_gui.py              # 界面截图检查工具
+|   |-- test_core.py              # 协议与发送接口测试
+|   |-- test_entry.py             # 独立脚本与启动入口测试
+|   |-- test_gui.py               # 界面与线程生命周期测试
+|   |-- test_nightly_workflow.py  # Nightly Build 工作流配置测试
+|   `-- verify_gui.py             # 界面截图检查工具
 |-- scripts/
-|   |-- build.ps1                  # EXE 构建脚本
-|   |-- run_gui.ps1                # 使用虚拟环境启动 GUI
-|   `-- JiYuAttackNext.spec           # PyInstaller 配置
+|   |-- build.ps1                 # EXE 构建脚本
+|   |-- run_gui.ps1               # 使用虚拟环境启动 GUI
+|   `-- JiYuAttackNext.spec       # PyInstaller 配置
 |-- docs/
-|   |-- CLI.md                    # 独立脚本使用说明
-|   |-- GUI.md                    # GUI 使用说明
-|   |-- STRUCTURE.md              # 项目结构与模块职责
-|   |-- BUILD.md                  # 编译、输出与清理
-|   `-- CONTRIBUTING.md           # 开发与中文提交规范
-|-- assets/
-|   `-- app.svg                    # 图标源文件
-`-- output/                       # 本机编译输出，不提交 Git
-    `-- JiYu Attack Next.exe
+|   |-- usage/                    # 使用文档
+|   |   |-- CLI.md                # 独立脚本使用说明
+|   |   `-- GUI.md                # GUI 使用说明
+|   `-- dev/                      # 开发文档
+|       |-- STRUCTURE.md          # 项目结构与模块职责
+|       |-- BUILD.md              # 编译、输出与清理
+|       `-- CONTRIBUTING.md       # 开发与中文提交规范
+`-- assets/
+    `-- app.svg                    # 图标源文件
 ```
 
 ## 模块关系
@@ -67,13 +76,12 @@ jiyu_attack_next/
 | `build/` | 构建缓存、转换后的图标、测试临时目录与截图 | 验证结束后可删除，按需重新生成 |
 | `output/` | 最终 EXE | 保留需要运行或分发的产物 |
 | `JiYuAttackNextData/` | 便携数据目录：EXE 同级生成，保存设备备注、关闭窗口行为与运行日志；源码运行时位于项目根目录 | 需要保留配置时随 EXE 一起移动，删除后恢复默认；也可在 GUI“设置”页底部清除 |
-| `__pycache__/` | Python 字节码缓存 | 可删除，不影响源码 |
 
-这些生成目录均已通过 `.gitignore` 排除。根目录不保留重复的旧入口文件或遗留截图。
+以上目录及 `__pycache__/`、工具缓存均由 `.gitignore` 排除，不提交 Git。根目录不保留重复的旧入口文件或遗留截图。
 
 ## 相关文档
 
-- [CLI 版使用说明](CLI.md)
-- [GUI 使用说明](GUI.md)
+- [CLI 版使用说明](../usage/CLI.md)
+- [GUI 使用说明](../usage/GUI.md)
 - [EXE 构建说明](BUILD.md)
 - [开发与提交规范](CONTRIBUTING.md)
