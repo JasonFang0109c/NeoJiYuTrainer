@@ -210,9 +210,9 @@ class NetworkPage(Page):
         self.footer_card.body.addWidget(self.footer)
         self.vbox.addWidget(self.footer_card)
 
-    def set_busy(self, busy, cancellable=False):
+    def set_busy(self, busy, cancellable=False, queueable=False):
         self.targets.setEnabled(not busy)
-        self.footer.set_busy(busy, cancellable)
+        self.footer.set_busy(busy, cancellable, queueable)
 
 
 class MessagePage(NetworkPage):
@@ -262,8 +262,8 @@ class MessagePage(NetworkPage):
             self.statistics.setText("文本包含不可发送字符")
             self.statistics.setToolTip(str(error))
 
-    def set_busy(self, busy, cancellable=False):
-        super().set_busy(busy, cancellable)
+    def set_busy(self, busy, cancellable=False, queueable=False):
+        super().set_busy(busy, cancellable, queueable)
         self.editor.setReadOnly(busy)
         for button in [self.import_button, self.clear_button]:
             button.setEnabled(not busy)
@@ -297,8 +297,8 @@ class CommandPage(NetworkPage):
         self.statistics.setText("%d / %d 个 UTF-16 单元" % (units, limit))
         self.statistics.setStyleSheet("color: #c42b1c;" if units > limit else "")
 
-    def set_busy(self, busy, cancellable=False):
-        super().set_busy(busy, cancellable)
+    def set_busy(self, busy, cancellable=False, queueable=False):
+        super().set_busy(busy, cancellable, queueable)
         self.editor.setReadOnly(busy)
         self.clear_button.setEnabled(not busy)
 
@@ -310,16 +310,20 @@ class DevicePage(NetworkPage):
         row.addWidget(BodyLabel("操作", self.content_card))
         self.reboot = RadioButton("重启", self)
         self.shutdown = RadioButton("关机", self)
+        self.logoff = RadioButton("注销", self)
         self.group = QButtonGroup(self)
         self.group.addButton(self.reboot)
         self.group.addButton(self.shutdown)
+        self.group.addButton(self.logoff)
         self.reboot.setChecked(True)
-        self.reboot.toggled.connect(self._update_action)
-        self.shutdown.toggled.connect(self._update_action)
+        for button in (self.reboot, self.shutdown, self.logoff):
+            button.toggled.connect(self._update_action)
         row.addSpacing(16)
         row.addWidget(self.reboot)
         row.addSpacing(12)
         row.addWidget(self.shutdown)
+        row.addSpacing(12)
+        row.addWidget(self.logoff)
         row.addStretch()
         self.body.addLayout(row)
         self.preview_title = BodyLabel("目标预览", self.content_card)
@@ -334,7 +338,8 @@ class DevicePage(NetworkPage):
         self.update_preview()
 
     def _update_action(self):
-        self.footer.send_button.setText("执行重启" if self.reboot.isChecked() else "执行关机")
+        labels = {"r": "执行重启", "s": "执行关机", "l": "执行注销"}
+        self.footer.send_button.setText(labels[self.action()])
 
     @Slot(str, object)
     def _on_target_changed(self, name, value):
@@ -357,12 +362,16 @@ class DevicePage(NetworkPage):
         self.preview_title.setText("目标预览（%d%s）" % (len(hosts), alias_text))
 
     def action(self):
-        return "r" if self.reboot.isChecked() else "s"
+        if self.shutdown.isChecked():
+            return "s"
+        if self.logoff.isChecked():
+            return "l"
+        return "r"
 
-    def set_busy(self, busy, cancellable=False):
-        super().set_busy(busy, cancellable)
-        self.reboot.setEnabled(not busy)
-        self.shutdown.setEnabled(not busy)
+    def set_busy(self, busy, cancellable=False, queueable=False):
+        super().set_busy(busy, cancellable, queueable)
+        for button in (self.reboot, self.shutdown, self.logoff):
+            button.setEnabled(not busy)
 
 
 class FilePage(Page):
@@ -762,13 +771,13 @@ class FilePage(Page):
         self.progress.hide()
         self.progress_text.hide()
 
-    def set_busy(self, busy, cancellable=False):
+    def set_busy(self, busy, cancellable=False, queueable=False):
         self._busy = bool(busy)
         self.targets.setEnabled(not busy)
         for button in (self.choose_files_button, self.choose_folder_button,
                        self.delete_button, self.tree):
             button.setEnabled(not busy)
-        self.footer.set_busy(busy, cancellable)
+        self.footer.set_busy(busy, cancellable, queueable)
         if not busy:
             self._update_selection_controls()
 
@@ -824,6 +833,8 @@ class AliasPage(Page):
 
         self.table_card = SectionCard(self, spacing=0, margins=(0, 0, 0, 0))
         self.table = table_widget(["备注名", "IP 地址"], self.table_card)
+        # 表格铺满卡片，圆角与卡片保持一致，避免出现两条错位弧线。
+        self.table.setBorderRadius(12)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.table_card.body.addWidget(self.table)
