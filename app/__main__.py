@@ -23,7 +23,7 @@ def main(argv=None):
     if arguments:
         if arguments[0] != "--firewall-helper":
             _show_cli_console()
-        from cli.main import main as run_cli
+        from app.cli.main import main as run_cli
 
         return run_cli(arguments)
     from app.gui.app import main as run_gui

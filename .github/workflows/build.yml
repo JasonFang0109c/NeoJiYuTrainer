@@ -10,7 +10,7 @@ on:
         required: false
         default: stable
       version:
-        description: 显式指定版本号；留空时读取 app/__init__.py 的 __version__
+        description: 显式指定版本号；留空时读取 app/core/constants.py 的 __version__
         type: string
         required: false
         default: ""
@@ -71,12 +71,12 @@ jobs:
         shell: pwsh
         run: |
           .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
-          .\.venv\Scripts\python.exe -X utf8 -m compileall -q cli app tests
+          .\.venv\Scripts\python.exe -X utf8 -m compileall -q app tests
 
       - name: Build EXE
         shell: pwsh
         run: |
-          powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Clean `
+          powershell -ExecutionPolicy Bypass -File .\packaging\build.ps1 -Clean `
             -Version "${{ steps.version.outputs.version }}"
 
       - name: Prepare release assets

@@ -8,7 +8,7 @@ on:
       - main
     paths:
       - "app/**"
-      - "cli/**"
+      - "packaging/**"
       - "scripts/**"
       - "assets/**"
       - "requirements.txt"

@@ -30,7 +30,7 @@ try {
     if (-not $Version) {
         $Version = (& $pythonExe -X utf8 -c "import app; print(app.__version__)").Trim()
         if ($LASTEXITCODE -ne 0 -or -not $Version) {
-            throw "无法从 app/__init__.py 读取版本号，请使用 -Version 指定。"
+            throw "无法从 app/core/constants.py 读取版本号，请使用 -Version 指定。"
         }
     }
     $versionPattern = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
