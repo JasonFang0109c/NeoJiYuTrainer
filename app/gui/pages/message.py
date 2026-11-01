@@ -1,9 +1,17 @@
-"""页面实现。"""
+"""文本消息页：编辑消息正文并统计会被拆成几条报文。"""
 
-from .common import *
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy
+from qfluentwidgets import BodyLabel, CaptionLabel, FluentIcon as FIF, PlainTextEdit
+
+from ... import core
+from ..components import tool_button
+from .common import NetworkPage
 
 
 class MessagePage(NetworkPage):
+    """编辑消息正文，支持导入与保存 UTF-8 文本。"""
+
     def __init__(self, state, parent=None):
         super().__init__("message", "文本消息", state, "发送消息", parent)
         row = QHBoxLayout()
@@ -47,6 +55,7 @@ class MessagePage(NetworkPage):
         self.saveRequested.emit()
 
     def update_statistics(self):
+        """按实际分片结果刷新字符数与报文条数。"""
         text = self.editor.toPlainText()
         try:
             count = sum(1 for _ in core.split_message(text))
@@ -57,6 +66,7 @@ class MessagePage(NetworkPage):
             self.statistics.setToolTip(str(error))
 
     def set_busy(self, busy, cancellable=False, queueable=False):
+        """在基类忙碌状态之外锁定编辑框与改动正文的按钮。"""
         super().set_busy(busy, cancellable, queueable)
         self.editor.setReadOnly(busy)
         for button in [self.import_button, self.clear_button]:

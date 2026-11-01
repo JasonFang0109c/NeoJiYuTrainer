@@ -1,9 +1,26 @@
-"""页面实现。"""
+"""设置页：界面主题、关闭行为、运行日志等级与数据清理。"""
 
-from .common import *
+from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout
+from qfluentwidgets import (
+    BodyLabel,
+    CaptionLabel,
+    ComboBox,
+    FluentIcon as FIF,
+    PushButton,
+    SwitchButton,
+    Theme,
+    qconfig,
+)
+
+from ..components import SectionCard, page_heading
+from ..models import LOG_LEVELS, normalize_log_level
+from .common import Page
 
 
 class SettingsPage(Page):
+    """集中放置全局开关，所有改动通过信号交给主窗口处理。"""
+
     themeRequested = Signal(object)
     closeBehaviorRequested = Signal(str)
     logLevelRequested = Signal(str)
@@ -91,6 +108,11 @@ class SettingsPage(Page):
         self.closeBehaviorRequested.emit("tray" if checked else "quit")
 
     def set_close_behavior(self, behavior):
+        """按当前配置同步关闭行为开关，期间屏蔽开关自身的信号。
+
+        Args:
+            behavior: ``tray`` 表示最小化到托盘，其他值表示直接退出。
+        """
         with QSignalBlocker(self.close_behavior_switch):
             self.close_behavior_switch.setChecked(behavior == "tray")
 

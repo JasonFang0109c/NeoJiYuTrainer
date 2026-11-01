@@ -22,6 +22,20 @@ def send(
     report=None,
     cancel_event=None,
 ):
+    """用 UDP 把报文发送到目标地址。
+
+    Args:
+        send_list: 报文字节值列表的序列，每个元素是一条报文。
+        target_ip: 目标地址，支持单地址、末段范围与 /24 网段。
+        port: 目标 UDP 端口。
+        loops: 发送轮数。
+        interval: 相邻两轮的间隔秒数。
+        report: 进度回调，接收中文状态文本。
+        cancel_event: 取消信号，置位后尽快抛出取消异常。
+
+    Returns:
+        int: 实际发送的报文数量。
+    """
     if len(send_list) == 0:
         raise ValueError("没有可发送的报文")
     if not 1 <= port <= 65535:
@@ -57,6 +71,7 @@ def send(
 
 
 def format_size(size):
+    """把字节数格式化为带单位的中文界面文本。"""
     value = float(size)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if value < 1024 or unit == "TiB":
@@ -69,6 +84,7 @@ def format_size(size):
 
 
 def validate_file_transfer(target, port, file_path):
+    """校验单文件传送的目标与源文件，返回规范化后的源文件路径。"""
     if not isinstance(target, str) or not target.strip():
         raise ValueError("请填写目标地址")
     get_ip(target.strip())
@@ -161,10 +177,16 @@ def build_items_bootstrap_script(items, urls, desktop_dir=None):
 
 
 def build_bootstrap_script(file_url, file_name, size, desktop_dir=None):
+    """生成单文件下载脚本，等价于只含一个条目的多文件脚本。"""
     return build_items_bootstrap_script([(file_name, size)], [file_url], desktop_dir)
 
 
 def build_transfer_command(bootstrap_url):
+    """生成让目标下载并执行传送脚本的一行 cmd 命令。
+
+    Raises:
+        ValueError: 命令超过报文容量。
+    """
     command = (
         'cmd /c curl -fsSL --noproxy * -o "%%TEMP%%\\jyt.cmd" "%s" '
         '&&call "%%TEMP%%\\jyt.cmd"&del /f /q "%%TEMP%%\\jyt.cmd"'
@@ -245,9 +267,11 @@ def _validate_transfer_request(target, port):
 
 
 class _FileTransferRequestHandler(BaseHTTPRequestHandler):
+    # 响应带 Content-Length 并主动断开，目标端读完即可结束，不必维持长连接。
     protocol_version = "HTTP/1.0"
 
     def log_message(self, format, *args):
+        # 覆盖掉 http.server 默认的访问日志，避免刷屏干扰命令行输出。
         return
 
     def do_GET(self):
@@ -277,16 +301,11 @@ class _FileTransferRequestHandler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def _send_file(self, transfer, index=0):
-        sources = getattr(transfer, "sources", None)
-        if sources is None:
-            source = transfer.source
-            total = 0
-        else:
-            if not 0 <= index < len(sources):
-                self.send_error(404)
-                return
-            source = sources[index][0]
-            total = transfer.completed_before(index)
+        if not 0 <= index < len(transfer.sources):
+            self.send_error(404)
+            return
+        source = transfer.sources[index][0]
+        total = transfer.completed_before(index)
         try:
             size = source.stat().st_size
         except OSError:
@@ -318,22 +337,35 @@ class _FileTransferRequestHandler(BaseHTTPRequestHandler):
 
 
 class FileTransferServer:
-    def __init__(self, source, bind_host="0.0.0.0", port=0, items=None):
+    """临时 HTTP 文件服务：目标电脑通过它下载脚本与待传送文件。
+
+    Attributes:
+        items: (路径, 目标相对路径, 字节数) 列表。
+        total_size: 全部待传送文件的总字节数。
+        desktop_dir: 目标桌面目录，None 表示由脚本自行查询注册表。
+        requested: 目标首次访问服务时置位，用于判断命令是否送达。
+        downloaded: 传送结束（成功或失败）时置位。
+        error: 传送失败原因，空字符串表示成功。
+        progress: 进度回调，接收中文状态文本。
+    """
+
+    def __init__(self, items, bind_host="0.0.0.0", port=0):
         self.token = secrets.token_urlsafe(12)
         self.items = [
-            (Path(path), relative, int(size)) for path, relative, size in (items or [])
+            (Path(path), relative, int(size)) for path, relative, size in items
         ]
-        if not self.items:
-            self.items = [(Path(source), Path(source).name, 0)]
-        self.source = self.items[0][0]
         self.sources = [(path, relative) for path, relative, _ in self.items]
         self.total_size = sum(size for _, _, size in self.items)
+        # 各文件在总进度中的起始偏移，避免每次请求都重新累加前面的文件大小。
+        self._offsets = [0]
+        for _, _, size in self.items:
+            self._offsets.append(self._offsets[-1] + size)
+        self.desktop_dir = None
         self.bootstrap_script = ""
         self.downloaded = Event()
         self.requested = Event()
         self.request_stage = ""
         self.advertised_host = ""
-        self.failure_hint = ""
         self.error = ""
         self.progress = None
         self._progress_value = -1
@@ -346,40 +378,66 @@ class FileTransferServer:
 
     @property
     def port(self):
+        """临时 HTTP 服务实际监听的端口，端口 0 构造时由系统分配。"""
         return self.httpd.server_address[1]
 
     def start(self):
+        """启动 HTTP 服务线程，调用前已完成端口绑定。"""
         self.thread.start()
 
     def stop(self):
+        """停止 HTTP 服务并释放端口，可重复调用。"""
         if self.thread.is_alive():
             self.httpd.shutdown()
             self.thread.join(timeout=2)
         self.httpd.server_close()
 
     def bootstrap_url(self, host):
+        """返回目标下载引导脚本的地址。
+
+        Args:
+            host: 目标电脑访问发送端时使用的 IP。
+
+        Returns:
+            str: 引导脚本的 HTTP 地址。
+        """
         return "http://%s:%d/b/%s" % (host, self.port, self.token)
 
     def file_url(self, host, index=0):
+        """返回第 index 个待传送文件的下载地址。
+
+        Args:
+            host: 目标电脑访问发送端时使用的 IP。
+            index: 文件序号，0 表示第一个文件。
+
+        Returns:
+            str: 文件的 HTTP 地址。
+        """
         if index:
             return "http://%s:%d/f/%s/%d" % (host, self.port, self.token, index)
         return "http://%s:%d/f/%s" % (host, self.port, self.token)
 
     def completed_before(self, index):
-        return sum(size for _, _, size in self.items[:index])
+        """返回第 index 个文件之前的累计字节数。"""
+        return self._offsets[index]
 
     def mark_requested(self, stage):
+        """记录目标已访问文件服务，并标记访问到哪个阶段。"""
         with self._lock:
             if stage == "file" or not self.request_stage:
                 self.request_stage = stage
         self.requested.set()
 
     def report_progress(self, sent, total=None):
+        """按 5% 粒度上报下载进度，重复进度直接丢弃。"""
         if self.progress is None:
             return
         total = self.total_size if total is None else total
         percent = 100 if total == 0 else min(100, int(sent * 100 / total))
         percent = 100 if percent == 100 else percent // 5 * 5
+        # 分块下载会频繁回调，先按 5% 粒度粗筛，命中变化再进锁确认。
+        if percent == self._progress_value:
+            return
         with self._lock:
             if percent == self._progress_value:
                 return
@@ -390,6 +448,7 @@ class FileTransferServer:
             pass
 
     def complete_file(self, index=0):
+        """记录一个文件下载完成，全部完成后置位 downloaded。"""
         with self._lock:
             self._served.add(index)
             finished = len(self._served) >= len(self.items)
@@ -397,16 +456,15 @@ class FileTransferServer:
             self.report_progress(self.total_size)
             self.downloaded.set()
 
-    def complete(self):
-        self.downloaded.set()
-
     def fail(self, message):
+        """记录失败原因并结束等待，先到的原因保留。"""
         with self._lock:
             if not self.error:
                 self.error = message
         self.downloaded.set()
 
     def timeout_reason(self):
+        """按目标访问到的阶段给出针对性的超时提示。"""
         if self.request_stage == "file":
             return "目标已开始下载但未完成，请检查目标网络稳定性与磁盘空间后重试"
         if self.request_stage == "script":
@@ -421,6 +479,7 @@ class FileTransferServer:
         )
 
     def wait(self, timeout=120, cancel_event=None):
+        """等待目标完成下载，超时或取消时抛出带原因的异常。"""
         try:
             timeout = float(timeout)
         except (TypeError, ValueError) as error:
@@ -439,6 +498,7 @@ class FileTransferServer:
             raise RuntimeError(self.error)
 
     def bootstrap_script_for(self, host):
+        """生成指向本服务的下载脚本。"""
         urls = [
             self.file_url(host, index) if index else self.file_url(host)
             for index in range(len(self.items))
@@ -446,7 +506,7 @@ class FileTransferServer:
         return build_items_bootstrap_script(
             [(relative, size) for _, relative, size in self.items],
             urls,
-            getattr(self, "desktop_dir", None),
+            self.desktop_dir,
         )
 
 
@@ -493,6 +553,32 @@ def transfer_file(
     paths=None,
     items=None,
 ):
+    """把文件传送到目标电脑桌面。
+
+    流程：启动临时 HTTP 服务，通过 UDP 下发一行 curl 命令，目标执行后下载
+    脚本与文件，最后等待目标回报完成。
+
+    Args:
+        target: 目标地址，支持单地址、末段范围与 /24 网段。
+        port: 目标 UDP 端口。
+        file_path: 单文件路径，``paths`` 与 ``items`` 未提供时使用。
+        listen_ip: 发送端 IP，None 表示自动检测。
+        timeout: 等待每个目标完成下载的秒数。
+        cancel_event: 取消信号。
+        report: 进度回调，接收中文状态文本。
+        desktop_dir: 目标桌面目录，None 表示由脚本自行查询注册表。
+        attempts: UDP 命令重试次数。
+        retry_delay: 两次重试之间的间隔秒数。
+        paths: 多个文件或文件夹路径。
+        items: 已规范化的 (绝对路径, 目标相对路径) 条目。
+
+    Returns:
+        dict: 传送结果，包含文件名、大小、目标列表、监听地址与端口等。
+
+    Raises:
+        ValueError: 参数不合法或没有可传送的文件。
+        RuntimeError: 有目标传送失败或操作被取消。
+    """
     emit = report or (lambda message: None)
     port = _validate_transfer_request(target, port)
     if items is not None:
@@ -519,11 +605,7 @@ def transfer_file(
     for index, host in enumerate(targets, 1):
         if cancel_event and cancel_event.is_set():
             raise RuntimeError("操作已取消")
-        transfer = FileTransferServer(
-            entries[0][0],
-            bind_host=bind_host,
-            items=[(path, relative, size) for path, relative, size in entries],
-        )
+        transfer = FileTransferServer(entries, bind_host=bind_host)
         transfer.desktop_dir = desktop_dir
         try:
             transfer.start()
@@ -597,12 +679,11 @@ def transfer_file(
         "files": [relative for _, relative, _ in entries],
         "file_count": len(entries),
     }
-    if len(entries) == 1:
-        result["name"] = Path(entries[0][0]).name
     return result
 
 
 def execute_send(options, report=None):
+    """按发送参数组装并发送报文，返回发送的报文数量。"""
     validate_options(options)
     emit = report or (lambda message: None)
     packets = prepare_packets(options, emit)

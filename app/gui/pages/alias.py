@@ -1,9 +1,30 @@
-"""页面实现。"""
+"""设备备注页：给常用目标起中文名字，后续直接按名字发送。"""
 
-from .common import *
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QHeaderView,
+    QSizePolicy,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+from qfluentwidgets import (
+    CaptionLabel,
+    Dialog,
+    FluentIcon as FIF,
+    LineEdit,
+    PrimaryPushButton,
+    PushButton,
+)
+
+from ..components import Ipv4TargetInput, SectionCard, info_button, page_heading
+from .common import Page, table_widget
 
 
 class AliasPage(Page):
+    """维护“备注名 → 地址”映射，修改后同步刷新引用该备注的页面。"""
+
     def __init__(self, state, parent=None):
         super().__init__("aliases", parent)
         self.state = state
@@ -149,10 +170,12 @@ class AliasPage(Page):
         self.cancel_button.hide()
 
     def cancel_edit(self):
+        """退出编辑状态，清空表单与提示。"""
         self._reset_form()
         self._set_status("")
 
     def save(self):
+        """添加新备注或保存编辑中的备注，失败时在对应输入框标错。"""
         name = self.name_input.text().strip()
         address = self.address_input.text().strip()
         try:
@@ -174,6 +197,7 @@ class AliasPage(Page):
         self._set_status(action)
 
     def edit_selected(self):
+        """把选中的备注填入表单并进入编辑状态。"""
         name = self._selected_name()
         if not name:
             return
@@ -192,6 +216,7 @@ class AliasPage(Page):
         self.name_input.selectAll()
 
     def use_selected(self):
+        """把选中备注的地址设为当前发送目标。"""
         name = self._selected_name()
         matched = self.store.match(name) if name else None
         if matched is None:
@@ -200,6 +225,7 @@ class AliasPage(Page):
         self._set_status("已将「%s」（%s）设为当前目标" % matched)
 
     def delete_selected(self):
+        """确认后删除选中的备注。"""
         name = self._selected_name()
         matched = self.store.match(name) if name else None
         if matched is None:

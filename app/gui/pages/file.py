@@ -1,9 +1,30 @@
-"""页面实现。"""
+"""文件传送页：选择文件或文件夹，预览目录结构并发起传送。"""
 
-from .common import *
+from PySide6.QtCore import QSignalBlocker, QSize, QTimer, Qt, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QHeaderView,
+    QTreeWidgetItem,
+)
+from qfluentwidgets import BodyLabel, CaptionLabel, FluentIcon as FIF, ProgressBar
+
+from ... import core
+from ..components import (
+    SectionCard,
+    TargetControls,
+    TaskFooter,
+    info_button,
+    page_heading,
+    tool_button,
+)
+from .common import CompactTreeItemDelegate, FileTreeHeader, FileTreeWidget, Page
 
 
 class FilePage(Page):
+    """以树形结构管理待传送条目，支持按目录勾选与进度展示。"""
+
     chooseFilesRequested = Signal()
     chooseFolderRequested = Signal()
     deleteRequested = Signal()
@@ -139,6 +160,7 @@ class FilePage(Page):
         return self.add_paths([path])
 
     def has_files(self):
+        """返回待传送列表是否非空。"""
         return bool(self.items)
 
     def selected_items(self):
@@ -154,12 +176,10 @@ class FilePage(Page):
         """返回复选框选中的文件与整目录条目。"""
         entries = []
         for item in self._all_visible_items():
+            if item.checkState(0) != Qt.Checked:
+                continue
             kind, relative = item.data(0, Qt.UserRole)
-            if kind == "dir" and item.checkState(0) == Qt.Checked:
-                entries.append((kind, relative))
-        for item in self._file_items():
-            if item.checkState(0) == Qt.Checked:
-                entries.append(("file", item.data(0, Qt.UserRole)[1]))
+            entries.append((kind, relative))
         return entries
 
     def remove_selected(self):
@@ -167,21 +187,31 @@ class FilePage(Page):
         targets = self.selected_entries()
         if not targets:
             return []
-        directories = [relative for kind, relative in targets if kind == "dir"]
+        directories = {relative for kind, relative in targets if kind == "dir"}
         files = {relative for kind, relative in targets if kind == "file"}
 
         def matched(relative):
             if relative in files:
                 return True
-            return any(
-                relative == directory or relative.startswith(directory + "/")
-                for directory in directories
-            )
+            # 目录匹配只需要看自身与各级父路径，避免为每个文件遍历全部目录。
+            candidate = relative
+            while True:
+                if candidate in directories:
+                    return True
+                candidate, _, _ = candidate.rpartition("/")
+                if not candidate:
+                    return False
 
-        removed = [entry for entry in self.items if matched(entry[1])]
+        removed = []
+        remaining = []
+        for entry in self.items:
+            if matched(entry[1]):
+                removed.append(entry)
+            else:
+                remaining.append(entry)
         if not removed:
             return []
-        self.items = [entry for entry in self.items if not matched(entry[1])]
+        self.items = remaining
         states = self._check_states()
         for _, relative, _ in removed:
             states.pop(relative.casefold(), None)
@@ -394,8 +424,20 @@ class FilePage(Page):
         self._update_selection_controls()
 
     def _update_selection_controls(self):
-        file_items = self._file_items()
-        checked = [item for item in file_items if item.checkState(0) == Qt.Checked]
+        """按树的当前勾选状态刷新表头复选、按钮可用性与统计文本。"""
+        # 一次遍历同时统计文件行、勾选数量与是否存在选中项，避免重复走整棵树。
+        file_items = []
+        checked = []
+        any_selected = False
+        for item in self._all_visible_items():
+            selected = item.checkState(0) == Qt.Checked
+            if selected:
+                any_selected = True
+            if item.data(0, Qt.UserRole)[0] != "file":
+                continue
+            file_items.append(item)
+            if selected:
+                checked.append(item)
         selected_size = sum(item.data(0, Qt.UserRole + 1)[2] for item in checked)
         total_size = sum(size for _, _, size in self.items)
         if not file_items:
@@ -409,7 +451,7 @@ class FilePage(Page):
         with QSignalBlocker(self.select_all_checkbox):
             self.select_all_checkbox.setCheckState(header_state)
         self.select_all_checkbox.setEnabled(bool(file_items))
-        self.delete_button.setEnabled(bool(self.selected_entries()))
+        self.delete_button.setEnabled(any_selected)
         self.count_label.setText(
             "%d 个文件，共 %s | 已选 %d 个，%s"
             % (
@@ -424,6 +466,11 @@ class FilePage(Page):
         self.tree.header().position_checkbox()
 
     def set_progress(self, percent):
+        """显示并更新当前目标的下载进度条。
+
+        Args:
+            percent: 进度百分比，超出 0~100 时按边界截断。
+        """
         self.progress.show()
         self.progress_text.show()
         self.progress.setValue(max(0, min(100, int(percent))))
@@ -432,11 +479,13 @@ class FilePage(Page):
         )
 
     def reset_progress(self):
+        """清空并隐藏进度条，任务结束后恢复初始状态。"""
         self.progress.setValue(0)
         self.progress.hide()
         self.progress_text.hide()
 
     def set_busy(self, busy, cancellable=False, queueable=False):
+        """切换忙碌状态：锁定目标输入与文件操作，结束时刷新按钮可用性。"""
         self._busy = bool(busy)
         self.targets.setEnabled(not busy)
         for button in (

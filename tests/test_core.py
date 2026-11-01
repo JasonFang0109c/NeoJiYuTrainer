@@ -95,6 +95,23 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(network[0], "192.168.1.1")
         self.assertEqual(network[-1], "192.168.1.254")
 
+    def test_target_count_matches_expansion(self):
+        for value in ["192.168.1.10", "192.168.1.1-3", "192.168.1.0/24", "10.0.0.5/24"]:
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.core.count_targets(value), len(self.core.get_ip(value))
+                )
+        for value in [
+            "",
+            "bad-address",
+            "192.168.1.10-1",
+            "192.168.1.1-255",
+            "10.0.0.0/16",
+        ]:
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.core.count_targets(value)
+
     def test_options_validation(self):
         good = self.core.SendOptions("192.168.1.10", message="通知")
         self.core.validate_options(good)
@@ -223,7 +240,7 @@ class CoreTests(unittest.TestCase):
             "UDP 0.0.0.0:9999 *:* 5123\n",
         )
         with patch.object(
-            self.core.local_info, "_windows_command", side_effect=[tasks, ports]
+            self.core.local_info, "run_windows_command", side_effect=[tasks, ports]
         ):
             with patch.object(socket, "gethostbyname", return_value="模拟本机"):
                 ip, result = self.core.local_ip_and_ports()
@@ -232,10 +249,11 @@ class CoreTests(unittest.TestCase):
 
     def test_windows_output_decoding_supports_utf8_and_gbk(self):
         self.assertEqual(
-            self.core._decode_windows_output("规则已更新".encode("utf-8")), "规则已更新"
+            self.core.firewall._decode_windows_output("规则已更新".encode("utf-8")),
+            "规则已更新",
         )
         self.assertEqual(
-            self.core._decode_windows_output("服务已在运行".encode("gbk")),
+            self.core.firewall._decode_windows_output("服务已在运行".encode("gbk")),
             "服务已在运行",
         )
 
@@ -246,7 +264,7 @@ class CoreTests(unittest.TestCase):
             SimpleNamespace(returncode=0, stdout="已更新 6 规则。", stderr=""),
         ]
         with patch.object(
-            self.core.firewall, "_windows_command", side_effect=responses
+            self.core.firewall, "run_windows_command", side_effect=responses
         ) as command:
             results = self.core.set_firewall_rule("block")
         self.assertEqual(command.call_count, 3)
@@ -605,11 +623,13 @@ class CoreTests(unittest.TestCase):
             ),
         ):
             self.assertEqual(self.core.detect_local_ip("10.49.131.30"), "10.49.151.27")
-        self.assertFalse(self.core._is_usable_local_address("198.18.0.0"))
+        self.assertFalse(self.core.local_info._is_usable_local_address("198.18.0.0"))
         self.assertFalse(
-            self.core._is_usable_local_address("127.0.0.1", "192.168.1.10")
+            self.core.local_info._is_usable_local_address("127.0.0.1", "192.168.1.10")
         )
-        self.assertTrue(self.core._is_usable_local_address("127.0.0.1", "127.0.0.1"))
+        self.assertTrue(
+            self.core.local_info._is_usable_local_address("127.0.0.1", "127.0.0.1")
+        )
 
     def test_file_transfer_retries_udp_command_until_target_requests_file(self):
         self.network_guard.stop()
@@ -813,6 +833,8 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(args.e, "r")
         args = parser.parse_args(["-ip", "192.168.1.10", "-e", "l"])
         self.assertEqual(args.e, "l")
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["-ip", "192.168.1.10", "-e", "nc"])
 
 
 if __name__ == "__main__":

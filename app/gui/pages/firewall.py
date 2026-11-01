@@ -1,9 +1,15 @@
-"""页面实现。"""
+"""防火墙页：阻断或恢复 StudentMain.exe 的联网规则。"""
 
-from .common import *
+from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QTableWidgetItem
+from qfluentwidgets import BodyLabel, ComboBox, FluentIcon as FIF, setFont
+
+from ..components import SectionCard, TaskFooter, page_heading
+from .common import Page, table_widget
 
 
 class FirewallPage(Page):
+    """选择阻断或恢复，并逐条展示 netsh 的执行结果。"""
+
     def __init__(self, parent=None):
         super().__init__("firewall", parent)
         page_heading(self.vbox, "防火墙")
@@ -37,9 +43,11 @@ class FirewallPage(Page):
         self.vbox.addWidget(self.footer_card)
 
     def action(self):
+        """返回下拉框对应的防火墙动作（block/allow）。"""
         return "block" if self.action_box.currentIndex() == 0 else "allow"
 
     def set_result(self, results):
+        """把助手进程返回的执行结果填进结果表。"""
         self.result_table.setRowCount(len(results))
         labels = ["防火墙服务", "启用防火墙", "目标规则"]
         for row, result in enumerate(results):
@@ -75,7 +83,4 @@ class FirewallPage(Page):
                 self.result_table.setItem(row, column, item)
             self.result_table.setRowHeight(
                 row, max(38, self.result_table.sizeHintForRow(row))
-            )
-            self.result_table.setRowHeight(
-                row, max(38, self.result_table.rowHeight(row))
             )

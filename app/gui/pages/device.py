@@ -1,9 +1,22 @@
-"""页面实现。"""
+"""设备操作页：重启、关机、注销目标电脑。"""
 
-from .common import *
+from PySide6.QtCore import Slot
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
+    QHBoxLayout,
+    QHeaderView,
+    QTableWidgetItem,
+)
+from qfluentwidgets import BodyLabel, RadioButton
+
+from ... import core
+from .common import NetworkPage, table_widget
 
 
 class DevicePage(NetworkPage):
+    """选择设备操作，并预览当前目标会展开成哪些 IP。"""
+
     def __init__(self, state, parent=None):
         super().__init__("device", "设备操作", state, "执行重启", parent)
         row = QHBoxLayout()
@@ -38,15 +51,27 @@ class DevicePage(NetworkPage):
         self.update_preview()
 
     def _update_action(self):
+        """单选切换后同步发送按钮文案。"""
         labels = {"r": "执行重启", "s": "执行关机", "l": "执行注销"}
         self.footer.send_button.setText(labels[self.action()])
 
     @Slot(str, object)
     def _on_target_changed(self, name, value):
-        if name in {"target", "port"}:
+        if name == "target":
             self.update_preview()
+        elif name == "port":
+            self._update_preview_ports()
+
+    def _update_preview_ports(self):
+        """端口变化时只改端口列，避免重建整张预览表。"""
+        port = str(self.targets.state.values["port"])
+        for row in range(self.preview.rowCount()):
+            item = self.preview.item(row, 1)
+            if item is not None:
+                item.setText(port)
 
     def update_preview(self):
+        """按当前目标重建预览表；地址非法时显示为空。"""
         target = self.targets.state.values["target"].strip()
         matched = self.targets.state.aliases.match(target)
         try:
@@ -66,6 +91,7 @@ class DevicePage(NetworkPage):
         self.preview_title.setText("目标预览（%d%s）" % (len(hosts), alias_text))
 
     def action(self):
+        """返回当前选中的设备操作代码（r/s/l）。"""
         if self.shutdown.isChecked():
             return "s"
         if self.logoff.isChecked():
@@ -73,6 +99,7 @@ class DevicePage(NetworkPage):
         return "r"
 
     def set_busy(self, busy, cancellable=False, queueable=False):
+        """在基类忙碌状态之外锁定三个设备操作按钮。"""
         super().set_busy(busy, cancellable, queueable)
         for button in (self.reboot, self.shutdown, self.logoff):
             button.setEnabled(not busy)
