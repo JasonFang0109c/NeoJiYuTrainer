@@ -202,8 +202,8 @@ class GuiTests(unittest.TestCase):
         hero = about.findChild(QWidget, "aboutHero")
         texts = [label.text() for label in hero.findChildren(BodyLabel)]
         for line in (
-            "极域学生端 UDP 控制报文测试工具，提供图形界面与独立脚本两种形态",
-            "基于 PySide6-Fluent-Widgets 构建，支持打包为 Windows 单文件 EXE",
+            "极域学生端 UDP 控制报文测试工具，图形界面与命令行合并为同一个 Windows EXE",
+            "基于 PySide6-Fluent-Widgets 构建，打包后无需安装 Python 即可使用 GUI 与 CLI",
             "仅供已获授权的教学环境测试使用",
         ):
             self.assertIn(line, texts)
@@ -949,6 +949,11 @@ class GuiTests(unittest.TestCase):
         probe.assert_called_once()
         self.assertEqual(self.window.pages["local"].ip_label.text(), "模拟本机")
         self.assertEqual(self.window.pages["local"].port_table.rowCount(), 1)
+
+    def test_apply_firewall_uses_on_demand_elevation(self):
+        with patch.object(gui.core, "request_firewall_rule", return_value=[]) as request:
+            self.assertEqual(gui.apply_firewall("block"), [])
+        request.assert_called_once_with("block")
 
     def test_firewall_result_preserves_failure_status(self):
         result = [("模拟规则", 1, "", "模拟失败")]

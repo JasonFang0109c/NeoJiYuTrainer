@@ -11,7 +11,7 @@ version_file = root / "build" / "assets" / "version.txt"
 version_info = root / "build" / "assets" / "version_info.txt"
 
 a = Analysis(
-    [str(root / "app" / "gui" / "__main__.py")],
+    [str(root / "app" / "__main__.py")],
     pathex=[str(root)],
     binaries=[],
     datas=[(str(root / "assets" / "app.svg"), "assets")]
@@ -42,8 +42,12 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=False,
-    uac_admin=True,
+    # 统一入口需要控制台承载 CLI 输出；双击时由 bootloader 隐藏自有控制台。
+    console=True,
+    hide_console="hide-early",
+    # 不随程序启动请求管理员权限，避免终端启动时另开提升的控制台；
+    # 防火墙操作在需要时通过 UAC 启动隐藏助手。
+    uac_admin=False,
     icon=str(icon) if icon.exists() else None,
     version=str(version_info) if version_info.exists() else None,
 )
