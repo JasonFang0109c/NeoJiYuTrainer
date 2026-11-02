@@ -1020,11 +1020,16 @@ class GuiTests(unittest.TestCase):
 
         def fake_send(options, report):
             report("模拟发送完成")
-            return 2
+            return gui.core.SendOutcome(
+                sent=2,
+                deliveries=(
+                    gui.core.Delivery("模拟目标", 2, gui.core.DeliveryState.DELIVERED),
+                ),
+            )
 
         with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
             with patch.object(
-                gui.core, "execute_send", side_effect=fake_send
+                gui.core, "execute_send_report", side_effect=fake_send
             ) as runner:
                 self.message.footer.send_button.click()
                 self.assertTrue(self.command.footer.send_button.isEnabled())
@@ -1036,6 +1041,31 @@ class GuiTests(unittest.TestCase):
         self.assertFalse(self.message.footer.cancel_button.isEnabled())
         self.assertIn("已发送 2 个报文", self.message.footer.status.text())
         self.assertEqual(self.window.logs.entries[-1].level, models.LogLevel.INFO)
+
+    def test_worker_reports_failed_targets(self):
+        self.state.set_value("target", "192.168.1.10")
+        self.message.editor.setPlainText("测试通知")
+
+        def fake_send(options, report):
+            return gui.core.SendOutcome(
+                sent=1,
+                deliveries=(
+                    gui.core.Delivery(
+                        "192.168.1.10",
+                        1,
+                        gui.core.DeliveryState.REJECTED,
+                        "端口未响应",
+                    ),
+                ),
+            )
+
+        with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
+            with patch.object(gui.core, "execute_send_report", side_effect=fake_send):
+                self.message.footer.send_button.click()
+                self.wait_for(lambda: self.window.thread is None)
+        self.assertIn("失败 1 台", self.message.footer.status.text())
+        self.assertEqual(self.window.logs.entries[-1].level, models.LogLevel.WARNING)
+        self.assertEqual(self.notify.call_args.args[0], "部分目标失败")
 
     def test_remote_requests_are_queued_while_task_runs(self):
         self.state.set_value("target", "192.168.1.10")
@@ -1049,10 +1079,15 @@ class GuiTests(unittest.TestCase):
             if len(calls) == 1:
                 started.set()
                 release.wait(5)
-            return 1
+            return gui.core.SendOutcome(
+                sent=1,
+                deliveries=(
+                    gui.core.Delivery("模拟目标", 1, gui.core.DeliveryState.DELIVERED),
+                ),
+            )
 
         with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(gui.core, "execute_send", side_effect=fake_send):
+            with patch.object(gui.core, "execute_send_report", side_effect=fake_send):
                 self.window.start_send("message")
                 self.assertTrue(started.wait(2))
                 self.message.editor.setPlainText("第二条")
@@ -1079,10 +1114,15 @@ class GuiTests(unittest.TestCase):
             calls.append(options.message)
             started.set()
             release.wait(5)
-            return 1
+            return gui.core.SendOutcome(
+                sent=1,
+                deliveries=(
+                    gui.core.Delivery("模拟目标", 1, gui.core.DeliveryState.DELIVERED),
+                ),
+            )
 
         with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(gui.core, "execute_send", side_effect=fake_send):
+            with patch.object(gui.core, "execute_send_report", side_effect=fake_send):
                 self.window.start_send("message")
                 self.assertTrue(started.wait(2))
                 self.message.editor.setPlainText("第二条")
@@ -1099,7 +1139,7 @@ class GuiTests(unittest.TestCase):
         self.command.editor.setPlainText("whoami")
         with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
             with patch.object(
-                gui.core, "execute_send", side_effect=OSError("模拟错误")
+                gui.core, "execute_send_report", side_effect=OSError("模拟错误")
             ):
                 self.window.start_send("command")
                 self.wait_for(lambda: self.window.thread is None)
@@ -1301,6 +1341,59 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(settings_page.log_level_box.currentText(), "DEBUG")
         self.window.logs.set_level(models.LogLevel.INFO)
 
+    def test_cancelled_file_selection_is_logged(self):
+        store = self.window.logs
+        store.clear()
+        with patch.object(gui.QFileDialog, "getOpenFileNames", return_value=("", "")):
+            self.window.choose_transfer_files()
+        self.assertEqual(store.entries[-1].category, "文件传送")
+        self.assertEqual(store.entries[-1].level, models.LogLevel.INFO)
+        self.assertEqual(store.entries[-1].message, "用户取消了文件选择")
+
+    def test_busy_window_rejects_local_probe_with_warning(self):
+        store = self.window.logs
+        store.clear()
+        # 直接占用线程句柄模拟正在执行的任务，避免真的启动后台线程。
+        self.window.thread = object()
+        try:
+            self.window.start_local_probe()
+        finally:
+            self.window.thread = None
+        self.assertEqual(store.entries[-1].level, models.LogLevel.WARNING)
+        self.assertEqual(store.entries[-1].message, "已有任务在运行，本机查询未开始")
+
+    def test_background_worker_records_debug_trace(self):
+        store = self.window.logs
+        store.clear()
+        store.set_level(models.LogLevel.DEBUG)
+        try:
+            worker = gui.TaskWorker(
+                lambda report=None: 42, logs=store, category="本机信息"
+            )
+            worker.run()
+        finally:
+            store.set_level(models.LogLevel.INFO)
+        messages = [entry.message for entry in store.entries]
+        self.assertIn("后台任务开始执行", messages)
+        self.assertIn("后台任务执行完成", messages)
+        self.assertTrue(all(entry.category == "本机信息" for entry in store.entries))
+
+    def test_device_alias_actions_are_logged(self):
+        store = self.window.logs
+        page = self.window.pages["aliases"]
+        store.clear()
+        page.name_input.setText("日志备注")
+        for index, segment in enumerate(("192", "168", "1", "20")):
+            page.address_input.segments[index].setText(segment)
+        page.save_button.click()
+        self.assertEqual(store.entries[-1].level, models.LogLevel.INFO)
+        self.assertEqual(store.entries[-1].message, "已添加备注「日志备注」")
+        page.table.setCurrentCell(0, 0)
+        with patch.object(gui.Dialog, "exec", return_value=1):
+            page.delete_button.click()
+        self.assertEqual(store.entries[-1].level, models.LogLevel.INFO)
+        self.assertEqual(store.entries[-1].message, "已删除备注「日志备注」")
+
     def test_delete_selected_logs_removes_rows_and_rewrites_file(self):
         store = self.window.logs
         store.clear()
@@ -1434,7 +1527,9 @@ class GuiTests(unittest.TestCase):
             raise RuntimeError("操作已取消")
 
         with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(gui.core, "execute_send", side_effect=cancellable_send):
+            with patch.object(
+                gui.core, "execute_send_report", side_effect=cancellable_send
+            ):
                 self.window.start_send("message")
                 self.window.close()
                 self.wait_for(
@@ -1588,6 +1683,34 @@ class GuiTests(unittest.TestCase):
             window.hide()
             window.quit_from_tray()
             self.assertFalse(window.isVisible())
+        finally:
+            window._quit_requested = True
+            window.close()
+            window.deleteLater()
+
+    def test_tray_quit_requests_event_loop_exit_when_hidden(self):
+        window = gui.MainWindow(
+            alias_store=gui.DeviceAliasStore(
+                settings=QSettings(self.settings_path, QSettings.IniFormat)
+            ),
+            data_dir=self.data_dir,
+            enable_tray=False,
+        )
+        try:
+            requests = []
+            window.quitRequested.connect(lambda: requests.append(True))
+            window.show()
+            window.tray_icon = TestTrayIcon(window)
+            window.tray_menu = gui.SystemTrayMenu(parent=window)
+            window.hide()
+            window.quit_from_tray()
+            # 隐藏窗口上调用 close() 不会让 Qt 结束事件循环，退出必须由信号驱动。
+            self.assertEqual(requests, [True])
+            self.assertTrue(window._quit_finished)
+            self.assertEqual(window.logs.entries[-1].message, "应用退出")
+            # main() 在事件循环结束后还会再调一次，重复清理不应再写日志。
+            window.quit_application()
+            self.assertEqual(window.logs.entries[-1].message, "应用退出")
         finally:
             window._quit_requested = True
             window.close()
