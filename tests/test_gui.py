@@ -22,6 +22,7 @@ from PySide6.QtCore import (
     QPoint,
     QPointF,
     QSettings,
+    QSize,
     Qt,
     QTimer,
 )
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QSystemTrayIcon, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
+    Dialog,
     FluentWindow,
     HyperlinkButton,
     SmoothScrollArea,
@@ -335,6 +337,41 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(self.window.current_page(), key)
         self.assertEqual(self.message.editor.toPlainText(), "测试通知")
         self.assertEqual(self.command.editor.toPlainText(), "whoami")
+
+    def test_navigation_lists_remote_pages_in_send_and_control_order(self):
+        # 远程操作按使用频率排列，文件传送紧跟文本消息，设备备注收尾。
+        order = [
+            item.widget.text()
+            for item in self.window.navigationInterface.panel.items.values()
+            if item.widget is not None
+        ]
+        remote = order[:5]
+        self.assertEqual(
+            remote, ["文本消息", "文件传送", "设备操作", "远程命令", "设备备注"]
+        )
+
+    def test_dialog_centers_on_parent_and_falls_back_to_screen(self):
+        parent = QWidget()
+        parent.resize(1180, 780)
+        parent.move(400, 200)
+        parent.show()
+        self.addCleanup(parent.deleteLater)
+        QTest.qWait(10)
+        dialog = Dialog("标题", "内容", parent)
+        dialog.setFixedSize(520, 280)
+        components.center_dialog(dialog)
+        self.addCleanup(dialog.deleteLater)
+        frame = parent.frameGeometry()
+        expected = frame.center() - dialog.rect().center()
+        self.assertEqual(dialog.pos(), expected)
+
+        # 启动阶段没有主窗口，退回屏幕可用区域居中。
+        screen = dialog.screen().availableGeometry()
+        loose = Dialog("标题", "内容")
+        loose.setFixedSize(560, 300)
+        components.center_dialog(loose)
+        self.addCleanup(loose.deleteLater)
+        self.assertEqual(loose.pos(), screen.center() - loose.rect().center())
 
     def test_device_alias_can_be_added_edited_used_and_removed(self):
         page = self.window.pages["aliases"]
@@ -1457,20 +1494,80 @@ class GuiTests(unittest.TestCase):
     def test_settings_show_close_behavior_above_log_level(self):
         settings_page = self.window.pages["settings"]
         self.assertFalse(hasattr(settings_page, "reset_button"))
-        layout = settings_page.findChild(components.SectionCard).body
-        rows = [layout.itemAt(index).layout() for index in range(layout.count())]
+        theme_layout = settings_page.theme_card.body
+        self.assertEqual(theme_layout.itemAt(0).widget().text(), "界面主题")
         labels = []
-        for row in rows:
+        for index in range(1, theme_layout.count()):
+            row = theme_layout.itemAt(index).layout()
             if row is not None:
                 label = row.itemAt(0).widget()
                 if isinstance(label, BodyLabel):
                     labels.append(label.text())
-        self.assertEqual(labels, ["界面主题", "关闭时最小化到托盘", "运行日志等级"])
+        self.assertEqual(labels, ["颜色模式", "云母效果"])
+        behavior_layout = settings_page.findChild(
+            components.SectionCard, "settingsBehaviorCard"
+        ).body
+        labels = []
+        for index in range(behavior_layout.count()):
+            row = behavior_layout.itemAt(index).layout()
+            if row is not None:
+                label = row.itemAt(0).widget()
+                if isinstance(label, BodyLabel):
+                    labels.append(label.text())
+        self.assertEqual(labels, ["关闭时最小化到托盘", "运行日志等级"])
         self.assertTrue(settings_page.close_behavior_switch.label.isHidden())
         self.assertEqual(settings_page.close_behavior_switch.label.text(), "")
         self.assertEqual(settings_page.data_card.objectName(), "settingsDataCard")
         self.assertTrue(settings_page.clear_data_button.isVisibleTo(settings_page))
         self.assertFalse(hasattr(self.window.pages["about"], "clear_data_button"))
+
+    def test_mica_switch_reflects_support_and_persists(self):
+        settings_page = self.window.pages["settings"]
+        self.assertEqual(settings_page.theme_card.objectName(), "settingsThemeCard")
+        self.assertEqual(settings_page.theme_card.borderRadius, 12)
+        supported = models.mica_available()
+        self.assertEqual(settings_page.mica_supported, supported)
+        self.assertEqual(settings_page.mica_switch.isEnabled(), supported)
+        self.assertEqual(self.window.mica_enabled, models.DEFAULT_MICA_ENABLED)
+        self.assertEqual(
+            self.window.isMicaEffectEnabled(),
+            supported and models.DEFAULT_MICA_ENABLED,
+        )
+        if supported:
+            settings_page.mica_switch.setChecked(False)
+            self.assertFalse(self.window.mica_enabled)
+            self.assertFalse(self.window.isMicaEffectEnabled())
+            reloaded = QSettings(self.settings_path, QSettings.IniFormat)
+            self.assertEqual(
+                models.normalize_switch(reloaded.value(models.MICA_SETTINGS_KEY), True),
+                False,
+            )
+            settings_page.mica_switch.setChecked(True)
+            self.assertTrue(self.window.mica_enabled)
+
+    def test_window_geometry_is_remembered_across_restarts(self):
+        self.window.resize(1000, 700)
+        self.window.move(120, 90)
+        self.window._quit_requested = True
+        self.window.close()
+        stored = QSettings(self.settings_path, QSettings.IniFormat).value(
+            models.WINDOW_GEOMETRY_SETTINGS_KEY
+        )
+        self.assertIsNotNone(stored)
+        window = gui.MainWindow(
+            alias_store=gui.DeviceAliasStore(
+                settings=QSettings(self.settings_path, QSettings.IniFormat)
+            ),
+            data_dir=self.data_dir,
+            enable_tray=False,
+        )
+        try:
+            self.assertEqual(window.size(), QSize(1000, 700))
+            self.assertEqual(window.pos(), QPoint(120, 90))
+        finally:
+            window._quit_requested = True
+            window.close()
+            window.deleteLater()
 
     def test_close_behavior_switch_persists_and_defaults_to_tray(self):
         window = gui.MainWindow(

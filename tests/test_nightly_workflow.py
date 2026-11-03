@@ -91,10 +91,20 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertNotIn("CLI:", self.workflow)
         self.assertNotIn("cli_sha256", self.workflow)
 
+    def test_workflow_deletes_previous_nightly_release_before_publish(self):
+        # 先删掉旧的预发布与标签再重建，历史资产不会残留，
+        # 也不再依赖 overwrite_files 只覆盖同名文件的行为。
+        self.assertIn("gh release delete nightly --yes --cleanup-tag", self.workflow)
+        self.assertIn("gh release view nightly", self.workflow)
+        self.assertNotIn("overwrite_files", self.workflow)
+        self.assertLess(
+            self.workflow.index("Remove previous nightly release"),
+            self.workflow.index("Publish Nightly Build pre-release"),
+        )
+
     def test_workflow_replaces_prerelease_with_nightly_tag(self):
         self.assertIn("tag_name: nightly", self.workflow)
         self.assertIn("prerelease: true", self.workflow)
-        self.assertIn("overwrite_files: true", self.workflow)
         self.assertIn("make_latest: false", self.workflow)
 
 
