@@ -19,10 +19,11 @@ from PySide6.QtCore import (
     QObject,
     Qt,
     QTimer,
+    QUrl,
     Signal,
     Slot,
 )
-from PySide6.QtGui import QColor, QFont, QIcon
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QSystemTrayIcon
 from qfluentwidgets import (
@@ -36,6 +37,7 @@ from qfluentwidgets import (
     SystemTrayMenu,
     Theme,
     isDarkTheme,
+    setFontFamilies,
     setTheme,
     setThemeColor,
 )
@@ -80,6 +82,7 @@ from .pages import (
     DevicePage,
     FilePage,
     FirewallPage,
+    HomePage,
     LocalPage,
     LogPage,
     MessagePage,
@@ -91,6 +94,12 @@ from .window_effect import apply_acrylic, apply_mica, clear_material
 from .workers import SendWorker, TaskWorker
 
 APP_NAME = "JiYu Attack Next"
+# 首页快捷卡片里除页面跳转外的目标，统一在这里维护地址。
+HOME_LINKS = {
+    "repository": "https://github.com/JasonFang0109c/jiyu_attack_next",
+    "document": "https://github.com/JasonFang0109c/jiyu_attack_next/blob/main/docs/usage/GUI.md",
+    "feedback": "https://github.com/JasonFang0109c/jiyu_attack_next/issues",
+}
 SINGLE_INSTANCE_KEY = "JiYuAttackNext-single-instance"
 # 测试会把模块里的 QApplication 换成替身，这里留住真实类用于启动流程的类型判断。
 REAL_APPLICATION = QApplication
@@ -166,16 +175,24 @@ class SingleInstance(QObject):
         return True
 
     def notify_existing(self):
-        """通知已有实例显示窗口。"""
-        socket = QLocalSocket(self)
-        socket.connectToServer(self.key)
-        if not socket.waitForConnected(500):
-            return False
-        socket.write(b"show")
-        socket.flush()
-        socket.waitForBytesWritten(500)
-        socket.disconnectFromServer()
-        return True
+        """通知已有实例显示窗口。
+
+        套接字用完立刻销毁：它是短连接，跟着 ``SingleInstance`` 活到进程结束
+        会在退出阶段留下未处理的网络事件，偶发崩在事件循环里。
+        """
+        socket = QLocalSocket()
+        try:
+            socket.connectToServer(self.key)
+            if not socket.waitForConnected(500):
+                return False
+            socket.write(b"show")
+            socket.flush()
+            socket.waitForBytesWritten(500)
+            socket.disconnectFromServer()
+            socket.waitForDisconnected(500)
+            return True
+        finally:
+            socket.deleteLater()
 
     def _handle_connection(self):
         """接受新连接并发出唤醒信号，让已运行的窗口显示出来。"""
@@ -200,8 +217,14 @@ class SingleInstance(QObject):
             return
 
     def close(self):
-        """关闭本地服务端并移除同名服务，避免下次启动被残留占用。"""
+        """关闭本地服务端并移除同名服务，避免下次启动被残留占用。
+
+        已接受的连接由服务端持有，关闭前先断开，防止服务端销毁后仍有
+        连接信号指向已释放的对象。
+        """
         if self.server is not None:
+            for connection in self.server.findChildren(QLocalSocket):
+                connection.close()
             self.server.close()
             QLocalServer.removeServer(self.key)
             self.server.deleteLater()
@@ -210,9 +233,31 @@ class SingleInstance(QObject):
         self.primary = False
 
 
+# Win11 的 Fluent 字体是 Segoe UI Variable，Win10 只有 Segoe UI；
+# 中文统一回落到微软雅黑 UI，避免两种字混排时基线不一致。
+LATIN_FONT_CANDIDATES = ("Segoe UI Variable Text", "Segoe UI")
+CHINESE_FONT = "Microsoft YaHei UI"
+CJK_FONT_CANDIDATES = ("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC")
+
+
+def font_families():
+    """按系统已装字体给出界面字体栈，缺失的候选会被跳过。"""
+    installed = set(QFontDatabase.families())
+    families = [name for name in LATIN_FONT_CANDIDATES if name in installed]
+    families.extend(name for name in CJK_FONT_CANDIDATES if name in installed)
+    return families or [CHINESE_FONT]
+
+
 def configure_application(application):
     """设置全局字体、中文区域与默认主题色。"""
-    application.setFont(QFont("Microsoft YaHei UI", 10))
+    families = font_families()
+    # 组件库的控件字号由 getFont 统一给出，字体栈必须同步设进去，
+    # 否则只有没显式设字体的控件会用上面的 QApplication 字体。
+    setFontFamilies(families)
+    default_font = QFont()
+    default_font.setFamilies(families)
+    default_font.setPointSize(10)
+    application.setFont(default_font)
     # 应用级图标会让使用须知等在主窗口之前出现的对话框也用同一个任务栏图标。
     application.setWindowIcon(app_icon())
     locale = QLocale(QLocale.Chinese, QLocale.China)
@@ -291,6 +336,7 @@ class MainWindow(FluentWindow):
         self._restore_window_geometry()
         self.stackedWidget.setAnimationEnabled(False)
         self.pages = {
+            "home": HomePage(self),
             "message": MessagePage(self.connection_state, self),
             "command": CommandPage(self.connection_state, self),
             "device": DevicePage(self.connection_state, self),
@@ -379,6 +425,9 @@ class MainWindow(FluentWindow):
         """
         material = normalize_window_material(material)
         dark_theme = isDarkTheme()
+        # 主题切换会启动一段底色动画，动画终点按切换前的材质计算，可能在
+        # 这里设好底色之后又把窗口刷回透明，必须先停掉再改色。
+        self.backgroundColorAni.stop()
         # 云母与亚克力互斥，先统一关掉库的云母开关，避免系统 backdrop 叠在亚克力上。
         self.blur_enabled = material != MATERIAL_SOLID
         self.setMicaEffectEnabled(False)
@@ -534,6 +583,8 @@ class MainWindow(FluentWindow):
         self.navigationInterface.setExpandWidth(200)
         self.navigationInterface.setMinimumExpandWidth(1050)
         self.navigationInterface.setReturnButtonVisible(False)
+        self.addSubInterface(self.pages["home"], FIF.HOME, "首页")
+        self.navigationInterface.addSeparator()
         self.navigationInterface.addItemHeader("远程操作")
         self.addSubInterface(self.pages["message"], FIF.MESSAGE, "文本消息")
         self.addSubInterface(self.pages["file"], FIF.SEND, "文件传送")
@@ -582,6 +633,16 @@ class MainWindow(FluentWindow):
         self.pages["settings"].closeBehaviorRequested.connect(self.set_close_behavior)
         self.pages["settings"].logLevelRequested.connect(self.set_log_level)
         self.pages["settings"].clearDataRequested.connect(self.clear_data)
+        self.pages["home"].pageRequested.connect(self._open_home_link)
+
+    def _open_home_link(self, target):
+        """处理首页卡片：页面键直接跳转，其余按外部链接打开。"""
+        if target in self.pages:
+            self.show_page(target)
+            return
+        url = HOME_LINKS.get(target)
+        if url is not None:
+            QDesktopServices.openUrl(QUrl(url))
 
     def show_page(self, key):
         """切换到指定页面。"""
