@@ -121,7 +121,7 @@ EXE 无需安装 Python；从源码运行 CLI 仍只依赖标准库。两者共�
 | 文档 | 内容 |
 | --- | --- |
 | [项目结构](docs/dev/STRUCTURE.md) | 目录布局与模块职责 |
-| [代码风格](docs/dev/STYLE.md) | Black 格式化、Google docstring 与中文注释规范 |
+| [代码风格](docs/dev/STYLE.md) | ruff 格式化与 lint、Google docstring 与中文注释规范 |
 | [EXE 构建](docs/dev/BUILD.md) | 环境准备、编译脚本、输出位置与验证步骤 |
 | [版本规范](docs/dev/VERSIONING.md) | 语义化版本号、nightly 与正式版通道、发布流程 |
 | [开发与提交规范](docs/dev/CONTRIBUTING.md) | 开发环境、离线测试及中文提交规范 |
@@ -157,3 +157,7 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build.ps1
 ## 项目来源
 
 上游仓库：[ht0Ruial/Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)。当前仓库的具体行为以本项目代码和文档为准。
+
+## 许可证
+
+本项目使用 [GNU General Public License v3.0](LICENSE)（GPL-3.0-or-later）发布，允许使用、修改与再分发，衍生作品需以同一许可证开源。Copyright (C) 2026 JasonFang0109c。

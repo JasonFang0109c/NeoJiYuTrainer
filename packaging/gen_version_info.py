@@ -4,8 +4,8 @@
 用法：python packaging/gen_version_info.py <版本号> <输出路径>
 """
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from PyInstaller.utils.win32.versioninfo import (
     FixedFileInfo,
@@ -19,6 +19,7 @@ from PyInstaller.utils.win32.versioninfo import (
 
 PRODUCT_NAME = "Class management by Mythware Student Side Program"
 INTERNAL_NAME = "JiYuAttackNext"
+LEGAL_COPYRIGHT = "Copyright (C) 2026 JasonFang0109c. Licensed under GPL-3.0-or-later."
 
 
 def numeric_parts(version):
@@ -44,8 +45,8 @@ def build_version_info(version):
                             StringStruct("FileDescription", PRODUCT_NAME),
                             StringStruct("FileVersion", version),
                             StringStruct("InternalName", INTERNAL_NAME),
-                            StringStruct("OriginalFilename",
-                                         INTERNAL_NAME + ".exe"),
+                            StringStruct("LegalCopyright", LEGAL_COPYRIGHT),
+                            StringStruct("OriginalFilename", INTERNAL_NAME + ".exe"),
                             StringStruct("ProductName", PRODUCT_NAME),
                             StringStruct("ProductVersion", version),
                         ],

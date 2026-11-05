@@ -28,17 +28,19 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QSystemTrayIcon
 from qfluentwidgets import (
     Action,
     Dialog,
-    FluentIcon as FIF,
     FluentTranslator,
     FluentWindow,
     InfoBar,
     InfoBarPosition,
     NavigationItemPosition,
-    isDarkTheme,
     SystemTrayMenu,
     Theme,
+    isDarkTheme,
     setTheme,
     setThemeColor,
+)
+from qfluentwidgets import (
+    FluentIcon as FIF,
 )
 
 from .. import core
@@ -84,6 +86,7 @@ from .pages import (
     SettingsPage,
 )
 from .settings_store import STATUS_NO_ERROR
+from .splash import create_splash
 from .window_effect import apply_acrylic, apply_mica, clear_material
 from .workers import SendWorker, TaskWorker
 
@@ -304,7 +307,8 @@ class MainWindow(FluentWindow):
         self.network_pages = [
             self.pages[key] for key in ("message", "command", "device")
         ]
-        self.task_pages = self.network_pages + [
+        self.task_pages = [
+            *self.network_pages,
             self.pages["file"],
             self.pages["local"],
             self.pages["firewall"],
@@ -831,10 +835,8 @@ class MainWindow(FluentWindow):
             self._validation_error("file", str(error))
             return
         total_size = sum(size for _, _, size in entries)
-        if len(entries) == 1:
-            file_label = source.name
-        else:
-            file_label = "%d 个文件" % len(entries)
+        # 单个文件显示名字，多个文件只报数量，避免对话框被长路径撑开。
+        file_label = source.name if len(entries) == 1 else "%d 个文件" % len(entries)
         if not self._confirm(
             "确认传送文件",
             "目标：%s\n目标数量：%d\n文件：%s\n大小：%s\n目标保存位置：当前用户桌面"
@@ -1686,7 +1688,12 @@ def main():
     # 仅靠 Qt 的“最后一个窗口关闭”规则不足以让 exec() 返回。
     window.quitRequested.connect(application.quit)
     install_exception_logging(window.logs)
+    # 遮罩在窗口显示前创建：它会自动跟随父窗口尺寸并置顶，
+    # 界面搭建期间的半成品布局不会露出来。
+    splash = create_splash(window)
     window.show()
+    if splash is not None:
+        splash.start()
     window.logs.info(
         "应用",
         "主窗口已显示，进入事件循环",

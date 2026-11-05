@@ -1,15 +1,15 @@
 """图形界面的离线测试：窗口装配、页面交互、日志与单实例行为。"""
 
-import os
-import json
 import io
+import json
+import os
 import shutil
 import socket
 import sys
 import time
 import unittest
-from threading import Event
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 os.environ.setdefault(
@@ -48,7 +48,7 @@ from qfluentwidgets import (
 
 from app import core
 from app.gui import app as gui
-from app.gui import components, models, window_effect
+from app.gui import components, models, splash, window_effect
 from app.gui.pages.common import (
     CompactHeaderCheckBox,
     CompactTreeItemDelegate,
@@ -200,6 +200,15 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(about.component_card.objectName(), "aboutDetailCard")
         self.assertIn("PySide6", about.component_card.rows)
         self.assertIn("PySide6-Fluent-Widgets", about.component_card.rows)
+        self.assertEqual(about.license_card.heading.text(), "许可信息")
+        self.assertEqual(
+            about.license_card.rows["license"].text(),
+            "GNU General Public License v3.0",
+        )
+        self.assertEqual(
+            about.license_card.rows["license"].getUrl().toString(),
+            "https://www.gnu.org/licenses/gpl-3.0.html",
+        )
         self.assertNotIn(
             "组件版本", [label.text() for label in about.findChildren(BodyLabel)]
         )
@@ -213,7 +222,12 @@ class GuiTests(unittest.TestCase):
 
     def test_about_detail_rows_share_uniform_height(self):
         about = self.show_about_page()
-        cards = (about.repository_card, about.version_card, about.component_card)
+        cards = (
+            about.repository_card,
+            about.version_card,
+            about.component_card,
+            about.license_card,
+        )
         row_height = about.repository_card.row_height()
         for card in cards:
             heights = {widget.height() for widget in card.rows.values()}
@@ -225,7 +239,12 @@ class GuiTests(unittest.TestCase):
 
     def test_about_links_are_not_clipped(self):
         about = self.show_about_page()
-        for card in (about.repository_card, about.version_card, about.component_card):
+        for card in (
+            about.repository_card,
+            about.version_card,
+            about.component_card,
+            about.license_card,
+        ):
             for widget in card.rows.values():
                 # 下划线位于按钮下缘，高度小于 sizeHint 就会被裁掉。
                 self.assertGreaterEqual(
@@ -302,8 +321,8 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(build_info.build_time_text(), "源码运行")
 
     def test_version_comes_from_bundle_asset(self):
-        from app.gui import build_info
         from app import __version__
+        from app.gui import build_info
 
         self.assertEqual(build_info.version_text(), __version__)
         version_file = self.temp_root / "bundle" / build_info.VERSION_FILE_NAME
@@ -385,11 +404,13 @@ class GuiTests(unittest.TestCase):
         page = self.window.pages["aliases"]
         self.assertEqual(
             page.info_button.toolTip(),
-            "备注名可直接用作目标；支持 IPv4、末段范围和 /24，" "修改后同步引用。",
+            "备注名可直接用作目标；支持 IPv4、末段范围和 /24，修改后同步引用。",
         )
         self.assertEqual(page.info_button.size().width(), 28)
         page.name_input.setText("教室 A")
-        for edit, text in zip(page.address_input.segments, ("192", "168", "1", "10")):
+        for edit, text in zip(
+            page.address_input.segments, ("192", "168", "1", "10"), strict=True
+        ):
             edit.setText(text)
         page.save_button.click()
         self.assertEqual(self.alias_store.match("教室 a"), ("教室 A", "192.168.1.10"))
@@ -403,7 +424,9 @@ class GuiTests(unittest.TestCase):
 
         page.edit_button.click()
         page.name_input.setText("一号机房")
-        for edit, text in zip(page.address_input.segments, ("192", "168", "1", "11")):
+        for edit, text in zip(
+            page.address_input.segments, ("192", "168", "1", "11"), strict=True
+        ):
             edit.setText(text)
         page.save_button.click()
         self.assertEqual(self.state.values["target"], "一号机房")
@@ -425,7 +448,9 @@ class GuiTests(unittest.TestCase):
     def test_device_alias_supports_ranges_and_is_persisted(self):
         page = self.window.pages["aliases"]
         page.name_input.setText("机房范围")
-        for edit, text in zip(page.address_input.segments, ("10", "0", "0", "1-10")):
+        for edit, text in zip(
+            page.address_input.segments, ("10", "0", "0", "1-10"), strict=True
+        ):
             edit.setText(text)
         page.save_button.click()
         self.assertEqual(
@@ -543,7 +568,9 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(targets.device_button.text(), "选择设备")
         self.assertEqual(targets.device_button.parentWidget(), targets)
         self.assertEqual(len(targets.target_input.segments), 4)
-        for edit, text in zip(targets.target_input.segments, ("192", "168", "1", "20")):
+        for edit, text in zip(
+            targets.target_input.segments, ("192", "168", "1", "20"), strict=True
+        ):
             edit.setText(text)
         self.assertEqual(targets.target_input.text(), "192.168.1.20")
         self.assertEqual(self.state.values["target"], "192.168.1.20")
@@ -556,7 +583,7 @@ class GuiTests(unittest.TestCase):
         self.window.show_page("message")
         self.application.processEvents()
         segments[0].setFocus()
-        for edit, text in zip(segments[:3], ("10", "49", "151")):
+        for edit, text in zip(segments[:3], ("10", "49", "151"), strict=True):
             edit.setText(text)
             QTest.keyClick(edit, Qt.Key_Return)
             self.application.processEvents()
@@ -578,7 +605,7 @@ class GuiTests(unittest.TestCase):
         self.window.show_page("message")
         self.application.processEvents()
         segments[0].setFocus()
-        for edit, text in zip(segments[:3], ("10", "49", "151")):
+        for edit, text in zip(segments[:3], ("10", "49", "151"), strict=True):
             edit.setText(text)
             QTest.keyClick(edit, Qt.Key_Period)
             self.application.processEvents()
@@ -760,12 +787,14 @@ class GuiTests(unittest.TestCase):
                 "file_count": 1,
             }
 
-        with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(
+        with (
+            patch.object(gui.core, "get_ip", return_value=["模拟目标"]),
+            patch.object(
                 gui.core, "transfer_file", side_effect=fake_transfer
-            ) as transfer:
-                self.window.start_file_transfer()
-                self.wait_for(lambda: self.window.thread is None)
+            ) as transfer,
+        ):
+            self.window.start_file_transfer()
+            self.wait_for(lambda: self.window.thread is None)
         transfer.assert_called_once()
         self.assertEqual(
             transfer.call_args.kwargs["items"], [(str(source.resolve()), "报告.txt")]
@@ -803,8 +832,9 @@ class GuiTests(unittest.TestCase):
         QTest.qWait(200)
         self.confirm_patcher.stop()
         try:
-            with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-                with patch.object(
+            with (
+                patch.object(gui.core, "get_ip", return_value=["模拟目标"]),
+                patch.object(
                     gui.core,
                     "transfer_file",
                     return_value={
@@ -814,16 +844,19 @@ class GuiTests(unittest.TestCase):
                         "listen_ip": "127.0.0.1",
                         "file_count": 1,
                     },
-                ) as transfer:
-                    QTimer.singleShot(150, lambda: click_dialog("yesButton"))
-                    self.window.start_file_transfer()
-                    self.wait_for(lambda: self.window.thread is None)
+                ) as transfer,
+            ):
+                QTimer.singleShot(150, lambda: click_dialog("yesButton"))
+                self.window.start_file_transfer()
+                self.wait_for(lambda: self.window.thread is None)
             transfer.assert_called_once()
-            with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-                with patch.object(gui.core, "transfer_file") as cancelled_transfer:
-                    QTimer.singleShot(150, lambda: click_dialog("cancelButton"))
-                    self.window.start_file_transfer()
-                    self.assertIsNone(self.window.thread)
+            with (
+                patch.object(gui.core, "get_ip", return_value=["模拟目标"]),
+                patch.object(gui.core, "transfer_file") as cancelled_transfer,
+            ):
+                QTimer.singleShot(150, lambda: click_dialog("cancelButton"))
+                self.window.start_file_transfer()
+                self.assertIsNone(self.window.thread)
             cancelled_transfer.assert_not_called()
         finally:
             self.confirm_patcher.start()
@@ -874,7 +907,7 @@ class GuiTests(unittest.TestCase):
         self.assertIs(page.info_button.parent(), page)
         self.assertEqual(
             page.info_button.toolTip(),
-            "勾选项发送到目标桌面并保留文件夹结构；" "目标需支持远程命令和 curl。",
+            "勾选项发送到目标桌面并保留文件夹结构；目标需支持远程命令和 curl。",
         )
         self.assertEqual(page.info_button.size().width(), 28)
         self.assertEqual(page.info_button.size().height(), 28)
@@ -1053,12 +1086,14 @@ class GuiTests(unittest.TestCase):
                 "file_count": 1,
             }
 
-        with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(
+        with (
+            patch.object(gui.core, "get_ip", return_value=["模拟目标"]),
+            patch.object(
                 gui.core, "transfer_file", side_effect=fake_transfer
-            ) as transfer:
-                self.window.start_file_transfer()
-                self.wait_for(lambda: self.window.thread is None)
+            ) as transfer,
+        ):
+            self.window.start_file_transfer()
+            self.wait_for(lambda: self.window.thread is None)
         transfer.assert_called_once()
         self.assertEqual(
             captured["items"], [(str((folder / "b.txt").resolve()), "选中测试/b.txt")]
@@ -1137,16 +1172,18 @@ class GuiTests(unittest.TestCase):
                 ),
             )
 
-        with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(
+        with (
+            patch.object(gui.core, "get_ip", return_value=["模拟目标"]),
+            patch.object(
                 gui.core, "execute_send_report", side_effect=fake_send
-            ) as runner:
-                self.message.footer.send_button.click()
-                self.assertTrue(self.command.footer.send_button.isEnabled())
-                self.assertIn("可继续加入队列", self.command.footer.status.text())
-                self.wait_for(lambda: self.window.thread is None)
-                runner.assert_called_once()
-                self.assertEqual(runner.call_args.args[0].command, "")
+            ) as runner,
+        ):
+            self.message.footer.send_button.click()
+            self.assertTrue(self.command.footer.send_button.isEnabled())
+            self.assertIn("可继续加入队列", self.command.footer.status.text())
+            self.wait_for(lambda: self.window.thread is None)
+            runner.assert_called_once()
+            self.assertEqual(runner.call_args.args[0].command, "")
         self.assertTrue(self.message.footer.send_button.isEnabled())
         self.assertFalse(self.message.footer.cancel_button.isEnabled())
         self.assertIn("已发送 2 个报文", self.message.footer.status.text())
@@ -1169,10 +1206,12 @@ class GuiTests(unittest.TestCase):
                 ),
             )
 
-        with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(gui.core, "execute_send_report", side_effect=fake_send):
-                self.message.footer.send_button.click()
-                self.wait_for(lambda: self.window.thread is None)
+        with (
+            patch.object(gui.core, "get_ip", return_value=["模拟目标"]),
+            patch.object(gui.core, "execute_send_report", side_effect=fake_send),
+        ):
+            self.message.footer.send_button.click()
+            self.wait_for(lambda: self.window.thread is None)
         self.assertIn("失败 1 台", self.message.footer.status.text())
         self.assertEqual(self.window.logs.entries[-1].level, models.LogLevel.WARNING)
         self.assertEqual(self.notify.call_args.args[0], "部分目标失败")
@@ -1196,21 +1235,25 @@ class GuiTests(unittest.TestCase):
                 ),
             )
 
-        with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(gui.core, "execute_send_report", side_effect=fake_send):
-                self.window.start_send("message")
-                self.assertTrue(started.wait(2))
-                self.message.editor.setPlainText("第二条")
-                self.assertTrue(self.message.footer.send_button.isEnabled())
-                self.window.start_send("message")
-                self.assertEqual(len(self.window._task_queue), 1)
-                self.assertIn("已加入队列", self.message.footer.status.text())
-                release.set()
-                self.wait_for(
-                    lambda: self.window.thread is None
+        with (
+            patch.object(gui.core, "get_ip", return_value=["模拟目标"]),
+            patch.object(gui.core, "execute_send_report", side_effect=fake_send),
+        ):
+            self.window.start_send("message")
+            self.assertTrue(started.wait(2))
+            self.message.editor.setPlainText("第二条")
+            self.assertTrue(self.message.footer.send_button.isEnabled())
+            self.window.start_send("message")
+            self.assertEqual(len(self.window._task_queue), 1)
+            self.assertIn("已加入队列", self.message.footer.status.text())
+            release.set()
+            self.wait_for(
+                lambda: (
+                    self.window.thread is None
                     and not self.window._task_queue
                     and len(calls) == 2
                 )
+            )
         self.assertEqual(calls, ["第一条", "第二条"])
 
     def test_cancel_also_drops_queued_remote_requests(self):
@@ -1231,28 +1274,32 @@ class GuiTests(unittest.TestCase):
                 ),
             )
 
-        with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(gui.core, "execute_send_report", side_effect=fake_send):
-                self.window.start_send("message")
-                self.assertTrue(started.wait(2))
-                self.message.editor.setPlainText("第二条")
-                self.window.start_send("message")
-                self.assertEqual(len(self.window._task_queue), 1)
-                self.window.cancel_task()
-                self.assertEqual(self.window._task_queue, [])
-                release.set()
-                self.wait_for(lambda: self.window.thread is None)
+        with (
+            patch.object(gui.core, "get_ip", return_value=["模拟目标"]),
+            patch.object(gui.core, "execute_send_report", side_effect=fake_send),
+        ):
+            self.window.start_send("message")
+            self.assertTrue(started.wait(2))
+            self.message.editor.setPlainText("第二条")
+            self.window.start_send("message")
+            self.assertEqual(len(self.window._task_queue), 1)
+            self.window.cancel_task()
+            self.assertEqual(self.window._task_queue, [])
+            release.set()
+            self.wait_for(lambda: self.window.thread is None)
         self.assertEqual(calls, ["第一条"])
 
     def test_worker_failure_is_reported_and_logged(self):
         self.state.set_value("target", "192.168.1.10")
         self.command.editor.setPlainText("whoami")
-        with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(
+        with (
+            patch.object(gui.core, "get_ip", return_value=["模拟目标"]),
+            patch.object(
                 gui.core, "execute_send_report", side_effect=OSError("模拟错误")
-            ):
-                self.window.start_send("command")
-                self.wait_for(lambda: self.window.thread is None)
+            ),
+        ):
+            self.window.start_send("command")
+            self.wait_for(lambda: self.window.thread is None)
         self.assertIn("模拟错误", self.command.footer.status.text())
         self.assertEqual(self.window.logs.entries[-1].category, "远程命令")
         self.assertEqual(self.window.logs.entries[-1].level, models.LogLevel.ERROR)
@@ -1775,15 +1822,15 @@ class GuiTests(unittest.TestCase):
             options.cancel_event.wait(2)
             raise RuntimeError("操作已取消")
 
-        with patch.object(gui.core, "get_ip", return_value=["模拟目标"]):
-            with patch.object(
-                gui.core, "execute_send_report", side_effect=cancellable_send
-            ):
-                self.window.start_send("message")
-                self.window.close()
-                self.wait_for(
-                    lambda: self.window.thread is None and not self.window.isVisible()
-                )
+        with (
+            patch.object(gui.core, "get_ip", return_value=["模拟目标"]),
+            patch.object(gui.core, "execute_send_report", side_effect=cancellable_send),
+        ):
+            self.window.start_send("message")
+            self.window.close()
+            self.wait_for(
+                lambda: self.window.thread is None and not self.window.isVisible()
+            )
         self.assertTrue(self.window.close_after_task)
         self.assertTrue(
             any(entry.message == "操作已取消" for entry in self.window.logs.entries)
@@ -2005,6 +2052,98 @@ class UsageNoticeTests(unittest.TestCase):
         ):
             gui.main()
         window_class.return_value.show.assert_called_once_with()
+
+    def test_startup_shows_splash_before_event_loop(self):
+        with (
+            patch.object(gui, "QApplication"),
+            patch.object(gui, "configure_application"),
+            patch.object(gui, "SingleInstance"),
+            patch.object(gui, "confirm_usage_notice", return_value=True),
+            patch.object(gui, "install_exception_logging"),
+            patch.object(gui, "MainWindow"),
+            patch.object(gui, "create_splash") as create,
+        ):
+            gui.main()
+        # 遮罩必须围绕主窗口创建并启动，否则界面会在搭建期间露出半成品。
+        create.assert_called_once()
+        create.return_value.start.assert_called_once_with()
+
+
+class SplashScreenTests(unittest.TestCase):
+    """校验启动遮罩：图标、文字、跟随尺寸与关闭时机。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.application = QApplication.instance() or QApplication([])
+        gui.configure_application(cls.application)
+
+    def setUp(self):
+        gui.setTheme(Theme.LIGHT)
+        self.parent = QWidget()
+        self.parent.resize(1180, 780)
+        self.parent.show()
+        self.addCleanup(self.parent.deleteLater)
+
+    def create(self, **kwargs):
+        screen = splash.create_splash(self.parent, **kwargs)
+        self.addCleanup(screen.deleteLater)
+        return screen
+
+    def test_splash_uses_project_icon_and_hides_title_bar(self):
+        screen = self.create()
+        screen.start()
+        self.application.processEvents()
+        # 库自带的标题栏会露出最小化/最大化/关闭按钮，遮罩必须盖掉。
+        self.assertFalse(screen.titleBar.isVisible())
+        self.assertFalse(screen.icon().isNull())
+        self.assertEqual(screen.iconSize(), splash.AppSplashScreen.ICON_SIZE)
+        self.assertEqual(screen.title_label.text(), gui.APP_NAME)
+        self.assertEqual(screen.version_label.text(), gui.version_text())
+        self.assertTrue(screen.isVisible())
+
+    def test_splash_follows_parent_size(self):
+        screen = self.create()
+        screen.start()
+        self.application.processEvents()
+        self.assertEqual(screen.size(), self.parent.size())
+        self.parent.resize(980, 640)
+        self.application.processEvents()
+        self.assertEqual(screen.size(), self.parent.size())
+        # 图标与文字都必须落在遮罩内，缩小时不能被裁到外面。
+        for widget in (
+            screen.iconWidget,
+            screen.title_label,
+            screen.version_label,
+            screen.status_label,
+            screen.progress,
+        ):
+            self.assertGreaterEqual(widget.geometry().top(), 0, widget.objectName())
+            self.assertLessEqual(widget.geometry().bottom(), screen.height())
+
+    def test_splash_finish_is_idempotent(self):
+        screen = self.create(minimum_duration=10_000)
+        screen.start()
+        self.application.processEvents()
+        self.assertFalse(screen.is_finished())
+        screen.finish()
+        self.assertTrue(screen.is_finished())
+        self.assertFalse(screen.isVisible())
+        # 再调一次不应抛异常，也不应重复关闭。
+        screen.finish()
+        self.assertTrue(screen.is_finished())
+
+    def test_splash_closes_after_minimum_duration(self):
+        screen = self.create(minimum_duration=10)
+        screen.start()
+        deadline = time.monotonic() + 5
+        while not screen.is_finished() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertTrue(screen.is_finished())
+        self.assertFalse(screen.isVisible())
+
+    def test_create_splash_ignores_non_widget(self):
+        # 测试会把主窗口整体替换成替身，此时不应尝试创建遮罩。
+        self.assertIsNone(splash.create_splash(object()))
 
 
 class SingleInstanceTests(unittest.TestCase):
