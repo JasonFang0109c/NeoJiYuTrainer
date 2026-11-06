@@ -1,4 +1,4 @@
-"""设置页：界面主题、关闭行为、运行日志等级与数据清理。"""
+"""设置页：界面主题、窗口材质、日志等级、关闭行为与数据清理。"""
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout
@@ -18,6 +18,7 @@ from qfluentwidgets import (
 
 from ..components import SectionCard, page_heading
 from ..models import (
+    FORCED_LEVEL,
     LOG_LEVELS,
     WINDOW_MATERIAL_LABELS,
     WINDOW_MATERIALS,
@@ -137,14 +138,23 @@ class SettingsPage(Page):
         log_row.addWidget(setting_label("运行日志等级", self))
         log_row.addStretch()
         self.log_level_box = ComboBox(self)
-        self.log_level_box.addItems([str(level) for level in LOG_LEVELS])
+        levels = [str(level) for level in LOG_LEVELS]
+        self.log_level_box.addItems(levels)
+        current = str(self.log_store.minimum_level)
         self.log_level_box.setCurrentIndex(
-            LOG_LEVELS.index(self.log_store.minimum_level)
+            levels.index(current) if current in levels else 0
         )
         self.log_level_box.setMinimumWidth(160)
+        if FORCED_LEVEL:
+            # 调试版本固定记录全部等级，下拉框留着只会让人以为能改。
+            self.log_level_box.setEnabled(False)
+            self.log_level_box.setToolTip(
+                "调试版本固定记录 DEBUG 及以上的全部日志，无法调整"
+            )
         self.log_level_box.currentIndexChanged.connect(self._select_log_level)
         log_row.addWidget(self.log_level_box)
         settings_card.body.addLayout(log_row)
+
         self.vbox.addWidget(settings_card)
         self.log_store.levelChanged.connect(self._log_level_changed)
 
@@ -211,6 +221,9 @@ class SettingsPage(Page):
 
     @Slot(str)
     def _log_level_changed(self, level):
-        index = LOG_LEVELS.index(normalize_log_level(level))
+        normalized = str(normalize_log_level(level))
+        levels = [str(level) for level in LOG_LEVELS]
+        if normalized not in levels:
+            return
         with QSignalBlocker(self.log_level_box):
-            self.log_level_box.setCurrentIndex(index)
+            self.log_level_box.setCurrentIndex(levels.index(normalized))
