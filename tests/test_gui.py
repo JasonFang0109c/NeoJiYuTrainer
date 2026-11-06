@@ -10,13 +10,14 @@ import time
 import unittest
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault(
     "QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen"
 )
 
 from PySide6.QtCore import (
+    QBuffer,
     QCoreApplication,
     QEvent,
     QPoint,
@@ -25,7 +26,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QColor, QImage, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -247,8 +248,10 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(heights, {row_height}, card.heading.text())
             offsets = [widget.geometry().top() for widget in card.rows.values()]
             self.assertEqual(offsets, sorted(offsets))
-        # 行高一致后三张卡片总高相同。
-        self.assertEqual(len({card.height() for card in cards}), 1)
+        # 行数与行高都一致的卡片，总高应完全相同；仓库信息多一行来源仓库，
+        # 高度自然比另外三张多一行。
+        two_row = (about.version_card, about.component_card, about.license_card)
+        self.assertEqual(len({card.height() for card in two_row}), 1)
 
     def test_about_links_are_not_clipped(self):
         about = self.show_about_page()
@@ -305,14 +308,20 @@ class GuiTests(unittest.TestCase):
         about = self.window.pages["about"]
         self.assertEqual(about.repository_card.heading.text(), "仓库信息")
         self.assertEqual(about.repository_card.objectName(), "aboutDetailCard")
-        self.assertEqual(sorted(about.repository_card.rows), ["repository", "upstream"])
+        self.assertEqual(
+            sorted(about.repository_card.rows), ["origin", "repository", "thirdparty"]
+        )
         self.assertEqual(
             about.repository_card.rows["repository"].getUrl().toString(),
             "https://github.com/JasonFang0109c/jiyu_attack_next",
         )
         self.assertEqual(
-            about.repository_card.rows["upstream"].getUrl().toString(),
+            about.repository_card.rows["origin"].getUrl().toString(),
             "https://github.com/ht0Ruial/Jiyu_udp_attack",
+        )
+        self.assertEqual(
+            about.repository_card.rows["thirdparty"].getUrl().toString(),
+            "https://github.com/yunsjxh/Third-party-JiYu-Teacher-Endpoint",
         )
         self.assertNotIn(
             "GitHub 仓库", [label.text() for label in about.findChildren(BodyLabel)]
@@ -390,7 +399,7 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.command.editor.toPlainText(), "whoami")
 
     def test_navigation_groups_pages_in_expected_order(self):
-        # 分组顺序固定：远程操作、教师端模拟、设备备注、本机工具。
+        # 分组顺序固定：远程攻击、教师端模拟、设备备注、本机工具。
         panel = self.window.navigationInterface.panel
         top = [
             item.routeKey
@@ -438,6 +447,90 @@ class GuiTests(unittest.TestCase):
         self.window.show_page("appcmd")
         self.assertTrue(group.isExpanded)
         self.assertEqual(self.window.current_page(), "appcmd")
+
+    def test_students_page_shows_preview_and_enables_actions(self):
+        page = self.window.pages["students"]
+        page.set_students([{"address": "10.1.1.5", "preview": self.png_bytes()}])
+        self.assertEqual(page.students.rowCount(), 1)
+        page.students.selectRow(0)
+        self.assertFalse(page.preview_label.pixmap().isNull())
+        self.assertTrue(page.preview_button.isEnabled())
+        self.assertTrue(page.view_button.isEnabled())
+        # 没有缩略图时回到提示文案，按钮也不该保持可点。
+        page.set_students([{"address": "10.1.1.5"}])
+        page.students.selectRow(0)
+        self.assertIn("暂无缩略图", page.preview_label.text())
+        page.students.clearSelection()
+        self.assertFalse(page.preview_button.isEnabled())
+
+    def test_students_page_opens_screen_window_for_selected_host(self):
+        page = self.window.pages["students"]
+        page.set_students([{"address": "10.1.1.5"}])
+        page.students.selectRow(0)
+        with patch.object(gui, "ScreenWindow") as window_class:
+            page.viewRequested.emit()
+        window_class.assert_called_once()
+        self.assertEqual(window_class.call_args.args[0], "10.1.1.5")
+
+    def test_screen_view_maps_click_into_remote_coordinates(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QPixmap as Pixmap
+
+        from app.gui.screen_window import ScreenView
+
+        class Stub:
+            """只为接收转发调用，不需要真实的远控通道。"""
+
+            def __init__(self):
+                self.mouse = []
+
+            def send_mouse(self, action, x, y, data=0):
+                self.mouse.append((action, x, y, data))
+
+            def send_key(self, event, key_up):
+                pass
+
+        stub = Stub()
+        view = ScreenView(stub, None)
+        view.resize(800, 600)
+        pixmap = Pixmap(400, 200)
+        pixmap.fill(QColor("#000000"))
+        view.setPixmap(pixmap)
+        area = view.image_rect()
+        # 400x200 的画面按比例放进 800x600，上下各留 100 像素黑边。
+        self.assertEqual(area.width(), 800)
+        self.assertEqual(area.height(), 400)
+        self.assertEqual(area.y(), 100)
+
+        # 中心点应落在坐标范围的正中间附近，取整方式不同会有几十的偏差。
+        point = view.normalized(area.center())
+        self.assertTrue(32000 <= point[0] <= 33500, point)
+        self.assertTrue(32000 <= point[1] <= 33500, point)
+        # 落在黑边上的点不产生坐标。
+        self.assertIsNone(view.normalized(QPoint(area.center().x(), 10)))
+
+    def test_screen_window_forwards_input_only_after_takeover(self):
+        from app.gui.screen_window import ScreenWindow
+
+        window = ScreenWindow("10.1.1.5")
+        window.control = None
+        window.send_mouse("move", 1, 1)
+        self.assertIsNone(window.control)
+        control = MagicMock()
+        control.port = 55120
+        window.control = control
+        window.send_mouse("leftdown", 100, 200)
+        control.mouse.assert_called_once_with("leftdown", 100, 200, 0)
+        self.assertEqual(window.control_button.text(), "接管键鼠")
+
+    def png_bytes(self):
+        """生成一张最小的 PNG，用来验证缩略图能真正解析成图片。"""
+        image = QImage(8, 8, QImage.Format.Format_RGB32)
+        image.fill(QColor("#0f6cbd"))
+        buffer = QBuffer()
+        buffer.open(QBuffer.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+        return bytes(buffer.data())
 
     def test_home_page_lists_shortcuts_and_function_cards(self):
         home = self.window.pages["home"]

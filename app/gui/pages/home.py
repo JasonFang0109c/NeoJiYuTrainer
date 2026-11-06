@@ -107,10 +107,10 @@ class ActionCard(SimpleCardWidget):
             child.setAttribute(Qt.WA_TransparentForMouseEvents, True)
 
 
-# 分组内的入口：远程操作按使用频率排，本机工具按用途排。
+# 分组内的入口：远程攻击按使用频率排，本机工具按用途排。
 SECTIONS = (
     (
-        "远程操作",
+        "远程攻击",
         (
             (
                 "message",
@@ -147,7 +147,7 @@ SECTIONS = (
                 "students",
                 FIF.PEOPLE,
                 "学生信息",
-                "以教师端模拟身份发送宣告，收集学生机信息、进程与窗口",
+                "以教师端模拟身份发送宣告，收集学生机信息与进程窗口，可看屏幕并接管键鼠",
             ),
         ),
     ),
