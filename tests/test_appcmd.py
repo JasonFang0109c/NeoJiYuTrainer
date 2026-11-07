@@ -313,6 +313,237 @@ class AppCommandCliTests(unittest.TestCase):
         self.assertEqual(self.parse("--students").students, 8)
 
 
+class PowerCommandTests(unittest.TestCase):
+    """关机重启改走应用命令后的负载、URL 归一化与命令行参数。"""
+
+    def parse(self, *arguments):
+        return cli.build_parser().parse_args(["-ip", "10.0.0.1", *arguments])
+
+    def test_power_payload_carries_command_delay_and_text(self):
+        payload = core.appcmd.power_payload(
+            reboot=True, delay=30, force=False, text="请保存作业"
+        )
+        self.assertEqual(struct.unpack("<I", payload[8:12])[0], core.appcmd.CMD_REBOOT)
+        self.assertEqual(struct.unpack("<I", payload[12:16])[0], 30)
+        self.assertIn("请保存作业".encode("utf-16-le"), payload)
+
+    def test_power_payload_force_flag(self):
+        payload = core.appcmd.power_payload(reboot=False, delay=0, force=True)
+        command = struct.unpack("<I", payload[8:12])[0]
+        self.assertEqual(command, core.appcmd.CMD_SHUTDOWN | core.appcmd.CMD_FORCE)
+
+    def test_cli_power_arguments_reach_run_app_operation(self):
+        arguments = self.parse(
+            "-e",
+            "r",
+            "--power-delay",
+            "45",
+            "--power-text",
+            "请保存",
+            "--power-no-force",
+        )
+        with patch.object(
+            cli, "run_app_operation", return_value={"hosts": 1, "sent": 8}
+        ) as run:
+            self.assertTrue(cli.run_power(arguments))
+        payload = run.call_args.args[1]
+        self.assertEqual(struct.unpack("<I", payload[8:12])[0], core.appcmd.CMD_REBOOT)
+        self.assertEqual(struct.unpack("<I", payload[12:16])[0], 45)
+        self.assertEqual(run.call_args.kwargs["channel"], "comd")
+
+    def test_normalize_url_keeps_paths_and_schemes(self):
+        self.assertEqual(core.appcmd.normalize_url("example.com"), "http://example.com")
+        self.assertEqual(
+            core.appcmd.normalize_url("https://example.com"), "https://example.com"
+        )
+        windows_path = "C:" + chr(92) + "Tools" + chr(92) + "a.exe"
+        self.assertEqual(core.appcmd.normalize_url(windows_path), windows_path)
+        unc_path = chr(92) * 2 + "server" + chr(92) + "share"
+        self.assertEqual(core.appcmd.normalize_url(unc_path), unc_path)
+        with self.assertRaises(ValueError):
+            core.appcmd.normalize_url("   ")
+
+    def test_url_action_keeps_local_paths(self):
+        _name, payload, channel, _lock = cli.build_action_payload(
+            self.parse("--url", "C:" + chr(92) + "Tools" + chr(92) + "a.exe")
+        )
+        self.assertEqual(channel, "comd")
+        self.assertNotIn("http://".encode("utf-16-le"), payload)
+
+    def test_shell_and_interactive_arguments_parse(self):
+        arguments = self.parse("--shell", "--shell-port", "0", "--shell-ip", "10.0.0.2")
+        self.assertTrue(arguments.shell)
+        self.assertEqual(arguments.shell_port, 0)
+        self.assertEqual(arguments.shell_ip, "10.0.0.2")
+        self.assertTrue(self.parse("--mouse").mouse)
+        self.assertTrue(self.parse("--control").control)
+
+    def test_kill_accepts_pid_or_name(self):
+        self.assertEqual(self.parse("--kill", "4321").kill, "4321")
+        self.assertEqual(self.parse("--kill", "chrome.exe").kill, "chrome.exe")
+        self.assertEqual(self.parse("--kill-window", "记事本").kill_window, "记事本")
+
+
+NAME_RECORD = {
+    "address": "10.1.1.8",
+    "processes": [(4321, "chrome.exe"), (4322, "chrome.exe"), (9, "notepad.exe")],
+    "windows": [(0x120A3C, "无标题 - 记事本"), (0x120A3D, "命令提示符")],
+}
+
+
+class NameMatchTests(unittest.TestCase):
+    """按进程名与窗口标题在本地已收集的列表里匹配。"""
+
+    def test_match_entries_prefers_exact_then_substring(self):
+        hits = core.match_entries(NAME_RECORD["processes"], "chrome.exe")
+        self.assertEqual(len(hits), 2)
+        self.assertEqual(
+            core.match_entries(NAME_RECORD["processes"], "CHROME"),
+            [(4321, "chrome.exe"), (4322, "chrome.exe")],
+        )
+        self.assertEqual(
+            core.match_entries(NAME_RECORD["processes"], "note"), [(9, "notepad.exe")]
+        )
+        self.assertEqual(core.match_entries(NAME_RECORD["processes"], "nope"), [])
+
+    def test_kill_processes_sends_one_payload_per_match(self):
+        with patch.object(
+            core.teacher,
+            "send_payloads_to_logged_students",
+            return_value=[("10.1.1.8", 2)],
+        ) as send:
+            matched = core.kill_processes([NAME_RECORD], "chrome.exe")
+        self.assertEqual(
+            matched, {"10.1.1.8": [(4321, "chrome.exe"), (4322, "chrome.exe")]}
+        )
+        payloads = send.call_args.args[0]("10.1.1.8")
+        self.assertEqual(len(payloads), 2)
+        self.assertEqual(struct.unpack("<I", payloads[0][12:16])[0], 4)
+
+    def test_kill_processes_reports_missing_match(self):
+        with self.assertRaises(ValueError):
+            core.kill_processes([NAME_RECORD], "nothing.exe")
+
+    def test_close_windows_matches_titles_without_killing(self):
+        with patch.object(
+            core.teacher,
+            "send_payloads_to_logged_students",
+            return_value=[("10.1.1.8", 1)],
+        ) as send:
+            matched = core.close_windows([NAME_RECORD], "记事本")
+        self.assertEqual(matched, {"10.1.1.8": [(0x120A3C, "无标题 - 记事本")]})
+        payloads = send.call_args.args[0]("10.1.1.8")
+        self.assertEqual(struct.unpack("<I", payloads[0][12:16])[0], 3)
+
+    def test_close_windows_reports_missing_match(self):
+        with self.assertRaises(ValueError):
+            core.close_windows([NAME_RECORD], "不存在的窗口")
+
+
+class TeacherChannelTests(unittest.TestCase):
+    """0x05/0x0A/0x0B 与轻量通道 LCMD 的报文布局。"""
+
+    def test_rename_payload_layout(self):
+        payload = appcmd.rename_payload("2-01")
+        self.assertEqual(payload[8:12], struct.pack("<I", 0x05))
+        self.assertEqual(payload[12:16], b"\x00" * 4)
+        self.assertEqual(payload[16:24].decode("utf-16-le"), "2-01")
+        self.assertEqual(payload[24:26], b"\x00\x00")
+
+    def test_rename_payload_rejects_blank_name(self):
+        with self.assertRaises(ValueError):
+            appcmd.rename_payload("   ")
+
+    def test_lock_screen_payload_carries_state(self):
+        locked = appcmd.lock_screen_payload(True)
+        self.assertEqual(locked[8:12], struct.pack("<I", 0x0A))
+        self.assertEqual(locked[12:16], struct.pack("<I", 1))
+        released = appcmd.lock_screen_payload(False)
+        self.assertEqual(released[8:12], struct.pack("<I", 0x0A))
+        self.assertEqual(released[12:16], struct.pack("<I", 0))
+
+    def test_password_payload_follows_text_shape(self):
+        payload = appcmd.unlock_password_payload("1234")
+        self.assertEqual(payload[8:12], struct.pack("<I", 0x0B))
+        self.assertEqual(payload[12:16], b"\x00" * 4)
+        self.assertEqual(payload[16:24].decode("utf-16-le"), "1234")
+        self.assertEqual(payload[24:26], b"\x00\x00")
+
+    def test_lcmd_packet_has_no_transaction_section(self):
+        body = appcmd.close_apps_payload()
+        packet = appcmd.lcmd_packet(body)
+        self.assertEqual(packet[:4], struct.pack("<I", 0x4C434D44))
+        self.assertEqual(packet[4:8], struct.pack("<I", appcmd.COM_VERSION))
+        self.assertEqual(packet[8:12], struct.pack("<I", len(body)))
+        self.assertEqual(packet[12:28], appcmd.TEACHER_GUID.bytes_le)
+        self.assertEqual(packet[28:], body)
+
+    def test_run_app_operation_supports_lcmd_channel(self):
+        body = appcmd.close_apps_payload()
+        with patch.object(core.teacher, "send_lcmd_command", return_value=7) as sender:
+            result = core.run_app_operation(
+                ["10.1.1.8", "10.1.1.9"], body, channel="lcmd", port=4705
+            )
+        self.assertEqual(result["sent"], 14)
+        self.assertEqual(sender.call_count, 2)
+
+    def test_collect_students_forwards_report_kind(self):
+        session = unittest.mock.MagicMock()
+        session.students = {"10.1.1.8": {"address": "10.1.1.8"}}
+        session.__enter__.return_value = session
+        with patch.object(core.teacher, "TeacherSession", return_value=session):
+            core.collect_students(duration=0.1, report_kind=appcmd.REPORT_PROCESSES)
+        session.request_info.assert_called_once_with(
+            "10.1.1.8", appcmd.REPORT_PROCESSES
+        )
+
+    def test_cli_parses_new_actions(self):
+        parser = cli.build_parser()
+        rename = parser.parse_args(["-ip", "10.0.0.1", "--rename", "2-01", "--lcmd"])
+        self.assertEqual(rename.rename, "2-01")
+        self.assertTrue(rename.lcmd)
+        screen = parser.parse_args(["-ip", "10.0.0.1", "--lock-screen"])
+        self.assertTrue(screen.lock_screen)
+        released = parser.parse_args(["-ip", "10.0.0.1", "--unlock-screen"])
+        self.assertTrue(released.unlock_screen)
+        password = parser.parse_args(["-ip", "10.0.0.1", "--screen-password", "1234"])
+        self.assertEqual(password.screen_password, "1234")
+        report = parser.parse_args(["-ip", "10.0.0.1", "--students", "--report", "2"])
+        self.assertEqual(report.report, 2)
+        everything = parser.parse_args(["-ip", "10.0.0.1", "--all-preview", "5"])
+        self.assertEqual(everything.all_preview, 5)
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["-ip", "10.0.0.1", "--report", "9"])
+
+    def test_cli_all_previews_discovers_then_collects(self):
+        arguments = cli.build_parser().parse_args(["--all-preview", "4"])
+        with (
+            patch.object(
+                cli, "collect_students", return_value=[{"address": "10.1.1.8"}]
+            ) as discover,
+            patch.object(cli, "collect_previews", return_value=[]) as collect,
+            patch.object(cli, "save_thumbnail", return_value=None),
+            patch.object(
+                cli, "preview_directory", return_value=unittest.mock.MagicMock()
+            ),
+        ):
+            self.assertTrue(cli.run_all_previews(arguments))
+        discover.assert_called_once()
+        collect.assert_called_once()
+        self.assertEqual(collect.call_args.args[0], ["10.1.1.8"])
+
+    def test_cli_action_payload_uses_lcmd_channel(self):
+        parser = cli.build_parser()
+        arguments = parser.parse_args(["-ip", "10.0.0.1", "--rename", "2-01", "--lcmd"])
+        name, payload, channel, lock = cli.build_action_payload(arguments)
+        self.assertEqual(name, "修改显示名")
+        self.assertEqual(channel, "lcmd")
+        self.assertIsNone(lock)
+        self.assertEqual(payload[8:12], struct.pack("<I", 0x05))
+        plain = parser.parse_args(["-ip", "10.0.0.1", "--rename", "2-01"])
+        self.assertEqual(cli.build_action_payload(plain)[2], "comd")
+
+
 class ScreenProtocolTests(unittest.TestCase):
     """屏幕观看相关报文的逐字节测试。"""
 
