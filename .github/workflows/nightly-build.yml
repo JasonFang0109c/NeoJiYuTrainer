@@ -56,6 +56,8 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ needs.build.outputs.version }}"
+          # 资产文件名用带提交哈希的显示版本，发布说明仍只写带日期的版本号。
+          display="${{ needs.build.outputs.display }}"
           exe_sha256="$(sha256sum dist/JiYuAttackNext.exe | awk '{print $1}')"
           debug_sha256="$(sha256sum dist/JiYuAttackNext_Debug.exe | awk '{print $1}')"
           built_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
@@ -82,11 +84,6 @@ jobs:
           short_sha="${build_commit::7}"
           # 这一条提交带链接，点缩写哈希可以直接跳到对应改动。
           commit_list="$(git log -1 --pretty=format:"- [\`%h\`](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s" "${build_commit}")"
-          # 说明小节收录这条提交的完整提交信息，标题同样带链接。
-          git log -1 --pretty=format:'### [`%h`](https://github.com/'"${GITHUB_REPOSITORY}"'/commit/%H) %s%n%n%b%n' "${build_commit}" > commit-messages.md || true
-          if [[ ! -s commit-messages.md ]]; then
-            echo '本次构建没有可展示的提交信息。' > commit-messages.md
-          fi
           cat > release-notes.md <<EOF
           # Nightly Build ${version}
 
@@ -97,8 +94,8 @@ jobs:
 
           ## Assets
 
-          - \`JiYuAttackNext.exe\`
-          - \`JiYuAttackNext_Debug.exe\`
+          - \`JiYuAttackNext-${display}.exe\`（正常版本，只记录警告与错误）
+          - \`JiYuAttackNext_Debug-${display}.exe\`（调试版本，记录完整日志）
 
           ## SHA256
 
@@ -109,9 +106,6 @@ jobs:
 
           ${commit_list}
 
-          ## Message
-
-          $(cat commit-messages.md)
           EOF
 
       # 同一天只更新同一个预发布，跨天才删除重建：删除重建会触发一次新的
@@ -155,6 +149,20 @@ jobs:
           gh release delete nightly --yes --cleanup-tag
           echo "已删除旧的 nightly 预发布与标签"
 
+      # 资产名带提交哈希，每次构建都是新名字；只发两个产物时，旧名字的资产
+      # 不会被子句覆盖，会一直堆在发布页上，所以复用前先清空。
+      - name: Remove stale nightly assets
+        if: ${{ steps.nightly_state.outputs.reuse == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for asset in $(gh release view nightly --json assets --jq '.assets[].name'); do
+            gh release delete-asset nightly "${asset}" --yes
+            echo "已删除旧资产：${asset}"
+          done
+
       - name: Publish Nightly Build pre-release
         uses: softprops/action-gh-release@v3
         with:
@@ -169,7 +177,8 @@ jobs:
           overwrite_files: true
           make_latest: false
           files: |
-            dist/JiYuAttackNext.exe
+            dist/JiYuAttackNext-${{ needs.build.outputs.display }}.exe
+            dist/JiYuAttackNext_Debug-${{ needs.build.outputs.display }}.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
