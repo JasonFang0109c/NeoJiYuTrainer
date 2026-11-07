@@ -9,10 +9,11 @@ from PySide6.QtCore import (
     QSignalBlocker,
     QSize,
     Qt,
+    QTimer,
     Signal,
     Slot,
 )
-from PySide6.QtGui import QIntValidator, QRegularExpressionValidator, QScreen
+from PySide6.QtGui import QColor, QIntValidator, QRegularExpressionValidator, QScreen
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
@@ -25,6 +26,8 @@ from qfluentwidgets import (
     LineEdit,
     PrimaryPushButton,
     PushButton,
+    ScrollBar,
+    ScrollBarHandleDisplayMode,
     SimpleCardWidget,
     SpinBox,
     SubtitleLabel,
@@ -34,6 +37,54 @@ from qfluentwidgets import (
 )
 
 from .. import core
+
+# 滚动条出现后停留的时长：滚动停下后过一会儿就消失。
+SCROLL_BAR_FADE_MS = 900
+# 滑块宽度固定成 2 像素，组件库默认会随悬停动画涨到 6 像素。
+SCROLL_BAR_HANDLE_SIZE = 2
+
+
+def _keep_thin(bar):
+    """把滑块压回固定尺寸；组件库会在悬停动画里把它改宽。"""
+    if bar.orientation() == Qt.Orientation.Vertical:
+        bar.handle.setFixedWidth(SCROLL_BAR_HANDLE_SIZE)
+    else:
+        bar.handle.setFixedHeight(SCROLL_BAR_HANDLE_SIZE)
+    # 宽度变了，位置也要按新宽度重新算，否则滑块会偏出轨道右缘。
+    bar._adjustHandlePos()
+
+
+def _fade_scroll_bar(bar):
+    """让滚动条只在滚动时短暂出现，且始终是一条很细的淡色滑块。"""
+    if getattr(bar, "_transient_scroll_timer", None) is not None:
+        return
+    bar.setGrooveColor(QColor(0, 0, 0, 0), QColor(255, 255, 255, 0))
+    bar.setHandleColor(QColor(0, 0, 0, 70), QColor(255, 255, 255, 60))
+    bar.setHandleDisplayMode(ScrollBarHandleDisplayMode.ALWAYS)
+    _keep_thin(bar)
+    bar.handle.setOpacity(0)
+
+    timer = QTimer(bar)
+    bar._transient_scroll_timer = timer
+    timer.setSingleShot(True)
+    timer.setInterval(SCROLL_BAR_FADE_MS)
+    timer.timeout.connect(lambda: bar.handle.setOpacity(0))
+
+    def reveal(*_args):
+        bar.handle.setOpacity(1)
+        timer.start()
+
+    # 值变化即用户真的在滚；范围变化说明内容变了，也让它露个面。
+    bar.partnerBar.valueChanged.connect(reveal)
+    bar.partnerBar.rangeChanged.connect(reveal)
+    # 悬停时组件库会把滑块加粗，这里把它压回去。
+    bar.groove.opacityAni.valueChanged.connect(lambda *_: _keep_thin(bar))
+
+
+def soften_scroll_bars(widget):
+    """把区域内所有滚动条调成滚动时才出现的细淡滑块。"""
+    for bar in widget.findChildren(ScrollBar):
+        _fade_scroll_bar(bar)
 
 
 def tool_button(icon, text, parent, callback):
@@ -236,9 +287,8 @@ class Ipv4TargetInput(QWidget):
         for edit, part in zip(self.segments, parts, strict=True):
             if edit.text() == part:
                 continue
-            edit.blockSignals(True)
-            edit.setText(part)
-            edit.blockSignals(False)
+            with QSignalBlocker(edit):
+                edit.setText(part)
             changed = True
         if changed:
             self.textChanged.emit(self.text())
@@ -508,8 +558,7 @@ class StatusFooter:
         self._setter(text)
 
     def finish_status(self):
-        """任务结束时清空状态文字。"""
-        self._setter("")
+        """保留任务结果，供用户在后台任务结束后查看。"""
 
     def set_busy(self, busy):
         """状态行没有按钮，忙碌与否都不需要改动。"""

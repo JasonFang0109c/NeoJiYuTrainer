@@ -47,7 +47,7 @@ from qfluentwidgets import (
 
 from .. import core
 from .build_info import version_text
-from .components import center_dialog
+from .components import center_dialog, soften_scroll_bars
 from .models import (
     CLOSE_BEHAVIOR_QUIT,
     CLOSE_BEHAVIOR_SETTINGS_KEY,
@@ -77,6 +77,7 @@ from .models import (
     portable_settings,
     window_material_available,
 )
+from .navigation import install_sidebar
 from .pages import (
     AboutPage,
     AliasPage,
@@ -372,6 +373,15 @@ class MainWindow(FluentWindow):
         self.first_close_prompt_shown = self._load_first_close_prompt_shown()
         self._quit_requested = False
         self._quit_finished = False
+        self._navigation_closed = False
+        self._navigation_refresh_timer = QTimer(self)
+        self._navigation_refresh_timer.setSingleShot(True)
+        self._navigation_refresh_timer.timeout.connect(self._refresh_navigation)
+        self._task_dispatch_timer = QTimer(self)
+        self._task_dispatch_timer.setSingleShot(True)
+        self._task_dispatch_timer.timeout.connect(self._dispatch_after_task)
+        self._closing_screen_windows = set()
+        self._screen_windows = {}
         self._first_close_dialog_open = False
         self.tray_icon = None
         self.tray_menu = None
@@ -431,11 +441,11 @@ class MainWindow(FluentWindow):
             self.pages["file"],
             self.pages["local"],
             self.pages["firewall"],
-            self.pages["appcmd"],
             self.pages["students"],
         ]
         self._build_navigation()
         self._connect_actions()
+        self._tune_scroll_bars()
         self.logs.info(
             "应用",
             "界面已就绪",
@@ -531,31 +541,15 @@ class MainWindow(FluentWindow):
         super().showEvent(event)
         self._refresh_background_effect()
         # 滚动区要等窗口真正显示才有尺寸，等这一轮事件走完再滚到当前页面。
-        QTimer.singleShot(0, self._refresh_navigation)
-
-    def resizeEvent(self, event):
-        """窗口高度跨过阈值时切换侧边栏的展开与图标模式。"""
-        super().resizeEvent(event)
-        self._sync_navigation_mode()
+        self._navigation_refresh_timer.start()
 
     def _refresh_navigation(self):
-        """重排分组并把当前页面滚进可见区域。"""
-        self._fit_navigation_groups()
+        """把当前页面所在的可见导航项滚进视口。"""
+        if getattr(self, "_navigation_closed", False):
+            return
         current = self.stackedWidget.currentWidget()
         if current is not None:
             self._reveal_navigation_item(current.objectName())
-
-    def _sync_navigation_mode(self):
-        """窗口尺寸变化后重新按实际子项高度排布分组。
-
-        库在窗口宽度变化时会把导航项压回单行高度，子项因此叠在一起，这里补一次。
-        """
-        # 无边框窗口在基类构造里就会触发 resizeEvent，此时导航栏还不存在。
-        if not hasattr(self, "navigationInterface"):
-            return
-        # 启动时页面是在窗口显示前切好的，那时滚动区还没有尺寸，
-        # 这里按当前页面再滚一次，侧边栏才会停在高亮项上。
-        self._refresh_navigation()
 
     def _onThemeChangedFinished(self):
         """主题切换后重新应用模糊，深浅色决定染色与标题栏明暗。"""
@@ -681,6 +675,7 @@ class MainWindow(FluentWindow):
 
     def _build_navigation(self):
         """按功能分组装配左侧导航，底部放日志、设置与关于。"""
+        panel = install_sidebar(self.navigationInterface)
         self.navigationInterface.setExpandWidth(200)
         self.navigationInterface.setMinimumExpandWidth(1050)
         self.navigationInterface.setReturnButtonVisible(False)
@@ -706,83 +701,35 @@ class MainWindow(FluentWindow):
         self.addSubInterface(
             self.pages["about"], FIF.INFO, "关于", NavigationItemPosition.BOTTOM
         )
-        # 首次使用保持图标模式，之后按上次留下的展开状态恢复。
+        panel.expandedChanged.connect(self._save_navigation_expanded)
+        panel.layoutSettled.connect(self._refresh_navigation)
         if normalize_switch(
             self.settings.value(NAVIGATION_EXPANDED_SETTINGS_KEY, None),
             DEFAULT_NAVIGATION_EXPANDED,
         ):
-            self.navigationInterface.expand(useAni=False)
-            # expand(useAni=False) 不发 displayModeChanged，这里补一次记录。
-            self._save_navigation_expanded()
-        self._fit_navigation_groups()
-        # 侧边栏收起再展开时库会重设每个分组的高度，这里补一次，避免子项叠在一起。
-        self.navigationInterface.panel.displayModeChanged.connect(
-            self._navigation_mode_changed
-        )
+            self.expand_navigation()
 
-    def _navigation_mode_changed(self, _mode):
-        """记住侧边栏的展开状态，并按新的宽度重算分组高度。"""
-        self._refresh_navigation()
-        self._save_navigation_expanded()
+    def _tune_scroll_bars(self):
+        """侧边栏滚动条永不显示，内容区滚动条调细、调淡且滚动时出现。"""
+        panel = self.navigationInterface.panel
+        panel.scrollArea.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        panel.scrollArea.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        for page in self.pages.values():
+            soften_scroll_bars(page)
 
-    def _save_navigation_expanded(self):
-        """把侧边栏是否展开写进设置，下次启动据此恢复。
+    def expand_navigation(self):
+        """直接展开侧边栏，供启动恢复与截图共用。"""
+        self.navigationInterface.expand(useAni=False)
 
-        首次使用没有这个键，默认保持图标模式。
-        """
-        self.settings.set_value(
-            NAVIGATION_EXPANDED_SETTINGS_KEY,
-            not self.navigationInterface.panel.isCollapsed(),
-        )
+    def _remember_navigation_group(self, route, expanded):
+        """保存用户选择的分组状态，显示模式变化不改写它。"""
+        self.settings.set_value("gui/window/navigation_%s" % route, expanded)
         self.settings.sync()
 
-    def _fit_navigation_groups(self):
-        """让分组高度与其子项数量一致。
-
-        expand() 会把每个导航项重新压成单行高度，子项因此叠在一起，
-        所以展开之后再按布局的实际尺寸把分组撑开。
-        """
-        # 分组展开与否跟着侧边栏的展开状态走：面板收起时分组也要收起来，
-        # 只按 node.isExpanded 判断会拿到过期状态，子项留在画面上互相压字。
-        panel = self.navigationInterface.panel
-        # 分组跟着侧边栏的展开状态走，内容超高由外层滚动区负责，不需要按窗口高度取舍。
-        expanded = not panel.isCollapsed() and panel.width() >= panel.expandWidth
-        for route, _icon, _title, _children in NAVIGATION_GROUPS:
-            node = panel.widget(route)
-            node.setExpanded(expanded, ani=False)
-            node.vBoxLayout.activate()
-            # 只调高度，宽度交给布局：临时固定宽度会让分组在展开后留着旧尺寸，
-            # 表现为父项没有文字、点开也看不到子项。
-            node.setFixedHeight(
-                node.sizeHint().height() if expanded else node.itemWidget.height()
-            )
-        self._apply_navigation_minimum_height()
-
-    def _relayout_navigation(self):
-        """分组展开或收起后按实际子项重算高度，并刷新外层滚动区。
-
-        分组的展开与收起互不影响，几个分组可以同时打开；高度超出可视区域时
-        由导航区自己的滚动条处理，不会把子项压到下一个分组标题上。
-        """
-        if getattr(self, "_relaying_navigation", False):
-            return
-        self._relaying_navigation = True
-        try:
-            panel = self.navigationInterface.panel
-            for group_route, _icon, _title, _children in NAVIGATION_GROUPS:
-                group = panel.widget(group_route)
-                if group is None:
-                    continue
-                group.vBoxLayout.activate()
-                group.setFixedHeight(
-                    group.sizeHint().height()
-                    if group.isExpanded
-                    else group.itemWidget.height()
-                )
-            panel.scrollLayout.activate()
-            panel.scrollWidget.adjustSize()
-        finally:
-            self._relaying_navigation = False
+    def _save_navigation_expanded(self, expanded):
+        """把侧边栏最后一次收展请求写进设置。"""
+        self.settings.set_value(NAVIGATION_EXPANDED_SETTINGS_KEY, expanded)
+        self.settings.sync()
 
     def _apply_navigation_minimum_height(self):
         """按导航内容设置侧边栏最小高度，但不让它把窗口顶高。
@@ -811,17 +758,17 @@ class MainWindow(FluentWindow):
             tooltip=title,
         )
         node = self.navigationInterface.panel.widget(route)
-        # 先展开再加子项：insertChild 只在父项已展开时才把高度算进去，
-        # 反过来先加子项会让它们全部挤在同一行里。
-        node.setExpanded(True, ani=False)
-        # 侧边栏收起时会先把展开状态存下来，不打开这一项就恢复不回去。
-        node.setRememberExpandState(True)
         for key, child_icon, child_title in children:
             self.addSubInterface(self.pages[key], child_icon, child_title, parent=route)
-        # 用户点分组后要让后面的项重新排列，否则子项会压到下一个分组标题上。
-        # setExpanded 默认不走动画、不会发 expanded 信号，只能挂点击信号。
-        node.itemWidget.itemClicked.connect(
-            lambda *_ignored: self._relayout_navigation()
+        node.setExpanded(
+            normalize_switch(
+                self.settings.value("gui/window/navigation_%s" % route, None), True
+            )
+        )
+        node.expansionChanged.connect(
+            lambda expanded, route=route: self._remember_navigation_group(
+                route, expanded
+            )
         )
         self._apply_navigation_minimum_height()
         return node
@@ -876,8 +823,7 @@ class MainWindow(FluentWindow):
 
     def show_page(self, key):
         """切换到指定页面，并展开它所属的父级导航项。"""
-        # 应用命令挂在学生信息下面，直接切过去时父项仍是收起的，
-        # 侧边栏看不出当前位置，所以先把父项展开。
+        # 页面可能从首页快捷入口打开，先恢复所属分组，保持导航位置可见。
         page = self.pages[key]
         parent_key = getattr(page, "parentRouteKey", None) or getattr(
             self.navigationInterface.panel.items.get(key), "parentRouteKey", None
@@ -900,9 +846,13 @@ class MainWindow(FluentWindow):
         item = panel.widget(key)
         if item is None:
             return
-        # 先按实际子项高度排一次，滚动位置才会算在排好的布局上。
-        self._relayout_navigation()
-        panel.scrollArea.ensureWidgetVisible(item, 0, 12)
+        area = panel.scrollArea
+        # 图标模式下定位父项，隐藏子项的旧坐标不参与滚动。
+        while item.isHidden() and item.treeParent is not None:
+            item = item.treeParent
+        panel.scrollLayout.activate()
+        area.ensureWidgetVisible(item, area.viewport().width(), 12)
+        area.horizontalScrollBar().setValue(0)
 
     def current_page(self):
         """返回当前页面名。"""
@@ -1470,7 +1420,6 @@ class MainWindow(FluentWindow):
             self._notify("请选择学生", "先在列表里选一台学生机", "警告")
             return
         records = {item.get("address"): item for item in page.records}
-        cancel_event = Event()
         self._begin_task(
             "students",
             TaskWorker(
@@ -1480,7 +1429,6 @@ class MainWindow(FluentWindow):
                 page.teacher_input.text().strip() or "1",
                 self.connection_state.values["port"],
                 records,
-                cancel_event=cancel_event,
             ),
             self._students_finished,
             self._local_failed,
@@ -1505,7 +1453,6 @@ class MainWindow(FluentWindow):
         self.logs.info(
             "学生信息", "结束进程", "目标：%s；进程号：%d" % (host, process_id)
         )
-        cancel_event = Event()
         self._begin_task(
             "students",
             TaskWorker(
@@ -1514,7 +1461,6 @@ class MainWindow(FluentWindow):
                 process_id,
                 page.channel_input.value(),
                 self.connection_state.values["port"],
-                cancel_event=cancel_event,
             ),
             self._students_action_finished,
             self._local_failed,
@@ -1549,14 +1495,28 @@ class MainWindow(FluentWindow):
         )
 
     def probe_screen_port(self):
-        """只探测学生端画面端口能否连上，不请求任何画面内容。"""
+        """在后台探测学生端画面端口，不请求画面内容。"""
+        if self.thread is not None:
+            self.logs.warning("屏幕画面", "已有任务在运行，端口检查未开始")
+            return
         page = self.pages["screen"]
         host = page.host()
         if not host:
             self._notify("请填写地址", "先填写要检查的学生地址", "警告")
             return
+        self.logs.info("屏幕画面", "开始检查画面端口", "目标：%s" % host)
+        self._begin_task(
+            "screen",
+            TaskWorker(probe_screen, host),
+            self._screen_probe_finished,
+            self._local_failed,
+        )
         page.set_status("正在检查 %s 的画面端口…" % host)
-        reachable, detail = core.probe(host, timeout=PROBE_TIMEOUT)
+
+    @Slot(object)
+    def _screen_probe_finished(self, result):
+        host, reachable, detail = result
+        page = self.pages["screen"]
         if reachable:
             page.set_status("%s 的画面端口可连，可以点“观看画面”" % host)
             self.logs.info("屏幕画面", "画面端口可连", "目标：%s" % host)
@@ -1589,17 +1549,38 @@ class MainWindow(FluentWindow):
         page.set_status("已打开 %s 的画面窗口，正在接管" % host)
 
     def _open_screen_window(self, host, channel, take_control):
-        """创建画面窗口，需要接管时等窗口画出第一帧再发远控请求。"""
-        window = ScreenWindow(host, self.connection_state.values["port"], channel, self)
+        """复用同目标画面窗口，重开时等待旧连接完成清理。"""
+        key = (host, channel)
+        port = self.connection_state.values["port"]
+        window = self._screen_windows.get(key)
+        if window is None:
+            window = ScreenWindow(host, port, channel, self)
+            self._screen_windows[key] = window
+            identity = id(window)
+            window.destroyed.connect(
+                lambda _object=None, key=key, identity=identity: (
+                    self._forget_screen_window(key, identity)
+                )
+            )
+        elif window.port != port:
+            if window.control is not None:
+                window.take_control()
+            window.port = port
         window.show()
+        window.raise_()
+        window.activateWindow()
         if take_control:
-            # 接管请求要等窗口先把画面画出来，否则用户看不到自己接管的是哪一台。
-            QTimer.singleShot(600, window.take_control)
+            window.request_control()
         self.logs.info(
             "屏幕画面",
             "打开屏幕观看",
             "目标：%s；自动接管：%s" % (host, "是" if take_control else "否"),
         )
+
+    def _forget_screen_window(self, key, identity):
+        window = self._screen_windows.get(key)
+        if window is not None and id(window) == identity:
+            self._screen_windows.pop(key)
 
     @Slot(object)
     def _mess_finished(self, result):
@@ -1887,7 +1868,7 @@ class MainWindow(FluentWindow):
         self.active_started_at = None
         if self.close_after_task:
             self._task_queue.clear()
-            QTimer.singleShot(0, self.close)
+            self._task_dispatch_timer.start(0)
         else:
             self._set_busy(False)
         self.active_kind = ""
@@ -1903,7 +1884,22 @@ class MainWindow(FluentWindow):
                 ),
             )
         if self._task_queue and not self.close_after_task:
-            QTimer.singleShot(0, self._start_next_task)
+            self._task_dispatch_timer.start(0)
+
+    def _dispatch_after_task(self):
+        if self._navigation_closed:
+            return
+        if self.close_after_task:
+            self.close()
+        else:
+            self._start_next_task()
+
+    def _screen_shutdown_finished(self):
+        if self._closing_screen_windows and all(
+            window.shutdown_complete for window in self._closing_screen_windows
+        ):
+            self._closing_screen_windows.clear()
+            self._task_dispatch_timer.start(0)
 
     def _start_next_task(self):
         """取出队首任务继续执行。"""
@@ -2297,9 +2293,12 @@ class MainWindow(FluentWindow):
                 self._quit_requested = True
 
         effective_behavior = selected_behavior or self.close_behavior
-        if not self._quit_requested and effective_behavior == CLOSE_BEHAVIOR_TRAY:
+        if (
+            not self._quit_requested
+            and effective_behavior == CLOSE_BEHAVIOR_TRAY
+            and self._hide_to_tray()
+        ):
             event.ignore()
-            self._hide_to_tray()
             return
 
         if self.thread is not None and self.thread.isRunning():
@@ -2318,6 +2317,22 @@ class MainWindow(FluentWindow):
             self.cancel_task()
             event.ignore()
             return
+        self._quit_requested = True
+        self.close_after_task = True
+        self.pages["shell"].stop_listen()
+        screen_windows = self.findChildren(ScreenWindow)
+        for window in screen_windows:
+            if (
+                window not in self._closing_screen_windows
+                and not window.shutdown_complete
+            ):
+                self._closing_screen_windows.add(window)
+                window.shutdownFinished.connect(self._screen_shutdown_finished)
+            window.close()
+        if any(not window.shutdown_complete for window in screen_windows):
+            event.ignore()
+            return
+        self._closing_screen_windows.clear()
         for page in self.task_pages:
             page.footer.ring.stop()
         self.logs.info("应用", "应用退出", "关闭行为：%s" % self.close_behavior)
@@ -2325,6 +2340,9 @@ class MainWindow(FluentWindow):
         instance = getattr(self, "single_instance", None)
         if instance is not None:
             instance.close()
+        self._navigation_closed = True
+        self._navigation_refresh_timer.stop()
+        self._task_dispatch_timer.stop()
         super().closeEvent(event)
         if not event.isAccepted():
             return
@@ -2467,6 +2485,12 @@ def terminate_process(host, process_id, channel=1, port=4705, report=None):
         report,
     )
     return {"sent": sent, "message": "已请求结束进程 %d" % process_id}
+
+
+def probe_screen(host, report=None):
+    """在后台检查画面端口，返回原目标地址及探测结果。"""
+    reachable, detail = core.probe(host, timeout=PROBE_TIMEOUT)
+    return host, reachable, detail
 
 
 def probe_local(report=None):
