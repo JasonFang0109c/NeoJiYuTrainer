@@ -145,22 +145,29 @@ def _name_field(teacher_name, channel):
     return (characters << 17) | channel, encoded, characters
 
 
-def oonc_packet(local_ip, sequence=0):
+def oonc_packet(local_ip, sequence=0, channel=1):
     """构造在线宣告包 ``OONC``。
+
+    尾部的两个字段是教师所在频道号，抓包可见真实教师端在频道 2 时填
+    ``2, 2``。学生端会拿它和自己的频道比对，写死 1 时频道 2 以上的学生
+    机直接忽略宣告。
 
     Args:
         local_ip: 本机在教室网段的地址。
         sequence: 递增序号，学生端只用来判断宣告是否新鲜。
+        channel: 频道号，1 到 32。
 
     Returns:
         bytes: 完整报文。
     """
+    if not 1 <= channel <= 32:
+        raise ValueError("频道号必须在 1 到 32 之间")
     return (
         struct.pack("<II", OONC_MAGIC, COM_VERSION)
         + struct.pack("<I", 16)
         + TEACHER_GUID.bytes_le
         + _address(local_ip)
-        + struct.pack("<III", 1, 1, sequence & 0xFFFFFFFF)
+        + struct.pack("<III", channel, channel, sequence & 0xFFFFFFFF)
     )
 
 
@@ -259,6 +266,33 @@ def dmoc_packet(local_ip):
         + bytes.fromhex("ce90fd383df5844c857fa35183c051f3")
         + body
     )
+
+
+def anno_packets(local_ip):
+    """返回会话通道上的两条 ``ANNO`` 宣告。
+
+    真实教师端每 0.7 秒往会话组播补一次 ``ANNO``：第一条只声明会话类型，
+    第二条带上本机地址与两个固定的服务标识。学生端据此判定教师仍然在线。
+
+    Args:
+        local_ip: 本机在教室网段的地址。
+
+    Returns:
+        list[bytes]: 两条完整报文。
+    """
+    marker = struct.pack("<I", 0x0D5AD030)
+    brief = struct.pack("<II", ANNO_MAGIC, 1)
+    detail = (
+        struct.pack("<III", ANNO_MAGIC, 1, 1)
+        + b"\x00" * 8
+        + _address(local_ip)
+        + marker
+        + b"\x00" * 4
+        + marker
+        + struct.pack("<I", 1)
+        + b"\x00" * 32
+    )
+    return [brief, detail]
 
 
 def comd_packet(payload, magic=COM_MAGIC, command_code=APP_COMMAND_CODE, transaction=0):

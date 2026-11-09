@@ -163,7 +163,7 @@ class GuiTests(unittest.TestCase):
         self.assertFalse(self.window.windowIcon().isNull())
         # 首页加 10 个功能页：文本消息、文件传送、设备操作、远程命令、设备备注、
         # 应用命令、学生信息、本机信息、防火墙、运行日志，另有设置与关于。
-        self.assertEqual(self.window.stackedWidget.count(), 18)
+        self.assertEqual(self.window.stackedWidget.count(), 19)
         self.assertEqual(self.window.current_page(), "home")
         self.assertEqual(self.state.values["target"], "")
         self.assertEqual(self.state.values["port"], 4705)
@@ -413,7 +413,7 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.command.editor.toPlainText(), "whoami")
 
     def test_navigation_groups_pages_in_expected_order(self):
-        # 分组顺序固定：远程攻击、教师端模拟、设备备注、本机工具。
+        # 分组顺序固定：解除限制、远程攻击、教师端模拟、设备备注、本机工具。
         panel = self.window.navigationInterface.panel
         top = [
             item.routeKey
@@ -425,6 +425,7 @@ class GuiTests(unittest.TestCase):
             top,
             [
                 "home",
+                "group_restriction",
                 "group_remote",
                 "group_teacher",
                 "aliases",
@@ -442,6 +443,10 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(
             [child.text() for child in panel.widget("group_local").treeChildren],
             ["本机信息", "防火墙"],
+        )
+        self.assertEqual(
+            [child.text() for child in panel.widget("group_restriction").treeChildren],
+            ["启停学生端"],
         )
 
     def test_navigation_groups_have_no_header_text(self):
@@ -932,6 +937,160 @@ class GuiTests(unittest.TestCase):
         with patch.object(core, "collect_previews", return_value={}) as collect:
             worker.run()
         collect.assert_called_once()
+
+    def test_students_serve_button_starts_and_stops_session(self):
+        page = self.window.pages["students"]
+        fake = MagicMock()
+        fake.students = {"10.1.1.8": {"address": "10.1.1.8", "info": {"name": "PC-01"}}}
+        with patch.object(core, "TeacherSession", return_value=fake) as factory:
+            self.window.toggle_serve()
+            factory.assert_called_once()
+            fake.start.assert_called_once_with()
+            self.assertIs(self.window._serve_session, fake)
+            self.assertTrue(self.window._serve_timer.isActive())
+            # 常驻期间不允许改频道与教师名，否则会和已建立的会话不一致。
+            self.assertFalse(page.channel_input.isEnabled())
+            self.window.toggle_serve()
+        fake.stop.assert_called_once_with()
+        self.assertIsNone(self.window._serve_session)
+        self.assertFalse(self.window._serve_timer.isActive())
+        self.assertTrue(page.channel_input.isEnabled())
+
+    def test_student_process_page_switches_single_button(self):
+        page = self.window.pages["studentproc"]
+        page.set_processes([])
+        self.assertEqual(page.toggle_button.text(), "启动学生端")
+        self.assertTrue(page.toggle_button.isEnabled())
+        self.assertTrue(page.exe_input.isEnabled())
+        self.assertIn("没有正在运行", page.status.text())
+        page.set_processes(
+            [
+                {
+                    "pid": 17600,
+                    "name": "StudentMain.exe",
+                    "ports": [4705, 51767],
+                    "path": "",
+                    "genuine": False,
+                }
+            ]
+        )
+        # 有进程时同一个按钮变成结束，路径输入框锁住以免误改。
+        self.assertEqual(page.toggle_button.text(), "结束学生端")
+        self.assertFalse(page.exe_input.isEnabled())
+        self.assertEqual(page.table.item(0, 2).text(), "4705、51767")
+        self.assertTrue(page.is_running())
+        # 任务进行中按钮要禁用，避免重复提权。
+        page.set_busy(True)
+        self.assertFalse(page.toggle_button.isEnabled())
+        page.set_busy(False)
+        self.assertTrue(page.toggle_button.isEnabled())
+
+    def test_toggle_local_student_stops_when_running(self):
+        record = {
+            "pid": 17600,
+            "name": "StudentMain.exe",
+            "ports": [4705],
+            "path": "",
+            "genuine": False,
+        }
+        with (
+            patch.object(self.window, "_begin_task") as begin_task,
+            patch.object(self.window, "thread", None),
+            patch.object(core, "find_student_processes", return_value=[record]),
+            patch.object(
+                core,
+                "stop_student_processes",
+                return_value=[{"pid": 17600, "success": True}],
+            ) as stop,
+        ):
+            self.window.toggle_local_student()
+            worker = begin_task.call_args.args[1]
+            self.assertEqual(begin_task.call_args.args[0], "studentproc")
+            worker.run()
+        # 后台任务会额外传入进度回调，这里只核对结束的进程号。
+        self.assertEqual(stop.call_args.args, ([17600],))
+
+    def test_toggle_local_student_starts_when_idle(self):
+        page = self.window.pages["studentproc"]
+        page.exe_input.setText(" ")
+        with (
+            patch.object(self.window, "_begin_task") as begin_task,
+            patch.object(self.window, "thread", None),
+            patch.object(core, "find_student_processes", return_value=[]),
+            patch.object(
+                core,
+                "start_student_process",
+                return_value=[
+                    {
+                        "path": "C:/x/StudentMain.exe",
+                        "success": True,
+                        "output": "已启动",
+                    }
+                ],
+            ) as start,
+        ):
+            self.window.toggle_local_student()
+            self.assertEqual(begin_task.call_args.args[0], "studentproc")
+            worker = begin_task.call_args.args[1]
+            worker.run()
+        # 输入框只有空格时按留空处理，交给核心自动查找路径。
+        self.assertEqual(start.call_args.args, (None,))
+
+    def test_busy_state_handles_page_without_status_bar(self):
+        page = self.window.pages["studentproc"]
+        page.set_processes(
+            [
+                {
+                    "pid": 17600,
+                    "name": "StudentMain.exe",
+                    "ports": [4705],
+                    "path": "",
+                    "genuine": False,
+                }
+            ]
+        )
+        # 本机进程页没有状态栏，忙碌开关要走页面自己的按钮控制。
+        self.window.active_kind = "studentproc"
+        self.window._set_busy(True)
+        self.assertFalse(page.toggle_button.isEnabled())
+        self.window._set_busy(False)
+        self.assertTrue(page.toggle_button.isEnabled())
+        self.window.active_kind = ""
+
+    def test_student_process_page_has_no_manual_refresh_button(self):
+        page = self.window.pages["studentproc"]
+        # 列表改成自动刷新，页面上不再保留手动刷新入口。
+        self.assertFalse(hasattr(page, "refresh_button"))
+        self.assertFalse(hasattr(page, "refreshRequested"))
+
+    def test_show_studentproc_page_starts_polling_timer(self):
+        self.window.show_page("studentproc")
+        self.assertTrue(self.window._studentproc_timer.isActive())
+        self.window.show_page("home")
+        self.assertFalse(self.window._studentproc_timer.isActive())
+
+    def test_studentproc_poll_updates_button_when_state_changes(self):
+        page = self.window.pages["studentproc"]
+        page.set_processes([])
+        record = {
+            "pid": 17600,
+            "name": "StudentMain.exe",
+            "ports": [4705],
+            "path": "",
+            "genuine": False,
+        }
+        with (
+            patch.object(self.window, "thread", None),
+            patch.object(core, "find_student_processes", return_value=[record]),
+        ):
+            self.window._poll_student_processes()
+        self.assertEqual(page.toggle_button.text(), "结束学生端")
+        with (
+            patch.object(self.window, "thread", None),
+            patch.object(core, "find_student_processes", return_value=[]),
+        ):
+            self.window._poll_student_processes()
+        self.assertEqual(page.toggle_button.text(), "启动学生端")
 
     def test_app_command_page_covers_new_operations(self):
         page = self.window.pages["appcmd"]

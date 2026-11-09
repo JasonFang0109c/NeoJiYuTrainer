@@ -96,6 +96,7 @@ from .pages import (
     ScreenPage,
     SettingsPage,
     ShellPage,
+    StudentProcessPage,
     StudentsPage,
 )
 from .preview_window import PreviewGridWindow
@@ -136,6 +137,7 @@ CATEGORIES = {
     "file": "文件传送",
     "local": "本机信息",
     "firewall": "防火墙",
+    "studentproc": "解除限制",
 }
 
 
@@ -297,6 +299,12 @@ NAVIGATION_ALIASES_AFTER = "group_teacher"
 
 NAVIGATION_GROUPS = (
     (
+        "group_restriction",
+        FIF.SPEED_OFF,
+        "解除限制",
+        (("studentproc", FIF.POWER_BUTTON, "启停学生端"),),
+    ),
+    (
         "group_remote",
         FIF.GLOBE,
         "远程攻击",
@@ -390,6 +398,15 @@ class MainWindow(FluentWindow):
         self._blackscreen_channel = 1
         self._pending_blackscreen = None
         self._preview_window = None
+        # 常驻教师端由后台线程持续宣告并收包，界面只按固定节奏刷新列表。
+        self._serve_session = None
+        self._serve_timer = QTimer(self)
+        self._serve_timer.setInterval(500)
+        self._serve_timer.timeout.connect(self._refresh_serve)
+        # 学生端可能被课堂软件自己拉起或结束，页面可见时按节奏轮询状态。
+        self._studentproc_timer = QTimer(self)
+        self._studentproc_timer.setInterval(STUDENT_POLL_INTERVAL)
+        self._studentproc_timer.timeout.connect(self._poll_student_processes)
         self._closing_screen_windows = set()
         self._screen_windows = {}
         self._first_close_dialog_open = False
@@ -428,6 +445,7 @@ class MainWindow(FluentWindow):
             "aliases": AliasPage(self.connection_state, self, logs=self.logs),
             "local": LocalPage(self),
             "firewall": FirewallPage(self),
+            "studentproc": StudentProcessPage(self),
             "logs": LogPage(self.logs, self),
             "settings": SettingsPage(
                 self.logs, self.close_behavior, self.window_material, self
@@ -801,12 +819,14 @@ class MainWindow(FluentWindow):
         self.pages["students"].refreshRequested.connect(self.refresh_students)
         self.pages["students"].killRequested.connect(self.kill_student_process)
         self.pages["students"].previewAllRequested.connect(self.preview_all_students)
+        self.pages["students"].serveRequested.connect(self.toggle_serve)
         self.pages["chat"].footer.requested.connect(self.start_chat)
         self.pages["closewindow"].footer.requested.connect(self.start_close_window)
         self.pages["screen"].previewRequested.connect(self.refresh_preview)
         self.pages["screen"].viewRequested.connect(self.watch_screen)
         self.pages["screen"].probeRequested.connect(self.probe_screen_port)
         self.pages["control"].controlRequested.connect(self.start_remote_control)
+        self.pages["studentproc"].toggleRequested.connect(self.toggle_local_student)
         for page in self.task_pages:
             page.footer.cancelled.connect(self.cancel_task)
             page.footer.viewLogs.connect(lambda: self.show_page("logs"))
@@ -846,6 +866,12 @@ class MainWindow(FluentWindow):
             node.setExpanded(True, ani=False)
         self.switchTo(page)
         self._reveal_navigation_item(key)
+        # 进页先查一次，随后开轮询；离开本页就停，避免后台白白扫进程。
+        if key == "studentproc":
+            self.refresh_student_processes()
+            self._studentproc_timer.start()
+        else:
+            self._studentproc_timer.stop()
 
     def _reveal_navigation_item(self, key):
         """把当前页面对应的导航项滚进可见区域。
@@ -1328,6 +1354,159 @@ class MainWindow(FluentWindow):
             self._local_failed,
         )
 
+    def refresh_student_processes(self):
+        """刷新本机学生端进程列表。"""
+        self.pages["studentproc"].set_busy(True)
+        try:
+            processes = core.find_student_processes()
+        except (RuntimeError, OSError) as error:
+            self.pages["studentproc"].set_processes([])
+            self.pages["studentproc"].set_busy(False)
+            self.logs.error("解除限制", "查询学生端进程失败", "异常：%s" % error)
+            self._notify("查询学生端进程失败", str(error), "错误")
+            return
+        self.pages["studentproc"].set_processes(processes)
+        self.pages["studentproc"].set_busy(False)
+        self.logs.info("解除限制", "已刷新学生端进程列表", "共 %d 个" % len(processes))
+        if not processes:
+            self._notify("未发现学生端", "本机没有正在运行的学生端进程", "信息")
+
+    @Slot()
+    def _poll_student_processes(self):
+        """页面可见时刷新学生端状态，让按钮始终表示当前能做的事。"""
+        if self.thread is not None:
+            return
+        page = self.pages["studentproc"]
+        try:
+            processes = core.find_student_processes()
+        except (RuntimeError, OSError):
+            return
+        # 只在进程集合变化时重绘，避免每两秒刷一次表打断选择。
+        if [item["pid"] for item in processes] == [
+            item["pid"] for item in page.processes
+        ]:
+            return
+        page.set_processes(processes)
+        self.logs.debug(
+            "解除限制",
+            "学生端状态变化",
+            "当前进程：%s"
+            % ("、".join(str(item["pid"]) for item in processes) or "无"),
+        )
+
+    def toggle_local_student(self):
+        """单按钮入口：按当前状态决定启动还是结束学生端。"""
+        if self.thread is not None:
+            self.logs.warning(
+                "解除限制",
+                "已有任务在运行，启停学生端未开始",
+                "当前任务：%s" % (self.active_kind or "无"),
+            )
+            return
+        try:
+            processes = core.find_student_processes()
+        except (RuntimeError, OSError) as error:
+            self.logs.error("解除限制", "查询学生端进程失败", "异常：%s" % error)
+            self._notify("查询学生端进程失败", str(error), "错误")
+            return
+        self.pages["studentproc"].set_processes(processes)
+        if processes:
+            self.stop_local_student()
+        else:
+            self.start_local_student()
+
+    def start_local_student(self):
+        """确认后启动本机学生端，必要时走 UAC 提权。"""
+        if self.thread is not None:
+            self.logs.warning("解除限制", "已有任务在执行", "请等当前任务结束后再试")
+            return
+        page = self.pages["studentproc"]
+        if page.processes:
+            self._notify("学生端已在运行", "先结束再启动", "警告")
+            return
+        if not self._confirm(
+            "确认启动学生端",
+            "将按需以管理员权限启动本机极域学生端，启动后本机会重新受课堂管理。",
+        ):
+            return
+        page.set_busy(True)
+        self._begin_task(
+            "studentproc",
+            TaskWorker(core.start_student_process, page.exe_path()),
+            self._start_student_finished,
+            self._local_failed,
+        )
+
+    @Slot(object)
+    def _start_student_finished(self, results):
+        """启动结束后提示结果并刷新进程列表。"""
+        failed = [item for item in results if not item.get("success")]
+        for item in failed:
+            self.logs.error(
+                "解除限制",
+                "启动学生端失败",
+                "程序：%s；%s" % (item.get("path", ""), item.get("output", "")),
+            )
+        if failed:
+            self._notify("启动学生端失败", "见运行日志", "错误")
+        else:
+            path = results[0].get("path", "") if results else ""
+            self.logs.info("解除限制", "已启动学生端", "程序：%s" % path)
+            self._notify("已启动学生端", path, "成功")
+        self.refresh_student_processes()
+
+    def stop_local_student(self):
+        """确认后结束本机学生端进程，必要时走 UAC 提权。"""
+        if self.thread is not None:
+            self.logs.warning(
+                "解除限制",
+                "已有任务在运行，结束学生端未开始",
+                "当前任务：%s" % (self.active_kind or "无"),
+            )
+            return
+        processes = self.pages["studentproc"].processes
+        if not processes:
+            self._notify(
+                "没有可结束的进程", "列表每 2 秒自动刷新，稍等一下再试", "警告"
+            )
+            return
+        names = "、".join(
+            "PID %d %s" % (item["pid"], item["name"]) for item in processes
+        )
+        if not self._confirm(
+            "确认结束学生端",
+            "结束本机学生端进程（%s）？\n结束时可能弹出管理员授权，请选择“是”。"
+            % names,
+        ):
+            self.logs.info("解除限制", "用户取消了结束学生端", "目标：%s" % names)
+            return
+        self.logs.info("解除限制", "开始结束学生端进程", "目标：%s" % names)
+        self.pages["studentproc"].set_busy(True)
+        self._begin_task(
+            "studentproc",
+            TaskWorker(
+                core.stop_student_processes,
+                [item["pid"] for item in processes],
+            ),
+            self._stop_student_finished,
+            self._local_failed,
+        )
+
+    def _stop_student_finished(self, results):
+        """处理结束学生端的结果，并刷新列表。"""
+        self.pages["studentproc"].set_busy(False)
+        failed = [item for item in results if not item.get("success")]
+        if failed:
+            detail = "；".join(
+                "PID %d %s" % (item["pid"], item["output"]) for item in failed
+            )
+            self.logs.error("解除限制", "部分学生端进程未能结束", "失败：%s" % detail)
+            self._notify("部分进程未能结束", detail, "错误")
+        else:
+            self.logs.info("解除限制", "已结束学生端进程", "共 %d 个" % len(results))
+            self._notify("已结束学生端", "共结束 %d 个进程" % len(results), "成功")
+        self.refresh_student_processes()
+
     def start_app_command(self):
         """校验目标后把选中的应用命令发给全部目标设备。"""
         if self.thread is not None:
@@ -1543,6 +1722,103 @@ class MainWindow(FluentWindow):
             self._students_finished,
             self._local_failed,
         )
+
+    def toggle_serve(self):
+        """开始或停止常驻教师端会话。
+
+        真实教师端是常驻进程，学生端只认持续的宣告；一次性宣告结束后学生端
+        下一次心跳就会判定教师离线，所以这里默认常驻而不是发一轮就结束。
+        """
+        if self._serve_session is not None:
+            self.stop_serve()
+            return
+        page = self.pages["students"]
+        channel = page.channel_input.value()
+        teacher_name = page.teacher_input.text().strip() or "1"
+        session = core.TeacherSession(
+            channel=channel,
+            teacher_name=teacher_name,
+            port=self.connection_state.values["port"],
+        )
+        try:
+            session.start()
+        except OSError as error:
+            self.logs.error("学生信息", "常驻教师端启动失败", "异常：%s" % error)
+            self._notify("常驻启动失败", str(error), "错误")
+            return
+        self._serve_session = session
+        self._serve_timer.start()
+        page.set_serving(True)
+        page.footer.set_status("常驻中：频道 %d，教师名 %s" % (channel, teacher_name))
+        self.logs.info(
+            "学生信息",
+            "常驻教师端已启动",
+            "频道：%d；教师名：%s" % (channel, teacher_name),
+        )
+        self._notify("常驻教师端", "已开始持续宣告，收到登录会自动刷新列表", "成功")
+        for conflict in session.port_conflicts:
+            self.logs.warning(
+                "学生信息",
+                "教师端端口被占用",
+                "进程：%s（PID %d），地址：%s，端口：%d"
+                % (
+                    conflict["name"],
+                    conflict["pid"],
+                    conflict["address"],
+                    session.port,
+                ),
+            )
+            self._notify(
+                "端口被占用",
+                "%s（PID %d）占用 %s 的 %d 端口，学生端的回包会先被它收走"
+                % (
+                    conflict["name"],
+                    conflict["pid"],
+                    conflict["address"],
+                    session.port,
+                ),
+                "警告",
+            )
+
+    def stop_serve(self, notify=True):
+        """停止常驻会话并恢复界面控件。
+
+        Args:
+            notify: 是否弹提示，退出程序时不再打扰用户。
+        """
+        session = self._serve_session
+        self._serve_session = None
+        self._serve_timer.stop()
+        page = self.pages["students"]
+        page.set_serving(False)
+        if session is None:
+            return
+        count = len(session.students)
+        session.stop()
+        page.footer.set_status("常驻已停止，共发现 %d 台学生机" % count)
+        self.logs.info("学生信息", "常驻教师端已停止", "共发现 %d 台学生机" % count)
+        if notify:
+            self._notify("常驻已停止", "本次共发现 %d 台学生机" % count, "成功")
+
+    @Slot()
+    def _refresh_serve(self):
+        """把常驻会话里已登录的学生同步到列表。"""
+        session = self._serve_session
+        if session is None:
+            return
+        page = self.pages["students"]
+        records = [dict(student) for student in list(session.students.values())]
+        known = {record.get("address"): record for record in page.records}
+        for record in records:
+            current = known.get(record.get("address"))
+            if current is None or (current.get("info") or {}) != (
+                record.get("info") or {}
+            ):
+                page.set_students(records)
+                page.footer.set_status(
+                    "常驻中：已发现 %d 台学生机" % len(records),
+                )
+                return
 
     def refresh_students(self):
         """重新拉取所选学生的信息、进程与窗口。"""
@@ -1947,9 +2223,9 @@ class MainWindow(FluentWindow):
         if self.thread is not None:
             self._task_queue.append((kind, worker, finished, failed))
             position = len(self._task_queue)
-            self.pages[kind].footer.set_status(
-                "已加入队列，前面还有 %d 个任务" % position
-            )
+            queued = self.pages[kind]
+            if getattr(queued, "footer", None) is not None:
+                queued.footer.set_status("已加入队列，前面还有 %d 个任务" % position)
             options = getattr(worker, "options", None)
             target = getattr(options, "target", None)
             details = "待执行任务数：%d" % position
@@ -2007,19 +2283,24 @@ class MainWindow(FluentWindow):
             busy and self.active_cancel is not None
         )
         for key, page in self.pages.items():
-            if key in CATEGORIES and key != self.active_kind:
-                page.footer.set_status(
-                    "其他任务正在执行，可继续加入队列" if busy else ""
-                )
-        if busy:
-            self.pages[self.active_kind].footer.set_status("执行中，可继续加入队列")
+            footer = getattr(page, "footer", None)
+            if footer is not None and key in CATEGORIES and key != self.active_kind:
+                footer.set_status("其他任务正在执行，可继续加入队列" if busy else "")
+        active = self.pages[self.active_kind]
+        active_footer = getattr(active, "footer", None)
+        if active_footer is None:
+            active.set_busy(busy)
+        elif busy:
+            active_footer.set_status("执行中，可继续加入队列")
         else:
-            self.pages[self.active_kind].footer.finish_status()
+            active_footer.finish_status()
 
     @Slot(str)
     def _task_progress(self, message):
         self.logs.debug(CATEGORIES[self.active_kind], message, "任务函数进度回调")
-        self.pages[self.active_kind].footer.set_status(message)
+        active = self.pages[self.active_kind]
+        if getattr(active, "footer", None) is not None:
+            active.footer.set_status(message)
         if self.active_kind == "file" and "文件传送服务已启动" in message:
             self.pages["file"].reset_progress()
         if self.active_kind == "file" and "下载文件：" in message:
@@ -2118,7 +2399,9 @@ class MainWindow(FluentWindow):
 
     @Slot(str, str)
     def _local_failed(self, message, details=""):
-        self.pages[self.active_kind].footer.set_status(message)
+        active = self.pages[self.active_kind]
+        if getattr(active, "footer", None) is not None:
+            active.footer.set_status(message)
         self.logs.error(
             CATEGORIES[self.active_kind],
             message,
@@ -2133,8 +2416,9 @@ class MainWindow(FluentWindow):
             queued = len(self._task_queue)
             self._task_queue.clear()
             for key, page in self.pages.items():
-                if key in CATEGORIES and key != self.active_kind:
-                    page.footer.set_status("排队任务已取消")
+                footer = getattr(page, "footer", None)
+                if footer is not None and key in CATEGORIES and key != self.active_kind:
+                    footer.set_status("排队任务已取消")
             self.logs.warning(
                 CATEGORIES.get(self.active_kind, "任务"),
                 "已取消全部排队任务",
@@ -2642,6 +2926,9 @@ class MainWindow(FluentWindow):
         self._navigation_refresh_timer.stop()
         self._task_dispatch_timer.stop()
         self._blackscreen_timer.stop()
+        self._serve_timer.stop()
+        self.stop_serve(notify=False)
+        self._studentproc_timer.stop()
         super().closeEvent(event)
         if not event.isAccepted():
             return
@@ -2655,6 +2942,8 @@ class MainWindow(FluentWindow):
 STUDENT_SCAN_SECONDS = 8.0
 # 缩略图监听时长：学生端按 LPNT 策略每 5 秒推一帧，留够两帧的余量。
 PREVIEW_SECONDS = 8.0
+# 学生端状态轮询间隔，与参考实现的 2 秒定时器一致；太密会让 tasklist 白跑。
+STUDENT_POLL_INTERVAL = 2000
 # 端口探测只用来区分「没开」和「网络不通」，等太久反而像是界面卡住。
 PROBE_TIMEOUT = 1.0
 # 侧边栏最小高度的上限：导航项再多也不该把整个窗口顶到超出屏幕。
