@@ -25,10 +25,6 @@ from ..build_info import version_text
 from ..components import CORNER_RADIUS
 from .common import Page
 
-REPOSITORY_URL = "https://github.com/JasonFang0109c/jiyu_attack_next"
-DOCUMENT_URL = REPOSITORY_URL + "/blob/main/docs/usage/GUI.md"
-ISSUE_URL = REPOSITORY_URL + "/issues"
-
 
 class ShortcutCard(SimpleCardWidget):
     """顶部的快捷入口：图标、标题、说明与右下角的外链箭头。"""
@@ -147,37 +143,6 @@ SECTIONS = (
                 FIF.SPEED_HIGH,
                 "反弹终端",
                 "本机监听并让目标主动连回，得到可交互的命令行",
-            ),
-        ),
-    ),
-    (
-        "教师端模拟",
-        (
-            (
-                "appcmd",
-                FIF.ROBOT,
-                "应用命令",
-                "远程运行程序、打开网址、终止进程与黑屏锁键鼠",
-            ),
-            (
-                "students",
-                FIF.PEOPLE,
-                "学生信息",
-                "以教师端模拟身份发送宣告，收集学生机信息与进程窗口",
-            ),
-            (
-                "screen",
-                FIF.VIDEO,
-                "屏幕画面",
-                "按地址拉取缩略图、打开实时画面并检查远端端口",
-            ),
-            ("control", FIF.ZOOM, "远程接管", "打开画面并直接把键鼠输入转给学生"),
-            ("chat", FIF.CHAT, "聊天消息", "走会话通道发送可回信的聊天内容"),
-            (
-                "closewindow",
-                FIF.CLOSE,
-                "关闭窗口",
-                "按窗口句柄让目标程序收到关闭消息",
             ),
         ),
     ),
