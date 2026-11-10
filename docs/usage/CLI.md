@@ -39,7 +39,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `remote message` | 文本消息 | 给学生机弹一句话：`-msg` 或 `--msg-file` 二选一，`-l` / `-t` 管重复轮次与间隔 |
 | `remote command` | 远程命令 | 让学生机执行一条命令行（`-c`），不回显输出 |
 | `remote file` | 文件传送 | 把文件或文件夹丢到学生机桌面（`--file`） |
-| `remote device` | 设备操作 | `--reboot` 重启、`--shutdown` 关机、`--logoff` 注销；重启与关机可倒计时并留一句话 |
+| `remote device` | 设备操作 | `--reboot` 重启、`--shutdown` 关机、`--logoff` 注销；三个动作互斥，重启与关机用固定报文，不带倒计时与提示 |
 | `remote shell` | 反弹终端 | 在学生机上开一个可以一直打字的命令行 |
 | `restriction student` | 启停学生端 | 按当前状态启动或结束本机极域学生端，腾出被独占的 4705 端口 |
 | `local info` | 本机信息 | 查自己这台机器的 IP 和学生端端口 |
@@ -137,18 +137,18 @@ start /wait JiYuAttackNext.exe remote message -ip 10.49.151.29 -msg "Hello"
 .\JiYuAttackNext.exe remote message -h
 ```
 
-| 分组 | 子命令 | 对应界面页面 | 例子 |
-| --- | --- | --- | --- |
-| `restriction` 解除限制 | `student` | 启停学生端 | `restriction student --list`、`restriction student --start` |
-| `remote` 远程攻击 | `message` | 文本消息 | `remote message -ip 192.168.1.10 -msg "下课了"` |
-| | `file` | 文件传送 | `remote file -ip 192.168.1.10 --file 报告.pdf` |
-| | `device` | 设备操作 | `remote device -ip 192.168.1.10 --shutdown` |
-| | `command` | 远程命令 | `remote command -ip 192.168.1.10 -c whoami` |
-| | `shell` | 反弹终端 | `remote shell -ip 192.168.1.10` |
-| `local` 本机工具 | `info` | 本机信息 | `local info` |
-| | `firewall` | 防火墙 | `local firewall block`、`local firewall allow` |
+| 子命令 | 例子 |
+| --- | --- |
+| `restriction student` | `restriction student --list`、`restriction student --start` |
+| `remote message` | `remote message -ip 192.168.1.10 -msg "下课了"` |
+| `remote file` | `remote file -ip 192.168.1.10 --file 报告.pdf` |
+| `remote device` | `remote device -ip 192.168.1.10 --shutdown` |
+| `remote command` | `remote command -ip 192.168.1.10 -c whoami` |
+| `remote shell` | `remote shell -ip 192.168.1.10` |
+| `local info` | `local info` |
+| `local firewall` | `local firewall block`、`local firewall allow` |
 
-子命令之后的参数与下面“参数参考”完全一致，只是省掉了不属于该页面的部分。旧的扁平写法（`-ip ... -msg ...`、`--run ...`）仍然可用，两种写法解析出的字段相同，可以按习惯自由选择；同一次调用里混用两种写法会报参数错误。
+子命令之后的参数与下面“参数参考”完全一致，只是省掉了不属于该页面的部分。旧的扁平写法（`-ip ... -msg ...`、`-c ...`）仍然可用，两种写法解析出的字段相同，可以按习惯自由选择；同一次调用里混用两种写法会报参数错误。
 
 <br>
 
@@ -156,14 +156,14 @@ start /wait JiYuAttackNext.exe remote message -ip 10.49.151.29 -msg "Hello"
 
 参数按子命令分组：先写 `<分组> <子命令>`，再跟这个页面自己的参数。`-h` 只列出当前子命令支持的参数，所以不记得某个页面能做什么时，直接看它自己的帮助即可。
 
-### 所有子命令通用的部分
+### 帮助、版本与连接参数
 
 | 参数 | 类型 | 默认值 | 用途与说明 |
 | --- | --- | --- | --- |
-| `-h` / `--help` | 开关 | 无 | 显示当前子命令的帮助并退出 |
-| `-V` / `--version` | 开关 | 无 | 显示版本号并退出（测试版末尾带提交哈希） |
-| `-ip` | 字符串 | 无 | 目标地址，支持单个 IPv4、同网段末段范围及 `/24`；只有需要目标的子命令才要求 |
-| `-p` | 整数 | `4705` | 目标 UDP 端口 |
+| `-h` / `--help` | 开关 | 无 | 显示当前层级的帮助并退出 |
+| `-V` / `--version` | 开关 | 无 | 仅在程序根级使用，显示版本号并退出（测试版末尾带提交哈希） |
+| `-ip` | 字符串 | 无 | 目标地址，支持单个 IPv4、同网段末段范围及 `/24`；只用于支持连接参数的子命令 |
+| `-p` | 整数 | `4705` | 目标 UDP 端口；只用于支持连接参数的子命令 |
 
 ### remote message（文本消息）
 
@@ -179,6 +179,8 @@ start /wait JiYuAttackNext.exe remote message -ip 10.49.151.29 -msg "Hello"
 | 参数 | 类型 | 默认值 | 用途与说明 |
 | --- | --- | --- | --- |
 | `-c TEXT` | 字符串 | 无 | 发送待执行的命令，单条最多 163 个 UTF-16 单元 |
+| `-l N` | 整数 | `1` | 发送轮数；每轮遍历全部目标 |
+| `-t N` | 整数 | `22` | 轮次之间的等待秒数，仅多轮发送时生效 |
 
 命令走 `-c` 报文通道，目标是否执行、输出到哪里都由学生端决定；要看实时回显请用 `remote shell`。
 
@@ -469,9 +471,9 @@ CLI 模式按目标逐个启动本机 HTTP 文件服务，向目标发送随机�
 CLI 模式也会写运行日志，文件是数据目录下的 `cli.log`，与 GUI 的 `runtime.log` 分开，两个模式可以同时运行、各写各的文件。数据目录与 GUI 相同：EXE 所在目录下的 `JiYuAttackNextData`，源码运行时位于项目根目录。
 
 - 没有等级开关，按构建变体的默认等级写入：正常版本写 `WARNING` 与 `ERROR`（图形界面里调低到 `INFO` 只影响界面自身的日志，命令行始终按默认等级落盘），`JiYuAttackNext_Debug.exe` 从 `DEBUG` 起记录。正常版本保留参数错误、发送失败与异常；排查报文细节时改用 `_Debug` 版本，它还会写入参数快照、目标与报文数量、每个目标的送达判定、文件传送的路径与监听端口。
-- 只查帮助或版本号（`-h`、`--help`、`-V`、`--version`）不会创建数据目录，也不写日志：这类调用没有副作用，不留下空目录与只有一行的日志文件。
+- 只查帮助或版本号（`-h`、`--help`、`-V`、`--version`，包括子命令帮助）不会创建数据目录，也不写日志：这类调用没有副作用，不留下空目录与只有一行的日志文件。
 - 格式与 GUI 日志一致，可以直接用同一个查看器阅读：`2026-11-04 13:29:10.527 [10440] [MainThread] DEBUG   app.cli.main.main:318 - [命令行] 命令行参数`，多行内容以缩进续行写入。
-- 文件在本次运行期间保持打开，每条记录写入后立即刷盘；进程被结束或崩溃时，已写入的记录不会丢。
+- 文件在本次运行期间保持打开，每条记录写入后刷新文件缓冲，命令结束时关闭句柄。
 - 目录不可写时只在终端提示一次“命令行日志保存失败”，命令本身照常执行，不会因为写日志失败而中断。
 
 <br>

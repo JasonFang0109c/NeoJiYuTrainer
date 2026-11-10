@@ -58,15 +58,16 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build.ps1 -Clean
 .\.venv\Scripts\python.exe -m ruff check --fix .
 ```
 
-配置在根目录 `pyproject.toml`（行宽 88、目标版本 `py313`）。`app/core/constants.py` 的十六进制报文数组由 ruff 排除，只能手工按现有换行维护，不要重排。提交前用 `ruff format --check .` 与 `ruff check .` 确认没有待格式化或待修复内容；纯排版改动按 `Style` 类型单独提交，不与功能改动混在一起。
+配置在根目录 `pyproject.toml`（行宽 88、目标版本 `py313`）。`app/core/constants.py` 的十六进制报文数组由 ruff 排除，只能手工按现有换行维护，不要重排。提交前用 `ruff format --check .` 与 `ruff check .` 确认没有待格式化或待修复内容；纯排版改动按 `style` 类型单独提交，不与功能改动混在一起。
 
 ## 离线检查
 
-按改动范围选择检查：只改 Markdown 时不需要跑测试；改 `app/`、`packaging/` 或 `scripts/` 时执行以下命令；改构建脚本或工作流时另需实际执行一次构建。
+按改动范围选择检查，具体对应关系见 [仓库协作规范](../../AGENTS.md#验证)：只改文档或注释时通读核对；代码改动跑相关测试，跨模块行为变化时跑全量测试；GUI 逻辑变化跑界面测试，外观或交互变化再按需截图。构建、打包配置或依赖变化时实际构建并用 EXE 冒烟，不重复运行无关检查。
+
+下面是全量测试命令；测试可以运行时无需额外执行 `compileall`，只有测试环境受限时才用语法检查补充验证。
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -X utf8 -m compileall -q app tests scripts
 ```
 
 ### 本机 IP 自测
@@ -83,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build.ps1 -Clean
 
 ## 运行日志
 
-仅在改动 GUI 或 CLI 日志行为、调用点时适用。GUI 运行日志遵循 [日志规范](https://itliwei.github.io/technology/engineer/develop/logger.html)，等级统一使用 `DEBUG`、`INFO`、`WARNING`、`ERROR`，其中 `warn` 写作 `warning`。默认运行等级为 `INFO`，可在“设置”页切换；低于当前等级的记录不会写入列表和 `runtime.log`。
+仅在改动 GUI 或 CLI 日志行为、调用点时适用。GUI 运行日志遵循 [日志规范](https://itliwei.github.io/technology/engineer/develop/logger.html)，等级统一使用 `DEBUG`、`INFO`、`WARNING`、`ERROR`，其中 `warn` 写作 `warning`。正常版本默认 `WARNING`，可在“设置”页切到 `INFO` 或 `ERROR`；调试版本固定从 `DEBUG` 起全量记录，下拉框不可用。低于写入阈值的记录不会进入列表和 `runtime.log`。
 
 ```text
 2026-10-23 12:34:56.789 [12345] [MainThread] INFO    app.gui.app.MainWindow:123 - [文本消息] 开始发送：192.168.1.20，端口 4705，1 轮
@@ -92,7 +93,7 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build.ps1 -Clean
 
 新增日志优先调用 `LogStore.debug/info/warning/error`，关键节点携带目标、端口、文件名、耗时等定位信息，异常附带堆栈，不记录密码、令牌等敏感信息。日志页支持功能与级别筛选、多选、导出选中、删除选中和表头全选；相关行为变更需同步更新 [GUI 模式使用说明](../usage/GUI.md) 和 `tests/test_gui.py`。
 
-命令行模式写自己的日志文件 `cli.log`，与界面的 `runtime.log` 分开，两者共用一个数据目录，规则在 `app/core/paths.py`。实现位于 `app/core/cli_log.py` 的 `CliLog`：只依赖标准库，等级固定 `DEBUG` 且不提供开关，写入 `app.cli` 与 `app.core` 时必须用它而不是 `LogStore`（`LogStore` 依赖 PySide6，命令行入口不允许导入 Qt）。格式与界面日志一致，便于同一套工具阅读：
+命令行模式写自己的日志文件 `cli.log`，与界面的 `runtime.log` 分开，两者共用一个数据目录，规则在 `app/core/paths.py`。实现位于 `app/core/cli_log.py` 的 `CliLog`：只依赖标准库，写入阈值跟构建变体一致（正常版 `WARNING`、调试版 `DEBUG`），命令行没有等级开关，写入 `app.cli` 与 `app.core` 时必须用它而不是 `LogStore`（`LogStore` 依赖 PySide6，命令行入口不允许导入 Qt）。格式与界面日志一致，便于同一套工具阅读：
 
 ```text
 2026-11-04 13:29:10.527 [10440] [MainThread] DEBUG   app.cli.main.main:318 - [命令行] 命令行参数
@@ -103,48 +104,131 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build.ps1 -Clean
 
 ## 提交信息
 
-参照 [Git Commit Message 规范](https://codeewander.github.io/docs/git-commit)。标题和正文使用中文，类型使用英文；代码标识符、文件名和命令参数按原样书写。
+采用 [Conventional Commits 1.0.0](https://www.conventionalcommits.org/zh-hans/v1.0.0/)。本项目默认填写 `scope`，**尽可能要有标注scope**，优先选择最相关模块；确实没有合适范围时允许省略，不设硬性校验。`type` 与填写的 `scope` 使用小写英文；description、body 和 footer 的说明文字使用中文。机器识别关键字、代码标识符、文件名、命令参数、issue 编号与提交哈希保留原样。
 
 ```text
-[类型] 中文摘要
+<type>(<scope>): <中文描述>
 
-说明改动内容与原因，必要时补充实现方式。
+<可选正文：说明改动原因、实现方式与实际验证>
+
+<可选 footer：Token: 值 或 Token #值>
 ```
 
-没有关联任务时不添加任务编号；有关联任务时可写成 `项目-123: [Fix] 修复消息编码错误`。
+### 类型与范围
 
 | 类型 | 用途 |
 | --- | --- |
-| `Feat` | 新增功能 |
-| `Fix` | 修复缺陷 |
-| `Docs` | 调整文档 |
-| `Style` | 调整格式，不改变程序逻辑 |
-| `Refactor` | 重构现有实现 |
-| `Test` | 新增或调整测试 |
-| `Perf` | 优化性能 |
-| `CI` | 调整持续集成配置 |
-| `Hotfix` | 紧急修复严重问题 |
+| `feat` | 新增功能 |
+| `fix` | 修复缺陷，包括紧急修复 |
+| `docs` | 调整文档 |
+| `style` | 调整格式，不改变程序逻辑 |
+| `refactor` | 重构现有实现，不新增功能或修复缺陷 |
+| `perf` | 优化性能 |
+| `test` | 新增或调整测试 |
+| `build` | 调整构建、打包或依赖 |
+| `ci` | 调整持续集成配置与工作流 |
+| `chore` | 其他维护事项，如开发工具配置 |
+| `revert` | 通过新提交撤销既有改动 |
 
-编写要求：
+- `type` 仅限上表的小写英文类型；紧急修复统一使用 `fix`。
+- `scope` 默认填写，尽可能标明最相关模块或事项，按下面的项目作用域表选择；使用小写英文，多词用 `-` 连接。确实没有合适范围时可省略，Header 使用 `type: 中文描述`，不设硬性校验。
+- Header 使用半角圆括号与冒号，冒号后留一个空格；不在 Header 前添加任务编号或其他前缀。
 
-- 标题不超过 50 个字符，不以句号结尾；类型英文首字母大写，摘要使用“新增”“修复”“补充”等明确动作。
-- 标题与正文之间留一个空行，正文每行不超过 72 个字符。
-- 摘要说明改了什么，正文按需说明为什么改、如何实现。
-- 一次提交围绕一个明确目的，不虚构任务编号或已完成的验证。
-- 提交信息只描述源码、文档、测试与构建配置的改动，不描述被 `.gitignore` 排除的产物或缓存。
+### 项目作用域
+
+| scope | 对应职责 |
+| --- | --- |
+| `repo` | 全仓结构与协作规范 |
+| `start` | 启动与注册 |
+| `cli` | 通用命令行 |
+| `gui` | 通用界面 |
+| `message` | 消息 |
+| `command` | 命令 |
+| `device` | 设备 |
+| `files` | 文件传送 |
+| `names` | 设备备注 |
+| `local` | 本机信息 |
+| `firewall` | 防火墙 |
+| `student` | 学生端 |
+| `shell` | 终端 |
+| `logs` | 日志 |
+| `settings` | 设置 |
+| `packets` | 报文 |
+| `system` | 系统适配 |
+| `shared` | 公共基础 |
+| `resources` | 图标资源 |
+| `pack` | 打包 |
+| `tests` | 测试框架 |
+| `docs` | 文档 |
+| `ci` | 工作流 |
+| `deps` | 依赖 |
+
+- 按主功能选择最具体的作用域；跨模块时选择共同职责，没有更合适的共同范围时用 `repo`。
+- 类型与作用域独立：文件传送测试用 `test(files)`，命令行文档用 `docs(cli)`；`tests` 用于测试框架本身，`docs` 用于通用文档事项。
+- 不必为每个文件夹设置 scope。GUI 内部的 `widgets`、`menu`、`workers` 归 `gui`，测试 `fixtures` 归 `tests`；作用域表达职责，不强求与目录逐字对应。
+- 新增作用域须有独立职责，并同步更新此表，避免为临时文件或实现细节增加名称。
+
+### 描述与长度
+
+- Header 整行不超过 50 个字符，包含类型、可选范围、冒号后的空格与可选 `!`；按字符数而非 UTF-8 字节数或终端显示宽度计。描述不以句号结尾，使用“新增”“修复”“补充”等明确动作。
+- body 可省略；需要时与 Header 间留一个空行，每行不超过 72 个字符，可分段说明为什么改、如何实现与实际完成的验证。
+- 上述 50/72 限制是项目沿用的严格要求，并非 Conventional Commits 强制的通用长度限制。
+- description、body 与 footer 的说明文字使用中文；`BREAKING CHANGE`、`Closes`、`Fixes`、`Refs` 等关键字保留英文，必要标识符保留原样。
+- 一次提交围绕一个明确目的，不虚构 issue、任务编号、测试结果或未完成的验证。提交信息只描述源码、文档、测试与构建配置的改动，不描述被 `.gitignore` 排除的产物或缓存。
+
+### 破坏性变更与 footer
+
+- 破坏性变更使用 `type(scope)!: 中文描述`（省略范围时为 `type!: 中文描述`），或在 footer 中添加 `BREAKING CHANGE: 中文说明`，也可同时使用。任意类型都可以包含破坏性变更，`!` 紧贴冒号前。
+- 使用 `!` 时，description 应直接说明不兼容改动；`BREAKING CHANGE` footer 可省略，但仍须在描述或正文交代迁移方式。两种标记同时使用时，footer 说明具体影响与迁移方法。`BREAKING CHANGE` 必须大写，`BREAKING-CHANGE` 是官方认可的等价 token。
+- footer 位于提交末尾，与 body 间留一个空行；没有 body 时与 Header 间留一个空行。每项使用 `Token: 值` 或 `Token #值`，分隔符分别为半角冒号加空格、空格加 `#`。
+- 多词 token 用 `-` 连接，例如 `Reviewed-by`；`BREAKING CHANGE` 是允许空格的特例。值可跨行，下一项 token 与分隔符开始新的 footer。说明文字用中文，真实编号、姓名、哈希等标识值保留原样。
+- 关联 issue 放在 footer：关闭问题用 `Closes #<实际编号>` 或 `Fixes #<实际编号>`，仅引用时用 `Refs: #<实际编号>`。这里只展示占位语法，实际使用须将占位符替换为真实关联编号并去掉尖括号；没有关联 issue 就省略，不编造编号。
+
+以下均为格式示例，不表示这些变更或验证已经完成：
+
+```text
+fix(packets): 修复长消息打包越界
+
+原实现直接写入固定大小的报文缓冲区，超长文本会导致越界。
+按编码后的字节数拆分消息，并为每条消息保留字符串结束符。
+```
+
+```text
+feat(cli)!: 移除旧的参数别名
+
+统一参数名称，减少同一选项的多种写法。
+
+BREAKING CHANGE: 旧别名不再接受，调用方需按帮助信息更新命令。
+```
+
+issue footer 的占位示例（按实际关联选择所需项）：
+
+```text
+Closes #<实际编号>
+Fixes #<实际编号>
+Refs: #<实际编号>
+```
+
+`revert` 提交的正文应说明撤销原因，并用 `Refs: <真实提交哈希>` 标明被撤销的提交。新增撤销提交，不改写历史。
+
+### 发布语义
+
+`feat`、`fix`、破坏性变更分别对应 SemVer 的 MINOR、PATCH、MAJOR 发布语义；包含破坏性变更时以破坏性变更为准，其他类型本身不隐含递增级别。本项目仍处于 `0.y.z` 阶段，不兼容变更按现有[版本规范](VERSIONING.md#递增规则)递增次版本号。
+
+这些对应关系用于判断发布影响，不代表执行提交就自动更新版本号。实际版本维护与发布仍遵循[版本规范](VERSIONING.md)，新规范也不要求追溯改写历史提交。
 
 ### 提交粒度
 
 **一个任务对应一次提交，不是一次对话对应一次提交。**
 
-“任务”指一个可独立完成、可独立验证的改动目标，与对话轮次无关。一次对话包含多个任务时，每完成一个任务就构建、验证并提交，不要把多个任务合并成一次提交；同一个任务也不拆成多次提交，不混入其他任务的改动。
+“做一点提交一点”以独立任务为单位：完成一个任务，就按改动范围验证、按需构建并立即提交，再继续下一个任务。
 
-```text
-[Fix] 修复长消息打包越界
+- “任务”指一个可独立完成、可独立验证的改动目标（例如“修复悬停测试”“精简文档”），与对话轮次无关。
+- 一次对话包含多个任务时，每完成一个任务就验证并提交一次，不要在对话结束时合并成一次提交。
+- 一个任务只提交一次，不要拆成多次提交，也不要混入其他任务的改动。
+- 对话中只完成了部分任务时，已完成的那些任务各自提交，未完成的保持未提交状态。
 
-原实现直接写入固定大小的报文缓冲区，超长文本会导致越界。
-按编码后的字节数拆分消息，并为每条消息保留字符串结束符。
-```
+提交前检查 `git status` 与 `git diff`，只暂存当前任务的相关文件，不带入无关改动或忽略文件；忽略文件约束见[仓库协作规范](../../AGENTS.md#忽略文件约束)。新规范仅用于后续提交，保留已有提交历史。
 
 ## 仓库配置
 

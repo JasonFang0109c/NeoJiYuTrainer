@@ -26,6 +26,7 @@ from PySide6.QtCore import (
     QRect,
     QSize,
     Qt,
+    QThread,
     QTimer,
 )
 from PySide6.QtGui import QColor, QImage, QMouseEvent
@@ -707,14 +708,14 @@ class GuiTests(unittest.TestCase):
         with (
             patch.object(self.window, "_begin_task") as begin_task,
             patch.object(self.window, "thread", None),
-            patch.object(core, "find_student_processes", return_value=[record]),
             patch.object(
                 core,
                 "stop_student_processes",
                 return_value=[{"pid": 17600, "success": True}],
             ) as stop,
         ):
-            self.window.toggle_local_student()
+            # 单按钮先探进程再决定方向，这里直接投递探测结果。
+            self.window._student_processes_ready("toggle", [record])
             worker = begin_task.call_args.args[1]
             self.assertEqual(begin_task.call_args.args[0], "studentproc")
             worker.run()
@@ -727,7 +728,6 @@ class GuiTests(unittest.TestCase):
         with (
             patch.object(self.window, "_begin_task") as begin_task,
             patch.object(self.window, "thread", None),
-            patch.object(core, "find_student_processes", return_value=[]),
             patch.object(
                 core,
                 "start_student_process",
@@ -740,7 +740,7 @@ class GuiTests(unittest.TestCase):
                 ],
             ) as start,
         ):
-            self.window.toggle_local_student()
+            self.window._student_processes_ready("toggle", [])
             self.assertEqual(begin_task.call_args.args[0], "studentproc")
             worker = begin_task.call_args.args[1]
             worker.run()
@@ -790,18 +790,79 @@ class GuiTests(unittest.TestCase):
             "path": "",
             "genuine": False,
         }
-        with (
-            patch.object(self.window, "thread", None),
-            patch.object(core, "find_student_processes", return_value=[record]),
-        ):
-            self.window._poll_student_processes()
+        self.window._student_processes_ready("poll", [record])
         self.assertEqual(page.toggle_button.text(), "结束学生端")
-        with (
-            patch.object(self.window, "thread", None),
-            patch.object(core, "find_student_processes", return_value=[]),
-        ):
-            self.window._poll_student_processes()
+        self.window._student_processes_ready("poll", [])
         self.assertEqual(page.toggle_button.text(), "启动学生端")
+
+    def test_probe_failure_reports_message_and_traceback(self):
+        with patch.object(
+            core, "find_student_processes", side_effect=OSError("probe failed")
+        ):
+            self.window.refresh_student_processes()
+            self.wait_for(lambda: self.window._student_probe_thread is None)
+        self.notify.assert_called_once_with(
+            "查询学生端进程失败", "probe failed", "错误"
+        )
+        self.assertTrue(self.window.pages["studentproc"].toggle_button.isEnabled())
+        failures = [
+            entry
+            for entry in self.window.logs.snapshot_entries()
+            if entry.message == "查询学生端进程失败"
+        ]
+        self.assertEqual(len(failures), 1)
+        self.assertIn("Traceback", failures[0].details)
+
+    def test_probe_callbacks_run_on_gui_thread(self):
+        threads = []
+        with (
+            patch.object(core, "find_student_processes", return_value=[]),
+            patch.object(
+                self.window,
+                "_student_processes_ready",
+                side_effect=lambda *args: threads.append(QThread.currentThread()),
+            ),
+        ):
+            self.window._probe_student_processes("refresh")
+            self.wait_for(lambda: self.window._student_probe_thread is None)
+        self.assertEqual(threads, [self.application.thread()])
+
+    def test_quit_waits_for_probe_and_discards_queued_refresh(self):
+        started, release = Event(), Event()
+
+        def query():
+            started.set()
+            release.wait(5)
+            return []
+
+        with patch.object(core, "find_student_processes", side_effect=query) as probe:
+            self.window._probe_student_processes("refresh")
+            worker = self.window._student_probe_thread
+            self.wait_for(started.is_set)
+            self.window._probe_student_processes("refresh")
+            try:
+                self.window.quit_application()
+                self.assertFalse(self.window._quit_finished)
+                self.assertFalse(self.window._studentproc_timer.isActive())
+            finally:
+                release.set()
+                worker.wait(5000)
+            self.wait_for(lambda: self.window._student_probe_thread is None)
+            self.wait_for(lambda: self.window._quit_finished)
+            probe.assert_called_once()
+        self.notify.assert_not_called()
+
+    def test_probe_worker_returns_unexpected_exception_details(self):
+        worker = gui.ProbeWorker(lambda: int("invalid"))
+        self.addCleanup(worker.deleteLater)
+        failures = []
+        worker.failed.connect(
+            lambda message, details: failures.append((message, details))
+        )
+        worker.run()
+        self.assertEqual(len(failures), 1)
+        self.assertIn("invalid", failures[0][0])
+        self.assertIn("ValueError", failures[0][1])
 
     def png_bytes(self):
         """生成一张最小的 PNG，用来验证缩略图能真正解析成图片。"""
@@ -1836,6 +1897,8 @@ class GuiTests(unittest.TestCase):
         store.add("远程命令", "第二条记录", "错误")
         page = self.window.pages["logs"]
         page.search.setText("第二条")
+        # 输入框带延迟筛选，测试里直接触发一次即时筛选。
+        page.apply_filter()
         self.assertTrue(page.table.isRowHidden(0))
         self.assertFalse(page.table.isRowHidden(1))
         self.assertEqual(len(page.export_text().splitlines()), 2)

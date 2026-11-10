@@ -5,19 +5,18 @@
 """
 
 import json
-import re
 from contextlib import suppress
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 HEADER = (
     "// JiYu Attack Next 配置文件（JSON with comments）",
     "// 允许 // 与 /* */ 注释和尾逗号；文件由程序重写，手写的注释在下次保存后丢失。",
 )
-_TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 
 
 def _string_end(text, start):
-    """返回从 ``start`` 处引号开始的字符串结束位置（不含结束引号）。"""
+    """返回从 ``start`` 处引号开始的字符串结束位置（结束引号之后）。"""
     index = start + 1
     length = len(text)
     while index < length:
@@ -38,7 +37,10 @@ def strip_comments(text):
         text: 带注释的 JSON 文本。
 
     Returns:
-        str: 仅含数据与空白的文本。
+        str: 仅含数据与空白的文本，保留注释原有的换行与位置。
+
+    Raises:
+        ValueError: 块注释未闭合。
     """
     pieces = []
     index = 0
@@ -51,13 +53,57 @@ def strip_comments(text):
             index = end
             continue
         if text.startswith("//", index):
-            end = text.find("\n", index)
-            index = length if end < 0 else end
+            end = index + 2
+            while end < length and text[end] not in "\r\n":
+                end += 1
+            pieces.append(" " * (end - index))
+            index = end
             continue
         if text.startswith("/*", index):
             end = text.find("*/", index + 2)
-            index = length if end < 0 else end + 2
+            if end < 0:
+                raise ValueError("配置文件包含未闭合的块注释")
+            end += 2
+            # 注释是空白而非空串，避免把 1/**/2 拼成合法的 12。
+            pieces.append(
+                "".join(char if char in "\r\n" else " " for char in text[index:end])
+            )
+            index = end
             continue
+        pieces.append(char)
+        index += 1
+    return "".join(pieces)
+
+
+def strip_trailing_commas(text):
+    """去掉对象与数组末尾多余的逗号，字符串内容原样保留。
+
+    用逐字符扫描而不是正则替换：正则无法区分字符串里的 ``,}`` 与真正的尾逗号，
+    会把 ``"a,}"`` 这类值悄悄改掉。
+
+    Args:
+        text: 已去掉注释的 JSON 文本。
+
+    Returns:
+        str: 去掉尾逗号的文本。
+    """
+    pieces = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == '"':
+            end = _string_end(text, index)
+            pieces.append(text[index:end])
+            index = end
+            continue
+        if char == ",":
+            look = index + 1
+            while look < length and text[look] in " \t\r\n":
+                look += 1
+            if look < length and text[look] in "}]":
+                index += 1
+                continue
         pieces.append(char)
         index += 1
     return "".join(pieces)
@@ -76,9 +122,9 @@ def loads(text):
         ValueError: 内容不是合法的 JSON 对象。
     """
     cleaned = strip_comments(text or "")
-    cleaned = _TRAILING_COMMA.sub(r"\1", cleaned)
     if not cleaned.strip():
         return {}
+    cleaned = strip_trailing_commas(cleaned)
     try:
         data = json.loads(cleaned)
     except json.JSONDecodeError as error:
@@ -145,7 +191,7 @@ def read(path):
 
 
 def write(path, data, comments=None):
-    """写入配置文件，先写临时文件再替换，避免中断留下半个文件。
+    """通过同目录下的独立临时文件替换配置，失败时清理本次临时文件。
 
     Args:
         path: 配置文件路径。
@@ -154,14 +200,27 @@ def write(path, data, comments=None):
 
     Raises:
         OSError: 目录不可写或替换失败。
+        TypeError: 数据包含不支持 JSON 序列化的值。
+        UnicodeEncodeError: 文本无法编码为 UTF-8。
     """
+    text = dumps(data, comments)
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = target.with_name(target.name + ".tmp")
+    temp_path = None
     try:
-        temp_path.write_text(dumps(data, comments), encoding="utf-8")
+        with NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=target.name + ".",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temp_path = Path(temporary.name)
+            temporary.write(text)
+        # Windows 替换前需要先关闭句柄，独立文件名避免并发保存互相覆盖。
         temp_path.replace(target)
-    except OSError:
-        with suppress(OSError):
-            temp_path.unlink(missing_ok=True)
-        raise
+    finally:
+        if temp_path is not None:
+            with suppress(OSError):
+                temp_path.unlink(missing_ok=True)

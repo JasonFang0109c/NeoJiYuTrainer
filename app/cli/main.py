@@ -48,27 +48,8 @@ def build_parser():
 parser = build_parser()
 
 
-# 只打印帮助或版本号的调用没有任何副作用，也不该在数据目录留下日志文件。
-INFORMATIONAL_ARGUMENTS = ("-h", "--help", "-V", "--version")
-
-
-def is_informational(arguments):
-    """判断本次调用是否只是查看帮助或版本号。
-
-    只认单独一个帮助或版本号参数；``-msg "-h"`` 这类把短横线内容当作
-    参数值传进来的写法仍按普通发送处理，避免误跳过日志。
-
-    Args:
-        arguments: 命令行参数列表。
-
-    Returns:
-        bool: 只查帮助或版本号时为 ``True``。
-    """
-    return len(arguments) == 1 and arguments[0] in INFORMATIONAL_ARGUMENTS
-
-
 def start_logging():
-    """启用命令行日志；等级固定 DEBUG，文件名与界面日志分开。"""
+    """启用命令行日志；写入阈值跟构建变体一致，文件与界面日志分开。"""
     cli_log.configure(portable_cli_log_path())
     log = cli_log.LOG
     if log.storage_error:
@@ -121,8 +102,8 @@ def print_local_info():
         log.warning("未能获取本机 IP 地址", "本机信息")
         return 1
     print()
-    print("Your ip address is: " + ip)
-    print("Your student client possible ports are: " + ",".join(ports))
+    print("本机 IP 地址：" + ip)
+    print("学生端可能占用的端口：" + ",".join(ports))
     log.info("已获取本机信息", "本机信息", "IP：%s，端口：%s" % (ip, ",".join(ports)))
     return 0
 
@@ -253,7 +234,9 @@ def run_shell(arguments):
     """启动反弹终端：本机监听、下发连接命令，并把本机终端接到会话上。"""
     log = cli_log.LOG
     host = get_ip(arguments.ip)[0]
-    server = ShellServer(port=arguments.shell_port, local_ip=arguments.shell_ip or None)
+    server = ShellServer(
+        port=arguments.shell_port, local_ip=arguments.shell_ip or None, target=host
+    )
     server.start()
     try:
         print(
@@ -360,7 +343,12 @@ def run_from_cmd(arguments):
     try:
         if arguments.shell or arguments.e == "nc":
             return run_shell(arguments)
-        if arguments.endstudent or arguments.list or arguments.start_student:
+        if (
+            arguments.endstudent
+            or arguments.list
+            or arguments.start_student
+            or arguments.pid
+        ):
             return run_student_command(arguments)
         if arguments.firewall:
             return apply_firewall(arguments.firewall)
@@ -488,8 +476,8 @@ def run_student_command(arguments):
         int: 0 表示成功，1 表示有进程未能启动或结束。
     """
     log = cli_log.LOG
-    processes = find_student_processes()
     if arguments.list:
+        processes = find_student_processes()
         _print_student_list(processes)
         log.info("已列出学生端进程", "解除限制", "共 %d 个" % len(processes))
         return 0
@@ -499,6 +487,8 @@ def run_student_command(arguments):
     if arguments.pid:
         print("结束指定的 %d 个学生端进程" % len(arguments.pid))
         return _stop_student(arguments.pid)
+    # 只有按当前状态决定方向时才需要枚举进程，其余分支不必起子进程。
+    processes = find_student_processes()
     if processes:
         print("检测到 %d 个学生端进程，按当前状态执行结束" % len(processes))
         _print_student_list(processes)
@@ -529,29 +519,28 @@ def main(argv=None):
         return run_firewall_helper(arguments[1:])
     if arguments[:1] == [STUDENT_HELPER_ARGUMENT]:
         return run_student_helper(arguments[1:])
-    if is_informational(arguments):
-        # 帮助与版本号走 argparse 自身的退出路径，不创建数据目录与日志文件。
-        _select_parser(arguments).parse_args(arguments)
-        return 0
-    start_logging()
-    cli_log.LOG.info(
-        "命令行启动",
-        "命令行",
-        "参数：%s" % (" ".join(arguments) if arguments else "无"),
-    )
+    parse_error = None
     try:
-        code = run_from_cmd(_select_parser(arguments).parse_args(arguments))
+        # 由解析器识别所有层级的帮助与版本参数，避免把参数值误当成帮助。
+        options = _select_parser(arguments).parse_args(arguments)
     except SystemExit as error:
-        # --help 与 --version 也用 SystemExit 结束，退出码 0 属于正常结束。
         if error.code in (0, None):
-            cli_log.LOG.info("参数解析结束", "命令行", "退出码：%s" % error.code)
-        else:
-            cli_log.LOG.warning("参数解析未通过", "命令行", "退出码：%s" % error.code)
+            raise
+        parse_error = error
+    try:
+        start_logging()
+        cli_log.LOG.info(
+            "命令行启动",
+            "命令行",
+            "参数：%s" % (" ".join(arguments) if arguments else "无"),
+        )
+        if parse_error is not None:
+            cli_log.LOG.warning(
+                "参数解析未通过", "命令行", "退出码：%s" % parse_error.code
+            )
+            raise parse_error
+        code = run_from_cmd(options)
+        cli_log.LOG.info("命令行结束", "命令行", "退出码：%s" % code)
+        return code
+    finally:
         cli_log.close()
-        raise
-    except BaseException:
-        cli_log.close()
-        raise
-    cli_log.LOG.info("命令行结束", "命令行", "退出码：%s" % code)
-    cli_log.close()
-    return code
