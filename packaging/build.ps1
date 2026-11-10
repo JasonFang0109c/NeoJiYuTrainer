@@ -2,7 +2,7 @@
 param(
     [string]$Python = ".\.venv\Scripts\python.exe",
     [string]$Version = "",
-    # 提交哈希：测试版的版本号后要带它，正式版不带；留空时自动取当前提交。
+    # 提交哈希：产物文件名与版本资源都带它；留空时自动取当前提交。
     [string]$Commit = "",
     # 默认同时产出正常版本与 debug 版本：两个 EXE 只差日志等级，源码同一份。
     [ValidateSet("both", "release", "debug")]
@@ -28,15 +28,6 @@ try {
     if ($Variant -ne "both") {
         $targets = @($targets | Where-Object { $_.Variant -eq $Variant })
     }
-    # 进程名不含扩展名；带 .exe 会让 -Name 匹配不到任何进程，导致保护形同虚设。
-    foreach ($target in $targets) {
-        $runningPath = Join-Path $outputRoot ($target.Name + ".exe")
-        $runningApp = Get-Process -Name $target.Name -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -eq $runningPath }
-        if ($runningApp) {
-            throw ("请关闭正在运行的 " + $target.Name + ".exe 后再构建。")
-        }
-    }
     & $pythonExe -X utf8 -c "import PySide6.QtWidgets, qfluentwidgets, PyInstaller"
     if ($LASTEXITCODE -ne 0) {
         throw "缺少构建依赖，请先执行：python -m pip install -r requirements.txt"
@@ -53,15 +44,17 @@ try {
         throw "版本号不符合语义化版本格式（如 0.4.0 或 0.4.0-nightly.20261029）：$Version"
     }
 
-    # 测试版在版本号后追加提交哈希，正式版保持纯版本号。
-    # 判定同时看预发布后缀与 -Commit：工作流传 0.1.0 加 -Commit 也按测试版处理。
-    $isTestVersion = $Version.Contains("-") -or [bool]$Commit
-    if ($isTestVersion -and -not $Commit) {
+    # 产物名与版本资源都带提交哈希，同一个版本号的不同构建才能区分开。
+    # 没传 -Commit 时自动取当前提交；显式传空字符串表示不要哈希，正式版用它。
+    $autoCommit = -not $PSBoundParameters.ContainsKey("Commit")
+    if ($autoCommit -and -not $Commit) {
         $Commit = (& git rev-parse --short=7 HEAD 2>$null)
         if ($LASTEXITCODE -ne 0 -or -not $Commit) {
-            throw "测试版需要在版本号后追加提交哈希，请在仓库内构建或使用 -Commit 指定。"
+            $Commit = ""
+            Write-Warning "不在 Git 仓库内，产物名与版本资源不带提交哈希。"
+        } else {
+            $Commit = $Commit.Trim()
         }
-        $Commit = $Commit.Trim()
     }
     if ($Commit -and $Commit -notmatch '^[0-9A-Za-z]+$') {
         throw "提交哈希只能包含字母与数字：$Commit"
@@ -69,6 +62,18 @@ try {
     $displayVersion = $Version
     if ($Commit -and -not $Version.EndsWith("-" + $Commit)) {
         $displayVersion = "$Version-$Commit"
+    }
+
+    # 产物名带显示版本，重建同一版本时才会写到已存在（可能正在运行）的文件上。
+    # 进程名不含扩展名；带 .exe 会让 -Name 匹配不到任何进程，导致保护形同虚设。
+    foreach ($target in $targets) {
+        $exeName = $target.Name + "-" + $displayVersion
+        $runningPath = Join-Path $outputRoot ($exeName + ".exe")
+        $runningApp = Get-Process -Name $exeName -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $runningPath }
+        if ($runningApp) {
+            throw ("请关闭正在运行的 " + $exeName + ".exe 后再构建。")
+        }
     }
 
     New-Item -ItemType Directory -Path (Join-Path $buildRoot "assets") -Force | Out-Null
@@ -100,6 +105,9 @@ try {
         # 免得读回来的文本多出不可见字符导致判定失败。
         [System.IO.File]::WriteAllText($variantPath, $target.Variant)
         $env:JY_BUILD_VARIANT = $target.Variant
+        # 产物名带上版本号，PyInstaller 直接写出最终文件名，不再另存固定名副本。
+        $exeName = $target.Name + "-" + $displayVersion
+        $env:JY_BUILD_NAME = $exeName
         # 每个变体用独立 workpath：共用会命中上一次的缓存，产物名字与变体对不上。
         $buildArguments = @(
             "-m", "PyInstaller", "--noconfirm",
@@ -114,13 +122,27 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw ("PyInstaller 构建 " + $target.Variant + " 版本失败，退出码：" + $LASTEXITCODE)
         }
-        $exePath = Join-Path $outputRoot ($target.Name + ".exe")
+        $exePath = Join-Path $outputRoot ($exeName + ".exe")
         if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
             throw "未找到构建产物：$exePath"
         }
         Write-Host ("构建完成：" + $exePath + "（版本 " + $displayVersion + "，" + $target.Variant + "）") -ForegroundColor Green
     }
     Remove-Item Env:\JY_BUILD_VARIANT -ErrorAction SilentlyContinue
+    Remove-Item Env:\JY_BUILD_NAME -ErrorAction SilentlyContinue
+
+    # 早期构建写的是不带版本号的固定名，留着会和带版本号的产物混在一起，一并清掉。
+    foreach ($stale in @("JiYuAttackNext", "JiYuAttackNext_Debug")) {
+        $stalePath = Join-Path $outputRoot ($stale + ".exe")
+        if (-not (Test-Path -LiteralPath $stalePath -PathType Leaf)) {
+            continue
+        }
+        try {
+            Remove-Item -LiteralPath $stalePath -Force
+        } catch {
+            Write-Warning ("旧产物 " + $stale + ".exe 正在运行，无法移除；新版本已构建完成。")
+        }
+    }
 
     $legacyPath = Join-Path $outputRoot "JiyuUdpTest.exe"
     if (Test-Path -LiteralPath $legacyPath -PathType Leaf) {
@@ -133,5 +155,6 @@ try {
 }
 finally {
     Remove-Item Env:\JY_BUILD_VARIANT -ErrorAction SilentlyContinue
+    Remove-Item Env:\JY_BUILD_NAME -ErrorAction SilentlyContinue
     Pop-Location
 }

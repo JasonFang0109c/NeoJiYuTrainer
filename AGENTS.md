@@ -57,6 +57,7 @@
 - 复用 `qfluentwidgets` 已有组件、主题与样式，不重复实现；亚克力与云母统一调用组件自带的 `windowEffect`，不自行用 ctypes 操作窗口材质。
 - 文档、示例与本地版本冲突时，通过导入、源码或最小测试验证后再改。
 - GUI 行为或交互变化时同步更新 [GUI 文档](docs/usage/GUI.md) 与 `tests/test_gui.py`。
+- 视觉数值以 WinUI 3 主题资源为准，统一从 `app/gui/theme.py` 取：圆角 4（控件与内容面）/ 8（对话框等浮出层），卡片填充 `#B3FFFFFF`/`#0DFFFFFF`、描边 `#0F000000`/`#19000000`、窗口底色 `#F3F3F3`/`#202020`（浅色/深色）。卡片继承 `FluentCard`、对话框用 `FluentDialog`，不要直接用组件库的 `SimpleCardWidget` 与 `Dialog`；完整规范见[代码风格规范](docs/dev/STYLE.md)的「界面视觉规范」。
 
 ## 代码约定
 
@@ -144,11 +145,12 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build.ps1
 
 - 需要构建时，构建失败不得提交。
 - 构建产物由 `.gitignore` 排除，不纳入提交。
+- `output\` 只保留最近一次构建产出的两份 EXE；重新构建后旧版本号的产物直接删除，不留历史版本，详见“残留清理”。
 - 修改构建配置或需排除旧缓存时使用 `-Clean`。
 
 ### 残留清理
 
-构建、测试与截图验证结束后立即清理本次产生的残留，仓库里只保留 `output\JiYuAttackNext.exe` 与 `output\JiYuAttackNext_Debug.exe` 两个构建产物：
+构建、测试与截图验证结束后立即清理本次产生的残留，仓库里只保留最近一次构建产出的 `output\JiYuAttackNext-<显示版本>.exe` 与 `output\JiYuAttackNext_Debug-<显示版本>.exe` 两个构建产物：显示版本带提交哈希，重新构建后旧哈希的 EXE 已经没有对应源码，直接删除，不要在 `output\` 里堆历史版本。
 
 - 删除 `build\` 整个目录：它是 PyInstaller 的 `--workpath`，含中间文件、图标与版本资源。
 - 删除验证用的临时脚本与截图，例如 `output\verify_*.png`、`build\tmp\*`。
