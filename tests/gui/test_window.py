@@ -10,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault(
     "QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen"
@@ -23,7 +23,6 @@ from PySide6.QtCore import (
     QEvent,
     QPoint,
     QPointF,
-    QRect,
     QSize,
     Qt,
     QThread,
@@ -31,13 +30,21 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QColor, QImage, QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QSystemTrayIcon, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QHeaderView,
+    QLabel,
+    QSystemTrayIcon,
+    QWidget,
+)
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     Dialog,
     FluentWindow,
     HyperlinkButton,
+    LineEdit,
     NavigationDisplayMode,
     NavigationItemHeader,
     SmoothScrollArea,
@@ -56,6 +63,7 @@ import app.features.names.data as names_data
 import app.features.send.service as send_service
 import app.features.settings.data as settings_data
 import app.features.settings.service as settings_service
+import app.features.shell.service as shell_service_business
 import app.features.student.service as student_service
 import app.shared.config as shared_config
 import app.shared.paths as data_paths
@@ -184,9 +192,9 @@ class GuiTests(unittest.TestCase):
         self.assertIsInstance(self.window, FluentWindow)
         self.assertEqual(self.window.windowTitle(), gui.APP_NAME)
         self.assertFalse(self.window.windowIcon().isNull())
-        # 首页加 13 个页面：文本消息、文件传送、设备操作、远程命令、反弹终端、
-        # 设备备注、启停学生端、本机信息、防火墙等，另有设置与关于。
-        self.assertEqual(self.window.stackedWidget.count(), 13)
+        # 首页、启停学生端、两个标签页容器（远程攻击与本机工具）、设备备注、
+        # 运行日志、设置与关于，共 8 个一级页面。
+        self.assertEqual(self.window.stackedWidget.count(), 8)
         self.assertEqual(self.window.current_page(), "home")
         self.assertEqual(self.state.values["target"], "")
         self.assertEqual(self.state.values["port"], 4705)
@@ -420,17 +428,79 @@ class GuiTests(unittest.TestCase):
         )
         self.assertGreaterEqual(gap, 5)
 
+    def test_caption_buttons_are_vertically_centered(self):
+        self.window.show()
+        self.application.processEvents()
+        bar = self.window.titleBar
+        center = bar.height() / 2
+        for button in (bar.minBtn, bar.maxBtn, bar.closeBtn):
+            point = button.mapTo(bar, button.rect().center()).y()
+            self.assertLessEqual(abs(point - center), 1)
+
+    def test_return_button_appears_off_home_and_shifts_menu(self):
+        self.window.show()
+        self.window.expand_navigation()
+        panel = self.window.navigationInterface.panel
+        self.window.show_page("home")
+        self.application.processEvents()
+        self.assertFalse(panel.returnButton.isVisible())
+        home_x = panel.menuButton.x()
+        self.window.show_page("message")
+        self.application.processEvents()
+        self.assertTrue(panel.returnButton.isVisible())
+        menu_x = panel.menuButton.x()
+        self.assertGreater(menu_x, panel.returnButton.x())
+        # 返回按钮回到上一次浏览的页面。
+        panel.returnButton.click()
+        self.application.processEvents()
+        self.assertEqual(self.window.current_page(), "home")
+        self.assertFalse(panel.returnButton.isVisible())
+        self.assertEqual(panel.menuButton.x(), home_x)
+
+    def test_tables_allow_column_resizing(self):
+        tables = [
+            self.window.pages["studentproc"].table,
+            self.window.pages["device"].preview,
+            self.window.pages["logs"].table,
+            self.window.pages["aliases"].table,
+            self.window.pages["local"].port_table,
+            self.window.pages["firewall"].result_table,
+        ]
+        for table in tables:
+            header = table.horizontalHeader()
+            for column in range(table.columnCount()):
+                self.assertEqual(
+                    header.sectionResizeMode(column),
+                    QHeaderView.Interactive,
+                    (table.objectName(), column),
+                )
+
     def test_sidebar_routes_preserve_drafts(self):
         self.message.editor.setPlainText("测试通知")
         self.command.editor.setPlainText("whoami")
-        for key in self.window.pages:
+        routes = (
+            "home",
+            "studentproc",
+            "message",
+            "file",
+            "device",
+            "command",
+            "shell",
+            "aliases",
+            "local",
+            "firewall",
+            "logs",
+            "settings",
+            "about",
+        )
+        for key in routes:
             self.window.show_page(key)
             self.assertEqual(self.window.current_page(), key)
         self.assertEqual(self.message.editor.toPlainText(), "测试通知")
         self.assertEqual(self.command.editor.toPlainText(), "whoami")
 
-    def test_navigation_groups_pages_in_expected_order(self):
-        # 分组顺序固定：解除限制、远程攻击、设备备注、本机工具。
+    def test_navigation_items_are_flat_and_tabbed(self):
+        # 一级入口顺序固定，展开的子项改为容器页里的标签。
         panel = self.window.navigationInterface.panel
         top = [
             item.routeKey
@@ -439,21 +509,23 @@ class GuiTests(unittest.TestCase):
             and item.routeKey not in ("logs", "settings", "about")
         ]
         self.assertEqual(
-            top,
-            ["home", "group_restriction", "group_remote", "aliases", "group_local"],
+            top, ["home", "studentproc", "remote", "aliases", "localtools"]
         )
+        for route in ("studentproc", "remote", "aliases", "localtools"):
+            self.assertEqual(panel.widget(route).treeChildren, [])
+        remote = self.window.pages["remote"]
         self.assertEqual(
-            [child.text() for child in panel.widget("group_remote").treeChildren],
+            [remote.tab_bar.tabText(index) for index in range(remote.tab_bar.count())],
             ["文本消息", "文件传送", "设备操作", "远程命令", "反弹终端"],
         )
+        local = self.window.pages["localtools"]
         self.assertEqual(
-            [child.text() for child in panel.widget("group_local").treeChildren],
+            [local.tab_bar.tabText(index) for index in range(local.tab_bar.count())],
             ["本机信息", "防火墙"],
         )
-        self.assertEqual(
-            [child.text() for child in panel.widget("group_restriction").treeChildren],
-            ["启停学生端"],
-        )
+        # 标签栏不带加号和关闭按钮。
+        self.assertFalse(remote.tab_bar.addButton.isVisible())
+        self.assertFalse(remote.tab_bar.tabsClosable())
 
     def test_navigation_groups_have_no_header_text(self):
         # 分组靠缩进表达层级，侧边栏不再出现灰色小字分类标题。
@@ -492,66 +564,41 @@ class GuiTests(unittest.TestCase):
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
             self.application.processEvents()
 
-    def test_switching_to_child_page_expands_its_group(self):
+    def test_switching_to_child_page_selects_tab_and_sidebar_item(self):
         panel = self.window.navigationInterface.panel
-        # 侧边栏首次使用是收起的，先展开才能看到分组里的子项。
-        self.window.navigationInterface.expand(useAni=False)
-        group = panel.widget("group_local")
-        group.setExpanded(False, ani=False)
         self.window.show_page("firewall")
-        self.assertTrue(group.isExpanded)
         self.assertEqual(self.window.current_page(), "firewall")
+        self.assertIs(
+            self.window.stackedWidget.currentWidget(),
+            self.window.pages["localtools"],
+        )
+        self.assertEqual(self.window.pages["localtools"].current_route(), "firewall")
+        self.assertTrue(panel.widget("localtools").isSelected)
+        self.assertFalse(panel.widget("remote").isSelected)
 
-    def test_selected_children_do_not_leak_into_collapsed_sidebar(self):
+    def test_collapsed_sidebar_keeps_flat_items_selected(self):
         self.window.apply_window_material(settings_data.MATERIAL_SOLID)
         self.window.show()
         panel = self.window.navigationInterface.panel
-        for route in ("message", "device", "firewall"):
+        for route in ("remote", "localtools"):
             with self.subTest(route=route):
                 self.window.expand_navigation()
-                self.window.show_page("home")
-                self.window._reveal_navigation_item(route)
+                self.window.show_page(route)
                 self.application.processEvents()
-                leaf = panel.widget(route)
-                group = leaf.treeParent
-                QTest.mouseClick(leaf.itemWidget, Qt.LeftButton)
+                item = panel.widget(route)
+                self.assertEqual(item.treeChildren, [])
                 panel.collapse()
-                for delay in (0, 30):
-                    QTest.qWait(delay)
-                    self.assertTrue(leaf.isHidden())
-                    self.assertEqual(group.height(), 36)
-                    self.assertTrue(panel.indicator.isHidden())
                 self.wait_for(
                     lambda: panel.expandAni.state() == QAbstractAnimation.State.Stopped
                 )
                 self.assertEqual(panel.width(), 48)
-                self.assertTrue(group.itemWidget._canDrawIndicator())
-                # 检查实际绘制的蓝色像素，避免只验父节点尺寸而漏掉选中条残影。
-                image = panel.grab().toImage()
-                ratio = image.devicePixelRatio()
-                origin = group.itemWidget.mapTo(panel, QPoint())
-                expected = QRect(origin.x(), origin.y() + 9, 5, 19)
-                colored = []
-                for y in range(image.height()):
-                    for x in range(image.width()):
-                        color = image.pixelColor(x, y)
-                        if (
-                            color.blue() > color.red() + 60
-                            and color.green() > color.red() + 20
-                        ):
-                            point = QPoint(int(x / ratio), int(y / ratio))
-                            colored.append(point)
-                            self.assertTrue(expected.contains(point), (route, point))
-                self.assertTrue(colored, "选中标记应该画在当前父项左侧")
+                self.assertFalse(item.isHidden())
+                self.assertTrue(item.itemWidget._canDrawIndicator())
                 panel.expand(useAni=False)
                 self.application.processEvents()
-                self.assertFalse(leaf.isHidden())
-                self.assertEqual(self.window.current_page(), route)
-                self.assertEqual(group.itemWidget.width(), 190)
-                for item in panel.items.values():
-                    self.assertEqual(
-                        item.widget.expandAni.state(), QAbstractAnimation.State.Stopped
-                    )
+                expected = {"remote": "message", "localtools": "local"}[route]
+                self.assertEqual(self.window.current_page(), expected)
+                self.assertEqual(item.itemWidget.width(), 190)
 
     def test_sidebar_animation_reverses_and_preserves_window_height(self):
         self.window.show()
@@ -562,7 +609,7 @@ class GuiTests(unittest.TestCase):
             panel.expand()
             QTest.qWait(25)
             panel.collapse()
-            self.assertTrue(panel.widget("message").isHidden())
+            self.assertEqual(self.window.current_page(), "message")
             QTest.qWait(20)
             panel.expand()
             self.window.resize(1200, self.window.height() - 15)
@@ -572,7 +619,7 @@ class GuiTests(unittest.TestCase):
             self.assertFalse(panel.isCollapsed())
             self.assertEqual(panel.width(), 200)
             self.assertEqual(panel.height(), self.window.navigationInterface.height())
-            self.assertFalse(panel.widget("message").isHidden())
+            self.assertFalse(panel.widget("remote").isHidden())
         panel.collapse()
         self.wait_for(
             lambda: panel.expandAni.state() == QAbstractAnimation.State.Stopped
@@ -580,28 +627,18 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(panel.width(), 48)
         self.assertEqual(self.window.navigationInterface.width(), 48)
 
-    def test_group_state_survives_compact_mode_and_programmatic_navigation(self):
+    def test_flat_items_survive_compact_mode_and_programmatic_navigation(self):
         panel = self.window.navigationInterface.panel
         self.window.expand_navigation()
-        local = panel.widget("group_local")
-        local.setExpanded(False)
-        attack = panel.widget("message").treeParent
         panel.collapse()
         self.wait_for(
             lambda: panel.expandAni.state() == QAbstractAnimation.State.Stopped
         )
-        self.assertFalse(local.isExpanded)
-        self.assertTrue(attack.isExpanded)
         self.window.show_page("firewall")
-        self.assertTrue(local.isExpanded)
-        self.assertTrue(panel.widget("firewall").isHidden())
-        self.assertEqual(local.height(), 36)
+        self.assertEqual(self.window.current_page(), "firewall")
+        self.assertFalse(panel.widget("localtools").isHidden())
         panel.expand(useAni=False)
-        self.assertFalse(panel.widget("firewall").isHidden())
-        self.assertTrue(attack.isExpanded)
-        self.assertTrue(
-            self.window.settings.value("gui/window/navigation_group_local", False)
-        )
+        self.assertFalse(panel.widget("localtools").isHidden())
 
     def test_sidebar_narrow_overlay_returns_to_interface(self):
         self.window.show()
@@ -646,11 +683,11 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(panel.displayMode, NavigationDisplayMode.MENU)
         self.assertEqual(self.window.navigationInterface.width(), 48)
 
-    def test_compact_sidebar_updates_parent_marker_when_switching_groups(self):
+    def test_compact_sidebar_updates_selection_marker(self):
         self.window.show()
         panel = self.window.navigationInterface.panel
-        first = panel.widget("message").treeParent
-        second = panel.widget("firewall").treeParent
+        first = panel.widget("remote")
+        second = panel.widget("localtools")
         self.window.show_page("message")
         self.application.processEvents()
         self.assertTrue(first.itemWidget._canDrawIndicator())
@@ -664,11 +701,11 @@ class GuiTests(unittest.TestCase):
             second_update.assert_called()
         self.assertFalse(first.itemWidget._canDrawIndicator())
         self.assertTrue(second.itemWidget._canDrawIndicator())
-        self.assertTrue(panel.widget("firewall").isHidden())
+        self.assertFalse(second.isHidden())
 
     def test_sidebar_flyout_clone_keeps_leaf_clicks_free_of_geometry_animation(self):
         panel = self.window.navigationInterface.panel
-        original = panel.widget("message")
+        original = panel.widget("remote")
         clone = original.clone()
         self.addCleanup(clone.deleteLater)
         self.assertIsInstance(clone, SidebarTreeWidget)
@@ -677,7 +714,8 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.window.current_page(), "message")
         self.assertEqual(clone.expandAni.state(), QAbstractAnimation.State.Stopped)
         self.assertEqual(original.expandAni.state(), QAbstractAnimation.State.Stopped)
-        self.assertTrue(original.isHidden())
+        # 一级入口没有子项，收起时仍以图标形式可见。
+        self.assertFalse(original.isHidden())
         self.assertTrue(panel.isCollapsed())
 
     def test_ipv4_assignment_preserves_existing_signal_block(self):
@@ -697,7 +735,6 @@ class GuiTests(unittest.TestCase):
         page.set_processes([])
         self.assertEqual(page.toggle_button.text(), "启动学生端")
         self.assertTrue(page.toggle_button.isEnabled())
-        self.assertTrue(page.exe_input.isEnabled())
         self.assertIn("没有正在运行", page.status.text())
         page.set_processes(
             [
@@ -710,9 +747,8 @@ class GuiTests(unittest.TestCase):
                 }
             ]
         )
-        # 有进程时同一个按钮变成结束，路径输入框锁住以免误改。
+        # 有进程时同一个按钮变成结束。
         self.assertEqual(page.toggle_button.text(), "结束学生端")
-        self.assertFalse(page.exe_input.isEnabled())
         self.assertEqual(page.table.item(0, 2).text(), "4705、51767")
         self.assertTrue(page.is_running())
         # 任务进行中按钮要禁用，避免重复提权。
@@ -739,16 +775,15 @@ class GuiTests(unittest.TestCase):
             ) as stop,
         ):
             # 单按钮先探进程再决定方向，这里直接投递探测结果。
-            self.window._student_processes_ready("toggle", [record])
+            self.window._student_processes_ready("toggle", {"processes": [record]})
             worker = begin_task.call_args.args[1]
             self.assertEqual(begin_task.call_args.args[0], "studentproc")
             worker.run()
+        self.confirm.assert_called_once()
         # 后台任务会额外传入进度回调，这里只核对结束的进程号。
         self.assertEqual(stop.call_args.args, ([17600],))
 
     def test_toggle_local_student_starts_when_idle(self):
-        page = self.window.pages["studentproc"]
-        page.exe_input.setText(" ")
         with (
             patch.object(self.window, "_begin_task") as begin_task,
             patch.object(self.window, "thread", None),
@@ -764,12 +799,43 @@ class GuiTests(unittest.TestCase):
                 ],
             ) as start,
         ):
-            self.window._student_processes_ready("toggle", [])
+            self.window._student_processes_ready("toggle", {"processes": []})
             self.assertEqual(begin_task.call_args.args[0], "studentproc")
             worker = begin_task.call_args.args[1]
             worker.run()
-        # 输入框只有空格时按留空处理，交给核心自动查找路径。
-        self.assertEqual(start.call_args.args, (None,))
+        # 程序位置由核心自动查找，界面不再传路径。
+        self.assertEqual(start.call_args.args, ())
+
+    def test_stop_action_cancelled_by_user_keeps_page_idle(self):
+        record = {
+            "pid": 17600,
+            "name": "StudentMain.exe",
+            "ports": [4705],
+            "path": "",
+            "genuine": False,
+        }
+        page = self.window.pages["studentproc"]
+        page.set_processes([record])
+        with (
+            patch.object(self.window, "_confirm", return_value=False),
+            patch.object(self.window, "_begin_task") as begin_task,
+            patch.object(self.window, "thread", None),
+        ):
+            self.window._student_processes_ready("toggle", {"processes": [record]})
+        begin_task.assert_not_called()
+        self.assertTrue(page.toggle_button.isEnabled())
+
+    def test_stop_of_empty_snapshot_warns(self):
+        page = self.window.pages["studentproc"]
+        with (
+            patch.object(self.window, "_begin_task") as begin_task,
+            patch.object(self.window, "thread", None),
+        ):
+            self.window._student_processes_ready("stop", {"processes": []})
+        begin_task.assert_not_called()
+        self.notify.assert_called_once()
+        self.assertIn("没有可结束", self.notify.call_args.args[0])
+        self.assertTrue(page.toggle_button.isEnabled())
 
     def test_busy_state_handles_page_without_status_bar(self):
         page = self.window.pages["studentproc"]
@@ -792,11 +858,23 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(page.toggle_button.isEnabled())
         self.window.active_kind = ""
 
-    def test_student_process_page_has_no_manual_refresh_button(self):
+    def test_student_page_is_fully_automatic(self):
         page = self.window.pages["studentproc"]
-        # 列表改成自动刷新，页面上不再保留手动刷新入口。
-        self.assertFalse(hasattr(page, "refresh_button"))
-        self.assertFalse(hasattr(page, "refreshRequested"))
+        # 程序路径与刷新都是自动的，页面上不再保留这些控件与信号。
+        for name in (
+            "exe_input",
+            "choose_button",
+            "locate_button",
+            "refresh_button",
+            "chooseRequested",
+            "locateRequested",
+            "forgetRequested",
+            "copyPathRequested",
+            "refreshRequested",
+        ):
+            self.assertFalse(hasattr(page, name), name)
+        self.window.show_page("studentproc")
+        self.assertTrue(self.window._studentproc_timer.isActive())
 
     def test_show_studentproc_page_starts_polling_timer(self):
         self.window.show_page("studentproc")
@@ -814,27 +892,27 @@ class GuiTests(unittest.TestCase):
             "path": "",
             "genuine": False,
         }
-        self.window._student_processes_ready("poll", [record])
+        self.window._student_processes_ready("poll", {"processes": [record]})
         self.assertEqual(page.toggle_button.text(), "结束学生端")
-        self.window._student_processes_ready("poll", [])
+        self.window._student_processes_ready("poll", {"processes": []})
         self.assertEqual(page.toggle_button.text(), "启动学生端")
 
     def test_probe_failure_reports_message_and_traceback(self):
         with patch.object(
             student_service,
-            "find_student_processes",
+            "student_status",
             side_effect=OSError("probe failed"),
         ):
-            self.window.refresh_student_processes()
+            self.window._probe_student_processes("refresh")
             self.wait_for(lambda: self.window._student_probe_thread is None)
         self.notify.assert_called_once_with(
-            "查询学生端进程失败", "probe failed", "错误"
+            "查询学生端状态失败", "probe failed", "错误"
         )
         self.assertTrue(self.window.pages["studentproc"].toggle_button.isEnabled())
         failures = [
             entry
             for entry in self.window.logs.snapshot_entries()
-            if entry.message == "查询学生端进程失败"
+            if entry.message == "查询学生端状态失败"
         ]
         self.assertEqual(len(failures), 1)
         self.assertIn("Traceback", failures[0].details)
@@ -842,7 +920,11 @@ class GuiTests(unittest.TestCase):
     def test_probe_callbacks_run_on_gui_thread(self):
         threads = []
         with (
-            patch.object(student_service, "find_student_processes", return_value=[]),
+            patch.object(
+                student_service,
+                "student_status",
+                return_value={"processes": []},
+            ),
             patch.object(
                 self.window,
                 "_student_processes_ready",
@@ -859,10 +941,10 @@ class GuiTests(unittest.TestCase):
         def query():
             started.set()
             release.wait(5)
-            return []
+            return {"processes": []}
 
         with patch.object(
-            student_service, "find_student_processes", side_effect=query
+            student_service, "student_status", side_effect=query
         ) as probe:
             self.window._probe_student_processes("refresh")
             worker = self.window._student_probe_thread
@@ -910,7 +992,8 @@ class GuiTests(unittest.TestCase):
         # 功能卡片覆盖除首页、设置、关于与快捷入口以外的全部页面，点击即跳转。
         self.assertEqual(
             set(home.cards),
-            set(self.window.pages) - {"home", "settings", "about", "aliases"},
+            set(self.window.pages)
+            - {"home", "settings", "about", "aliases", "remote", "localtools"},
         )
         self.assertEqual(home.cards["message"].objectName(), "homeCard_message")
         home.cards["logs"].clicked.emit()
@@ -1194,6 +1277,69 @@ class GuiTests(unittest.TestCase):
         execute.assert_called_once()
         self.assertEqual(self.state.values["target"], "")
 
+    def test_shell_page_reuses_shared_target_controls(self):
+        shell = self.window.pages["shell"]
+        self.assertIs(shell.targets.state, self.state)
+        self.message.targets.target_input.setText("10.1.2.3")
+        self.message.targets.port_input.setValue(4800)
+        self.assertEqual(shell.targets.target_input.text(), "10.1.2.3")
+        self.assertEqual(shell.targets.port_input.value(), 4800)
+        # 反弹终端不再自带目标地址、本机地址与监听端口输入框。
+        for name in ("local_input", "udp_port_input", "port_input", "target_input"):
+            self.assertFalse(hasattr(shell, name), name)
+
+    def test_shell_listen_auto_selects_local_address_and_port(self):
+        shell = self.window.pages["shell"]
+        self.state.set_value("target", "10.1.2.3")
+        fake = MagicMock()
+        fake.port = 51234
+        fake.http_port = 51235
+        fake.callback_host.return_value = "10.1.2.99"
+        fake.connected = False
+        with patch.object(
+            shell_service_business, "ShellServer", return_value=fake
+        ) as server_class:
+            shell.toggle_listen()
+        try:
+            server_class.assert_called_once_with(
+                port=0, local_ip=None, target="10.1.2.3"
+            )
+            fake.start.assert_called_once_with()
+            self.assertIn("51234", shell.status.text())
+            self.assertIn("10.1.2.99", shell.status.text())
+            self.assertTrue(shell.timer.isActive())
+        finally:
+            shell.stop_listen()
+        self.assertEqual(shell.status.text(), "未监听")
+
+    def test_shell_connect_command_uses_shared_target_and_port(self):
+        shell = self.window.pages["shell"]
+        self.state.set_value("target", "10.1.2.3")
+        self.state.set_value("port", 4800)
+        fake = MagicMock()
+        fake.command.return_value = "powershell -c 1"
+        shell.server = fake
+        try:
+            with patch.object(
+                shell_service_business, "send_command", return_value=42
+            ) as send:
+                shell.send_connect_command()
+        finally:
+            shell.server = None
+        send.assert_called_once_with("10.1.2.3", "powershell -c 1", port=4800)
+        self.assertIn("已向 10.1.2.3 发送连接命令", shell.status.text())
+        self.assertEqual(fake.target, "10.1.2.3")
+
+    def test_shell_connect_command_requires_shared_target(self):
+        shell = self.window.pages["shell"]
+        self.state.set_value("target", "")
+        shell.server = MagicMock()
+        try:
+            shell.send_connect_command()
+        finally:
+            shell.server = None
+        self.assertIn("请先填写目标设备", shell.status.text())
+
     def test_connection_fields_are_shared_between_pages(self):
         self.command.targets.target_input.setText("10.0.0.8")
         self.message.targets.port_input.setValue(8800)
@@ -1226,7 +1372,7 @@ class GuiTests(unittest.TestCase):
     def test_each_page_only_sends_its_own_payload(self):
         self.message.editor.setPlainText("通知")
         self.command.editor.setPlainText("whoami")
-        self.device.shutdown.setChecked(True)
+        self.device.set_action("s")
         message = self.window._options_for_page("message")
         command = self.window._options_for_page("command")
         device = self.window._options_for_page("device")
@@ -1237,11 +1383,14 @@ class GuiTests(unittest.TestCase):
             (command.message, command.command, command.extra), ("", "whoami", "")
         )
         self.assertEqual((device.message, device.command, device.extra), ("", "", "s"))
-        self.assertFalse(self.device.reboot.isChecked())
-        self.device.logoff.setChecked(True)
+        self.assertEqual(self.device.action(), "s")
+        self.device.set_action("l")
         self.assertEqual(self.device.action(), "l")
         self.assertEqual(self.device.footer.send_button.text(), "执行注销")
+        self.assertIn("shutdown /l", self.device.power_hint.text())
         self.assertEqual(self.window._options_for_page("device").extra, "l")
+        self.device.set_action("r")
+        self.assertEqual(self.device.footer.send_button.text(), "执行重启")
 
     def test_target_preview_is_local_parsing_only(self):
         with patch.object(
@@ -2615,35 +2764,131 @@ class GuiTests(unittest.TestCase):
 
 
 class UsageNoticeTests(unittest.TestCase):
-    """校验启动时的使用须知：未同意不进入主界面。"""
+    """校验启动时的使用须知：首次询问、逐字确认与记录持久化。"""
 
-    def test_notice_follows_dialog_answer(self):
-        with patch.object(startup, "FluentDialog") as dialog_class:
-            dialog_class.return_value.exec.return_value = 0
-            self.assertFalse(startup.confirm_usage_notice())
-            dialog_class.return_value.exec.return_value = 1
-            self.assertTrue(startup.confirm_usage_notice())
+    @classmethod
+    def setUpClass(cls):
+        cls.application = QApplication.instance() or QApplication([])
+        startup.configure_application(cls.application)
+
+    def setUp(self):
+        self.temp_root = (
+            Path("build") / "jiyu-gui-test" / self._testMethodName.replace("/", "_")
+        )
+        shutil.rmtree(self.temp_root, ignore_errors=True)
+        self.temp_root.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: shutil.rmtree(self.temp_root, ignore_errors=True))
+        self.settings = settings_service.portable_settings(self.temp_root)
+
+    def _answer_notice(self, answer):
+        """模拟用户在对话框中逐字输入确认语句，返回对话框退出码。"""
+        seen = {}
+
+        def probe(dialog):
+            field = dialog.findChild(LineEdit)
+            seen["initially_enabled"] = dialog.yesButton.isEnabled()
+            field.setText("我同意")
+            seen["wrong_enabled"] = dialog.yesButton.isEnabled()
+            field.setText(startup.USAGE_NOTICE_CONFIRM_PHRASE)
+            seen["matched_enabled"] = dialog.yesButton.isEnabled()
+            return answer
+
+        with patch.object(startup.FluentDialog, "exec", probe):
+            accepted = startup.confirm_usage_notice(self.settings)
+        return accepted, seen
+
+    def test_notice_requires_exact_confirmation_phrase(self):
+        accepted, seen = self._answer_notice(1)
+        self.assertTrue(accepted)
+        # 初始不可点，输错不可点，逐字输入后才允许继续。
+        self.assertFalse(seen["initially_enabled"])
+        self.assertFalse(seen["wrong_enabled"])
+        self.assertTrue(seen["matched_enabled"])
         self.assertIn("授权", startup.USAGE_NOTICE_TEXT)
         self.assertIn("恶意使用", startup.USAGE_NOTICE_TEXT)
+        # 声明正文里不再保留“点击按钮即表示同意”的说明。
+        self.assertNotIn("点击“同意并继续”", startup.USAGE_NOTICE_TEXT)
+
+    def test_declining_keeps_the_notice_for_next_launch(self):
+        accepted, _ = self._answer_notice(0)
+        self.assertFalse(accepted)
+        self.assertFalse(startup.usage_notice_accepted(self.settings))
+
+    def test_accepting_is_recorded_in_settings_file(self):
+        accepted, _ = self._answer_notice(1)
+        self.assertTrue(accepted)
+        self.assertTrue(startup.usage_notice_accepted(self.settings))
+        reloaded = settings_service.portable_settings(self.temp_root)
+        self.assertTrue(
+            reloaded.value(settings_data.USAGE_NOTICE_ACCEPTED_SETTINGS_KEY, False)
+        )
+
+    def test_confirmation_phrase_shows_above_and_inside_the_field(self):
+        captured = {}
+
+        def probe(dialog):
+            phrases = [
+                label.text()
+                for label in dialog.findChildren(CaptionLabel)
+                if startup.USAGE_NOTICE_CONFIRM_PHRASE in label.text()
+            ]
+            captured["prompt"] = bool(phrases)
+            captured["placeholder"] = dialog.findChild(LineEdit).placeholderText()
+            return 0
+
+        with patch.object(startup.FluentDialog, "exec", probe):
+            startup.confirm_usage_notice(self.settings)
+        self.assertTrue(captured["prompt"])
+        self.assertEqual(captured["placeholder"], startup.USAGE_NOTICE_CONFIRM_PHRASE)
+
+    def test_notice_content_is_copyable(self):
+        captured = {}
+
+        def probe(dialog):
+            captured["copyable"] = bool(
+                dialog.contentLabel.textInteractionFlags()
+                & Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            return 0
+
+        with patch.object(startup.FluentDialog, "exec", probe):
+            startup.confirm_usage_notice(self.settings)
+        self.assertTrue(captured["copyable"])
 
     def test_startup_stops_when_notice_is_declined(self):
         with (
             patch.object(startup, "QApplication"),
             patch.object(startup, "configure_application"),
             patch.object(startup, "SingleInstance") as instance_class,
+            patch.object(startup, "usage_notice_accepted", return_value=False),
             patch.object(startup, "confirm_usage_notice", return_value=False) as notice,
             patch.object(startup, "MainWindow") as window_class,
         ):
             self.assertEqual(startup.main(), 0)
-        notice.assert_called_once_with()
+        notice.assert_called_once()
         window_class.assert_not_called()
         instance_class.return_value.close.assert_called_once_with()
+
+    def test_startup_skips_notice_when_already_accepted(self):
+        with (
+            patch.object(startup, "QApplication"),
+            patch.object(startup, "configure_application"),
+            patch.object(startup, "SingleInstance"),
+            patch.object(startup, "usage_notice_accepted", return_value=True),
+            patch.object(startup, "confirm_usage_notice") as notice,
+            patch.object(startup, "install_exception_logging"),
+            patch.object(startup, "MainWindow") as window_class,
+        ):
+            startup.main()
+        notice.assert_not_called()
+        window_class.return_value.show.assert_called_once_with()
 
     def test_startup_opens_window_after_agreement(self):
         with (
             patch.object(startup, "QApplication"),
             patch.object(startup, "configure_application"),
             patch.object(startup, "SingleInstance"),
+            patch.object(startup, "usage_notice_accepted", return_value=False),
             patch.object(startup, "confirm_usage_notice", return_value=True),
             patch.object(startup, "install_exception_logging"),
             patch.object(startup, "MainWindow") as window_class,
@@ -2656,6 +2901,7 @@ class UsageNoticeTests(unittest.TestCase):
             patch.object(startup, "QApplication"),
             patch.object(startup, "configure_application"),
             patch.object(startup, "SingleInstance"),
+            patch.object(startup, "usage_notice_accepted", return_value=True),
             patch.object(startup, "confirm_usage_notice", return_value=True),
             patch.object(startup, "install_exception_logging"),
             patch.object(startup, "MainWindow"),

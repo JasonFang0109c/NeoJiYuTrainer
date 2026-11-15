@@ -42,7 +42,7 @@ jiyu_attack_next/
 |   |   |-- files/                 # service.py、cli.py、gui/：文件传送
 |   |   |-- firewall/              # service.py、cli.py、gui/：防火墙
 |   |   |-- local/                 # service.py、cli.py、gui/：本机信息
-|   |   |-- student/               # service.py、cli.py、gui/：学生端进程
+|   |   |-- student/               # data.py、service.py、cli.py、gui/：学生端进程
 |   |   |-- shell/                 # service.py、cli.py、gui/：终端
 |   |   |-- send/
 |   |   |   |-- data.py            # SendOptions 等发送参数
@@ -74,10 +74,10 @@ jiyu_attack_next/
 |   |   |-- window_effect.py       # 窗口材质适配
 |   |   |-- widgets/
 |   |   |   |-- common.py          # FluentCard、连接参数与任务栏
-|   |   |   `-- page.py            # 页面基类、文件树与日志表格
+|   |   |   `-- page.py            # 页面基类、标签页容器、文件树与日志表格
 |   |   |-- menu/
 |   |   |   |-- sidebar.py         # 侧边栏绘制与宽度动画
-|   |   |   `-- service.py         # 导航分组、路由与状态恢复
+|   |   |   `-- service.py         # 一级导航、标签路由与返回按钮
 |   |   |-- workers/
 |   |   |   |-- tasks.py           # SendWorker / ProbeWorker / TaskWorker
 |   |   |   `-- service.py         # 任务队列、取消与线程生命周期
@@ -98,7 +98,8 @@ jiyu_attack_next/
 |   |   |   `-- udp.py             # UDP 发送与送达结果采集
 |   |   `-- windows/
 |   |       |-- command.py         # Windows 命令执行与输出解码
-|   |       |-- process.py         # 进程与端口枚举
+|   |       |-- process.py         # 进程枚举、路径、存活校验与结束
+|   |       |-- ports.py           # iphlpapi 端口到进程映射
 |   |       `-- elevation.py       # UAC 隐藏助手与结果回传
 |   |-- shared/
 |   |   |-- config.py              # JSONC 解析与原子读写
@@ -176,10 +177,10 @@ jiyu_attack_next/
 | `app/features/<功能>/service.py` | 与界面无关的业务流程；按需调用报文、系统适配与公共基础，不导入 Qt。并非每个功能都需要单独服务，命令和设备功能共用发送服务。 |
 | `app/features/<功能>/data.py` | 功能数据、设置键、默认值与规范化；Qt 信号适配另放在功能的 `gui/data.py`。 |
 | `app/features/send/` | `SendOptions`、参数校验、报文准备和发送协调；供不同页面与 CLI 发送功能复用。 |
-| `app/features/files/`、`firewall/`、`local/`、`student/`、`shell/` | 分别承载文件传送、防火墙、本机信息、学生端进程与终端业务；平台命令、地址解析和套接字操作复用 `app/system/`。 |
+| `app/features/files/`、`firewall/`、`local/`、`student/`、`shell/` | 分别承载文件传送、防火墙、本机信息、学生端进程与终端业务；平台命令、地址解析和套接字操作复用 `app/system/`。学生端的常量与设置键在 `student/data.py`，进程识别、定位、启停与提权助手在 `student/service.py`。 |
 | `app/packets/` | `constants.py` 保存报文数组和命令表，`codec.py` 负责构造、编码与分片，不负责界面或网络生命周期。 |
 | `app/system/net/` | 目标解析、本机地址、UDP 发送、ICMP/ARP 探测与送达结果；结果数据在 `data.py`。 |
-| `app/system/windows/` | Windows 命令、进程枚举与提权助手等系统接口，供具体功能调用。 |
+| `app/system/windows/` | Windows 命令、进程枚举与结束、端口表、提权助手等系统接口，供具体功能调用；进程与端口直接走 `kernel32` 与 `iphlpapi`，不依赖 `tasklist` / `netstat` 的文本输出。 |
 | `app/shared/` | JSONC、设置存储、数据路径、构建信息、版本与日志基础；不依赖界面功能。 |
 | `app/resources/` | 仅放静态资源。唯一图标源为 `icons/app.svg`，运行时通过 `app.shared.resources.resource_path()` 统一定位源码与解包目录，Qt 图标由 `app/gui/resources.py` 适配。 |
 
@@ -189,7 +190,7 @@ jiyu_attack_next/
 
 - `app/gui/window/main.py` 的 `MainWindow` 显式创建页面和服务、连接信号并保留 Qt 槽与事件入口；具体交互交给 `app/gui/service.py`、`app/gui/menu/service.py`、`app/gui/workers/service.py`、`app/gui/window/service.py`、`app/gui/window/tray.py` 和各功能的 `gui/service.py`。
 - 页面位于 `app/features/<功能>/gui/page.py`；消息、文件、防火墙、本机信息、学生端和日志功能的 GUI 服务与页面同目录。CLI 与 GUI 复用无 Qt 的业务服务，文件对话框、提示、信号和控件状态保留在 GUI 适配层。
-- 导航常量位于 `app/gui/window/data.py`，`app/gui/menu/service.py` 注册页面分组、恢复状态和切换路由；`app/gui/menu/sidebar.py` 处理侧边栏绘制与宽度动画。导航仍按现有三个分组组织。
+- 导航常量位于 `app/gui/window/data.py`，`app/gui/menu/service.py` 注册一级入口、标签路由与返回按钮；`app/gui/menu/sidebar.py` 处理侧边栏绘制、宽度动画与顶部工具按钮排列。侧边栏只有一级入口，组内页面由 `TabbedPage` 用标签栏承载。
 - `app/gui/widgets/common.py` 提供 `FluentCard`、`FluentDialog`、连接参数与任务栏，`app/gui/widgets/page.py` 提供页面基类、文件树和日志表格；`app/gui/theme.py` 集中保存视觉数值。
 - `app/gui/workers/tasks.py` 定义后台线程与结果信号，`app/gui/workers/service.py` 管理排队、取消和线程收尾。失败信号携带异常消息与堆栈，由 GUI 主线程恢复界面状态。
 - `app/gui/data.py` 仅保留 `ConnectionState`。设备备注的数据约定与业务在 `app/features/names/data.py`、`service.py`，`gui/data.py` 的 `DeviceAliasStore` 只做 Qt 信号适配；日志实体在 `app/features/logs/data.py`，带线程通知与持久化的 `LogStore` 位于 `gui/data.py`；设置键与存储入口在 `app/features/settings/data.py`、`service.py`，页面在 `gui/page.py`。

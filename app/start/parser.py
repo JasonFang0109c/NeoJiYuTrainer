@@ -59,16 +59,16 @@ def _base_defaults():
         "t": 22,
         "e": None,
         "shell": False,
-        "shell_port": 0,
-        "shell_ip": "",
         "file_ip": None,
         "file_timeout": 120,
         "firewall": None,
         "endstudent": False,
         "start_student": False,
         "student_exe": None,
+        "student_path": False,
         "pid": None,
         "list": False,
+        "no_guardian": False,
     }
 
 
