@@ -4,12 +4,22 @@ from PySide6.QtCore import QEvent, QRectF, Qt, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QHBoxLayout,
     QHeaderView,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import CheckBox, TabBar, TableWidget, TreeItemDelegate, TreeWidget
+from qfluentwidgets import (
+    CheckBox,
+    Pivot,
+    SubtitleLabel,
+    TableWidget,
+    TreeItemDelegate,
+    TreeWidget,
+    qconfig,
+    setFont,
+)
 from qfluentwidgets.components.widgets.check_box import CheckBoxIcon
 
 from app.gui.theme import CONTROL_CORNER_RADIUS
@@ -217,39 +227,69 @@ class Page(QWidget):
         self.vbox.setSpacing(20)
 
 
-class TabbedPage(Page):
-    """用标签栏承载多个子页面的容器页。
+NAV_ITEM_PIXELS = 14
+"""导航项字体的像素大小，与卡片里的 ``BodyLabel`` 一致，比组标题的 20 小一档。"""
 
-    侧边栏只保留一个入口，组内的页面通过顶部标签切换。标签栏关闭加号、
-    关闭按钮与拖动，行为接近 WinUI 的 SelectorBar；子页面原来的页标题
-    会隐藏，避免与标签文字重复。
+
+class TabbedPage(Page):
+    """用顶部导航栏承载多个子页面的容器页。
+
+    侧边栏只保留一个入口，组内的页面通过组标题下方的 ``Pivot`` 切换。
+    导航栏左缘与页面内容对齐 28 像素，导航项文字与卡片正文同号（比组标题小
+    一档），选中项由组件库在文字下方画出 16×3 的主题色指示条并在切换时滑动
+    过去，其余项只有文字。
+    子页面原来的页标题会隐藏，避免与导航文字重复。
 
     Attributes:
-        tab_bar: 顶部标签栏。
-        stack: 子页面容器，索引与标签一致。
+        pivot: 组件库的 ``Pivot``，组标题下方的导航栏。
+        stack: 子页面容器，索引与导航项一致。
     """
 
     def __init__(self, name, title, parent=None):
         super().__init__(name, parent)
-        page_heading(self.vbox, title)
-        self.tab_bar = TabBar(self)
-        self.tab_bar.setAddButtonVisible(False)
-        self.tab_bar.setTabsClosable(False)
-        self.tab_bar.setMovable(False)
-        self.tab_bar.setTabShadowEnabled(False)
+        # 标题与导航栏各占一行，内容区不再缩在页面边距里面。
+        self.vbox.setContentsMargins(0, 0, 0, 0)
+        self.vbox.setSpacing(0)
+        title_row = QWidget(self)
+        title_layout = QHBoxLayout(title_row)
+        # 顶部留白与普通页的 24 像素一致，组标签页的标题才和“启停学生端”对齐。
+        title_layout.setContentsMargins(28, 24, 28, 0)
+        title_layout.addWidget(SubtitleLabel(title, title_row))
+        title_layout.addStretch()
+        self.vbox.addWidget(title_row)
+        self.pivot = Pivot(self)
+        self.pivot.setObjectName("pagePivotNav")
+        # 短横沿用组件默认的 16×3，与 WinUI 的 PivotHeaderItem 选中条同规格。
+        self.pivot.setIndicatorLength(16)
+        nav_row = QWidget(self)
+        nav_layout = QHBoxLayout(nav_row)
+        # 导航项自带上下各 10 像素内边距，所以这里只补 6 像素：标题到导航文字
+        # 16、指示条到卡片 24，正好是 WinUI 间距规范里“控件与标头 8、内容区域
+        # 之间 12”的 2:3。
+        nav_layout.setContentsMargins(16, 6, 16, 0)
+        nav_layout.setSpacing(0)
+        # 靠左对齐让导航栏保持自身宽度，否则行内的多余空间会把它撑开。
+        nav_layout.addWidget(self.pivot, 0, Qt.AlignLeft)
+        self.vbox.addWidget(nav_row)
         self.stack = QStackedWidget(self)
-        self.vbox.addWidget(self.tab_bar)
         self.vbox.addWidget(self.stack, 1)
-        self.tab_bar.currentChanged.connect(self.stack.setCurrentIndex)
+        self.pivot.currentItemChanged.connect(self._follow_pivot)
+        # 指示条按当前主题取色，切主题后重绘一次。
+        qconfig.themeChanged.connect(self.pivot.update)
         self._routes = []
+
+    def _follow_pivot(self, key):
+        """跟随导航项的选择切换子页面。"""
+        if key in self._routes:
+            self.stack.setCurrentIndex(self._routes.index(key))
 
     def add_tab(self, widget, text, icon=None):
         """加入一个子页面并隐藏它重复的页标题。
 
         Args:
-            widget: 子页面，``objectName`` 同时作为标签的路由键。
-            text: 标签文字。
-            icon: 标签图标，可以是 ``FluentIcon``。
+            widget: 子页面，``objectName`` 同时作为导航项的路由键。
+            text: 导航项文字。
+            icon: 导航项图标，可以是 ``FluentIcon``。
 
         Returns:
             int: 子页面在容器中的索引。
@@ -258,23 +298,29 @@ class TabbedPage(Page):
         if title is not None:
             title.hide()
         index = self.stack.addWidget(widget)
-        self.tab_bar.addTab(widget.objectName(), text, icon)
-        self._routes.append(widget.objectName())
+        route = widget.objectName()
+        # 点击导航项由组件库自己切换选中状态，这里只登记文字与图标。
+        self.pivot.addItem(routeKey=route, text=text, icon=icon)
+        # 组件默认 18 像素，这里统一压到比组标题小一档。
+        setFont(self.pivot.widget(route), NAV_ITEM_PIXELS)
+        self._routes.append(route)
+        # 首个导航项直接选中，导航栏才会画出指示条。
+        if index == 0:
+            self.pivot.setCurrentItem(route)
         return index
 
     def set_current(self, key):
         """切换到指定子页面；键不在本容器时忽略。"""
         if key not in self._routes:
             return
-        index = self._routes.index(key)
-        self.tab_bar.setCurrentIndex(index)
-        self.stack.setCurrentIndex(index)
+        self.pivot.setCurrentItem(key)
+        self._follow_pivot(key)
 
     def current_route(self):
         """返回当前子页面的路由键。"""
-        index = self.tab_bar.currentIndex()
-        if 0 <= index < len(self._routes):
-            return self._routes[index]
+        route = self.pivot.currentRouteKey()
+        if route in self._routes:
+            return route
         return self.objectName()
 
 

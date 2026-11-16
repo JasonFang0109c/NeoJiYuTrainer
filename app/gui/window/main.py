@@ -60,6 +60,7 @@ from app.gui.window.data import (
     CAPTION_BUTTON_MARGIN,
     STUDENT_POLL_INTERVAL,
     TAB_GROUPS,
+    TITLE_BAR_MARGIN,
 )
 from app.gui.window.service import WindowService
 from app.gui.window.tray import TrayService
@@ -142,7 +143,7 @@ class MainWindow(FluentWindow):
         self.logs = LogStore(self, log_path=portable_log_path(self.data_dir))
         self._configure_file_logging()
         self.setWindowTitle(APP_NAME)
-        self.titleBar.hBoxLayout.setContentsMargins(6, 0, 0, 0)
+        self.titleBar.hBoxLayout.setContentsMargins(TITLE_BAR_MARGIN, 0, 0, 0)
         # 组件库把三个窗口按钮顶对齐在 48 像素标题栏里，补上等分留白才居中。
         self.titleBar.buttonLayout.setContentsMargins(
             0, CAPTION_BUTTON_MARGIN, 0, CAPTION_BUTTON_MARGIN
@@ -174,7 +175,7 @@ class MainWindow(FluentWindow):
             ),
             "about": AboutPage(self),
         }
-        # 组内页面收进标签页容器，侧边栏只保留一级入口。
+        # 组内页面收进导航容器，侧边栏只保留一级入口。
         for host_key, _icon, title, children in TAB_GROUPS:
             host = TabbedPage(host_key, title, self)
             for child_key, child_icon, child_title in children:
@@ -295,9 +296,6 @@ class MainWindow(FluentWindow):
 
     def _update_return_button(self, _index=0):
         return self._navigation_service._update_return_button(_index)
-
-    def _apply_navigation_minimum_height(self):
-        return self._navigation_service._apply_navigation_minimum_height()
 
     def _connect_actions(self):
         """把各页面的按钮与信号接到主窗口的处理方法。"""

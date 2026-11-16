@@ -47,8 +47,10 @@ from qfluentwidgets import (
     LineEdit,
     NavigationDisplayMode,
     NavigationItemHeader,
+    Pivot,
     SmoothScrollArea,
     StrongBodyLabel,
+    SubtitleLabel,
     Theme,
     ToolTip,
     qconfig,
@@ -65,6 +67,8 @@ import app.features.settings.data as settings_data
 import app.features.settings.service as settings_service
 import app.features.shell.service as shell_service_business
 import app.features.student.service as student_service
+import app.gui.widgets.page as page_widgets
+import app.gui.window.data as gui_data
 import app.shared.config as shared_config
 import app.shared.paths as data_paths
 import app.shared.settings as settings_store
@@ -192,7 +196,7 @@ class GuiTests(unittest.TestCase):
         self.assertIsInstance(self.window, FluentWindow)
         self.assertEqual(self.window.windowTitle(), gui.APP_NAME)
         self.assertFalse(self.window.windowIcon().isNull())
-        # 首页、启停学生端、两个标签页容器（远程攻击与本机工具）、设备备注、
+        # 首页、启停学生端、两个顶部导航容器（远程攻击与本机工具）、设备备注、
         # 运行日志、设置与关于，共 8 个一级页面。
         self.assertEqual(self.window.stackedWidget.count(), 8)
         self.assertEqual(self.window.current_page(), "home")
@@ -450,12 +454,69 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(panel.returnButton.isVisible())
         menu_x = panel.menuButton.x()
         self.assertGreater(menu_x, panel.returnButton.x())
+        # 菜单按钮伸进标题栏时，图标与标题整体右移，二者不能重叠。
+        icon = self.window.titleBar.iconLabel
+        self.assertLess(
+            panel.menuButton.mapTo(self.window, panel.menuButton.rect().topRight()).x(),
+            icon.mapTo(self.window, icon.rect().topLeft()).x(),
+        )
+        self.assertEqual(
+            self.window.titleBar.hBoxLayout.contentsMargins().left(),
+            gui_data.TITLE_BAR_SHIFTED_MARGIN,
+        )
         # 返回按钮回到上一次浏览的页面。
         panel.returnButton.click()
         self.application.processEvents()
         self.assertEqual(self.window.current_page(), "home")
         self.assertFalse(panel.returnButton.isVisible())
         self.assertEqual(panel.menuButton.x(), home_x)
+        self.assertEqual(
+            self.window.titleBar.hBoxLayout.contentsMargins().left(),
+            gui_data.TITLE_BAR_MARGIN,
+        )
+
+    def test_top_nav_uses_pivot(self):
+        remote = self.window.pages["remote"]
+        # 页面自上而下是组标题、导航栏、子页面内容；首项默认选中并画出指示条。
+        self.assertEqual(remote.vbox.contentsMargins().top(), 0)
+        self.assertIsInstance(remote.pivot, Pivot)
+        self.assertEqual(remote.vbox.indexOf(remote.pivot.parentWidget()), 1)
+        self.assertLess(
+            remote.vbox.indexOf(remote.pivot.parentWidget()),
+            remote.vbox.indexOf(remote.stack),
+        )
+        self.assertEqual(remote.pivot.currentRouteKey(), "message")
+        self.assertEqual(remote.stack.currentIndex(), 0)
+        # 指示条沿用 WinUI 选中条的 16×3，导航项字号与卡片正文一致。
+        self.assertEqual(remote.pivot.indicatorLength(), 16)
+        title_font = remote.findChild(SubtitleLabel).font()
+        body_pixels = BodyLabel().font().pixelSize()
+        for item in remote.pivot.items.values():
+            self.assertEqual(item.font().pixelSize(), page_widgets.NAV_ITEM_PIXELS)
+            self.assertEqual(item.font().pixelSize(), body_pixels)
+            self.assertLess(item.font().pixelSize(), title_font.pixelSize())
+        # 点击导航项切到对应子页面。
+        self.window.show()
+        self.window.show_page("remote")
+        self.application.processEvents()
+        # 导航栏只占自身宽度，不能被行内的多余空间撑开。
+        self.assertEqual(remote.pivot.width(), remote.pivot.sizeHint().width())
+        # 组标题的顶部留白与普通页一致，换页时标题不会上下跳。
+        title = remote.findChild(SubtitleLabel)
+        self.window.show_page("studentproc")
+        self.application.processEvents()
+        plain = self.window.pages["studentproc"].findChild(SubtitleLabel)
+        self.assertEqual(
+            title.mapTo(self.window, title.rect().topLeft()).y(),
+            plain.mapTo(self.window, plain.rect().topLeft()).y(),
+        )
+        self.window.show_page("remote")
+        self.application.processEvents()
+        QTest.mouseClick(remote.pivot.items["file"], Qt.MouseButton.LeftButton)
+        self.application.processEvents()
+        self.assertEqual(remote.pivot.currentRouteKey(), "file")
+        self.assertEqual(remote.stack.currentIndex(), 1)
+        self.assertEqual(self.window.current_page(), "file")
 
     def test_tables_allow_column_resizing(self):
         tables = [
@@ -515,17 +576,14 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(panel.widget(route).treeChildren, [])
         remote = self.window.pages["remote"]
         self.assertEqual(
-            [remote.tab_bar.tabText(index) for index in range(remote.tab_bar.count())],
+            [item.text() for item in remote.pivot.items.values()],
             ["文本消息", "文件传送", "设备操作", "远程命令", "反弹终端"],
         )
         local = self.window.pages["localtools"]
         self.assertEqual(
-            [local.tab_bar.tabText(index) for index in range(local.tab_bar.count())],
+            [item.text() for item in local.pivot.items.values()],
             ["本机信息", "防火墙"],
         )
-        # 标签栏不带加号和关闭按钮。
-        self.assertFalse(remote.tab_bar.addButton.isVisible())
-        self.assertFalse(remote.tab_bar.tabsClosable())
 
     def test_navigation_groups_have_no_header_text(self):
         # 分组靠缩进表达层级，侧边栏不再出现灰色小字分类标题。
@@ -857,6 +915,16 @@ class GuiTests(unittest.TestCase):
         self.window._set_busy(False)
         self.assertTrue(page.toggle_button.isEnabled())
         self.window.active_kind = ""
+
+    def test_student_poll_shows_first_result_even_when_empty(self):
+        page = self.window.pages["studentproc"]
+        self.assertFalse(page.loaded)
+        # 首次查询没有进程时也要把占位文字换成真实状态。
+        self.window._student_processes_ready(
+            "poll", {"processes": [], "port_owner": 0, "exe_path": "", "port": 4705}
+        )
+        self.assertTrue(page.loaded)
+        self.assertIn("没有正在运行", page.status.text())
 
     def test_student_page_is_fully_automatic(self):
         page = self.window.pages["studentproc"]
