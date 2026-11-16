@@ -1,15 +1,14 @@
-"""侧边导航：一级入口、面板宽度动画与顶部工具按钮排列。"""
+"""侧边导航：一级入口、面板宽度动画与标题栏顶部按钮。"""
 
 from PySide6.QtCore import (
     QEasingCurve,
     QPoint,
     QRect,
     QSize,
-    Qt,
     QVariantAnimation,
     Signal,
 )
-from PySide6.QtWidgets import QApplication, QGridLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 from qfluentwidgets import (
     NavigationDisplayMode,
     NavigationItemPosition,
@@ -18,13 +17,25 @@ from qfluentwidgets import (
 )
 from qfluentwidgets.components.navigation.navigation_widget import NavigationWidget
 
-from app.gui.window.data import TITLE_BAR_MARGIN, TITLE_BAR_SHIFTED_MARGIN
+from app.gui.window.data import (
+    SIDEBAR_BUTTON_HEIGHT,
+    SIDEBAR_BUTTON_INSET,
+    SIDEBAR_BUTTON_TOP,
+    SIDEBAR_BUTTON_WIDTH,
+    SIDEBAR_COLLAPSED_WIDTH,
+    SIDEBAR_HEADER_INSET,
+    TITLE_BAR_MARGIN,
+)
 
 
 class SidebarTreeWidget(NavigationTreeWidget):
     """保留分组选择，同时在图标模式下彻底隐藏后代节点。"""
 
     expansionChanged = Signal(bool)
+
+    # 与组件库的导航项同尺寸：收起时正方形图标块，展开时撑满面板。
+    ITEM_HEIGHT = 36
+    COMPACT_WIDTH = 40
 
     def setExpanded(self, isExpanded, ani=False):
         """设置分组状态；树节点即时布局，避免尺寸动画与面板动画竞争。
@@ -76,13 +87,13 @@ class SidebarTreeWidget(NavigationTreeWidget):
         return root
 
     def _layout_tree(self):
-        height = 36
+        height = self.ITEM_HEIGHT
         for child in self.treeChildren:
             visible = self.isExpanded and not self.isCompacted
             child.setVisible(visible)
             if visible:
                 height += child.height() + self.vBoxLayout.spacing()
-        width = 40 if self.isCompacted else self.EXPAND_WIDTH
+        width = self.COMPACT_WIDTH if self.isCompacted else self.EXPAND_WIDTH
         self.setFixedSize(width, height)
         self.vBoxLayout.invalidate()
         self.vBoxLayout.activate()
@@ -105,11 +116,11 @@ class SidebarPanel(NavigationPanel):
     layoutSettled = Signal()
 
     def __init__(self, parent):
+        # 基类构造里就会设置返回按钮的可见性，两个字段要先就位。
         self._expanded = False
+        self._tools = None
         super().__init__(parent)
-        # 组件库把返回按钮竖排在最前面，这里改成同一行的两个按钮：
-        # 返回占据菜单按钮原来的位置，菜单按钮向右让位。
-        self._install_tool_row()
+        self._install_tools()
         # 选中标记由可见条目绘制，避免浮动标记跨布局移动到已隐藏的子项位置。
         self.setIndicatorAnimationEnabled(False)
         # 只动画宽度；窗口高度变化不再被旧的 geometry 动画值覆盖。
@@ -118,70 +129,66 @@ class SidebarPanel(NavigationPanel):
         self.expandAni.setDuration(150)
         self.expandAni.setEasingCurve(QEasingCurve.OutQuad)
         self.expandAni.valueChanged.connect(self._set_width)
-        # 宽度跨过 80 像素时再决定按钮并排还是上下，动画过程中不来回跳。
-        self.expandAni.valueChanged.connect(lambda _value: self._layout_tool_buttons())
         self.expandAni.finished.connect(self._onExpandAniFinished)
 
-    def _install_tool_row(self):
-        """把返回与菜单按钮装进顶部的一行，供两种排列切换。"""
-        self.vBoxLayout.removeItem(self.topLayout)
-        self.topLayout.deleteLater()
-        self.topLayout = QVBoxLayout()
-        self.topLayout.setContentsMargins(4, 0, 4, 0)
-        self.topLayout.setSpacing(0)
-        self._tool_row = QWidget(self)
-        self._tool_layout = QGridLayout(self._tool_row)
-        self._tool_layout.setContentsMargins(0, 0, 0, 0)
-        self._tool_layout.setSpacing(0)
-        self._tool_horizontal = None
-        self._tool_showing = None
-        self.topLayout.addWidget(self._tool_row, 0, Qt.AlignTop)
-        self.vBoxLayout.insertLayout(0, self.topLayout, 0)
-        self._layout_tool_buttons()
+    def _install_tools(self):
+        """把返回与菜单按钮并排叠在侧边栏左上角。
 
-    def _layout_tool_buttons(self):
-        """宽度足够时并排（返回在左、菜单在右），图标栏里上下排列避免裁切。"""
-        horizontal = self.width() >= 80
-        showing = self._isReturnButtonVisible
-        if horizontal != self._tool_horizontal or showing != self._tool_showing:
-            # 同一个网格只换行列位置，不重建布局，切换后能立即重新排布。
-            self._tool_layout.removeWidget(self.returnButton)
-            self._tool_layout.removeWidget(self.menuButton)
-            self._tool_layout.addWidget(self.returnButton, 0, 0, Qt.AlignTop)
-            # 返回按钮隐藏时菜单独占原来的位置，位置与动画前完全一致。
-            column = 1 if horizontal and showing else 0
-            row = 0 if horizontal or not showing else 1
-            self._tool_layout.addWidget(self.menuButton, row, column, Qt.AlignTop)
-            self._tool_horizontal = horizontal
-            self._tool_showing = showing
-        # 并排时菜单按钮伸进标题栏，图标与标题右移一个按钮宽，避免互相覆盖。
-        title_bar = getattr(self.window(), "titleBar", None)
-        if title_bar is not None and hasattr(title_bar, "hBoxLayout"):
-            title_bar.hBoxLayout.setContentsMargins(
-                TITLE_BAR_SHIFTED_MARGIN
-                if horizontal and showing
-                else TITLE_BAR_MARGIN,
-                0,
-                0,
-                0,
-            )
-        height = 36 if horizontal or not showing else 72
-        width = 80 if horizontal and showing else 40
-        self._tool_row.setFixedSize(width, height)
-        self._tool_layout.invalidate()
-        self._tool_layout.activate()
-        self._tool_row.updateGeometry()
-        self.topLayout.invalidate()
-        self.topLayout.activate()
+        按钮是窗口顶层的浮层，不参与面板与标题栏的布局，因此侧边栏收展只改
+        变导航项，按钮、图标与标题都不会被排队、搬动或重算位置。按钮贴着面
+        板左缘，展开时压在面板顶部，收起时正好落在图标栏里。
+
+        面板顶部的留白用 ``topLayout`` 的上边距给出：组件库会把“顶部”位置的
+        导航项插进同一个布局，用间距只会把下面的滚动区一起推下去。
+        """
+        self._tools = QWidget(self.window())
+        self.topLayout.removeWidget(self.returnButton)
+        self.topLayout.removeWidget(self.menuButton)
+        for button in (self.returnButton, self.menuButton):
+            button.setParent(self._tools)
+            button.setFixedSize(SIDEBAR_BUTTON_WIDTH, SIDEBAR_BUTTON_HEIGHT)
+        self.topLayout.setContentsMargins(4, SIDEBAR_HEADER_INSET, 4, 0)
+        self.topLayout.setSpacing(4)
+        self._settle_tools()
 
     def setReturnButtonVisible(self, isVisible):
-        """显示或隐藏返回按钮，并让菜单按钮随之移动。"""
+        """切换返回按钮并立即让出或收回按钮宽度。"""
         super().setReturnButtonVisible(isVisible)
-        self._layout_tool_buttons()
+        self._settle_tools()
 
-    def _setWidgetCompacted(self, isCompacted):
-        super()._setWidgetCompacted(isCompacted)
-        self._layout_tool_buttons()
+    def _settle_tools(self):
+        """按返回按钮的显隐排好按钮，并让图标与标题紧跟在它们右侧。
+
+        返回按钮在左、菜单按钮在右；返回按钮出现时菜单按钮右移一个按钮宽，
+        浮层与标题栏的左内边距跟着加宽，图标与标题因此始终贴在按钮右侧。
+        侧边栏收展不改变按钮宽度，也就不会牵动这一列。
+        """
+        tools = self._tools
+        if tools is None:
+            # 基类构造里会先设置一次返回按钮可见性，此时浮层还没装上。
+            return
+        showing = self.returnButton.isVisibleTo(tools)
+        menu_x = SIDEBAR_BUTTON_WIDTH if showing else 0
+        self.returnButton.move(0, 0)
+        self.menuButton.move(menu_x, 0)
+        width = menu_x + SIDEBAR_BUTTON_WIDTH
+        tools.setGeometry(
+            SIDEBAR_BUTTON_INSET,
+            SIDEBAR_BUTTON_TOP,
+            width,
+            SIDEBAR_BUTTON_HEIGHT,
+        )
+        self._raise_tools()
+        # 标题栏固定从 46 像素起，按钮排在它左侧，所以只需把多出来的那个
+        # 按钮宽度补成左内边距，图标与标题就落在按钮右侧，间距两种状态一致。
+        title_bar = self.window().titleBar
+        title_bar.hBoxLayout.setContentsMargins(
+            TITLE_BAR_MARGIN + width - SIDEBAR_BUTTON_WIDTH, 0, 0, 0
+        )
+
+    def _raise_tools(self):
+        """面板或标题栏抬到最上层之后，把按钮重新压回它们上面。"""
+        self._tools.raise_()
 
     def insertItem(
         self,
@@ -223,25 +230,11 @@ class SidebarPanel(NavigationPanel):
         self.setProperty("menu", not inline)
         self.setStyle(QApplication.style())
         if inline:
-            self._parent.setFixedWidth(self.width())
-            if self.parent() is not self._parent:
-                self.setParent(self._parent)
-                self.move(0, 0)
-                self.show()
+            self._attach_to_parent()
         else:
-            self._parent.setFixedWidth(48)
-            if self._canDrawAcrylic():
-                self.acrylicBrush.grabImage(
-                    QRect(
-                        self.mapToGlobal(QPoint()),
-                        QSize(self.expandWidth, self.height()),
-                    )
-                )
-            if self.parent() is self._parent:
-                position = self._parent.pos()
-                self.setParent(self.window())
-                self.move(position)
-                self.show()
+            self._detach_to_window()
+        # 浮出的面板是窗口的子控件，新排进最上层后要先让按钮浮回面板之上。
+        self._raise_tools()
         self.displayModeChanged.emit(self.displayMode)
         if changed:
             self.expandedChanged.emit(True)
@@ -262,7 +255,7 @@ class SidebarPanel(NavigationPanel):
         self.expandAni.setProperty("expand", False)
         self.menuButton.setToolTip(self.tr("Open Navigation"))
         self.expandedChanged.emit(False)
-        self._animate_width(48)
+        self._animate_width(SIDEBAR_COLLAPSED_WIDTH)
 
     def toggle(self):
         """动画中再次操作时直接转向最新请求。"""
@@ -274,6 +267,30 @@ class SidebarPanel(NavigationPanel):
     def isCollapsed(self):
         return not self._expanded
 
+    def _attach_to_parent(self):
+        """贴边展开：面板回到窗口布局里，宽度由父容器跟着撑开。"""
+        self._parent.setFixedWidth(self.width())
+        if self.parent() is not self._parent:
+            self.setParent(self._parent)
+            self.move(0, 0)
+            self.show()
+
+    def _detach_to_window(self):
+        """浮出展开：面板挂到窗口上盖住内容，先取背景再换父控件。"""
+        self._parent.setFixedWidth(SIDEBAR_COLLAPSED_WIDTH)
+        if self._canDrawAcrylic():
+            self.acrylicBrush.grabImage(
+                QRect(
+                    self.mapToGlobal(QPoint()),
+                    QSize(self.expandWidth, self.height()),
+                )
+            )
+        if self.parent() is self._parent:
+            position = self._parent.pos()
+            self.setParent(self.window())
+            self.move(position)
+            self.show()
+
     def _animate_width(self, width):
         self.expandAni.setStartValue(self.width())
         self.expandAni.setEndValue(width)
@@ -281,12 +298,11 @@ class SidebarPanel(NavigationPanel):
 
     def _set_width(self, width):
         self.resize(int(width), self.height())
-        # 立即展开时没有动画信号，这里按新宽度重新决定按钮排列。
-        self._layout_tool_buttons()
 
     def _onExpandAniFinished(self):
         super()._onExpandAniFinished()
         self._stopIndicatorAnimation()
+        self._raise_tools()
         self.layout().activate()
         self.scrollLayout.activate()
         self.layoutSettled.emit()

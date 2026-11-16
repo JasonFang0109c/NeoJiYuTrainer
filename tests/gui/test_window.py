@@ -180,6 +180,11 @@ class GuiTests(unittest.TestCase):
         QTest.qWait(30)
 
     def dispose_window(self):
+        # 学生端查询线程在 qWait 空转时抢不到 GIL，先让它跑完再关窗口。
+        probe = getattr(self.window, "_student_probe_thread", None)
+        if probe is not None:
+            probe.wait(10000)
+            self.application.processEvents()
         self.window.close()
         if not self.window._quit_finished:
             self.wait_for(lambda: self.window._quit_finished)
@@ -441,39 +446,147 @@ class GuiTests(unittest.TestCase):
             point = button.mapTo(bar, button.rect().center()).y()
             self.assertLessEqual(abs(point - center), 1)
 
+    def _chrome_snapshot(self):
+        """取标题栏与顶部按钮的窗口坐标，用于判断是否发生位移。"""
+        window = self.window
+        panel = window.navigationInterface.panel
+        bar = window.titleBar
+
+        def left(widget):
+            return widget.mapTo(window, widget.rect().topLeft())
+
+        return (
+            bar.x(),
+            left(panel.returnButton),
+            left(panel.menuButton),
+            left(bar.iconLabel),
+            left(bar.titleLabel),
+        )
+
     def test_return_button_appears_off_home_and_shifts_menu(self):
         self.window.show()
         self.window.expand_navigation()
+        self.application.processEvents()
         panel = self.window.navigationInterface.panel
+        bar = self.window.titleBar
         self.window.show_page("home")
         self.application.processEvents()
         self.assertFalse(panel.returnButton.isVisible())
-        home_x = panel.menuButton.x()
+        home_menu = panel.menuButton.mapTo(
+            self.window, panel.menuButton.rect().topLeft()
+        )
+        self.assertEqual(home_menu.x(), gui_data.SIDEBAR_BUTTON_INSET)
+        home_icon = bar.iconLabel.mapTo(self.window, bar.iconLabel.rect().topLeft()).x()
         self.window.show_page("message")
         self.application.processEvents()
         self.assertTrue(panel.returnButton.isVisible())
-        menu_x = panel.menuButton.x()
-        self.assertGreater(menu_x, panel.returnButton.x())
-        # 菜单按钮伸进标题栏时，图标与标题整体右移，二者不能重叠。
-        icon = self.window.titleBar.iconLabel
-        self.assertLess(
-            panel.menuButton.mapTo(self.window, panel.menuButton.rect().topRight()).x(),
-            icon.mapTo(self.window, icon.rect().topLeft()).x(),
+        # 返回按钮排在菜单按钮左侧，菜单按钮连同图标右移一个按钮宽。
+        return_left = panel.returnButton.mapTo(
+            self.window, panel.returnButton.rect().topLeft()
         )
+        menu_left = panel.menuButton.mapTo(
+            self.window, panel.menuButton.rect().topLeft()
+        )
+        self.assertEqual(return_left, home_menu)
+        self.assertEqual(menu_left.x(), return_left.x() + gui_data.SIDEBAR_BUTTON_WIDTH)
+        self.assertEqual(menu_left.y(), return_left.y())
+        icon_left = bar.iconLabel.mapTo(self.window, bar.iconLabel.rect().topLeft()).x()
+        # 图标与标题紧跟按钮右侧：按钮多一个，它们就整体右移一个按钮宽。
+        self.assertEqual(icon_left - home_icon, gui_data.SIDEBAR_BUTTON_WIDTH)
         self.assertEqual(
-            self.window.titleBar.hBoxLayout.contentsMargins().left(),
-            gui_data.TITLE_BAR_SHIFTED_MARGIN,
+            icon_left - (menu_left.x() + gui_data.SIDEBAR_BUTTON_WIDTH),
+            home_icon - (home_menu.x() + gui_data.SIDEBAR_BUTTON_WIDTH),
         )
-        # 返回按钮回到上一次浏览的页面。
+        self.assertEqual(bar.x(), gui_data.TITLE_BAR_OFFSET)
+        # 返回按钮回到上一次浏览的页面，菜单按钮回到标题栏最左侧。
         panel.returnButton.click()
         self.application.processEvents()
         self.assertEqual(self.window.current_page(), "home")
         self.assertFalse(panel.returnButton.isVisible())
-        self.assertEqual(panel.menuButton.x(), home_x)
         self.assertEqual(
-            self.window.titleBar.hBoxLayout.contentsMargins().left(),
-            gui_data.TITLE_BAR_MARGIN,
+            panel.menuButton.mapTo(self.window, panel.menuButton.rect().topLeft()),
+            home_menu,
         )
+
+    def test_sidebar_tools_stay_put_when_collapsing(self):
+        self.window.show()
+        self.window.expand_navigation()
+        self.application.processEvents()
+        panel = self.window.navigationInterface.panel
+        self.window.show_page("message")
+        self.application.processEvents()
+        tools = panel._tools
+        self.assertIs(panel.menuButton.parent(), tools)
+        self.assertIs(panel.returnButton.parent(), tools)
+        before = self._chrome_snapshot()
+        # 动画每一帧都取一次坐标，中途换宿主或挪位置会立刻被记下来。
+        frames = []
+        panel.expandAni.valueChanged.connect(
+            lambda _value: frames.append(self._chrome_snapshot())
+        )
+        panel.menuButton.click()
+        self.wait_for(lambda: panel.isCollapsed() and panel.width() <= 48)
+        self.application.processEvents()
+        self.assertTrue(frames)
+        self.assertTrue(all(frame == before for frame in frames), frames)
+        self.assertEqual(self._chrome_snapshot(), before)
+        self.assertEqual(self.window.titleBar.x(), gui_data.TITLE_BAR_OFFSET)
+        self.assertIs(panel.menuButton.parent(), tools)
+        # 收起后返回按钮仍在，点它回到首页，菜单按钮依旧不动。
+        self.assertTrue(panel.returnButton.isVisible())
+        panel.returnButton.click()
+        self.application.processEvents()
+        self.assertEqual(self.window.current_page(), "home")
+        self.assertEqual(
+            panel.menuButton.mapTo(self.window, panel.menuButton.rect().topLeft()).x(),
+            gui_data.SIDEBAR_BUTTON_INSET,
+        )
+
+    def test_tools_are_clickable_over_the_expanded_panel(self):
+        # 窄窗口里侧边栏浮在内容之上，按钮必须是那一坐标上的顶层控件。
+        self.window.resize(1000, 800)
+        self.window.show()
+        self.window.expand_navigation()
+        panel = self.window.navigationInterface.panel
+        self.wait_for(lambda: not panel.isCollapsed() and panel.width() >= 200)
+        self.application.processEvents()
+        point = panel.menuButton.mapTo(self.window, panel.menuButton.rect().center())
+        self.assertIs(self.window.childAt(point), panel.menuButton)
+        self.assertFalse(panel.isCollapsed())
+        panel.menuButton.click()
+        self.wait_for(lambda: panel.isCollapsed())
+
+    def test_expanding_keeps_title_bar_and_tools_still(self):
+        self.window.show()
+        self.application.processEvents()
+        panel = self.window.navigationInterface.panel
+        panel.collapse()
+        self.wait_for(lambda: panel.isCollapsed() and panel.width() <= 48)
+        self.window.show_page("message")
+        self.application.processEvents()
+        before = self._chrome_snapshot()
+        panel.expand()
+        self.wait_for(lambda: not panel.isCollapsed() and panel.width() >= 200)
+        self.application.processEvents()
+        self.assertEqual(self._chrome_snapshot(), before)
+
+    def test_navigation_click_starts_student_polling(self):
+        self.window.show()
+        self.window.show_page("home")
+        self.application.processEvents()
+        self.assertFalse(self.window._studentproc_timer.isActive())
+        # 侧边栏直接点进去要走和 show_page 相同的轮询与首查逻辑。
+        item = self.window._navigation_item("studentproc")
+        item.clicked.emit(True)
+        self.application.processEvents()
+        self.assertEqual(self.window.current_page(), "studentproc")
+        self.assertTrue(self.window._studentproc_timer.isActive())
+        self.assertIsNotNone(
+            self.window._student_probe_thread or self.window.pages["studentproc"].loaded
+        )
+        self.window.show_page("remote")
+        self.application.processEvents()
+        self.assertFalse(self.window._studentproc_timer.isActive())
 
     def test_top_nav_uses_pivot(self):
         remote = self.window.pages["remote"]

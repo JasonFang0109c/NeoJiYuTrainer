@@ -26,9 +26,22 @@ STUDENT_POLL_INTERVAL = 2000
 # 标题栏三个窗口按钮高 32、标题栏高 48，补齐上下的等分留白才能居中。
 CAPTION_BUTTON_MARGIN = 8
 
-# 标题栏左缘留白；返回按钮占用菜单按钮左侧时，图标与标题整体右移一个按钮宽。
+# 标题栏左侧文字留白。
 TITLE_BAR_MARGIN = 6
-TITLE_BAR_SHIFTED_MARGIN = 46
+# 组件库把标题栏固定在左侧 46 像素处，项目不改这个位置。
+TITLE_BAR_OFFSET = 46
+# 收起后的图标栏宽度，按钮把它整个占满。
+SIDEBAR_COLLAPSED_WIDTH = 48
+# 返回与菜单按钮并排叠在侧边栏左上角，尺寸与组件库的工具按钮一致。
+SIDEBAR_BUTTON_WIDTH = 40
+SIDEBAR_BUTTON_HEIGHT = 36
+# 首个按钮的左上角，对应 WinUI 面板头部里工具按钮的内缩。
+SIDEBAR_BUTTON_INSET = 5
+SIDEBAR_BUTTON_TOP = 6
+# 侧边栏顶部留白：首项要比内容区顶边（48）低 5 像素，按钮占 36 与 11 的间隙，
+# 面板内容又从第 6 像素开始，所以顶部留 47（WinUI 的 PaneContentGrid 3 像
+# 素加条目 2 像素）。
+SIDEBAR_HEADER_INSET = 47
 
 LOCAL_IP_PLACEHOLDERS = ("未查询", "未获取")
 
