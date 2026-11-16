@@ -43,8 +43,8 @@ from qfluentwidgets import (
 
 import app.system.net.targets as system_net_targets
 from app.gui.theme import (
-    CONTROL_CORNER_RADIUS,
     OVERLAY_CORNER_RADIUS,
+    SURFACE_CORNER_RADIUS,
     card_fill,
     card_stroke,
     scroll_colors,
@@ -54,6 +54,39 @@ from app.gui.theme import (
 SCROLL_BAR_FADE_MS = 900
 # 滑块宽度固定成 2 像素，组件库默认会随悬停动画涨到 6 像素。
 SCROLL_BAR_HANDLE_SIZE = 2
+
+
+def _overlay_radius_qss(selector):
+    """生成把悬浮层圆角改成本项目浮出层圆角的 QSS 片段。"""
+    return "%s { border-radius: %dpx; }" % (selector, OVERLAY_CORNER_RADIUS)
+
+
+def _append_qss(widget, selector):
+    """把圆角片段追加到控件样式表，已追加过就不再重复。"""
+    rule = _overlay_radius_qss(selector)
+    if rule in widget.styleSheet():
+        return
+    widget.setStyleSheet(widget.styleSheet() + "\n" + rule)
+
+
+def round_menu(menu):
+    """覆盖菜单主体的圆角，组件库自己给的是 9 像素。
+
+    Args:
+        menu: ``RoundMenu`` 或其子类，菜单主体在它的 ``view`` 上。
+    """
+    view = getattr(menu, "view", None)
+    if view is not None:
+        _append_qss(view, "MenuActionListWidget")
+
+
+class FluentComboBox(ComboBox):
+    """下拉框：弹出的菜单跟着浮出层圆角走。"""
+
+    def _createComboMenu(self):
+        menu = super()._createComboMenu()
+        round_menu(menu)
+        return menu
 
 
 def _keep_thin(bar):
@@ -171,18 +204,23 @@ def center_dialog(dialog):
 def page_heading(layout, title, action=None):
     """在页面顶部插入“标题 + 右侧操作区”的一行。
 
-    标题带上 ``pageTitle`` 对象名：页面被放进顶部导航容器时，容器可以按它
-    隐藏重复的页标题，只保留顶部导航栏上的名字。
+    整行装进带 ``pageHeading`` 对象名的容器：页面被放进顶部导航容器时，
+    容器隐藏这一行就够了。只隐藏标题文字的话，行里空出来的高度仍会按页面
+    边距把下面的卡片推下去，和没有操作区的页面差出一截。
     """
-    row = QHBoxLayout()
+    row_widget = QWidget()
+    row_widget.setObjectName("pageHeading")
+    row = QHBoxLayout(row_widget)
+    row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(12)
-    label = SubtitleLabel(title)
+    label = SubtitleLabel(title, row_widget)
     label.setObjectName("pageTitle")
     row.addWidget(label)
     row.addStretch()
     if action is not None:
+        action.setParent(row_widget)
         row.addWidget(action)
-    layout.addLayout(row)
+    layout.addWidget(row_widget)
     return label
 
 
@@ -194,6 +232,10 @@ class FluentCard(SimpleCardWidget):
     ``CardBackgroundFillColorDefault`` 与 ``CardStrokeColorDefault``，
     与 Windows 11 原生卡片的深浅一致。
     """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setBorderRadius(SURFACE_CORNER_RADIUS)
 
     def paintEvent(self, event):
         """用主题令牌绘制圆角卡片。"""
@@ -225,7 +267,6 @@ class SectionCard(FluentCard):
 
     def __init__(self, parent=None, spacing=12, margins=(20, 18, 20, 18)):
         super().__init__(parent)
-        self.setBorderRadius(CONTROL_CORNER_RADIUS)
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(*margins)
         self.body.setSpacing(spacing)
@@ -533,7 +574,7 @@ class TargetControls(QWidget):
     def _create_device_dialog(self):
         dialog = FluentDialog("选择设备", "选择一个设备备注作为当前目标：", self)
         dialog.setFixedSize(420, 236)
-        selector = ComboBox(dialog)
+        selector = FluentComboBox(dialog)
         selector.setMinimumWidth(340)
         for name, address in self.state.aliases.items():
             selector.addItem("%s  ·  %s" % (name, address), userData=name)

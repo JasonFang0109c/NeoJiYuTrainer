@@ -107,14 +107,15 @@ self.table.blockSignals(True)
 
 界面数值以 Windows 11 的 WinUI 3 主题资源为准，写在 `app/gui/theme.py`，改界面时先取这里的常量，不要就地写字面量。`qfluentwidgets` 的默认值只作参考：浅色下它的卡片描边比 WinUI 淡，窗口底色也偏蓝。
 
-### 两个圆角
+### 三档圆角
 
 | 令牌 | 值 | 用在哪 |
 | --- | --- | --- |
-| `ControlCornerRadius` | 4 | 控件与内容面：卡片、表格、树、输入框、按钮 |
-| `OverlayCornerRadius` | 8 | 项目自绘的浮出层：对话框；弹出菜单与提示气泡由组件库自绘，不再覆盖 |
+| `ControlCornerRadius` | 4 | 控件与列表底衬：按钮、输入框、下拉框、表格、树 |
+| `SurfaceCornerRadius` | 8 | 大容器：页面卡片、快捷入口与功能入口卡片 |
+| `OverlayCornerRadius` | 8 | 浮出层：对话框、弹出菜单（含下拉框展开的菜单、托盘菜单） |
 
-小圆角让内容面显得紧凑、成排卡片之间不打架；浮出层面积大、离背景更远，圆角大一点才和阴影一起成立。项目里对应 `CONTROL_CORNER_RADIUS` 与 `OVERLAY_CORNER_RADIUS`。
+WinUI 3 的全局资源只有两个：`ControlCornerRadius`（4）与 `OverlayCornerRadius`（8）。官方[几何文档](https://learn.microsoft.com/windows/apps/design/signature-experiences/geometry)把 4 像素分给“页内元素，如按钮与列表底衬”，把 8 像素分给“窗口、浮出层、对话框这类顶层容器”，并明确 `ToolTip` 因尺寸小而例外保留 4 像素；[Fluent 2 形状](https://fluent2.microsoft.design/shapes)补充说明大尺寸组件的圆角放大到 8 像素。卡片比控件大得多，Windows 11 设置里的设置卡片实测圆角 8 像素、同页按钮 4 像素，所以项目单独加一档 `SURFACE_CORNER_RADIUS` 给卡片；卡片里的表格与树仍用控件圆角 4 像素，嵌套时才不会互相打架；表格铺满卡片时（`SectionCard` 边距为 0）要把表格圆角传成卡片的值（`table_widget(..., radius=SURFACE_CORNER_RADIUS)`），否则卡片与表格各画一条弧线，看起来是两层圆角。项目里对应 `theme.py` 的 `CONTROL_CORNER_RADIUS`、`SURFACE_CORNER_RADIUS` 与 `OVERLAY_CORNER_RADIUS`。
 
 ### 页面骨架
 
@@ -167,6 +168,9 @@ self.table.blockSignals(True)
 | 语义色 error | `#C42B1C` | `#FF99A4` | 失败、越界、被占用等错误 |
 | 语义色 neutral | `#605E5C` | `#A0A0A0` | 中性说明文字 |
 | 滚动条滑块 | 黑色 27% | 白色 24% | 滚动时短暂出现的细滑块 |
+| 强调色 blue | `#0067c0` | 同左 | 默认主题色：选中条、主按钮、开关 |
+| 强调色 orange | `#f98524` | 同左 | 可选主题色，色相取自 WinUI 的橙 |
+| 强调色 system | 读系统强调色 | 同左 | “跟随系统”时使用，取不到回落 `#0078d4` |
 
 浅色下卡片是 70% 的白，压在灰底上刚好浮起一层；描边只有 6% 的黑，负责收边而不是勾轮廓。深色下填充几乎透明，靠 10% 的黑色描边把卡片压在深色背景上。语义色只用于文字与图标，不给背景上色。
 
@@ -175,8 +179,11 @@ self.table.blockSignals(True)
 - `app/gui/theme.py` 存常量与取值函数：`card_fill()`、`card_stroke()`、`window_background(dark=None)`、`tone_color(tone)`（`ok`/`warning`/`error`/`neutral`）、`scroll_colors()`。
 - `app/gui/widgets/common.py` 的 `FluentCard` 用 `paintEvent` 画填充与描边，`FluentDialog` 追加一条 QSS 覆盖组件库写死的 10 像素对话框圆角。
 - 新增卡片一律继承 `FluentCard`，不要直接用 `SimpleCardWidget`；新增对话框用 `FluentDialog`，不要直接用 `Dialog`。
-- 浮出层圆角只覆盖项目自绘的容器：`FluentDialog` 用 `OVERLAY_CORNER_RADIUS`；`RoundMenu`、`ToolTip`、`TeachingTip` 的圆角、描边与阴影由组件库自己绘制，按上节“复用组件库”的要求直接调用，不追加覆盖样式。
+- 卡片圆角由 `FluentCard.__init__` 统一设成 `SURFACE_CORNER_RADIUS`，`SectionCard`、`ShortcutCard`、`ActionCard` 都继承它，不再各自写字面量。
+- 浮出层圆角覆盖到 `OVERLAY_CORNER_RADIUS`：`FluentDialog` 追加 `#centerWidget` 的圆角；菜单用 `round_menu()` 把组件库写死的 9 像素改成 8（下拉框走 `FluentComboBox`、托盘菜单在创建后调用）。`ToolTip` 不去覆盖，组件库给的 4 像素正是规范里的例外值。描边与阴影仍由组件库绘制，只是不再保留它自己的菜单圆角数值。
+- 表格表头统一用 `table_widget()` 装好的 `ResizableHeader`：它把列边界两侧各 6 像素都算作拖动区（Qt 自带只有 2 像素，缩放比例高的屏幕上抓不准），悬停时给出左右拖动光标；自定义表格不要再直接 `QHeaderView`，也不要给列设 `Stretch`，末列保持 `stretchLastSection` 跟随剩余宽度即可。
 - 状态文字的颜色一律走 `tone_color()`，不在页面里写 `#c42b1c` 这类字面量；滚动条滑块同理，用 `scroll_colors()` 取色。
+- 强调色走 `accent_color(accent)`，由 `WindowService.apply_theme_accent` 调组件库的 `setThemeColor` 下发；组件库 1.11 没有读取系统强调色的接口，`system_accent_color()` 自己读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（ABGR 排列），读不到再退 `DWM\AccentColor`，最后回落 `#0078d4`。选择存在 `settings.json` 的 `gui/theme/accent`，默认蓝色。
 - 云母与亚克力材质开启时窗口必须是全透明，只有实色材质才用窗口底色，主窗口的 `_normalBackgroundColor` 委托给 `app/gui/window/service.py` 的 `WindowService`，窗口材质由该服务的 `apply_window_material` 统一应用。
 
 ## 每次写完代码跑格式化

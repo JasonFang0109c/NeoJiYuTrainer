@@ -42,6 +42,7 @@ from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     Dialog,
+    FluentIcon,
     FluentWindow,
     HyperlinkButton,
     LineEdit,
@@ -239,7 +240,7 @@ class GuiTests(unittest.TestCase):
             [button.text() for button in about.findChildren(HyperlinkButton)],
         )
         self.assertEqual(about.author_card.objectName(), "aboutInfoCard")
-        self.assertEqual(about.author_card.borderRadius, theme.CONTROL_CORNER_RADIUS)
+        self.assertEqual(about.author_card.borderRadius, theme.SURFACE_CORNER_RADIUS)
         self.assertEqual(about.author_card.detail.text(), "JasonFang0109c")
         hero = about.findChild(QWidget, "aboutHero")
         self.assertIsNotNone(hero)
@@ -253,7 +254,7 @@ class GuiTests(unittest.TestCase):
         # 版本与构建时间合并到“版本信息”，组件版本改名为“组件信息”。
         self.assertEqual(about.version_card.heading.text(), "版本信息")
         self.assertEqual(about.version_card.objectName(), "aboutDetailCard")
-        self.assertEqual(about.version_card.borderRadius, theme.CONTROL_CORNER_RADIUS)
+        self.assertEqual(about.version_card.borderRadius, theme.SURFACE_CORNER_RADIUS)
         self.assertEqual(about.version_value.text(), build_info.version_text())
         self.assertEqual(about.version_value.objectName(), "aboutVersion")
         self.assertEqual(about.build_time_value.text(), "源码运行")
@@ -406,7 +407,7 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(home.cards)
         self.assertTrue(
             all(
-                card.borderRadius == theme.CONTROL_CORNER_RADIUS
+                card.borderRadius == theme.SURFACE_CORNER_RADIUS
                 for card in home.cards.values()
             )
         )
@@ -416,7 +417,7 @@ class GuiTests(unittest.TestCase):
             cards = page.findChildren(components.SectionCard)
             self.assertGreaterEqual(len(cards), 1, page.objectName())
             self.assertTrue(
-                all(card.borderRadius == theme.CONTROL_CORNER_RADIUS for card in cards)
+                all(card.borderRadius == theme.SURFACE_CORNER_RADIUS for card in cards)
             )
 
     def test_title_bar_keeps_icon_and_title(self):
@@ -1568,7 +1569,7 @@ class GuiTests(unittest.TestCase):
         self.device.set_action("l")
         self.assertEqual(self.device.action(), "l")
         self.assertEqual(self.device.footer.send_button.text(), "执行注销")
-        self.assertIn("shutdown /l", self.device.power_hint.text())
+        self.assertEqual(self.device.action_box.currentText(), "注销")
         self.assertEqual(self.window._options_for_page("device").extra, "l")
         self.device.set_action("r")
         self.assertEqual(self.device.footer.send_button.text(), "执行重启")
@@ -1785,7 +1786,7 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(
             page.select_all_checkbox.objectName(), "fileTreeSelectAllCheckbox"
         )
-        self.assertIs(page.info_button.parent(), page)
+        self.assertIs(page.info_button.parent(), page.content_card)
         self.assertEqual(
             page.info_button.toolTip(),
             "勾选项发送到目标桌面并保留文件夹结构；目标需支持远程命令和 curl。",
@@ -2552,7 +2553,7 @@ class GuiTests(unittest.TestCase):
                 label = row.itemAt(0).widget()
                 if isinstance(label, BodyLabel):
                     labels.append(label.text())
-        self.assertEqual(labels, ["颜色模式", "窗口材质"])
+        self.assertEqual(labels, ["颜色模式", "窗口材质", "主题色"])
         behavior_layout = settings_page.findChild(
             components.SectionCard, "settingsBehaviorCard"
         ).body
@@ -2574,7 +2575,7 @@ class GuiTests(unittest.TestCase):
         settings_page = self.window.pages["settings"]
         self.assertEqual(settings_page.theme_card.objectName(), "settingsThemeCard")
         self.assertEqual(
-            settings_page.theme_card.borderRadius, theme.CONTROL_CORNER_RADIUS
+            settings_page.theme_card.borderRadius, theme.SURFACE_CORNER_RADIUS
         )
         self.assertEqual(
             settings_page.material_box.itemText(0),
@@ -2602,6 +2603,129 @@ class GuiTests(unittest.TestCase):
             settings_data.WINDOW_MATERIALS.index(settings_data.MATERIAL_MICA)
         )
         self.assertEqual(self.window.window_material, settings_data.MATERIAL_MICA)
+
+    def test_theme_accent_reflects_settings_and_persists(self):
+        settings_page = self.window.pages["settings"]
+        self.assertEqual(
+            settings_page.accent_box.itemText(0),
+            settings_data.THEME_ACCENT_LABELS[settings_data.ACCENT_SYSTEM],
+        )
+        self.assertEqual(
+            settings_page.accent_box.itemData(1), settings_data.ACCENT_BLUE
+        )
+        self.assertEqual(self.window.theme_accent, settings_data.DEFAULT_THEME_ACCENT)
+        self.assertEqual(
+            qconfig.themeColor.value.name(),
+            theme.ACCENT_COLORS[settings_data.ACCENT_BLUE],
+        )
+
+        settings_page.accent_box.setCurrentIndex(
+            settings_data.THEME_ACCENTS.index(settings_data.ACCENT_ORANGE)
+        )
+        self.assertEqual(self.window.theme_accent, settings_data.ACCENT_ORANGE)
+        self.assertEqual(
+            qconfig.themeColor.value.name(),
+            theme.ACCENT_COLORS[settings_data.ACCENT_ORANGE],
+        )
+        reloaded = settings_service.portable_settings(self.data_dir)
+        self.assertEqual(
+            settings_data.normalize_theme_accent(
+                reloaded.value(settings_data.THEME_ACCENT_SETTINGS_KEY)
+            ),
+            settings_data.ACCENT_ORANGE,
+        )
+
+        settings_page.accent_box.setCurrentIndex(0)
+        self.assertEqual(self.window.theme_accent, settings_data.ACCENT_SYSTEM)
+        self.assertEqual(
+            qconfig.themeColor.value.name(), theme.system_accent_color().name()
+        )
+        # 系统强调色随桌面变化，测试结束恢复到默认蓝色，避免影响后续用例。
+        self.window.set_theme_accent(settings_data.ACCENT_BLUE)
+        self.assertEqual(
+            qconfig.themeColor.value.name(),
+            theme.ACCENT_COLORS[settings_data.ACCENT_BLUE],
+        )
+        self.assertEqual(
+            settings_data.normalize_theme_accent("未知主题色"),
+            settings_data.DEFAULT_THEME_ACCENT,
+        )
+
+    def test_tables_allow_dragging_column_widths(self):
+        for key, column in (("aliases", 0), ("studentproc", 1), ("logs", 1)):
+            self.window.show_page(key)
+            QTest.qWait(60)
+            table = self.window.pages[key].table
+            header = table.horizontalHeader()
+            self.assertIsInstance(header, page_widgets.ResizableHeader)
+            self.assertEqual(
+                header.sectionResizeMode(column), QHeaderView.ResizeMode.Interactive
+            )
+            viewport = header.viewport()
+            before = table.columnWidth(column)
+            # 按在边界内侧 5 像素也要能拖动，Qt 自带的 2 像素热区抓不到这里
+            edge = header.sectionViewportPosition(column) + header.sectionSize(column)
+            start = QPoint(edge - 5, viewport.height() // 2)
+            hover = QMouseEvent(
+                QEvent.Type.MouseMove,
+                QPointF(start),
+                QPointF(start),
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            self.application.sendEvent(viewport, hover)
+            self.assertEqual(viewport.cursor().shape(), Qt.CursorShape.SplitHCursor)
+            QTest.mousePress(
+                viewport,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                start,
+            )
+            for step in range(1, 7):
+                QTest.mouseMove(viewport, start + QPoint(step * 8, 0))
+            QTest.mouseRelease(
+                viewport,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                start + QPoint(48, 0),
+            )
+            self.assertGreater(table.columnWidth(column), before)
+
+    def test_surfaces_follow_winui_corner_radius(self):
+        overlay = "border-radius: %dpx" % theme.OVERLAY_CORNER_RADIUS
+        settings_page = self.window.pages["settings"]
+        menu = settings_page.accent_box._createComboMenu()
+        self.assertIn(overlay, menu.view.styleSheet())
+        self.assertNotIn(
+            "MenuActionListWidget { border-radius: 9px", menu.view.styleSheet()
+        )
+
+        tray_menu = self.window.tray_menu
+        if tray_menu is not None:
+            self.assertIn(overlay, tray_menu.view.styleSheet())
+
+        # 卡片是大容器，圆角比控件大一档；控件与列表底衬仍是 4 像素
+        self.assertEqual(theme.SURFACE_CORNER_RADIUS, 8)
+        self.assertEqual(
+            settings_page.data_card.borderRadius, theme.SURFACE_CORNER_RADIUS
+        )
+        # 设备备注页的表格铺满卡片，圆角跟卡片同值，避免里外两条弧线
+        aliases_page = self.window.pages["aliases"]
+        self.assertEqual(aliases_page.table_card.borderRadius, 8)
+        table_radius = aliases_page.table.styleSheet()
+        self.assertIn("border-radius: 8px", table_radius)
+        self.assertNotIn("border-radius: 4px", table_radius)
+        self.assertEqual(theme.CONTROL_CORNER_RADIUS, 4)
+        self.assertNotEqual(theme.SURFACE_CORNER_RADIUS, theme.CONTROL_CORNER_RADIUS)
+
+        # 悬停气泡按官方例外保持组件库的 4 像素，不参与覆盖
+        button = components.tool_button(
+            FluentIcon.DELETE, "清理", self.window, lambda: None
+        )
+        tooltip = button.findChildren(components.ToolTipFilter)[0]._createToolTip()
+        self.assertNotIn(overlay, tooltip.styleSheet())
+        self.assertIn("border-radius: 4px", tooltip.styleSheet())
 
     def test_legacy_blur_switch_maps_to_window_material(self):
         self.assertEqual(
