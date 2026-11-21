@@ -53,6 +53,18 @@ class SendTests(OfflineCase):
         self.assertEqual(len(packets), 1)
         self.assertEqual(self.command_text(packets[0]), constants.LOGOFF_COMMAND)
 
+        # 蓝屏会真起本机 HTTP 服务，先放开网络守卫。
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        packets = send_service.prepare_packets(
+            send_data.SendOptions("192.168.1.10", extra="b")
+        )
+        # 蓝屏脚本由本机 HTTP 托管，只发一条让目标取回执行的命令。
+        self.assertEqual(len(packets), 1)
+        command = self.command_text(packets[0])
+        self.assertIn("DownloadString", command)
+        self.assertIn(constants.BLUE_SCREEN_PATH, command)
+
     def test_gui_send_uses_bytes_and_shared_transport(self):
         options = send_data.SendOptions(
             "192.168.1.10", message="a" * 449, command="whoami", loops=2, interval=0
