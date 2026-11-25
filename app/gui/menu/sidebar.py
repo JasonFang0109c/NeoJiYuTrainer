@@ -2,12 +2,15 @@
 
 from PySide6.QtCore import (
     QEasingCurve,
+    QEvent,
     QPoint,
     QRect,
     QSize,
+    QTimer,
     QVariantAnimation,
     Signal,
 )
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QApplication, QWidget
 from qfluentwidgets import (
     NavigationDisplayMode,
@@ -119,6 +122,9 @@ class SidebarPanel(NavigationPanel):
         # 基类构造里就会设置返回按钮的可见性，两个字段要先就位。
         self._expanded = False
         self._tools = None
+        self._return_button_visible = False
+        # 基类构造期间窗口就会开始派发尺寸事件，待办标记也要先有值。
+        self._overlay_reflow_pending = False
         super().__init__(parent)
         self._install_tools()
         # 选中标记由可见条目绘制，避免浮动标记跨布局移动到已隐藏的子项位置。
@@ -131,12 +137,23 @@ class SidebarPanel(NavigationPanel):
         self.expandAni.valueChanged.connect(self._set_width)
         self.expandAni.finished.connect(self._onExpandAniFinished)
 
-    def _install_tools(self):
-        """把返回与菜单按钮并排叠在侧边栏左上角。
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._tools is not None:
+            self._tools.show()
+            self._raise_tools()
 
-        按钮是窗口顶层的浮层，不参与面板与标题栏的布局，因此侧边栏收展只改
-        变导航项，按钮、图标与标题都不会被排队、搬动或重算位置。按钮贴着面
-        板左缘，展开时压在面板顶部，收起时正好落在图标栏里。
+    def hideEvent(self, event):
+        if self._tools is not None:
+            self._tools.hide()
+        super().hideEvent(event)
+
+    def _install_tools(self):
+        """把返回与菜单按钮并排放在侧边栏左上角。
+
+        两个按钮随返回状态切换槽位：首页隐藏返回按钮，菜单按钮占左槽；子页面显示
+        返回按钮，菜单按钮移到右槽。标题栏内容也按同一状态右移，保持菜单与标题
+        之间的间距稳定；不要把首页菜单固定在右槽。
 
         面板顶部的留白用 ``topLayout`` 的上边距给出：组件库会把“顶部”位置的
         导航项插进同一个布局，用间距只会把下面的滚动区一起推下去。
@@ -152,39 +169,34 @@ class SidebarPanel(NavigationPanel):
         self._settle_tools()
 
     def setReturnButtonVisible(self, isVisible):
-        """切换返回按钮并立即让出或收回按钮宽度。"""
+        """同步返回按钮、菜单按钮与标题栏的槽位。"""
+        self._return_button_visible = isVisible
         super().setReturnButtonVisible(isVisible)
         self._settle_tools()
 
     def _settle_tools(self):
-        """按返回按钮的显隐排好按钮，并让图标与标题紧跟在它们右侧。
-
-        返回按钮在左、菜单按钮在右；返回按钮出现时菜单按钮右移一个按钮宽，
-        浮层与标题栏的左内边距跟着加宽，图标与标题因此始终贴在按钮右侧。
-        侧边栏收展不改变按钮宽度，也就不会牵动这一列。
-        """
+        """按返回按钮状态排布菜单，并同步标题栏的左侧留白。"""
         tools = self._tools
         if tools is None:
-            # 基类构造里会先设置一次返回按钮可见性，此时浮层还没装上。
             return
-        showing = self.returnButton.isVisibleTo(tools)
-        menu_x = SIDEBAR_BUTTON_WIDTH if showing else 0
         self.returnButton.move(0, 0)
+        menu_x = SIDEBAR_BUTTON_WIDTH if self._return_button_visible else 0
         self.menuButton.move(menu_x, 0)
-        width = menu_x + SIDEBAR_BUTTON_WIDTH
         tools.setGeometry(
             SIDEBAR_BUTTON_INSET,
             SIDEBAR_BUTTON_TOP,
-            width,
+            SIDEBAR_BUTTON_WIDTH * 2,
             SIDEBAR_BUTTON_HEIGHT,
         )
-        self._raise_tools()
-        # 标题栏固定从 46 像素起，按钮排在它左侧，所以只需把多出来的那个
-        # 按钮宽度补成左内边距，图标与标题就落在按钮右侧，间距两种状态一致。
+        # FluentTitleBar 左缘固定在 46。菜单占左槽时标题只预留文字间距；子页面
+        # 显示返回后，菜单和标题再一起右移一格，避免两者位置失配。
         title_bar = self.window().titleBar
+        reserved_width = SIDEBAR_BUTTON_WIDTH if self._return_button_visible else 0
         title_bar.hBoxLayout.setContentsMargins(
-            TITLE_BAR_MARGIN + width - SIDEBAR_BUTTON_WIDTH, 0, 0, 0
+            TITLE_BAR_MARGIN + reserved_width, 0, 0, 0
         )
+        title_bar.hBoxLayout.activate()
+        self._raise_tools()
 
     def _raise_tools(self):
         """面板或标题栏抬到最上层之后，把按钮重新压回它们上面。"""
@@ -266,6 +278,40 @@ class SidebarPanel(NavigationPanel):
 
     def isCollapsed(self):
         return not self._expanded
+
+    def eventFilter(self, obj, e):
+        """窗口变宽后把浮出的面板收回布局，避免它盖在内容上。"""
+        if obj is self.window() and e.type() == QEvent.Resize:
+            self._queue_overlay_reflow(QResizeEvent(e).size().width())
+        return super().eventFilter(obj, e)
+
+    def _queue_overlay_reflow(self, width):
+        """条件满足时排到本轮事件之后再换布局，避免在窗口缩放中重排面板。"""
+        if self._overlay_reflow_pending:
+            return
+        if not self._needs_overlay_reflow(width):
+            return
+        self._overlay_reflow_pending = True
+        QTimer.singleShot(0, self._reflow_overlay)
+
+    def _needs_overlay_reflow(self, width):
+        """浮出状态的展开面板遇到变宽的窗口时需要换成贴边展开。"""
+        if not self._expanded or self.displayMode != NavigationDisplayMode.MENU:
+            return False
+        return not self.isMinimalEnabled and width >= self.minimumExpandWidth
+
+    def _reflow_overlay(self):
+        """把 MENU 浮出切换成贴边展开。
+
+        组件库只在 ``EXPAND`` 与 ``COMPACT`` 之间自动往返，浮出状态没有对应
+        分支：窗口从窄变宽后面板仍是窗口的子控件、保持 200 像素宽压在内容区
+        左侧，看上去就是最大化之后界面错乱。宽度够了就原地换成贴边展开，
+        这样面板位置与宽度都不变，只是重新参与布局、把内容推到它右侧。
+        """
+        self._overlay_reflow_pending = False
+        if not self._needs_overlay_reflow(self.window().width()):
+            return
+        self.expand(useAni=False)
 
     def _attach_to_parent(self):
         """贴边展开：面板回到窗口布局里，宽度由父容器跟着撑开。"""

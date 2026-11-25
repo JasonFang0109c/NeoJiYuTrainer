@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
     QHeaderView,
+    QSizePolicy,
     QTreeWidgetItem,
 )
 from qfluentwidgets import BodyLabel, CaptionLabel, ProgressBar
@@ -16,9 +17,9 @@ from app.gui.theme import CONTROL_CORNER_RADIUS
 from app.gui.widgets.common import (
     SectionCard,
     TargetControls,
-    TaskFooter,
     info_button,
     page_heading,
+    task_footer_card,
     tool_button,
 )
 from app.gui.widgets.page import (
@@ -45,6 +46,7 @@ class FilePage(Page):
         self._busy = False
         page_heading(self.vbox, "文件传送")
         self.target_card = SectionCard(self)
+        self.target_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.targets = TargetControls(state, self.target_card, show_round_options=False)
         self.target_card.body.addWidget(self.targets)
         self.vbox.addWidget(self.target_card)
@@ -138,9 +140,7 @@ class FilePage(Page):
 
         self.vbox.addWidget(self.content_card, 1)
 
-        self.footer_card = SectionCard(self, spacing=0, margins=(8, 8, 8, 8))
-        self.footer = TaskFooter("传送文件", self.footer_card, FIF.SEND)
-        self.footer_card.body.addWidget(self.footer)
+        self.footer_card, self.footer = task_footer_card(self, "传送文件", FIF.SEND)
         self.vbox.addWidget(self.footer_card)
         self._update_selection_controls()
 

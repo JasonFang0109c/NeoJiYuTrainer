@@ -151,6 +151,19 @@ class GuiTests(unittest.TestCase):
         self.addCleanup(confirm.stop)
         self.addCleanup(self.dispose_window)
 
+    def test_task_footer_card_factory_keeps_page_structure(self):
+        host = QWidget()
+        card, footer = components.task_footer_card(
+            host, "测试操作", FluentIcon.SEND, hide_cancel=True
+        )
+        self.assertIs(card.parentWidget(), host)
+        self.assertIs(footer.parentWidget(), card)
+        self.assertIs(card.body.itemAt(0).widget(), footer)
+        self.assertFalse(footer.cancel_button.isVisible())
+        self.assertEqual(footer.send_button.text(), "测试操作")
+        host.deleteLater()
+        QCoreApplication.sendPostedEvents(host, QEvent.Type.DeferredDelete)
+
     def wait_for(self, predicate):
         deadline = time.monotonic() + 5
         while not predicate() and time.monotonic() < deadline:
@@ -466,7 +479,7 @@ class GuiTests(unittest.TestCase):
             left(bar.titleLabel),
         )
 
-    def test_return_button_appears_off_home_and_shifts_menu(self):
+    def test_return_button_visibility_keeps_menu_and_title_aligned(self):
         self.window.show()
         self.window.expand_navigation()
         self.application.processEvents()
@@ -480,35 +493,55 @@ class GuiTests(unittest.TestCase):
         )
         self.assertEqual(home_menu.x(), gui_data.SIDEBAR_BUTTON_INSET)
         home_icon = bar.iconLabel.mapTo(self.window, bar.iconLabel.rect().topLeft()).x()
+        home_title = bar.titleLabel.mapTo(
+            self.window, bar.titleLabel.rect().topLeft()
+        ).x()
+        self.assertEqual(
+            home_icon,
+            gui_data.TITLE_BAR_OFFSET + gui_data.TITLE_BAR_MARGIN,
+        )
         self.window.show_page("message")
         self.application.processEvents()
         self.assertTrue(panel.returnButton.isVisible())
-        # 返回按钮排在菜单按钮左侧，菜单按钮连同图标右移一个按钮宽。
         return_left = panel.returnButton.mapTo(
             self.window, panel.returnButton.rect().topLeft()
         )
         menu_left = panel.menuButton.mapTo(
             self.window, panel.menuButton.rect().topLeft()
         )
-        self.assertEqual(return_left, home_menu)
-        self.assertEqual(menu_left.x(), return_left.x() + gui_data.SIDEBAR_BUTTON_WIDTH)
-        self.assertEqual(menu_left.y(), return_left.y())
+        self.assertEqual(return_left.x(), gui_data.SIDEBAR_BUTTON_INSET)
+        self.assertEqual(menu_left.x(), home_menu.x() + gui_data.SIDEBAR_BUTTON_WIDTH)
+        self.assertLessEqual(abs(menu_left.y() - return_left.y()), 1)
         icon_left = bar.iconLabel.mapTo(self.window, bar.iconLabel.rect().topLeft()).x()
-        # 图标与标题紧跟按钮右侧：按钮多一个，它们就整体右移一个按钮宽。
-        self.assertEqual(icon_left - home_icon, gui_data.SIDEBAR_BUTTON_WIDTH)
+        title_left = bar.titleLabel.mapTo(
+            self.window, bar.titleLabel.rect().topLeft()
+        ).x()
+        self.assertEqual(icon_left, home_icon + gui_data.SIDEBAR_BUTTON_WIDTH)
+        self.assertEqual(title_left, home_title + gui_data.SIDEBAR_BUTTON_WIDTH)
         self.assertEqual(
             icon_left - (menu_left.x() + gui_data.SIDEBAR_BUTTON_WIDTH),
-            home_icon - (home_menu.x() + gui_data.SIDEBAR_BUTTON_WIDTH),
+            gui_data.TITLE_BAR_OFFSET
+            + gui_data.TITLE_BAR_MARGIN
+            - gui_data.SIDEBAR_BUTTON_INSET
+            - gui_data.SIDEBAR_BUTTON_WIDTH,
         )
         self.assertEqual(bar.x(), gui_data.TITLE_BAR_OFFSET)
-        # 返回按钮回到上一次浏览的页面，菜单按钮回到标题栏最左侧。
+        # 返回键显隐切换槽位：返回首页时菜单与标题同时回到左槽对应的位置。
         panel.returnButton.click()
         self.application.processEvents()
         self.assertEqual(self.window.current_page(), "home")
         self.assertFalse(panel.returnButton.isVisible())
         self.assertEqual(
-            panel.menuButton.mapTo(self.window, panel.menuButton.rect().topLeft()),
-            home_menu,
+            panel.menuButton.mapTo(self.window, panel.menuButton.rect().topLeft()).x(),
+            home_menu.x(),
+        )
+        self.assertEqual(
+            bar.iconLabel.mapTo(self.window, bar.iconLabel.rect().topLeft()).x(),
+            home_icon,
+        )
+        self.assertEqual(
+            bar.titleLabel.mapTo(self.window, bar.titleLabel.rect().topLeft()).x(),
+            home_title,
         )
 
     def test_sidebar_tools_stay_put_when_collapsing(self):
@@ -535,7 +568,7 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self._chrome_snapshot(), before)
         self.assertEqual(self.window.titleBar.x(), gui_data.TITLE_BAR_OFFSET)
         self.assertIs(panel.menuButton.parent(), tools)
-        # 收起后返回按钮仍在，点它回到首页，菜单按钮依旧不动。
+        # 收起后返回按钮仍在；返回首页时菜单同步回到左侧槽位。
         self.assertTrue(panel.returnButton.isVisible())
         panel.returnButton.click()
         self.application.processEvents()
@@ -544,6 +577,21 @@ class GuiTests(unittest.TestCase):
             panel.menuButton.mapTo(self.window, panel.menuButton.rect().topLeft()).x(),
             gui_data.SIDEBAR_BUTTON_INSET,
         )
+
+    def test_sidebar_tools_follow_panel_visibility(self):
+        self.window.show()
+        panel = self.window.navigationInterface.panel
+        tools = panel._tools
+        self.application.processEvents()
+        self.assertTrue(tools.isVisible())
+
+        panel.hide()
+        self.application.processEvents()
+        self.assertFalse(tools.isVisible())
+
+        panel.show()
+        self.application.processEvents()
+        self.assertTrue(tools.isVisible())
 
     def test_tools_are_clickable_over_the_expanded_panel(self):
         # 窄窗口里侧边栏浮在内容之上，按钮必须是那一坐标上的顶层控件。
@@ -857,6 +905,41 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(panel.displayMode, NavigationDisplayMode.MENU)
         self.assertEqual(self.window.navigationInterface.width(), 48)
 
+    def test_sidebar_overlay_becomes_inline_when_window_grows(self):
+        """窄窗浮出侧栏后窗口变宽，面板要回到布局里，不再盖住内容。"""
+        self.window.show()
+        panel = self.window.navigationInterface.panel
+        self.window.resize(960, 760)
+        self.application.processEvents()
+        panel.expand(useAni=False)
+        self.assertEqual(panel.displayMode, NavigationDisplayMode.MENU)
+        self.assertIs(panel.parent(), self.window)
+        self.window.resize(1280, 800)
+        self.wait_for(lambda: panel.displayMode == NavigationDisplayMode.EXPAND)
+        self.assertIs(panel.parent(), self.window.navigationInterface)
+        self.assertEqual(panel.width(), 200)
+        self.assertEqual(self.window.navigationInterface.width(), 200)
+        self.assertFalse(panel.isCollapsed())
+        # 面板回到布局后，窗口的分栏布局要把内容区推到面板右侧。
+        self.wait_for(
+            lambda: (
+                self.window.stackedWidget.geometry().left() >= panel.geometry().right()
+            )
+        )
+
+    def test_sidebar_overlay_stays_floating_below_expand_width(self):
+        """窗口仍低于展开阈值时保持浮出，不要把内容挤窄。"""
+        self.window.show()
+        panel = self.window.navigationInterface.panel
+        self.window.resize(960, 760)
+        self.application.processEvents()
+        panel.expand(useAni=False)
+        self.window.resize(1000, 800)
+        self.application.processEvents()
+        self.assertEqual(panel.displayMode, NavigationDisplayMode.MENU)
+        self.assertIs(panel.parent(), self.window)
+        self.assertEqual(self.window.navigationInterface.width(), 48)
+
     def test_compact_sidebar_updates_selection_marker(self):
         self.window.show()
         panel = self.window.navigationInterface.panel
@@ -1073,13 +1156,31 @@ class GuiTests(unittest.TestCase):
             "pid": 17600,
             "name": "StudentMain.exe",
             "ports": [4705],
-            "path": "",
+            "path": r"C:\Program Files\StudentMain\StudentMain.exe",
             "genuine": False,
         }
         self.window._student_processes_ready("poll", {"processes": [record]})
         self.assertEqual(page.toggle_button.text(), "结束学生端")
         self.window._student_processes_ready("poll", {"processes": []})
         self.assertEqual(page.toggle_button.text(), "启动学生端")
+
+    def test_studentproc_poll_updates_genuine_status_for_same_process(self):
+        page = self.window.pages["studentproc"]
+        record = {
+            "pid": 17600,
+            "name": "StudentMain.exe",
+            "ports": [],
+            "path": r"C:\Program Files\StudentMain\StudentMain.exe",
+            "genuine": False,
+        }
+        self.window._student_processes_ready("poll", {"processes": [record]})
+        self.assertIn("LibTDMaster.dll", page.table.item(0, 3).text())
+
+        updated_record = {**record, "genuine": True}
+        self.window._student_processes_ready("poll", {"processes": [updated_record]})
+
+        self.assertTrue(page.processes[0]["genuine"])
+        self.assertNotIn("LibTDMaster.dll", page.table.item(0, 3).text())
 
     def test_probe_failure_reports_message_and_traceback(self):
         with patch.object(
@@ -1180,6 +1281,9 @@ class GuiTests(unittest.TestCase):
             - {"home", "settings", "about", "aliases", "remote", "localtools"},
         )
         self.assertEqual(home.cards["message"].objectName(), "homeCard_message")
+        for card in home.shortcuts.values():
+            self.assertTrue(card.description_label.alignment() & Qt.AlignTop)
+            self.assertTrue(card.description_label.alignment() & Qt.AlignLeft)
         home.cards["logs"].clicked.emit()
         self.assertEqual(self.window.current_page(), "logs")
 
@@ -1589,6 +1693,42 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.device.preview.rowCount(), 2)
         self.assertEqual(self.device.preview.item(1, 0).text(), "模拟目标乙")
         self.assertEqual(self.device.preview.item(1, 1).text(), "4705")
+
+    def test_network_cards_keep_intrinsic_rows_when_resized(self):
+        self.window.show()
+        for width, height in ((960, 640), (1180, 800), (960, 640)):
+            self.window.resize(width, height)
+            for page in self.window.network_pages:
+                self.window.show_page(page.objectName())
+                self.application.processEvents()
+                targets = page.targets
+                # 目标输入区不能被中间内容卡片的伸缩空间压扁，否则标签与控件
+                # 会在最小窗口和连续缩放时贴在一起。
+                self.assertGreaterEqual(
+                    targets.height(),
+                    targets.sizeHint().height(),
+                    page.objectName(),
+                )
+                self.assertGreaterEqual(
+                    targets.target_input.height(),
+                    targets.target_input.sizeHint().height(),
+                    page.objectName(),
+                )
+                self.assertGreaterEqual(
+                    targets.device_button.height(),
+                    targets.device_button.sizeHint().height(),
+                    page.objectName(),
+                )
+                self.assertLess(
+                    page.target_card.geometry().bottom(),
+                    page.content_card.geometry().top(),
+                    page.objectName(),
+                )
+                self.assertLess(
+                    page.content_card.geometry().bottom(),
+                    page.footer_card.geometry().top(),
+                    page.objectName(),
+                )
 
     def test_footer_and_numeric_text_fit_at_minimum_size(self):
         self.window.resize(960, 640)
@@ -2718,6 +2858,20 @@ class GuiTests(unittest.TestCase):
                 start + QPoint(48, 0),
             )
             self.assertGreater(table.columnWidth(column), before)
+
+    def test_fluent_dialog_corner_radius_survives_theme_change(self):
+        overlay = "border-radius: %dpx" % theme.OVERLAY_CORNER_RADIUS
+        dialog = components.FluentDialog("测试", "对话框内容", self.window)
+        try:
+            self.assertIn(overlay, components._current_qss(dialog))
+            setTheme(Theme.DARK)
+            self.application.processEvents()
+            self.assertIn(overlay, components._current_qss(dialog))
+        finally:
+            setTheme(Theme.LIGHT)
+            self.application.processEvents()
+            dialog.deleteLater()
+            self.application.processEvents()
 
     def test_surfaces_follow_winui_corner_radius(self):
         overlay = "border-radius: %dpx" % theme.OVERLAY_CORNER_RADIUS

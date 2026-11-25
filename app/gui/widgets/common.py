@@ -19,7 +19,7 @@ from PySide6.QtGui import (
     QRegularExpressionValidator,
     QScreen,
 )
-from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
@@ -263,16 +263,13 @@ class FluentCard(SimpleCardWidget):
 class FluentDialog(Dialog):
     """按 ``OverlayCornerRadius`` 绘制圆角的对话框。
 
-    组件库把 10 像素的圆角写死在对话框的 QSS 里，这里追加一条同选择器
-    的规则覆盖成 WinUI 3 给浮出层规定的 8 像素。
+    组件库把 10 像素的圆角写死在对话框的 QSS 里，这里通过自定义样式接口追加一条
+    同选择器规则，覆盖成 WinUI 3 给浮出层规定的 8 像素，并保留到主题重建后。
     """
 
     def __init__(self, title, content, parent=None):
         super().__init__(title, content, parent)
-        self.setStyleSheet(
-            self.styleSheet()
-            + "\n#centerWidget { border-radius: %dpx; }" % OVERLAY_CORNER_RADIUS
-        )
+        _append_qss(self, "#centerWidget")
 
 
 class SectionCard(FluentCard):
@@ -448,7 +445,10 @@ class TargetControls(QWidget):
     def __init__(self, state, parent=None, show_round_options=True):
         super().__init__(parent)
         self.state = state
+        # 目标输入区包含固定高度控件，不能被页面的垂直伸缩空间压扁。
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         layout = QVBoxLayout(self)
+        layout.setSizeConstraint(QLayout.SetMinimumSize)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         heading = QHBoxLayout()
@@ -711,3 +711,23 @@ class TaskFooter(QWidget):
     def finish_status(self):
         """任务结束后清空状态文字。"""
         self.status.hide()
+
+
+def task_footer_card(parent, button_text, icon=FluentIcon.SEND, hide_cancel=False):
+    """创建统一样式的任务底栏卡片。
+
+    Args:
+        parent: 卡片所属页面。
+        button_text: 主操作按钮文字。
+        icon: 主操作按钮图标。
+        hide_cancel: 是否隐藏取消按钮。
+
+    Returns:
+        ``(card, footer)`` 元组。
+    """
+    card = SectionCard(parent, spacing=0, margins=(8, 8, 8, 8))
+    footer = TaskFooter(button_text, card, icon)
+    if hide_cancel:
+        footer.cancel_button.hide()
+    card.body.addWidget(footer)
+    return card, footer
