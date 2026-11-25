@@ -6,8 +6,10 @@ from unittest.mock import MagicMock, call, patch
 
 import app.features.send.data as send_data
 import app.features.send.service as send_service
+import app.packets.blue_screen as blue_screen
 import app.packets.codec as codec
 import app.packets.constants as constants
+import app.packets.elevated as elevated
 import app.system.net.data as net_data
 import app.system.net.reachability as reachability
 import app.system.net.udp as udp
@@ -33,15 +35,12 @@ class SendTests(OfflineCase):
                 send_service.validate_options(options)
 
     def test_packet_preparation(self):
-        options = send_data.SendOptions(
-            "192.168.1.10", message="a" * 449, command="whoami"
-        )
+        options = send_data.SendOptions("192.168.1.10", message="a" * 449)
         packets = send_service.prepare_packets(options)
-        self.assertEqual(len(packets), 3)
+        self.assertEqual(len(packets), 2)
         self.assertEqual(
             self.message_text(packets[0]) + self.message_text(packets[1]), "a" * 449
         )
-        self.assertEqual(self.command_text(packets[2]), "whoami")
 
         options.extra = "s"
         packets = send_service.prepare_packets(options)
@@ -65,9 +64,27 @@ class SendTests(OfflineCase):
         self.assertIn("DownloadString", command)
         self.assertIn(constants.BLUE_SCREEN_PATH, command)
 
+    def test_command_uses_hosted_script(self):
+        # 命令正文不进报文，改由本机 HTTP 托管脚本注册 SYSTEM 计划任务。
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        packets = send_service.prepare_packets(
+            send_data.SendOptions("127.0.0.1", command="whoami")
+        )
+        self.assertEqual(len(packets), 1)
+        command = self.command_text(packets[0])
+        self.assertIn("DownloadString", command)
+        self.assertIn(elevated.SCRIPT_PATH, command)
+        # 命令超过命令通道容量也能发：正文只经脚本下发。
+        long_command = "cmd /c echo " + "a" * 500
+        packets = send_service.prepare_packets(
+            send_data.SendOptions("127.0.0.1", command=long_command)
+        )
+        self.assertEqual(len(packets), 1)
+
     def test_gui_send_uses_bytes_and_shared_transport(self):
         options = send_data.SendOptions(
-            "192.168.1.10", message="a" * 449, command="whoami", loops=2, interval=0
+            "192.168.1.10", message="a" * 700, loops=2, interval=0
         )
         first = MagicMock()
         second = MagicMock()
@@ -75,7 +92,6 @@ class SendTests(OfflineCase):
             bytes(codec.pkg_sendlist("-msg", chunk))
             for chunk in codec.split_message(options.message)
         ]
-        packets.append(bytes(codec.pkg_sendlist("-c", options.command)))
         with (
             patch.object(udp, "get_ip", return_value=["模拟目标甲", "模拟目标乙"]),
             patch.object(socket, "socket", side_effect=[first, second]),
@@ -86,7 +102,7 @@ class SendTests(OfflineCase):
             ),
         ):
             outcome = send_service.execute_send_report(options)
-        self.assertEqual(outcome.sent, 12)
+        self.assertEqual(outcome.sent, len(packets) * 4)
         # 每个目标各自建连接，轮询两轮后各发一遍完整报文序列。
         for client, host in ((first, "模拟目标甲"), (second, "模拟目标乙")):
             self.assertEqual(client.connect.call_args, call((host, 4705)))
@@ -144,6 +160,51 @@ class SendTests(OfflineCase):
         ):
             udp.send([[1, 2, 3]], "模拟目标")
         fake_socket.__exit__.assert_called_once()
+
+    def test_send_tracked_closes_sockets_when_setup_fails(self):
+        first = MagicMock()
+        with (
+            patch.object(udp, "get_ip", return_value=["甲", "乙"]),
+            patch.object(
+                socket,
+                "socket",
+                side_effect=[first, OSError("模拟套接字创建失败")],
+            ),
+            self.assertRaisesRegex(OSError, "模拟套接字创建失败"),
+        ):
+            udp.send_tracked([[1]], "模拟目标", interval=0)
+        first.close.assert_called_once()
+
+    def test_hosted_servers_refresh_when_selected_local_address_changes(self):
+        blue_screen._server = None
+        elevated._SERVER = None
+        self.addCleanup(setattr, blue_screen, "_server", None)
+        self.addCleanup(setattr, elevated, "_SERVER", None)
+
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        with patch.object(
+            blue_screen, "detect_local_ip", side_effect=["192.0.2.10", "198.51.100.10"]
+        ):
+            first_blue = blue_screen._running_server("192.0.2.1")
+            second_blue = blue_screen._running_server("198.51.100.1")
+        self.assertNotEqual(first_blue, second_blue)
+        self.assertTrue(first_blue.closed)
+        self.assertEqual(second_blue.host, "198.51.100.10")
+
+        with patch.object(
+            elevated, "detect_local_ip", side_effect=["192.0.2.10", "198.51.100.10"]
+        ):
+            first_elevated = elevated._running_server("192.0.2.1", "whoami")
+            second_elevated = elevated._running_server("198.51.100.1", "whoami")
+        self.assertNotEqual(first_elevated, second_elevated)
+        self.assertTrue(first_elevated.closed)
+        self.assertEqual(second_elevated.host, "198.51.100.10")
+
+        self.addCleanup(first_blue.close)
+        self.addCleanup(second_blue.close)
+        self.addCleanup(first_elevated.close)
+        self.addCleanup(second_elevated.close)
 
     def test_send_tracked_marks_rejected_and_unreachable_targets(self):
         rejected = MagicMock()
