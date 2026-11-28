@@ -96,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 
 ## 运行日志
 
-仅在改动 GUI 或 CLI 日志行为、调用点时适用。GUI 运行日志遵循 [日志规范](https://itliwei.github.io/technology/engineer/develop/logger.html)，等级统一使用 `DEBUG`、`INFO`、`WARNING`、`ERROR`，其中 `warn` 写作 `warning`。正常版本默认 `WARNING`，可在“设置”页切到 `INFO` 或 `ERROR`；调试版本固定从 `DEBUG` 起全量记录，下拉框不可用。低于写入阈值的记录不会进入列表和 `runtime.log`。
+仅在改动 GUI 或 CLI 日志行为、调用点时适用。GUI 运行日志遵循 [日志规范](https://itliwei.github.io/technology/engineer/develop/logger.html)，等级统一使用 `DEBUG`、`INFO`、`WARNING`、`ERROR`，其中 `warn` 写作 `warning`。正常版本默认 `WARNING`，可在“设置”页切到 `INFO` 或 `ERROR`；调试版本固定从 `DEBUG` 起全量记录，下拉框不可用。低于写入阈值的记录不会进入列表和 `Log/Runtime.log`。
 
 ```text
 2026-10-23 12:34:56.789 [12345] [MainThread] INFO    NeoJiYuTrainerUI.Gui.Service.GuiService:183 - [文本消息] 开始发送：[REDACTED]，端口 4705，1 轮
@@ -105,10 +105,10 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 
 新增日志优先调用 `LogStore.debug/info/warning/error`，关键节点携带目标、端口、文件名、耗时等定位信息，异常附带堆栈，不记录密码、令牌等敏感信息。日志页支持功能与级别筛选、多选、导出选中、删除选中和表头全选；相关行为变更需同步更新 [GUI 模式使用说明](../Usage/Gui.md) 和 `Tests/Gui/TestWindow.py`、`Tests/Gui/TestLogPage.py`、`Tests/Gui/TestLogStore.py` 中的对应测试。
 
-命令行模式写自己的日志文件 `cli.log`，与界面的 `runtime.log` 分开，两者共用一个数据目录，规则在 `NeoJiYuTrainer/Shared/Paths.py`。实现位于 `NeoJiYuTrainer/Shared/Logs/Cli.py` 的 `CliLog`：只依赖标准库，写入阈值跟构建变体一致（正常版 `WARNING`、调试版 `DEBUG`），命令行没有等级开关，命令行启动层与各功能的 CLI 适配使用它记录日志，而不是 `LogStore`（`LogStore` 依赖 PySide6，命令行入口不允许导入 Qt）。格式与界面日志一致，便于同一套工具阅读：
+命令行模式写自己的日志文件 `Log/Cli.log`，与界面的 `Log/Runtime.log` 分开，两者共用一个数据目录，规则在 `NeoJiYuTrainer/Shared/Paths.py`。实现位于 `NeoJiYuTrainer/Shared/Logs/Cli.py` 的 `CliLog`：只依赖标准库，写入阈值跟构建变体一致（正常版 `WARNING`、调试版 `DEBUG`），命令行没有等级开关，命令行启动层与各功能的 CLI 适配使用它记录日志，而不是 `LogStore`（`LogStore` 依赖 PySide6，命令行入口不允许导入 Qt）。格式与界面日志一致，便于同一套工具阅读：
 
 ```text
-2026-11-04 13:29:10.527 [10440] [MainThread] DEBUG   NeoJiYuTrainer..cli.log_arguments:31 - [命令行] 命令行参数
+2026-11-04 13:29:10.527 [10440] [MainThread] DEBUG   NeoJiYuTrainer.Start.Cli.log_arguments:31 - [命令行] 命令行参数
     group=remote；command=message；target=10.49.151.29；port=4705；message=已提供；command_text=未提供；file_count=0；loops=1；interval=22
 ```
 
@@ -183,7 +183,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 
 ### 描述与长度
 
-- Header 整行不超过 50 个字符，包含类型、可选范围、冒号后的空格与可选 `!`；按字符数而非 UTF-8 字节数或终端显示宽度计。描述不以句号结尾，使用“新增”“修复”“补充”等明确动作。
+- Header 整行不超过 50 个字符，包含类型、可选范围、冒号后的空格；按字符数而非 UTF-8 字节数或终端显示宽度计。描述不以句号结尾，使用“新增”“修复”“补充”等明确动作。
 - body 可省略；需要时与 Header 间留一个空行，每行不超过 72 个字符，可分段说明为什么改、如何实现与实际完成的验证。
 - 上述 50/72 限制是项目沿用的严格要求，并非 Conventional Commits 强制的通用长度限制。
 - description、body 与 footer 的说明文字使用中文；`BREAKING CHANGE`、`Closes`、`Fixes`、`Refs` 等关键字保留英文，必要标识符保留原样。
@@ -191,8 +191,8 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 
 ### 破坏性变更与 footer
 
-- 破坏性变更使用 `type(scope)!: 中文描述`（省略范围时为 `type!: 中文描述`），或在 footer 中添加 `BREAKING CHANGE: 中文说明`，也可同时使用。任意类型都可以包含破坏性变更，`!` 紧贴冒号前。
-- 使用 `!` 时，description 应直接说明不兼容改动；`BREAKING CHANGE` footer 可省略，但仍须在描述或正文交代迁移方式。两种标记同时使用时，footer 说明具体影响与迁移方法。`BREAKING CHANGE` 必须大写，`BREAKING-CHANGE` 是官方认可的等价 token。
+- 破坏性变更**不在标题加 `!`**：Header 照常写 `type(scope): 中文描述`，在 footer 中添加 `BREAKING CHANGE: 中文说明`。任意类型都可以包含破坏性变更，是否破坏性只由 footer 判断。
+- `BREAKING CHANGE` 的值要说明具体影响与迁移方式，不要只写“有破坏性变更”；body 里也可先交代改动原因。`BREAKING CHANGE` 必须大写，`BREAKING-CHANGE` 是官方认可的等价 token。
 - footer 位于提交末尾，与 body 间留一个空行；没有 body 时与 Header 间留一个空行。每项使用 `Token: 值` 或 `Token #值`，分隔符分别为半角冒号加空格、空格加 `#`。
 - 多词 token 用 `-` 连接，例如 `Reviewed-by`；`BREAKING CHANGE` 是允许空格的特例。值可跨行，下一项 token 与分隔符开始新的 footer。说明文字用中文，真实编号、姓名、哈希等标识值保留原样。
 - 关联 issue 放在 footer：关闭问题用 `Closes #<实际编号>` 或 `Fixes #<实际编号>`，仅引用时用 `Refs: #<实际编号>`。这里只展示占位语法，实际使用须将占位符替换为真实关联编号并去掉尖括号；没有关联 issue 就省略，不编造编号。
@@ -207,7 +207,7 @@ fix(Packets): 修复长消息打包越界
 ```
 
 ```text
-feat(cli)!: 移除旧的参数别名
+feat(cli): 移除旧的参数别名
 
 统一参数名称，减少同一选项的多种写法。
 

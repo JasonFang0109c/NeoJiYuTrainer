@@ -197,7 +197,7 @@ NeoJiYuTrainer/
 | `Features/Settings/` | `SendOptions`、参数校验、报文准备和发送协调；供不同页面与 CLI 发送功能复用。 |
 | `Features/Classroom/` | 课堂助手：`Windows.py` 用 `ctypes` 枚举并修复广播、黑屏与全屏窗口，`Passwords.py` 读取并解密极域卸载密码，`Service.py` 组合窗口与学生端状态并保存看护设置。课堂防护通过 `System/Windows/Guard.py` 注入进程内 DLL，支持五个开关，其中“监控远程命令”把 `CreateProcess`/`WinExec` 请求写入命名共享内存，由界面逐条允许或拒绝。窗口规则与密码算法移植自 JiYuTrainer（MIT）；`Classroom/Service.py` 还提供卸载极域网络过滤驱动 `TDNetFilter` 的入口。 |
 | `Features/{files,student,shell}/` | 分别承载文件传送、学生端进程与终端业务；平台命令、地址解析和套接字操作复用 `System/`。学生端的常量与设置键在 `Student/Data.py`，进程识别、定位、启停与提权助手在 `Student/Service.py`。 |
-| `Features/Uninstall/` | 卸载服务：删除桌面与开始菜单快捷方式、可选删除用户数据，并在退出后清理安装目录；由设置页和 `local uninstall` 共用。 |
+| `Features/Uninstall/` | 卸载服务：删除桌面与开始菜单快捷方式、可选删除用户数据，并在退出后清理安装目录；由设置页和 `app uninstall` 共用。 |
 | `Packets/` | `Constants.py` 保存报文数组和命令表，`Codec.py` 负责构造、编码与分片；`BlueScreen.py` 临时托管蓝屏脚本；不负责界面。 |
 | `System/Net/` | 目标解析、本机地址、UDP 发送、ICMP/ARP 探测与送达结果；结果数据在 `Data.py`。 |
 | `System/Windows/` | Windows 命令、进程枚举与结束、端口表、提权助手、热键解析与可选内核驱动接口。进程与端口直接走 `kernel32` 与 `iphlpapi`，不依赖 `tasklist` / `netstat` 的文本输出。`Guard.py` 负责课堂防护 DLL 的注入、策略与远程命令共享内存；`DriverLoader.py` 只封装 `sc.exe` 与 IOCTL，不在导入时加载驱动；`Hotkey.py` 只做文本解析，不创建窗口或消息循环。 |
@@ -242,7 +242,7 @@ NeoJiYuTrainer/
 | `.venv/` | Python 虚拟环境 | 保留供开发和构建使用 |
 | `Build/` | 全部生成物：PyInstaller 中间文件、构建资源、测试与截图临时目录、驱动签名临时材料 | 整目录可删，构建脚本按需重建；构建前清理会自动删除 |
 | `Output/` | 最终 EXE | 保留需要运行或分发的产物 |
-| `Data/` | 便携数据目录：EXE 同级生成，源码运行时位于项目根目录；保存设备备注、关闭窗口行为、界面日志 `runtime.log`、命令行日志 `cli.log`，以及崩溃报告目录 `Crash/`（未捕获异常与硬崩溃各留一份文本，`Fatal.log` 记硬崩溃） | 需要保留配置时随 EXE 一起移动，删除后恢复默认；也可在 GUI“设置”页底部清除；脚本与文档都不删除它 |
+| `Data/` | 便携数据目录：EXE 同级生成，源码运行时位于项目根目录；保存设备备注与关闭窗口行为；日志与崩溃报告都在 `Log/` 里（`Runtime.log` 界面日志、`Cli.log` 命令行日志、`CrashInfo-*.txt` 未捕获异常、`Fatal.log` 硬崩溃） | 需要保留配置时随 EXE 一起移动，删除后恢复默认；也可在 GUI“设置”页底部清除；脚本与文档都不删除它 |
 
 以上目录及 `__pycache__/`、工具缓存均由 `.gitignore` 排除（其中用户数据按 `/Data/` 规则排除），不提交 Git。根目录不保留重复的旧入口文件或遗留截图。
 
