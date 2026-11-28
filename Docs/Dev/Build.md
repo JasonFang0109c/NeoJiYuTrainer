@@ -45,10 +45,10 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 ```
 
 - `Build.ps1` 会在实际打包前自动调用 `Pack/CleanBuild.ps1`；单独执行清理脚本可提前预清理，使用 `-WhatIf` 仅预览将删除的项目。
-- 清理脚本删除旧版 NeoJiYuTrainer EXE、PyInstaller 的 `Build/release`、`Build/debug`、`Build/assets`、工具缓存，以及源码运行目录和 `Output/Data/` 中的 `cli.log`、`runtime.log`。只删除这两个日志文件，`settings.json`、备注和其他用户数据保留；若旧 EXE 正在运行，清理会报错并停止构建。
+- 清理脚本删除旧版 NeoJiYuTrainer EXE、PyInstaller 的 `Build/Release`、`Build/Debug`、`Build/Assets`、工具缓存，以及源码运行目录和 `Output/Data/` 中的 `cli.log`、`runtime.log`。只删除这两个日志文件，`settings.json`、备注和其他用户数据保留；若旧 EXE 正在运行，清理会报错并停止构建。
 - 无参数时执行清理后构建；`-Clean` 额外要求 PyInstaller 清理其自身缓存，`-Python` 指定其他解释器。
 - `-Variant` 取 `both`、`release` 或 `debug`，默认 `both`：一次产出 `NeoJiYuTrainer-<显示版本>.exe` 与 `NeoJiYuTrainer_Debug-<显示版本>.exe`，两份代码完全相同，只有构建变体标记不同。`-Variant debug` 只重建调试版本，调试时不必等两份都打包完。
-- 两个变体使用独立的 `--workpath`（`Build/release` 与 `Build/debug`），避免 PyInstaller 复用另一份变体的分析缓存。
+- 两个变体使用独立的 `--workpath`（`Build/Release` 与 `Build/Debug`），避免 PyInstaller 复用另一份变体的分析缓存。
 - `-Version` 覆盖版本号；省略时读取 `NeoJiYuTrainer/Shared/Version.py` 的 `__version__`。版本号须符合语义化版本格式，规则见[版本规范](Versioning.md)。
 - 产物名直接带显示版本，例如 `Output/NeoJiYuTrainer-0.1.0-e1f9608.exe` 与 `Output/NeoJiYuTrainer_Debug-0.1.0-e1f9608.exe`；显示版本是版本号加提交哈希，因此从文件名就能看出对应哪次提交。本地构建不再产出 `NeoJiYuTrainer.exe` 这类不带版本号的固定名，旧版 EXE 会在构建前由清理脚本删除。
 - `Output/` 只留最近一次构建所选变体的 EXE：重新构建前删除旧版本产物，避免与当前构建混淆，不保留历史版本。
@@ -60,17 +60,17 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 
 ### 课堂防护原生组件
 
-- 源码在 `NeoJiYuTrainerHooks/`（即上游 `JiYuTrainerHooks` 项目边界）：`Guard.cpp` 为窄接口 Hook DLL，`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
+- 源码在 `NeoJiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `JiYuTrainerHooks`）：`Guard.cpp` 为窄接口 Hook DLL，`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
 - 仓库提交 `NeoJiYuTrainer/Resources/Native/GuardX86.dll`、`GuardX64.dll` 的预编译产物，普通 EXE 构建不需要编译器；PyInstaller 通过 `Pack/NeoJiYuTrainer.spec` 一并收集。
 - 只有修改 `Guard.cpp` 或升级第三方源码时才需要重新编译：在装有 MSVC 与 Windows SDK 的 Windows 容器内执行 `NeoJiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建两个原生项目时，依次执行 `NeoJiYuTrainerHooks/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
 - `Build/Native/Hooks/guard_fixture_*.exe` 是自测夹具，只在构建容器或隔离测试环境中运行，不加载驱动、不改系统配置。
 
 ### 内核驱动（可选）
 
-- 源码在 `NeoJiYuTrainerDriver/`（即上游 `JiYuTrainerDriver` 项目边界）：`JiYuGuardDriver.c` 是 WDM 驱动，用 `ObRegisterCallbacks` 阻止其它进程结束受保护进程，并通过 IOCTL 提供内核强杀；`DriverIoctl.h` 定义设备名与请求结构。
+- 源码在 `NeoJiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `JiYuTrainerDriver`）：`JiYuGuardDriver.c` 是 WDM 驱动，用 `ObRegisterCallbacks` 阻止其它进程结束受保护进程，并通过 IOCTL 提供内核强杀；`DriverIoctl.h` 定义设备名与请求结构。
 - 在装有 WDK 10.0.26100 与 MSVC 的 Windows 容器内执行 `NeoJiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集。
 - 驱动默认不加载、不安装服务；只有用户在“设置 → 内核驱动（可选）”里显式启用才调用 `sc.exe` 创建并启动 `JiyuGuardDriver`。测试时必须使用可丢弃的隔离虚拟机或启用了测试签名的环境，宿主机不要加载未通过微软正式签名的驱动。
-- 测试签名用 `Pack/SignDriver.ps1`：脚本在当前用户证书库生成 `CN=JiYuGuard Test` 代码签名证书，导出到 `Build/Signing/`，再调用容器内的 x86 `signtool.exe` 给 `NeoJiYuTrainer/Resources/Native/Driver/JiYuGuardDriver.sys` 签名；签名后重新执行 `Pack/Build.ps1` 打包。目标机器需要管理员导入 `Build/Signing/JiYuGuardTest.cer` 到 `LocalMachine\Root` 与 `LocalMachine\TrustedPublisher`，并以管理员执行 `bcdedit /set Testsigning on` 后重启，Secure Boot 必须关闭。
+- 测试签名用 `Pack/SignDriver.ps1`：脚本在当前用户证书库生成 `CN=JiYuGuard Test` 代码签名证书，导出到 `Build/Signing/`，再调用容器内的 x86 `signtool.exe` 给 `NeoJiYuTrainer/Resources/Native/Driver/JiYuGuardDriver.sys` 签名；签名后重新执行 `Pack/Build.ps1` 打包。整个 `Build/` 被删除后重新签名会得到一张新证书（指纹随之改变），目标机器要重新导入新的 cer。目标机器需要管理员导入 `Build/Signing/JiYuGuardTest.cer` 到 `LocalMachine\Root` 与 `LocalMachine\TrustedPublisher`，并以管理员执行 `bcdedit /set Testsigning on` 后重启，Secure Boot 必须关闭。
 - 驱动加载失败、系统未开启测试签名或权限不足时，课堂防护与其它纯用户态功能不受影响。
 
 ## 输出与生成内容
@@ -79,15 +79,9 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 | --- | --- | --- |
 | `Output/NeoJiYuTrainer-<显示版本>.exe` | 单文件程序，GUI 与 CLI 共用；只写 `WARNING` 及以上的日志 | 保留用于运行和分发，旧版本号的删除 |
 | `Output/NeoJiYuTrainer_Debug-<显示版本>.exe` | 同上，但日志从 `DEBUG` 起记录 | 保留，供排查问题使用，旧版本号的删除 |
-| `Build/release/`、`Build/debug/` | 两个变体各自的打包中间文件与分析结果 | 构建后可删除 |
-| `Build/Assets/variant.txt` | 本次打包的变体标记，运行时打进 EXE | 构建后可删除 |
-| `Build/Assets/app.ico` | 从唯一图标源 `NeoJiYuTrainer/Resources/Icons/App.svg` 转换的构建图标 | 构建后可删除 |
-| `Build/Assets/build_time.txt` | 本次构建时间，打包进 EXE | 构建后可删除 |
-| `Build/Assets/version.txt` | 本次构建版本号，打包进 EXE | 构建后可删除 |
-| `Build/Assets/version_info.txt` | EXE 版本资源，由 `Pack/GenVersionInfo.py` 生成 | 构建后可删除 |
-| `Build/previews/` | 手动生成的界面验证截图 | 检查后可删除 |
+| `Build/` | 全部生成物：两个变体的 PyInstaller 中间文件（`Release/`、`Debug/`）、打包资源（`Assets/`）、测试与截图临时目录（`TestData/`、`VerifyGuiData/`、`Previews/`），以及驱动签名临时材料（`Signing/`） | 下次构建前整目录删除 |
 
-删除 `Build/` 不影响已生成的 EXE，下次构建会重新生成所需文件。`Build/`、`Output/` 与 `.venv/` 均由 `.gitignore` 排除，不提交 Git。构建前请关闭正在运行的同名程序。项目生成的是未签名 EXE，首次启动需数秒解压资源；EXE 只允许同时运行一个实例，再次启动会唤醒已有窗口。
+整个 `Build/` 都是生成物：删除不影响已生成的 EXE，构建会按需重建；其中 `Assets/` 由 `Pack/Build.ps1` 生成，`Signing/` 由 `Pack/SignDriver.ps1` 重新签发测试证书并导出。`Build/`、`Output/` 与 `.venv/` 均由 `.gitignore` 排除，不提交 Git。构建前请关闭正在运行的同名程序。项目生成的是未签名 EXE，首次启动需数秒解压资源；EXE 只允许同时运行一个实例，再次启动会唤醒已有窗口。
 
 ### 构建前清理
 
@@ -105,13 +99,27 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 | 清理目标 | 说明 |
 | --- | --- |
 | `Output/NeoJiYuTrainer*.exe` | 删除旧版与上一轮 EXE，构建完成后仅留下本轮选中变体的产物 |
-| `Build/release/`、`Build/debug/`、`Build/Assets/` | 清除 PyInstaller 中间文件与生成资源；构建会重新生成 |
+| `Build/`（整个目录） | 一次性清除 PyInstaller 中间文件、生成资源、测试与截图临时目录、驱动签名临时材料；下次构建全部重建 |
 | `Output/Data/cli.log`、`Output/Data/runtime.log` | 清理 EXE 数据目录中的运行日志 |
 | `Data/cli.log`、`Data/runtime.log` | 清理源码运行目录中的运行日志 |
 | `.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/` | 清除工具缓存与覆盖率结果 |
 | `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`Tests/` 下的 `__pycache__/` | 清除源码字节码缓存，不遍历 `.venv/` |
 
-**明确保留 `settings.json`、备注和其他运行数据**：脚本仅删除上表列出的两个日志文件，不删除 `Data/` 目录，也不会递归清理 `Output/`。由于脚本会删除旧 EXE，不要在构建完成后再次运行；验证产生的临时截图可按需单独删除。需要干净的验证环境时改用临时数据目录（截图验证用 `Build/verify-gui-data`）。
+**明确保留 `settings.json`、备注和其他运行数据**：脚本仅删除上表列出的两个日志文件，不删除 `Data/` 目录，也不会递归清理 `Output/`。由于脚本会删除旧 EXE，不要在构建完成后再次运行；验证产生的截图、脚本与数据目录按下一节处理。需要干净的验证环境时改用临时数据目录（截图验证用 `Build/VerifyGuiData`）。
+
+### 残留清理
+
+测试、构建与截图验证结束后，把这次产生的临时东西清掉再提交。`Build/` 与 `Output/` 都由 `.gitignore` 排除，不留 Git 痕迹，但目录会越积越大——一次原生冒烟、一次界面截图、一次 EXE 试跑各留一份，很快就是几百兆。
+
+| 清理对象 | 处理方式 |
+| --- | --- |
+| 一次性脚本（探针、批量替换、截图、临时校验） | 用完立即删除，不留到下一次改动 |
+| `Build/` 整个目录 | 直接删除，或交给 `Pack/CleanBuild.ps1 -WhatIf` 预览后删除；目录里的一切都可由构建脚本重建 |
+| 工具缓存与字节码：`.ruff_cache/`、`.pytest_cache/`、`.coverage`、`__pycache__/` | 同上，由清理脚本统一删除 |
+
+**保留**：`Output/Data/`（用户备注、设置与日志，任何时候都不删）。构建产物 `Output/*.exe` 保留最近一轮用于冒烟，下一轮构建前由清理脚本删除。`Build/Signing/` 里是测试签名证书与 `signtool` 批处理，删掉后由 `Pack/SignDriver.ps1` 重新签发，不需要手工备份。
+
+清理完毕用 `git status` 确认工作区只剩本次该提交的改动；被忽略的目录不会出现在里面，需要时用 `ls Build` 看一眼是否还有本次的临时文件。
 
 ## 体积控制
 
