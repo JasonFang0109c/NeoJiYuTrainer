@@ -1,7 +1,7 @@
 """注入 DLL 窗口通道的单元测试。
 
 这里只验证桌面端这一侧的打包与解析：结构体布局必须与
-``JiYuTrainerHooks/JiYuTrainerHooks.h`` 一致，导出调用的名字与开关位不能写错。
+``NeoJiYuTrainerHooks/NeoJiYuTrainerHooks.h`` 一致，导出调用的名字与开关位不能写错。
 真正的窗口枚举与修改在有学生端的机器上才会发生。
 """
 

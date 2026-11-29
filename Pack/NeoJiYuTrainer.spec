@@ -1,4 +1,4 @@
-# -*- mode: python ; coding: utf-8 -*-
+﻿# -*- mode: python ; coding: utf-8 -*-
 
 import os
 from pathlib import Path
@@ -25,7 +25,15 @@ a = Analysis(
     datas=[(str(root / "NeoJiYuTrainer" / "Resources" / "Icons" / "App.svg"), "NeoJiYuTrainer/Resources/Icons")]
           + [
               (str(root / "NeoJiYuTrainer" / "Resources" / "Native" / name), "NeoJiYuTrainer/Resources/Native")
-              for name in ("GuardX64.dll", "GuardX86.dll", "LICENSE-JiYuTrainer.txt")
+              for name in (
+                  "GuardX64.dll",
+                  "GuardX86.dll",
+                  "NeoJiYuTrainerNetX64.dll",
+                  "NeoJiYuTrainerNetX86.dll",
+                  "NeoJiYuTrainerHostX64.dll",
+                  "NeoJiYuTrainerHostX86.dll",
+                  "LICENSE-JiYuTrainer.txt",
+              )
           ]
           + [
               (

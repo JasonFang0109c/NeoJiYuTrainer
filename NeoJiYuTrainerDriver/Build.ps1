@@ -4,7 +4,7 @@
     在 Windows 容器内构建可选内核驱动。
 
 .DESCRIPTION
-    对应 JiYuTrainer 上游的 JiYuTrainerDriver 工程。宿主机不安装 WDK 与
+    对应 JiYuTrainer 上游的 NeoJiYuTrainerDriver 工程。宿主机不安装 WDK 与
     MSVC:源码通过容器的 C:\src 绑定装入容器,再调用容器内的 Build.bat
     编译,产物写入 Build/Native/Driver/。
 

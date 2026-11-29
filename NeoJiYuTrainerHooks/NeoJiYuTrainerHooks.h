@@ -1,8 +1,8 @@
-// 课堂窗口：注入学生端后按上游 JiYuTrainerHooks 的判定改窗口样式与 Z 序。
+// 课堂窗口：注入学生端后按上游 NeoJiYuTrainerHooks 的判定改窗口样式与 Z 序。
 //
 // 与 Hooks.cpp 的分工：那边负责防护（拦截监视、控制、关窗、杀进程），这里
 // 负责广播窗口与黑屏窗口的修复、假全屏、置顶，对应上游
-// JiYuTrainer/TrainerWorker.cpp 的 FixWindow / FakeFull / ManualTop。
+// NeoJiYuTrainerHost/TrainerWorker.cpp 的 FixWindow / FakeFull / ManualTop。
 //
 // 桌面端与 DLL 通过命名共享内存交换数据，名字见 JiyuWindowSharedName()：
 // 桌面端先创建映射，DLL 注入后打开同一块内存读写，避免跨进程传结构体指针。

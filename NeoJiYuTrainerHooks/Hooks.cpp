@@ -1,7 +1,7 @@
-﻿// 课堂防护：注入学生端后按上游 JiYuTrainerHooks 的判定逻辑拦截监视、控制、
+﻿// 课堂防护：注入学生端后按上游 NeoJiYuTrainerHooks 的判定逻辑拦截监视、控制、
 // 关窗、关机与杀进程，并在被控进程内提供确认对话框与运行白名单。
 //
-// 上游参考：JiYuTrainer/JiYuTrainerHooks/JiYuTrainerHooks.cpp（MIT）。
+// 上游参考：NeoJiYuTrainerHost/NeoJiYuTrainerHooks/NeoJiYuTrainerHooks.cpp（MIT）。
 // 这里只保留 Win10+ 可用的用户态钩子，不加载驱动、不改系统设置。
 #include <windows.h>
 
@@ -21,7 +21,7 @@
 #define DWM_EC_DISABLECOMPOSITION 0
 #endif
 
-#include "JiYuTrainerHooks.h"
+#include "NeoJiYuTrainerHooks.h"
 #include "Menu.h"
 #include "Mhook/mhook.h"
 #include "Policy.h"
@@ -979,7 +979,7 @@ ConfirmDecision ShowCommandConfirm(const std::wstring& path,
 // 状态窗口与看门狗心跳
 // ---------------------------------------------------------------------------
 //
-// 行为对齐上游 JiYuTrainerHooks.cpp：
+// 行为对齐上游 NeoJiYuTrainerHooks.cpp：
 //   MainWndProc（1753-1902 行）的三色指示灯、6666 ms 看门狗、2600 ms 自动滑出
 //   屏幕、WM_LBUTTONDOWN 拉回窗口、WM_TIMER 里 wcd 计数到 32768 归零；
 //   VSendMessageBack（571-603 行）里的心跳与 forceKill 分支、VBoom（561-570）。

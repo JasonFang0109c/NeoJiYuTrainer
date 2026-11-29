@@ -57,6 +57,11 @@ def _guard_start_task(flags, data_dir, report=None):
 class ClassroomService:
     """组织课堂助手页的轮询、动作与设置持久化。"""
 
+    @property
+    def guard_active(self):
+        """当前是否已经加载了防护会话；自动接管靠它判断要不要继续等。"""
+        return self._guard is not None
+
     def __init__(self, window):
         self.window = window
         self.page = None

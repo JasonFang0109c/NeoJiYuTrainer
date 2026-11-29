@@ -1,6 +1,6 @@
 // 未导出内核例程定位与线程级强杀。
 //
-// 思路照搬上游 JiYuTrainerDriver 的 UnExp.c + KillProcess：先定位未导出的
+// 思路照搬上游 NeoJiYuTrainerDriver 的 UnExp.c + KillProcess：先定位未导出的
 // PspTerminateThreadByPointer，再对目标进程的每个 ETHREAD 调用它。区别在于
 // 这里只保留 Win10/11（19041–26100）可用路径，去掉了 XP/2003 的特征码分支，
 // 并且所有地址解析都做了映像范围校验，解析不出来就返回失败交给

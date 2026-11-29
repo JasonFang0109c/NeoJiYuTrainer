@@ -5,8 +5,10 @@ from pathlib import Path
 from NeoJiYuTrainer.Features.Settings.Data import (
     ANTIVIRUS_DRIVER_SETTINGS_KEY,
     AUTO_FORCE_KILL_SETTINGS_KEY,
+    AUTO_GUARD_SETTINGS_KEY,
     DEFAULT_ANTIVIRUS_DISABLE_DRIVER,
     DEFAULT_AUTO_FORCE_KILL,
+    DEFAULT_AUTO_GUARD,
     DEFAULT_DISABLE_DRIVER,
     DEFAULT_DISABLE_WATCHDOG,
     DEFAULT_INJECT_MASTER_HELPER,
@@ -57,8 +59,8 @@ def advanced_options(data_dir=None):
     Returns:
         dict: ``disable_driver``、``self_protect``、``auto_force_kill``、
         ``show_tray_icon``、``disable_watchdog``、``inject_master_helper``、
-        ``inject_proc_helper``、``kill_mode``、``inject_mode``、``top_most``
-        与 ``antivirus_disable_driver``。
+        ``inject_proc_helper``、``kill_mode``、``inject_mode``、``top_most``、
+        ``antivirus_disable_driver`` 与 ``auto_guard``。
     """
     store = portable_settings(data_dir)
     return {
@@ -91,6 +93,7 @@ def advanced_options(data_dir=None):
         "antivirus_disable_driver": _flag(
             store, ANTIVIRUS_DRIVER_SETTINGS_KEY, DEFAULT_ANTIVIRUS_DISABLE_DRIVER
         ),
+        "auto_guard": _flag(store, AUTO_GUARD_SETTINGS_KEY, DEFAULT_AUTO_GUARD),
     }
 
 

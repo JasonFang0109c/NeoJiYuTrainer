@@ -5,7 +5,7 @@
 //
 // 与上游的差异只有一处：上游把“允许广播窗口置顶”等开关放在主程序内存里，
 // 这里通过命名共享内存从桌面端读，开关变化后下一次调用即可生效。
-#include "JiYuTrainerHooks.h"
+#include "NeoJiYuTrainerHooks.h"
 
 #include <algorithm>
 #include <string>

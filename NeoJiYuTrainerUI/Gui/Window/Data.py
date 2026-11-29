@@ -7,8 +7,8 @@ APP_NAME = "NeoJiYuTrainer"
 
 HOME_LINKS = {
     "repository": "https://github.com/JasonFang0109c/NeoJiYuTrainer",
-    "document": "https://github.com/JasonFang0109c/NeoJiYuTrainer/blob/main/Docs/Usage/Gui.md",
-    "feedback": "https://github.com/JasonFang0109c/NeoJiYuTrainer/issues",
+    "document": "https://github.com/JasonFang0109c/NeoJiYuTrainerHost/blob/main/Docs/Usage/Gui.md",
+    "feedback": "https://github.com/JasonFang0109c/NeoJiYuTrainerHost/issues",
 }
 
 CATEGORIES = {
@@ -20,6 +20,10 @@ CATEGORIES = {
 }
 
 STUDENT_POLL_INTERVAL = 2000
+
+# 自动接管学生端的重试节奏，与上游 TIMER_RESET_PID 的两秒一致：
+# 学生端可能比本程序晚启动，出现之前一直等。
+AUTO_GUARD_INTERVAL = 2000
 
 # 标题栏三个窗口按钮高 32、标题栏高 48，补齐上下的等分留白才能居中。
 CAPTION_BUTTON_MARGIN = 8

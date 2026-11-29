@@ -1,5 +1,6 @@
 """课堂助手业务层的离线回归测试：设置、进程选择与动作编排。"""
 
+import pathlib
 import unittest
 from unittest import mock
 from unittest.mock import patch
@@ -8,6 +9,7 @@ import NeoJiYuTrainer.Features.Classroom.Passwords as passwords
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.Features.Classroom.Windows as windows
 import NeoJiYuTrainer.Features.Settings.Data as settings_data
+import NeoJiYuTrainer.Features.Settings.Service as settings_service
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_INTERVAL,
     SETTINGS_ALLOW_TOP,
@@ -58,7 +60,7 @@ class ClassroomServiceTests(OfflineCase):
                 "allow_top": False,
                 "include_fullscreen": True,
                 "hide_black_screen": True,
-                "guard_flags": 0,
+                "guard_flags": classroom.DEFAULT_GUARD_FLAGS,
             },
         )
 
@@ -77,7 +79,10 @@ class ClassroomServiceTests(OfflineCase):
         classroom.save_option(SETTINGS_GUARD_FLAGS, 0xFF, self.data_dir)
         self.assertEqual(classroom.load_options(self.data_dir)["guard_flags"], 31)
         classroom.save_option(SETTINGS_GUARD_FLAGS, "bad", self.data_dir)
-        self.assertEqual(classroom.load_options(self.data_dir)["guard_flags"], 0)
+        self.assertEqual(
+            classroom.load_options(self.data_dir)["guard_flags"],
+            classroom.DEFAULT_GUARD_FLAGS,
+        )
 
     def test_interval_is_clamped(self):
         classroom.save_option(SETTINGS_INTERVAL, 99, self.data_dir)
@@ -242,10 +247,25 @@ class ClassroomServiceTests(OfflineCase):
         ):
             classroom.set_topmost(True, self.data_dir)
 
+    def test_read_password_prefers_the_native_layer(self):
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "password", return_value="native-pass"),
+            patch.object(passwords, "read_password") as read,
+        ):
+            self.assertEqual(
+                classroom.read_password(),
+                {"password": "native-pass", "source": "native", "error": ""},
+            )
+        read.assert_not_called()
+
     def test_read_password_passthrough(self):
-        with patch.object(
-            passwords, "read_password", return_value={"password": "x"}
-        ) as read:
+        with (
+            patch.object(classroom.Native, "available", return_value=False),
+            patch.object(
+                passwords, "read_password", return_value={"password": "x"}
+            ) as read,
+        ):
             self.assertEqual(classroom.read_password(), {"password": "x"})
         read.assert_called_once()
 
@@ -322,6 +342,13 @@ class ClassroomServiceTests(OfflineCase):
         self.assertTrue(first.forced)
         self.assertTrue(second.forced)
         self.assertEqual(classroom.force_stop_guard(None), {"boomed": 0, "stopped": 0})
+
+    def test_saved_option_only_writes_json(self):
+        result = classroom.save_option(SETTINGS_INTERVAL, 5, self.data_dir)
+        self.assertTrue(result["ok"], result["message"])
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertEqual(store.value(SETTINGS_INTERVAL), 5)
+        self.assertFalse((pathlib.Path(self.data_dir) / "NeoJiYuTrainer.ini").exists())
 
 
 if __name__ == "__main__":

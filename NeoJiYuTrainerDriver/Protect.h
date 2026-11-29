@@ -3,7 +3,7 @@
 
 #include "Driver.h"
 
-// 回调高度值，与上游 JiYuTrainerDriver 保持一致。
+// 回调高度值，与上游 NeoJiYuTrainerDriver 保持一致。
 #define JIYU_GUARD_ALTITUDE L"321000"
 
 NTSTATUS JiyuGuardProtectInit(VOID);

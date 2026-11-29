@@ -90,6 +90,12 @@ DISABLE_WATCHDOG_SETTINGS_KEY = "core/app/disable_watchdog"
 
 DEFAULT_DISABLE_WATCHDOG = False
 
+# 上游的“启用控制器”默认勾选：程序一起来就开始接管学生端。本项目对应的是
+# 课堂防护，默认跟随上游打开。
+AUTO_GUARD_SETTINGS_KEY = "core/app/auto_guard"
+
+DEFAULT_AUTO_GUARD = True
+
 INJECT_MASTER_HELPER_SETTINGS_KEY = "core/app/inject_master_helper"
 
 DEFAULT_INJECT_MASTER_HELPER = False

@@ -14,7 +14,7 @@ enum JiyuGuardFlags {
 };
 
 // reserved 字段的位含义（不占用结构体空间，仍为 16 字节）。
-// 对齐上游 JiYuTrainerHooks.cpp 的三个全局开关：forceKill / doNotShowVirusWindow
+// 对齐上游 NeoJiYuTrainerHooks.cpp 的三个全局开关：forceKill / doNotShowVirusWindow
 // / forceDisableWatchDog（上游第 88 行），并补一个"自动失联自杀"位。
 enum JiyuGuardReservedFlags {
     JIYU_GUARD_RESERVED_FORCE_KILL = 1u << 0,

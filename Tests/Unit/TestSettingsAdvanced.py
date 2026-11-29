@@ -1,5 +1,6 @@
 """高级配置读写的回归测试。"""
 
+import pathlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ from NeoJiYuTrainer.Features.Settings import Service as settings_service
 
 
 class AdvancedOptionsTests(unittest.TestCase):
-    """验证十一项高级配置的默认值、规范化与落盘。"""
+    """验证十二项高级配置的默认值、规范化与落盘。"""
 
     def setUp(self):
         Path("Build").mkdir(exist_ok=True)
@@ -21,6 +22,7 @@ class AdvancedOptionsTests(unittest.TestCase):
 
     def test_defaults_match_the_upstream_config_window(self):
         options = settings_service.advanced_options(self.data_dir)
+
         self.assertEqual(
             options,
             {
@@ -35,6 +37,7 @@ class AdvancedOptionsTests(unittest.TestCase):
                 "inject_mode": settings_data.DEFAULT_INJECT_MODE,
                 "top_most": False,
                 "antivirus_disable_driver": True,
+                "auto_guard": True,
             },
         )
 
@@ -49,6 +52,7 @@ class AdvancedOptionsTests(unittest.TestCase):
             (settings_data.AUTO_FORCE_KILL_SETTINGS_KEY, True),
             (settings_data.TOP_MOST_SETTINGS_KEY, True),
             (settings_data.ANTIVIRUS_DRIVER_SETTINGS_KEY, False),
+            (settings_data.AUTO_GUARD_SETTINGS_KEY, False),
             (settings_data.KILL_MODE_SETTINGS_KEY, settings_data.KILL_MODE_KERNEL),
             (
                 settings_data.INJECT_MODE_SETTINGS_KEY,
@@ -105,6 +109,15 @@ class AdvancedOptionsTests(unittest.TestCase):
             sorted(settings_data.KILL_MODE_LABELS),
         )
         self.assertEqual(len(set(settings_data.KILL_MODE_LABELS.values())), 3)
+
+    def test_saved_option_only_writes_json(self):
+        result = settings_service.save_advanced_option(
+            settings_data.DISABLE_DRIVER_SETTINGS_KEY, True, self.data_dir
+        )
+        self.assertTrue(result["ok"], result["message"])
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertTrue(store.value(settings_data.DISABLE_DRIVER_SETTINGS_KEY))
+        self.assertFalse((pathlib.Path(self.data_dir) / "NeoJiYuTrainer.ini").exists())
 
 
 if __name__ == "__main__":

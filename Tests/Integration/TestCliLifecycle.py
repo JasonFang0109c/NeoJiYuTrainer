@@ -98,7 +98,7 @@ class CliLifecycleTests(unittest.TestCase):
 
     def test_success_returns_dispatch_status_and_closes_handle(self):
         self.dispatch.return_value = 7
-        self.assertEqual(cli.main(["app", "uninstall"]), 7)
+        self.assertEqual(cli.main(["app", "shutdown"]), 7)
         self.assertIsNone(self.log._handle)
         self.assertIsNone(self.log.path)
         self.log.error("命令结束后的模块日志", "测试")
@@ -109,7 +109,7 @@ class CliLifecycleTests(unittest.TestCase):
     def test_dispatch_exception_closes_handle(self):
         self.dispatch.side_effect = RuntimeError("handler failed")
         with self.assertRaisesRegex(RuntimeError, "handler failed"):
-            cli.main(["app", "uninstall"])
+            cli.main(["app", "shutdown"])
         self.assertTrue(self.log_path.exists())
         self.assertIsNone(self.log._handle)
 
@@ -123,8 +123,8 @@ class CliDispatchTests(unittest.TestCase):
             )
             for module, name in (
                 ("shell_cli", "run_shell"),
+                ("kernel_cli", "run_shutdown_command"),
                 ("student_cli", "run_student_command"),
-                ("uninstall_cli", "run_uninstall_command"),
                 ("files_cli", "run_file_transfer"),
                 ("send_cli", "run_send"),
             )
@@ -142,7 +142,7 @@ class CliDispatchTests(unittest.TestCase):
             ),
             (["remote", "shell"], "run_shell", "options"),
             (["classroom", "student", "--list"], "run_student_command", "options"),
-            (["app", "uninstall"], "run_uninstall_command", "options"),
+            (["app", "shutdown"], "run_shutdown_command", "options"),
         )
         for arguments, name, argument in cases:
             if arguments[0] == "remote":

@@ -7,7 +7,7 @@ on:
     branches:
       - main
     paths:
-      - "NeoJiYuTrainer/**"
+      - "NeoJiYuTrainerHost/**"
       - "NeoJiYuTrainerUI/**"
       - "Pack/**"
       - "Scripts/**"

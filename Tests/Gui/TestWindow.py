@@ -61,6 +61,7 @@ from qfluentwidgets import (
     setTheme,
 )
 
+import NeoJiYuTrainer.Features.Classroom.Data as classroom_data
 import NeoJiYuTrainer.Features.Files.Service as files_service_business
 import NeoJiYuTrainer.Features.Logs.Data as logs_data
 import NeoJiYuTrainer.Features.Names.Data as names_data
@@ -3068,6 +3069,37 @@ class GuiTests(unittest.TestCase):
             ),
             settings_data.INJECT_MODES[1],
         )
+
+    def test_auto_guard_defaults_to_on_and_waits_for_student(self):
+        self.assertTrue(self.window.advanced["auto_guard"])
+        self.assertTrue(self.window._auto_guard_timer.isActive())
+        with (
+            patch.object(gui, "student_pid", return_value=0),
+            patch.object(self.window._classroom_service, "apply_guard") as apply_guard,
+        ):
+            self.window._auto_guard_tick()
+        apply_guard.assert_not_called()
+        self.assertTrue(self.window._auto_guard_timer.isActive())
+
+    def test_auto_guard_starts_guard_when_student_is_running(self):
+        self.window._auto_guard_timer.stop()
+        with (
+            patch.object(gui, "student_pid", return_value=1234),
+            patch.object(self.window._classroom_service, "apply_guard") as apply_guard,
+        ):
+            self.window._auto_guard_tick()
+        apply_guard.assert_called_once_with(classroom_data.DEFAULT_GUARD_FLAGS)
+        self.assertFalse(self.window._auto_guard_timer.isActive())
+
+    def test_auto_guard_switch_off_stops_the_timer(self):
+        settings_page = self.window.pages["settings"]
+        self.window._start_auto_guard()
+        self.assertTrue(self.window._auto_guard_timer.isActive())
+        settings_page.advancedRequested.emit("auto_guard", False)
+        self.assertFalse(self.window.advanced["auto_guard"])
+        self.assertFalse(self.window._auto_guard_timer.isActive())
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertFalse(store.value(settings_data.AUTO_GUARD_SETTINGS_KEY, True))
 
     def test_student_page_choose_path_saves_executable(self):
         page = self.window.pages["studentproc"]
