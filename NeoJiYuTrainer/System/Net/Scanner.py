@@ -1,89 +1,19 @@
-"""用 ARP 请求扫描局域网内存活的主机，并取回物理地址。
+"""局域网主机扫描：地址展开与范围校验，实际探测交给原生库。
 
 同一个网段里主机就算关掉了 ICMP 回显、也没有开 UDP 端口，只要网卡在工作
-就会响应 ARP。SendARP 直接问系统要一个地址的物理地址，比 ping 更贴近
-“这台机器在不在”这个判断，也能顺手拿到用来做设备标识的 MAC。
+就会响应 ARP。ARP 请求由 ``JiYuNetX64.dll``（对应上游 ``JyUdpAttack.cpp``
+的 ``ScanNetworkIPThread`` 与 ``NetUtils.cpp`` 的 ``GetMacByIP``）多线程发出，
+这里只负责把起止地址展开、校验范围，再把结果交回界面。
 """
 
-import ctypes
 import ipaddress
-import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
-from ctypes import wintypes
 
-# SendARP 填进来的物理地址最长 8 字节，以太网地址占前 6 字节。
-_MAC_BUFFER = 8
-# 同时发出的 ARP 请求数量。SendARP 没有超时参数，只能靠并发换速度，
-# 一个 /24 网段按 32 并发大约 8 批就能问完。
-SCAN_WORKERS = 32
+from NeoJiYuTrainer.System.Net import Native
+
 # 扫描范围限制在一个 /24 的可用主机内，避开网络地址与广播地址。
 FIRST_OCTET = 1
 LAST_OCTET = 254
-
-
-def _load_arp_api():
-    """加载 iphlpapi 并声明 ``SendARP`` 签名；非 Windows 或加载失败时返回 None。"""
-    if sys.platform != "win32":
-        return None
-    try:
-        api = ctypes.WinDLL("iphlpapi.dll")
-    except OSError:
-        return None
-    api.SendARP.restype = wintypes.DWORD
-    api.SendARP.argtypes = [
-        wintypes.ULONG,
-        wintypes.ULONG,
-        ctypes.c_void_p,
-        ctypes.POINTER(wintypes.ULONG),
-    ]
-    return api
-
-
-def _address_value(host):
-    """把点分地址转成 ``SendARP`` 要的 IPAddr 整数。
-
-    ``IPAddr`` 是网络字节序的 32 位整数，而 Python 的整数值按主机字节序
-    解释，所以打包后要按小端还原，和 ``Reachability`` 里 IcmpSendEcho 的
-    处理保持一致。
-    """
-    return int.from_bytes(ipaddress.IPv4Address(host).packed, "little")
-
-
-def format_mac(raw, length):
-    """把 ARP 返回的物理地址格式化成 ``AA-BB-CC-DD-EE-FF``。
-
-    Args:
-        raw: ``SendARP`` 写入的字节缓冲区。
-        length: 实际写入的字节数。
-
-    Returns:
-        str: 大写、以连字符分隔的物理地址；没有字节时返回空串。
-    """
-    if not length:
-        return ""
-    return "-".join("%02X" % byte for byte in raw[:length])
-
-
-def resolve_mac(api, host):
-    """对单个地址发一次 ARP 请求。
-
-    Args:
-        api: ``_load_arp_api`` 返回的库句柄。
-        host: 点分地址。
-
-    Returns:
-        str: 物理地址；主机没有响应或地址非法时返回空串。
-    """
-    try:
-        address = _address_value(host)
-    except ValueError:
-        return ""
-    buffer = ctypes.create_string_buffer(_MAC_BUFFER)
-    length = wintypes.ULONG(_MAC_BUFFER)
-    if api.SendARP(address, 0, ctypes.byref(buffer), ctypes.byref(length)) != 0:
-        return ""
-    return format_mac(buffer.raw, length.value)
 
 
 def expand_range(start, end):
@@ -118,42 +48,25 @@ def expand_range(start, end):
     ]
 
 
-def scan_hosts(hosts, workers=SCAN_WORKERS, progress=None, cancel=None):
+def scan_hosts(hosts, progress=None, cancel=None, local_ip=None):
     """并发发 ARP 请求，返回有响应的主机。
 
     Args:
         hosts: 待扫描的地址序列。
-        workers: 并发数，默认 32。
         progress: 可选回调，每扫完一个地址调用一次，参数为
             ``(已完成数量, 总数)``；由调用方决定是否跨线程更新界面。
         cancel: 可选的 ``threading.Event``，置位后不再发起新的请求。
+        local_ip: 本机在该网段的地址，省略时自动探测。
 
     Returns:
-        list[dict]: 每项含 ``ip`` 与 ``mac``，按地址由小到大排序；
-        当前平台不支持时返回空列表。
+        list[dict]: 每项含 ``ip`` 与 ``mac``，按地址由小到大排序。
+
+    Raises:
+        OSError: 原生网络库缺失。
     """
-    api = _load_arp_api()
-    if api is None:
+    if cancel is not None and cancel.is_set():
         return []
-    total = len(hosts)
-    found = []
-
-    def probe(host):
-        if cancel is not None and cancel.is_set():
-            return None
-        return host, resolve_mac(api, host)
-
-    with ThreadPoolExecutor(max_workers=max(1, min(workers, total or 1))) as pool:
-        for done, result in enumerate(pool.map(probe, hosts), start=1):
-            if progress is not None:
-                progress(done, total)
-            if result is None:
-                continue
-            host, mac = result
-            if mac:
-                found.append({"ip": host, "mac": mac})
-    found.sort(key=lambda item: ipaddress.IPv4Address(item["ip"]))
-    return found
+    return Native.scan(hosts, local_ip=local_ip, progress=progress, cancel=cancel)
 
 
 def scan(start=None, end=None, progress=None, cancel=None):

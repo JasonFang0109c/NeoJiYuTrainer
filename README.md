@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 <h1>NeoJiYuTrainer</h1>
 <img src="NeoJiYuTrainer/Resources/Icons/App.svg" width="150" height="150" alt="NeoJiYuTrainer">
 <p></p>
@@ -59,7 +59,7 @@
         <li><b>文件传送</b>：勾选文件树下载到桌面</li>
         <li><b>设备操作</b>：重发固定的重启、关机报文，或经远程命令注销、蓝屏</li>
         <li><b>设备备注</b>：IPv4 映射易读名称</li>
-        <li><b>局域网扫描</b>：ARP 扫一段地址，列出在线主机的 IP 与 MAC，可一键设为当前目标</li>
+        <li><b>局域网扫描</b>：ARP 扫一段地址，列出在线主机的 IP 与 MAC，可一键设为当前目标；并发在原生库里，与 UDP 批量发送同源</li>
       </ul>
     </td>
     <td width="33%" valign="top" style="padding: 16px 16px 32px;">
@@ -173,6 +173,8 @@ docker compose up -d
 ```
 
 容器名固定为 `jiyu-native`，构建脚本按这个名字找它。镜像里没有 Python，Python 侧始终在宿主机跑；完整步骤、验证命令与改 Dockerfile 的注意事项见[EXE 构建](Docs/Dev/Build.md#原生构建容器)。
+
+原生项目一共三个，都只在这台容器里编译，产物进 `NeoJiYuTrainer/Resources/Native/`：`JiYuTrainerHooks/Build.ps1` 出课堂防护与课堂窗口 DLL，`JiYuTrainerNet/Build.ps1` 出 UDP 发送与 ARP 扫描用的 `JiYuNetX64.dll`，`NeoJiYuTrainerDriver/Build.ps1` 出可选的内核驱动。仓库里已经带了编译好的文件，只改 Python 与界面时不用跑它们。
 
 构建 EXE：
 

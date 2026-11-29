@@ -58,7 +58,7 @@ class ClassroomServiceTests(OfflineCase):
                 "allow_top": False,
                 "include_fullscreen": True,
                 "hide_black_screen": True,
-                "guard_flags": 0,
+                "guard_flags": classroom.DEFAULT_GUARD_FLAGS,
             },
         )
 
@@ -77,7 +77,10 @@ class ClassroomServiceTests(OfflineCase):
         classroom.save_option(SETTINGS_GUARD_FLAGS, 0xFF, self.data_dir)
         self.assertEqual(classroom.load_options(self.data_dir)["guard_flags"], 31)
         classroom.save_option(SETTINGS_GUARD_FLAGS, "bad", self.data_dir)
-        self.assertEqual(classroom.load_options(self.data_dir)["guard_flags"], 0)
+        self.assertEqual(
+            classroom.load_options(self.data_dir)["guard_flags"],
+            classroom.DEFAULT_GUARD_FLAGS,
+        )
 
     def test_interval_is_clamped(self):
         classroom.save_option(SETTINGS_INTERVAL, 99, self.data_dir)

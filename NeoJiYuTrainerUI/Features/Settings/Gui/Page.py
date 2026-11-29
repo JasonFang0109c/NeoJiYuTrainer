@@ -414,6 +414,11 @@ class SettingsPage(Page):
             "关闭防护心跳",
             "不再定时发心跳，失联时不会自动结束学生端",
         ),
+        (
+            "auto_guard",
+            "启动时自动启用防护",
+            "程序一起来就接管学生端，与上游默认勾选的启用控制器一致",
+        ),
     )
 
     def _add_switch_rows(self, card, entries):

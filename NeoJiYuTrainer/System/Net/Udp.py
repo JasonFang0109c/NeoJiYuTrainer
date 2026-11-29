@@ -4,6 +4,7 @@ import select
 import socket
 from time import monotonic, sleep
 
+from NeoJiYuTrainer.System.Net import Native as native
 from NeoJiYuTrainer.System.Net.Data import Delivery, DeliveryState, SendOutcome
 from NeoJiYuTrainer.System.Net.Reachability import ping_hosts
 from NeoJiYuTrainer.System.Net.Targets import get_ip
@@ -35,21 +36,14 @@ def send(
     _check_send_arguments(send_list, port, loops, interval)
 
     target_host = get_ip(target_ip)
-    # 同一批报文要发往多个目标并重复多轮，先统一转成 bytes 再循环，
+    # 同一批报文要发往多个目标并重复多轮，先统一转成 bytes 再交给原生库，
     # 避免每次发送都重新编码一遍。
     payloads = [bytes(packet) for packet in send_list]
     sent_count = 0
     if cancel_event and cancel_event.is_set():
         raise RuntimeError("操作已取消")
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
-        client.settimeout(1.0)
-        for _ in _iter_rounds(loops, interval, cancel_event, report):
-            for host in target_host:
-                for payload in payloads:
-                    if cancel_event and cancel_event.is_set():
-                        raise RuntimeError("操作已取消")
-                    client.sendto(payload, (host, port))
-                    sent_count += 1
+    for _ in _iter_rounds(loops, interval, cancel_event, report):
+        sent_count += native.send(payloads, target_host, port)
     return sent_count
 
 

@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 <h1>EXE 构建说明</h1>
 <p>
    <img alt="Python 3.13" src="https://img.shields.io/badge/Python-3.13-blue.svg?logo=python&logoColor=white">
@@ -111,7 +111,13 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 
 - 源码在 `JiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `JiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略与防护钩子；`JiYuTrainerHooks.cpp` 与同名头文件负责课堂窗口，把上游 `TrainerWorker.cpp` 里的 `EnumDesktopWindows`、`FixWindow`、`FakeFull`、`ManualTop` 搬进学生端进程，导出 `JiyuWindowRefresh`/`JiyuWindowRepair`/`JiyuWindowSetTopmost`/`JiyuWindowSetFakeFull`/`JiyuWindowVersion`，窗口记录与开关放在 `Local\JiyuGuardWindow_<pid>` 共享内存里。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
 - 仓库提交 `NeoJiYuTrainer/Resources/Native/GuardX86.dll`、`GuardX64.dll` 的预编译产物，普通 EXE 构建不需要编译器；PyInstaller 通过 `Pack/NeoJiYuTrainer.spec` 一并收集。
-- 只有修改 `Hooks.cpp`、`JiYuTrainerHooks.cpp` 或升级第三方源码时才需要重新编译：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `JiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建两个原生项目时，依次执行 `JiYuTrainerHooks/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
+- 只有修改 `Hooks.cpp`、`JiYuTrainerHooks.cpp` 或升级第三方源码时才需要重新编译：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `JiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建全部原生项目时，依次执行 `JiYuTrainerHooks/Build.ps1`、`JiYuTrainerNet/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
+
+### 原生网络库
+
+- 源码在 `JiYuTrainerNet/`（对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`JyUdpAttack.cpp` 是 UDP 批量发送与 ARP 扫描的主体，`NetUtils.cpp` 是从上游照搬的 `GetIP`/`GetMacByIP`/`IPToStringW`，`JiYuNetApi.cpp` 只做 `extern "C"` 导出。导出四个：`JiyuNetSend`、`JiyuNetSendBatch`、`JiyuNetScanARP`、`JiyuNetVersion`。
+- 重新编译：容器起来后执行 `JiYuTrainerNet/Build.ps1`，用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Net/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。运行 `JiYuNetX64.dll` 的机器不需要额外运行库（`/MT` 静态链接）。
+- 缺少这两个 DLL 时，发送与扫描都会给出中文提示而不是静默降级，界面上的“局域网扫描”与文本消息发送会明确报错，因此改动原生网络代码后必须同步产物。
 - `Build/Native/Hooks/` 里只有 `GuardX64.dll` 与 `GuardX86.dll` 两个产物，构建脚本不再生成任何自测程序。
 
 ### 内核驱动（可选）

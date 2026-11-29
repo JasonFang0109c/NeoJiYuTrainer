@@ -1,4 +1,4 @@
-"""局域网扫描测试：范围校验、物理地址格式化与结果整理。"""
+"""局域网扫描测试：范围校验、原生调用转发与结果整理。"""
 
 import unittest
 from unittest import mock
@@ -35,17 +35,6 @@ class ExpandRangeTests(unittest.TestCase):
             scanner.expand_range("192.168.1", "192.168.1.9")
 
 
-class FormatMacTests(unittest.TestCase):
-    def test_uppercase_with_hyphens(self):
-        self.assertEqual(
-            scanner.format_mac(bytes([0xAA, 0xBB, 0x0C, 0x00, 0x11, 0x2F]), 6),
-            "AA-BB-0C-00-11-2F",
-        )
-
-    def test_empty_length(self):
-        self.assertEqual(scanner.format_mac(b"\x00" * 8, 0), "")
-
-
 class DefaultRangeTests(unittest.TestCase):
     def test_uses_local_prefix(self):
         with mock.patch.object(
@@ -57,35 +46,43 @@ class DefaultRangeTests(unittest.TestCase):
 
 
 class ScanTests(unittest.TestCase):
-    def test_progress_reported_and_missing_hosts_skipped(self):
-        hosts = ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
-        seen = []
+    def test_forwards_hosts_and_callbacks_to_the_native_library(self):
+        hosts = ["10.0.0.1", "10.0.0.2"]
+        given = []
+        progress = []
 
-        def fake_resolve(_api, host):
-            # 中间一台没有响应，结果里只剩两台。
-            return "" if host == "10.0.0.2" else "AA-BB-CC-DD-EE-FF"
+        def progress_cb(done, total):
+            progress.append((done, total))
 
-        with (
-            mock.patch.object(scanner, "_load_arp_api", return_value=object()),
-            mock.patch.object(scanner, "resolve_mac", side_effect=fake_resolve),
-        ):
-            found = scanner.scan_hosts(
-                hosts,
-                workers=2,
-                progress=lambda done, total: seen.append((done, total)),
-            )
-        self.assertEqual([item["ip"] for item in found], ["10.0.0.1", "10.0.0.3"])
-        self.assertEqual(seen[-1], (3, 3))
+        def fake_scan(targets, local_ip=None, progress=None, cancel=None):
+            given.append(list(targets))
+            progress(1, len(targets))
+            progress(len(targets), len(targets))
+            return [{"ip": "10.0.0.1", "mac": "AA-BB-CC-DD-EE-FF"}]
+
+        with mock.patch.object(scanner.Native, "scan", side_effect=fake_scan):
+            found = scanner.scan_hosts(hosts, progress=progress_cb)
+        self.assertEqual(given[0], hosts)
+        self.assertEqual(progress[-1], (2, 2))
+        self.assertEqual([item["ip"] for item in found], ["10.0.0.1"])
 
     def test_cancel_stops_probing(self):
         cancel = scanner.cancel_event()
         cancel.set()
-        with mock.patch.object(scanner, "_load_arp_api", return_value=object()):
+        with mock.patch.object(scanner.Native, "scan") as native_scan:
             self.assertEqual(scanner.scan_hosts(["10.0.0.1"], cancel=cancel), [])
+        native_scan.assert_not_called()
 
-    def test_unsupported_platform_returns_empty(self):
-        with mock.patch.object(scanner, "_load_arp_api", return_value=None):
-            self.assertEqual(scanner.scan_hosts(["10.0.0.1"]), [])
+    def test_missing_library_reports_a_chinese_message(self):
+        with (
+            mock.patch.object(
+                scanner.Native,
+                "scan",
+                side_effect=OSError(scanner.Native.missing_message()),
+            ),
+            self.assertRaisesRegex(OSError, "原生网络库"),
+        ):
+            scanner.scan_hosts(["10.0.0.1"])
 
 
 class ScanCliTests(unittest.TestCase):

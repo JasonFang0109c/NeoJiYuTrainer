@@ -21,9 +21,12 @@ from qfluentwidgets import (
     PushButton,
 )
 
+from NeoJiYuTrainer.Features.Classroom.Data import DEFAULT_GUARD_FLAGS
+from NeoJiYuTrainer.Features.Classroom.Service import student_pid
 from NeoJiYuTrainer.Features.Settings.Data import (
     ANTIVIRUS_DRIVER_SETTINGS_KEY,
     AUTO_FORCE_KILL_SETTINGS_KEY,
+    AUTO_GUARD_SETTINGS_KEY,
     CLOSE_BEHAVIOR_QUIT,
     CLOSE_BEHAVIOR_TRAY,
     DEFAULT_CLOSE_BEHAVIOR,
@@ -90,6 +93,7 @@ from NeoJiYuTrainerUI.Gui.Theme import (
 from NeoJiYuTrainerUI.Gui.Widgets.Page import TabbedPage
 from NeoJiYuTrainerUI.Gui.Window.Data import (
     APP_NAME,
+    AUTO_GUARD_INTERVAL,
     CAPTION_BUTTON_MARGIN,
     STUDENT_POLL_INTERVAL,
     TAB_GROUPS,
@@ -110,6 +114,7 @@ _ADVANCED_KEYS = {
     "inject_mode": INJECT_MODE_SETTINGS_KEY,
     "top_most": TOP_MOST_SETTINGS_KEY,
     "antivirus_disable_driver": ANTIVIRUS_DRIVER_SETTINGS_KEY,
+    "auto_guard": AUTO_GUARD_SETTINGS_KEY,
 }
 
 
@@ -179,6 +184,10 @@ class MainWindow(FluentWindow):
         self._studentproc_timer = QTimer(self)
         self._studentproc_timer.setInterval(STUDENT_POLL_INTERVAL)
         self._studentproc_timer.timeout.connect(self._poll_student_processes)
+        # 上游的“启用控制器”默认勾选：学生端没起来时按两秒重试，起来就接管。
+        self._auto_guard_timer = QTimer(self)
+        self._auto_guard_timer.setInterval(AUTO_GUARD_INTERVAL)
+        self._auto_guard_timer.timeout.connect(self._auto_guard_tick)
         # 进程枚举会拉起子进程，只在后台线程里跑，界面线程只取结果。
         self._student_probe_thread = None
         self._student_probe_queued = None
@@ -289,6 +298,34 @@ class MainWindow(FluentWindow):
         if self._settings_error:
             self.logs.warning("设置", self._settings_error)
         self._start_self_protect()
+        self._start_auto_guard()
+
+    def _start_auto_guard(self):
+        """按高级配置决定是否自动接管学生端；开关关掉时什么也不做。"""
+        if not self.advanced.get("auto_guard"):
+            return
+        self._auto_guard_timer.start()
+        self._auto_guard_tick()
+
+    def _auto_guard_tick(self):
+        """学生端出现就启用课堂防护，已启用或开关关闭后停止轮询。"""
+        if not self.advanced.get("auto_guard"):
+            self._auto_guard_timer.stop()
+            return
+        if self._classroom_service.guard_active:
+            self._auto_guard_timer.stop()
+            return
+        if not student_pid():
+            return
+        self._auto_guard_timer.stop()
+        saved = self._classroom_service.options.get("guard_flags")
+        flags = DEFAULT_GUARD_FLAGS if saved is None else int(saved)
+        self.logs.info(
+            "课堂助手",
+            "启动时自动启用课堂防护",
+            details="拦截策略：%d" % flags,
+        )
+        self._classroom_service.apply_guard(flags)
 
     def _load_close_behavior(self):
         return self._window_service._load_close_behavior()
@@ -457,6 +494,11 @@ class MainWindow(FluentWindow):
             self.show()
         if key in ("disable_driver", "self_protect", "antivirus_disable_driver"):
             self._apply_advanced_driver()
+        if key == "auto_guard":
+            if value:
+                self._start_auto_guard()
+            else:
+                self._auto_guard_timer.stop()
 
     def _stop_driver(self):
         """关掉已加载的驱动自保护；没有会话时什么也不做。"""

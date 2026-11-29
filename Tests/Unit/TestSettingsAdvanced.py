@@ -9,7 +9,7 @@ from NeoJiYuTrainer.Features.Settings import Service as settings_service
 
 
 class AdvancedOptionsTests(unittest.TestCase):
-    """验证十一项高级配置的默认值、规范化与落盘。"""
+    """验证十二项高级配置的默认值、规范化与落盘。"""
 
     def setUp(self):
         Path("Build").mkdir(exist_ok=True)
@@ -35,6 +35,7 @@ class AdvancedOptionsTests(unittest.TestCase):
                 "inject_mode": settings_data.DEFAULT_INJECT_MODE,
                 "top_most": False,
                 "antivirus_disable_driver": True,
+                "auto_guard": True,
             },
         )
 
@@ -49,6 +50,7 @@ class AdvancedOptionsTests(unittest.TestCase):
             (settings_data.AUTO_FORCE_KILL_SETTINGS_KEY, True),
             (settings_data.TOP_MOST_SETTINGS_KEY, True),
             (settings_data.ANTIVIRUS_DRIVER_SETTINGS_KEY, False),
+            (settings_data.AUTO_GUARD_SETTINGS_KEY, False),
             (settings_data.KILL_MODE_SETTINGS_KEY, settings_data.KILL_MODE_KERNEL),
             (
                 settings_data.INJECT_MODE_SETTINGS_KEY,

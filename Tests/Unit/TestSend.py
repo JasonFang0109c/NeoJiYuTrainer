@@ -122,11 +122,11 @@ class SendTests(OfflineCase):
         )
         with (
             patch.object(udp, "get_ip", return_value=["模拟目标"]),
-            patch.object(socket, "socket") as factory,
+            patch.object(udp.native, "send") as sender,
             self.assertRaisesRegex(RuntimeError, "操作已取消"),
         ):
             send_service.execute_send(options)
-        factory.assert_not_called()
+        sender.assert_not_called()
 
     def test_cancellation_interrupts_long_interval(self):
         stopped = Event()
@@ -149,17 +149,16 @@ class SendTests(OfflineCase):
         fake_socket.send.assert_called_once()
         fake_socket.close.assert_called_once()
 
-    def test_send_error_closes_socket(self):
-        fake_socket = MagicMock()
-        fake_socket.__enter__.return_value = fake_socket
-        fake_socket.sendto.side_effect = OSError("模拟发送失败")
+    def test_send_error_propagates_from_the_native_library(self):
         with (
             patch.object(udp, "get_ip", return_value=["模拟目标"]),
-            patch.object(socket, "socket", return_value=fake_socket),
+            patch.object(
+                udp.native, "send", side_effect=OSError("模拟发送失败")
+            ) as sender,
             self.assertRaisesRegex(OSError, "模拟发送失败"),
         ):
             udp.send([[1, 2, 3]], "模拟目标")
-        fake_socket.__exit__.assert_called_once()
+        sender.assert_called_once()
 
     def test_send_tracked_closes_sockets_when_setup_fails(self):
         first = MagicMock()
