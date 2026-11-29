@@ -15,6 +15,7 @@ import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.System.Windows.Guard as guard
 from NeoJiYuTrainer.Features.Classroom.Data import (
     OPTION_NAMES,
+    SETTINGS_ALLOW_RUN,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
@@ -674,9 +675,11 @@ class ClassroomService:
             self.options[name] = value
         if key in (SETTINGS_AUTO_REPAIR, SETTINGS_INTERVAL):
             self._apply_care_timer()
-        if key in (SETTINGS_GUARD_FLAGS, SETTINGS_HIDE_CONTROL_WINDOW) and (
-            self._guard is not None
-        ):
+        if key in (
+            SETTINGS_GUARD_FLAGS,
+            SETTINGS_HIDE_CONTROL_WINDOW,
+            SETTINGS_ALLOW_RUN,
+        ) and (self._guard is not None):
             try:
                 flags_now = int(self.options.get("guard_flags") or 0)
                 self._guard.update(

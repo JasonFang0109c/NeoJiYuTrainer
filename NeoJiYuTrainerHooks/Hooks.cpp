@@ -1684,6 +1684,10 @@ bool RequestRemoteCommand(LPCWSTR application, LPCWSTR command_line) {
 
 // 对话框优先；没有会话（对话框线程未起来）时才走共享内存。
 bool ConfirmOrRemote(const std::wstring& path, const std::wstring& params) {
+    // 上游 allowAllRunOp：开关打开后直接放行，连确认框都不弹。
+    if (HasReservedFlag(JIYU_GUARD_RESERVED_ALLOW_RUN)) {
+        return true;
+    }
     const ConfirmDecision decision = ShowCommandConfirm(path, params);
     if (decision == kConfirmUnavailable) {
         return RequestRemoteCommand(path.c_str(), params.c_str());

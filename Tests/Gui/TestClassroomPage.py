@@ -14,6 +14,7 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 
 from NeoJiYuTrainer.Features.Classroom.Data import (
+    SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
@@ -217,6 +218,15 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertFalse(self.guard_page.hide_control_switch.isChecked())
         self.assertTrue(self.guard_page.guard_start_button.isEnabled())
         self.assertFalse(self.guard_page.guard_stop_button.isEnabled())
+
+    def test_allow_run_switch_round_trips(self):
+        self.guard_page.set_options({"allow_run_operations": True})
+        self.assertTrue(self.guard_page.allow_run_switch.isChecked())
+        self.emitted.clear()
+        self.guard_page.allow_run_switch.setChecked(False)
+        self.assertIn((SETTINGS_ALLOW_RUN, False), self.emitted)
+        self.guard_page.set_options({"allow_run_operations": False})
+        self.assertFalse(self.guard_page.allow_run_switch.isChecked())
 
     def test_busy_disables_action_buttons(self):
         self.views.set_busy(True)

@@ -10,6 +10,7 @@ from NeoJiYuTrainer.Features.Classroom import Native
 from NeoJiYuTrainer.Features.Classroom import Passwords as passwords
 from NeoJiYuTrainer.Features.Classroom import Windows as windows
 from NeoJiYuTrainer.Features.Classroom.Data import (
+    DEFAULT_ALLOW_RUN,
     DEFAULT_ALLOW_TOP,
     DEFAULT_AUTO_REPAIR,
     DEFAULT_GUARD_FLAGS,
@@ -18,6 +19,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_INCLUDE_FULLSCREEN,
     DEFAULT_INTERVAL,
     INTERVAL_RANGE,
+    SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
@@ -100,6 +102,9 @@ def load_options(data_dir=None):
         "hide_control_window": _as_bool(
             store.value(SETTINGS_HIDE_CONTROL_WINDOW, DEFAULT_HIDE_CONTROL_WINDOW),
             DEFAULT_HIDE_CONTROL_WINDOW,
+        ),
+        "allow_run_operations": _as_bool(
+            store.value(SETTINGS_ALLOW_RUN, DEFAULT_ALLOW_RUN), DEFAULT_ALLOW_RUN
         ),
     }
 
@@ -371,8 +376,11 @@ def guard_extend(data_dir=None):
         extend |= guard.GUARD_EXT_AUTO_FORCE_KILL
     if advanced.get("disable_watchdog"):
         extend |= guard.GUARD_EXT_DISABLE_WATCHDOG
-    if load_options(data_dir).get("hide_control_window", DEFAULT_HIDE_CONTROL_WINDOW):
+    options = load_options(data_dir)
+    if options.get("hide_control_window", DEFAULT_HIDE_CONTROL_WINDOW):
         extend |= guard.GUARD_EXT_DO_NOT_SHOW_WINDOW
+    if options.get("allow_run_operations", DEFAULT_ALLOW_RUN):
+        extend |= guard.GUARD_EXT_ALLOW_RUN
     return extend
 
 

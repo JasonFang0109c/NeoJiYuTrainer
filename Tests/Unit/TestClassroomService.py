@@ -12,6 +12,7 @@ import NeoJiYuTrainer.Features.Settings.Data as settings_data
 import NeoJiYuTrainer.Features.Settings.Service as settings_service
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_INTERVAL,
+    SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
@@ -63,6 +64,7 @@ class ClassroomServiceTests(OfflineCase):
                 "hide_black_screen": True,
                 "guard_flags": classroom.DEFAULT_GUARD_FLAGS,
                 "hide_control_window": True,
+                "allow_run_operations": False,
             },
         )
 
@@ -75,6 +77,15 @@ class ClassroomServiceTests(OfflineCase):
         self.assertFalse(
             classroom.guard_extend(self.data_dir)
             & classroom.guard.GUARD_EXT_DO_NOT_SHOW_WINDOW
+        )
+
+    def test_allow_run_extends_the_policy(self):
+        self.assertFalse(
+            classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_ALLOW_RUN
+        )
+        classroom.save_option(SETTINGS_ALLOW_RUN, True, self.data_dir)
+        self.assertTrue(
+            classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_ALLOW_RUN
         )
 
     def test_save_and_reload_options(self):
