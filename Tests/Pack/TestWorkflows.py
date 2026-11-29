@@ -165,7 +165,7 @@ class NightlyWorkflowTests(unittest.TestCase):
         for path in (
             "Docs/Dev/Build.md",
             "Tests/Integration/TestEntry.py",
-            "NeoJiYuTrainerHooks/Build.ps1",
+            "JiYuTrainerHooks/Build.ps1",
         ):
             with self.subTest(path=path):
                 self.assertIsNone(pattern.match(path))

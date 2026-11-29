@@ -93,6 +93,8 @@ class ClassroomPane(Page):
         self.password = ""
         self.guard_flags = 0
         self.guard_enabled = False
+        self.busy = False
+        self.injected = False
         self._suspend_options = False
 
         # 卡片较多，整页滚动；滚动条贴住窗口右缘并与页面顶部贯通。
@@ -185,8 +187,9 @@ class ClassroomWindowPage(ClassroomPane):
         header.addWidget(title)
         header.addWidget(
             info_button(
-                "修复只改窗口样式：不注入学生端、不需要驱动。"
-                "需要反监视、防控制时再切到“课堂防护”。",
+                "修复只改窗口样式，由注入学生端的 DLL 执行（对应上游的"
+                " FixWindow）：先去“课堂防护”里启用防护，这里才会出现窗口。"
+                "需要反监视、防控制时同样在那一页开关。",
                 card,
             )
         )
@@ -305,8 +308,10 @@ class ClassroomWindowPage(ClassroomPane):
         options = snapshot.get("options") or {}
         if options:
             self.set_options(options)
+        self.injected = bool(snapshot.get("injected"))
         self.windows = snapshot.get("windows") or []
         self._fill_table()
+        self._sync_actions()
 
     def _fill_table(self):
         """把窗口记录写进表格，状态列组合出全屏、置顶与待修复。"""
@@ -372,13 +377,19 @@ class ClassroomWindowPage(ClassroomPane):
 
     def set_busy(self, busy):
         """任务执行期间禁用本页按钮，避免重复触发。"""
+        self.busy = bool(busy)
+        self.refresh_button.setEnabled(not self.busy)
+        self._sync_actions()
+
+    def _sync_actions(self):
+        """没有注入 DLL 时禁用三个动作按钮，修复只能由 DLL 完成。"""
+        enabled = self.injected and not self.busy
         for button in (
             self.repair_button,
             self.fake_full_button,
             self.topmost_button,
-            self.refresh_button,
         ):
-            button.setEnabled(not busy)
+            button.setEnabled(enabled)
 
 
 class ClassroomGuardPage(ClassroomPane):
