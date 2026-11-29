@@ -222,12 +222,30 @@ class ClassroomPageTests(unittest.TestCase):
             self.guard_page.guard_force_stop_button,
         ):
             self.assertFalse(button.isEnabled())
+        self.page.set_snapshot({"injected": True, "options": {}, "windows": []})
         self.views.set_busy(False)
         self.assertTrue(self.page.repair_button.isEnabled())
         self.assertTrue(self.password_page.read_password_button.isEnabled())
         # 防护没启用时只有“启用防护”可点。
         self.assertTrue(self.guard_page.guard_start_button.isEnabled())
         self.assertFalse(self.guard_page.guard_stop_button.isEnabled())
+
+    def test_window_actions_need_injection(self):
+        # 窗口修复只能由注入的 DLL 执行，没启用防护时三个动作按钮都不可点。
+        self.page.set_snapshot({"injected": False, "options": {}, "windows": []})
+        for button in (
+            self.page.repair_button,
+            self.page.fake_full_button,
+            self.page.topmost_button,
+        ):
+            self.assertFalse(button.isEnabled())
+        self.page.set_snapshot({"injected": True, "options": {}, "windows": []})
+        for button in (
+            self.page.repair_button,
+            self.page.fake_full_button,
+            self.page.topmost_button,
+        ):
+            self.assertTrue(button.isEnabled())
 
     def test_net_filter_button_emits_request(self):
         requests = []

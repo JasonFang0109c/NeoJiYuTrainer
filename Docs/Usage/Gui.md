@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 <h1>GUI 模式使用说明</h1>
 <p>
    <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly"><img alt="Nightly Build" src="https://img.shields.io/badge/Nightly-Build-blue?style=for-the-badge&logo=githubactions&labelColor=212121"></a>
@@ -282,8 +282,9 @@ cmd 在 EXE 所在目录可直接写 `NeoJiYuTrainer-<显示版本>.exe ...`；P
 
 “课堂助手”是侧边栏的第一个分组，组内四个标签页按“启停学生端”“课堂窗口”“课堂防护”“解锁密码”从左到右排列。整组只操作运行本程序的电脑，不向目标发送报文。
 
-下面几条规则有两条执行路径，结果完全一样：启用“课堂防护”后由注入到学生端进程里的
-`JiYuTrainerHooks.cpp` 直接执行，没有启用防护时由本程序进程内的 Python `ctypes` 执行。
+下面几条规则由注入到学生端进程里的 `JiYuTrainerHooks.cpp` 执行，与上游一致：先在
+“课堂防护”里启用防护，本页才会出现窗口；没有启用防护时表格为空、三个动作按钮
+不可点。
 
 - 窗口识别：标题包含“广播”“演示”“共享”，或整串等于“屏幕演播室窗口”的窗口算广播窗口；标题为 `BlackScreen Window` 的是黑屏窗口；“包含全屏窗口”开启时，学生端进程拥有的其它全屏窗口也一并处理。
 - “立即修复”把广播窗口取消置顶、补上标题栏与边框，缩小到屏幕宽 3/4、高 4/5 并居中；黑屏窗口移到 (20, 20)、尺寸 90×150 后隐藏。
@@ -299,7 +300,7 @@ cmd 在 EXE 所在目录可直接写 `NeoJiYuTrainer-<显示版本>.exe ...`；P
 - “监控远程命令”开启后，学生端进程调用 `CreateProcess`/`WinExec` 时先写入命名共享内存，界面每 250 毫秒轮询并弹出确认框；可逐条允许或拒绝，也可勾选“本次运行期间全部允许”，30 秒未确认按拒绝处理。关闭防护或退出程序会拒绝所有待确认请求。
 - “课堂窗口”标签页负责表格、修复按钮与自动看护规则，页面上不再单独写一段运行状态，未装学生端时表格为空；“课堂防护”标签页负责五个开关与启用/停止；“解锁密码”标签页只做读取与复制。三个标签页共用同一份状态，切换标签不会重新启动查询：
 进入“课堂窗口”时开始每 2 秒轮询，切走就停。
-- 实现上，注入后的窗口处理在 `JiYuTrainerHooks/JiYuTrainerHooks.cpp`，对应上游的 `EnumDesktopWindows`、`FixWindow`、`FakeFull` 与 `ManualTop`：DLL 在学生端进程内枚举窗口、改样式、铺满屏幕，桌面端只通过 `Local\JiyuGuardWindow_<pid>` 共享内存读快照、写开关。没有启用防护时退回进程内的 Python `ctypes`，不注入学生端、不需要驱动，两种方式的判定规则一致。课堂防护的其它钩子与右键菜单也在 `JiYuTrainerHooks/`，由项目随 EXE 提供预编译的 x86/x64 DLL。内核驱动是单独的可选组件：设置页“内核驱动（可选）”中可安装、停止，并按 PID 强杀；未启用时课堂防护与其它功能不受影响。
+- 实现上，注入后的窗口处理在 `JiYuTrainerHooks/JiYuTrainerHooks.cpp`，对应上游的 `EnumDesktopWindows`、`FixWindow`、`FakeFull` 与 `ManualTop`：DLL 在学生端进程内枚举窗口、改样式、铺满屏幕，桌面端只通过 `Local\JiyuGuardWindow_<pid>` 共享内存读快照、写开关。没有启用防护时这页不能操作，判定规则只写在 DLL 里一处。课堂防护的其它钩子与右键菜单也在 `JiYuTrainerHooks/`，由项目随 EXE 提供预编译的 x86/x64 DLL。内核驱动是单独的可选组件：设置页“内核驱动（可选）”中可安装、停止，并按 PID 强杀；未启用时课堂防护与其它功能不受影响。
 
 ## 设置页的分组
 

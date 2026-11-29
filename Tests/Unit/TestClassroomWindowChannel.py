@@ -52,11 +52,11 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(windows._WindowRecord.sizable.offset, 280)
 
     def test_header_and_shared_size_match_the_c_header(self):
-        self.assertEqual(ctypes.sizeof(windows._WindowHeader), 24)
-        self.assertEqual(windows.WINDOW_HEADER_SIZE, 24)
+        self.assertEqual(ctypes.sizeof(windows._WindowHeader), 28)
+        self.assertEqual(windows.WINDOW_HEADER_SIZE, 28)
         self.assertEqual(
             windows.WINDOW_SHARED_SIZE,
-            24 + 32 * windows.WINDOW_RECORD_SIZE,
+            28 + 32 * windows.WINDOW_RECORD_SIZE,
         )
 
     def test_channel_name_uses_local_namespace(self):
@@ -69,11 +69,12 @@ class LayoutTests(unittest.TestCase):
 class ChannelTests(unittest.TestCase):
     def test_options_and_switches_are_written_as_zero_or_one(self):
         channel = _fake_channel()
-        channel.set_options(True, False)
+        channel.set_options(True, False, False)
         channel.set_topmost(True)
         channel.set_fake_full(False)
         self.assertEqual(channel.header.allow_top, 1)
         self.assertEqual(channel.header.hide_black, 0)
+        self.assertEqual(channel.header.include_fullscreen, 0)
         self.assertEqual(channel.header.topmost, 1)
         self.assertEqual(channel.header.fake_full, 0)
 

@@ -1,9 +1,9 @@
 """课堂助手业务层：识别课堂窗口、按设置批量修复并读取解锁密码。
 
-本模块不依赖 Qt，界面服务与单元测试都直接调用这些函数。窗口修复有两条
-路径：课堂防护启用时由注入学生端进程的 ``JiYuTrainerHooks.dll`` 在进程内
-完成（与上游做法一致），没有注入时退回本进程内的 user32 调用。两条路径都
-只改窗口样式与 Z 序，不碰驱动。
+本模块不依赖 Qt，界面服务与单元测试都直接调用这些函数。窗口的枚举与修复
+全部由注入学生端进程的 ``JiYuTrainerHooks.dll`` 完成（与上游做法一致），
+桌面端只写开关、读快照，不直接调用 user32 改别人的窗口；没有启用课堂防护
+时课堂窗口功能不可用。
 """
 
 from NeoJiYuTrainer.Features.Classroom import Passwords as passwords
@@ -148,38 +148,59 @@ def _session_for(pid, session=None):
     return active if int(getattr(active, "pid", 0)) == int(pid) else None
 
 
+def _require_session(pid, session=None):
+    """取与 ``pid`` 匹配的注入会话；没有则抛出可直接展示给用户的错误。"""
+    if not pid:
+        raise RuntimeError("没有找到学生端进程，课堂窗口功能需要学生端正在运行")
+    active = _session_for(pid, session)
+    if active is None:
+        raise RuntimeError(
+            "课堂窗口由注入学生端的 DLL 执行，请先在“课堂防护”里启用防护"
+        )
+    return active
+
+
 def collect(pid, options, session=None):
     """按设置收集某进程的课堂窗口。
 
-    有注入的 Hook DLL 时由它枚举并刷新快照（与上游一致），没有注入时退回
-    进程内的 ctypes 实现。
+    只有 DLL 已经注入时才返回数据：枚举、判定与修复都在学生端进程内完成，
+    未启用课堂防护时返回空列表。
+
+    Args:
+        pid: 学生端进程号。
+        options: ``load_options`` 的返回值。
+        session: 可选的注入会话，默认用界面上登记的那个。
     """
-    if not pid or not windows.available():
-        return []
     active = _session_for(pid, session)
-    if active is not None:
-        return windows.dll_snapshot(
-            active, pid, options["allow_top"], options["hide_black_screen"]
-        )
-    return windows.collect_windows(pid, options["include_fullscreen"])
+    if not pid or active is None:
+        return []
+    return windows.dll_snapshot(
+        active,
+        pid,
+        options["allow_top"],
+        options["hide_black_screen"],
+        options["include_fullscreen"],
+    )
 
 
 def snapshot(data_dir=None):
     """一次拿到页面需要的全部状态。
 
     Returns:
-        dict: ``supported`` 当前系统是否支持窗口操作，``student_running``
-        是否有学生端进程，``student_pid`` 选中的进程号，``windows`` 窗口
-        列表，``options`` 当前设置。
+        dict: ``supported`` 当前系统是否支持窗口操作，``injected`` 课堂防护
+        是否已注入，``student_running`` 是否有学生端进程，``student_pid``
+        选中的进程号，``windows`` 窗口列表，``options`` 当前设置。
     """
     options = load_options(data_dir)
     processes = find_student_processes()
     pid = student_pid(processes)
+    active = _session_for(pid)
     return {
         "supported": windows.available(),
+        "injected": active is not None,
         "student_running": bool(processes),
         "student_pid": pid,
-        "windows": collect(pid, options),
+        "windows": collect(pid, options, active),
         "options": options,
     }
 
@@ -187,8 +208,7 @@ def snapshot(data_dir=None):
 def repair(data_dir=None, options=None, session=None):
     """立即修复所有需要处理的课堂窗口。
 
-    有注入的 Hook DLL 时把修复交给它，由 DLL 在学生端进程内改样式，极域
-    再也改不回去；没有注入时退回进程内的 ctypes 实现。
+    由 DLL 在学生端进程内改样式，极域再也改不回去。
 
     Returns:
         dict: ``repaired`` 改动数量，``windows`` 修复后的窗口列表，
@@ -196,31 +216,23 @@ def repair(data_dir=None, options=None, session=None):
     """
     options = options if options is not None else load_options(data_dir)
     pid = student_pid()
-    active = _session_for(pid, session)
-    if active is not None:
-        repaired = windows.dll_repair(
-            active, pid, options["allow_top"], options["hide_black_screen"]
-        )
-        return {
-            "repaired": repaired,
-            "windows": collect(pid, options, active),
-            "student_pid": pid,
-        }
-    targets = collect(pid, options)
-    repaired = 0
-    for window in targets:
-        if windows.needs_repair(
-            window, options["allow_top"], options["hide_black_screen"]
-        ):
-            windows.repair_window(
-                window, options["allow_top"], options["hide_black_screen"]
-            )
-            repaired += 1
-    return {"repaired": repaired, "windows": collect(pid, options), "student_pid": pid}
+    active = _require_session(pid, session)
+    repaired = windows.dll_repair(
+        active,
+        pid,
+        options["allow_top"],
+        options["hide_black_screen"],
+        options["include_fullscreen"],
+    )
+    return {
+        "repaired": repaired,
+        "windows": collect(pid, options, active),
+        "student_pid": pid,
+    }
 
 
 def auto_tick(data_dir=None):
-    """自动看护的一次轮询，关闭看护时直接返回。
+    """自动看护的一次轮询，关闭看护或没有注入时直接返回。
 
     Returns:
         dict: ``repaired`` 改动数量，``enabled`` 看护是否开启。
@@ -228,6 +240,8 @@ def auto_tick(data_dir=None):
     options = load_options(data_dir)
     if not options["auto_repair"]:
         return {"repaired": 0, "enabled": False}
+    if _session_for(student_pid()) is None:
+        return {"repaired": 0, "enabled": True}
     result = repair(options=options)
     result["enabled"] = True
     return result
@@ -244,30 +258,18 @@ def toggle_fake_full(enabled, data_dir=None):
     """
     options = load_options(data_dir)
     pid = student_pid()
-    active = _session_for(pid)
-    if active is not None:
-        windows.dll_set_fake_full(
-            active,
-            pid,
-            enabled,
-            options["allow_top"],
-            options["hide_black_screen"],
-        )
-        return {
-            "enabled": bool(enabled),
-            "windows": collect(pid, options, active),
-            "student_pid": pid,
-        }
-    targets = collect(pid, options)
-    if enabled:
-        windows.fake_full(targets)
-    else:
-        windows.restore_windowed(
-            targets, options["allow_top"], options["hide_black_screen"]
-        )
+    active = _require_session(pid)
+    windows.dll_set_fake_full(
+        active,
+        pid,
+        enabled,
+        options["allow_top"],
+        options["hide_black_screen"],
+        options["include_fullscreen"],
+    )
     return {
         "enabled": bool(enabled),
-        "windows": collect(pid, options),
+        "windows": collect(pid, options, active),
         "student_pid": pid,
     }
 
@@ -276,22 +278,19 @@ def set_topmost(enabled, data_dir=None):
     """批量设置广播窗口置顶。"""
     options = load_options(data_dir)
     pid = student_pid()
-    active = _session_for(pid)
-    if active is not None:
-        windows.dll_set_topmost(
-            active,
-            pid,
-            enabled,
-            options["allow_top"],
-            options["hide_black_screen"],
-        )
-        return {
-            "topmost": bool(enabled),
-            "windows": collect(pid, options, active),
-        }
-    targets = collect(pid, options)
-    windows.set_topmost(targets, enabled)
-    return {"topmost": bool(enabled), "windows": collect(pid, options)}
+    active = _require_session(pid)
+    windows.dll_set_topmost(
+        active,
+        pid,
+        enabled,
+        options["allow_top"],
+        options["hide_black_screen"],
+        options["include_fullscreen"],
+    )
+    return {
+        "topmost": bool(enabled),
+        "windows": collect(pid, options, active),
+    }
 
 
 def uninstall_net_filter() -> str:

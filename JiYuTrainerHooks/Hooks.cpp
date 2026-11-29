@@ -1,4 +1,4 @@
-// 课堂防护：注入学生端后按上游 JiYuTrainerHooks 的判定逻辑拦截监视、控制、
+﻿// 课堂防护：注入学生端后按上游 JiYuTrainerHooks 的判定逻辑拦截监视、控制、
 // 关窗、关机与杀进程，并在被控进程内提供确认对话框与运行白名单。
 //
 // 上游参考：JiYuTrainer/JiYuTrainerHooks/JiYuTrainerHooks.cpp（MIT）。
@@ -1964,6 +1964,13 @@ HDWP WINAPI HookDeferWindowPos(HDWP position, HWND window, HWND insert_after,
             x == 0 && y == 0 && cx == ScreenWidth() && cy == ScreenHeight();
         if (full_screen) {
             SetLockState(window, true);
+            // 与 HookSetWindowPos 一致：假全屏期间放行 DLL 自己发出的铺满请求。
+            if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window)) {
+                return TrueDeferWindowPos
+                           ? TrueDeferWindowPos(position, window, insert_after, x,
+                                                y, cx, cy, flags)
+                           : nullptr;
+            }
             if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && WindowIsBroadcastOrBlack(window)) {
                 return TrueDeferWindowPos
                            ? TrueDeferWindowPos(position, window, insert_after, x,
@@ -2018,6 +2025,11 @@ BOOL WINAPI HookMoveWindow(HWND window, int x, int y, int cx, int cy,
         x == 0 && y == 0 && cx == ScreenWidth() && cy == ScreenHeight();
     if (full_screen) {
         SetLockState(window, true);
+        // 与 HookSetWindowPos 一致：假全屏期间放行 DLL 自己发出的铺满请求。
+        if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window)) {
+            return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
+                                  : FALSE;
+        }
         if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && WindowIsBroadcastOrBlack(window)) {
             return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
                                   : FALSE;

@@ -1,4 +1,4 @@
-// 课堂窗口的进程内实现，对应上游 JiYuTrainer 的 TrainerWorker.cpp：
+﻿// 课堂窗口的进程内实现，对应上游 JiYuTrainer 的 TrainerWorker.cpp：
 // CheckIsTargetWindow 判定窗口，FixWindow 改样式，FakeFull / ManualTop 调整
 // 全屏与置顶。上游由主程序用 EnumDesktopWindows 跨进程改，这里改成在自己的
 // 进程里枚举与修改：代码跑在学生端内部，句柄一定有效，也不需要额外权限。
@@ -272,13 +272,14 @@ extern "C" __declspec(dllexport) int JiyuWindowRefresh(void) {
     if (!OpenShared()) {
         return 0;
     }
-    const std::vector<HWND> targets = CollectTargets(true);
+    const bool include_fullscreen = g_header->include_fullscreen != 0;
+    const std::vector<HWND> targets = CollectTargets(include_fullscreen);
     int count = 0;
     for (HWND window : targets) {
         if (count >= JIYU_WINDOW_MAX) {
             break;
         }
-        FillRecord(&g_records[count], window, true);
+        FillRecord(&g_records[count], window, include_fullscreen);
         ++count;
     }
     g_header->count = count;
@@ -291,10 +292,11 @@ extern "C" __declspec(dllexport) int JiyuWindowRepair(void) {
     }
     const LONG allow_top = g_header->allow_top;
     const LONG hide_black = g_header->hide_black;
-    const std::vector<HWND> targets = CollectTargets(true);
+    const bool include_fullscreen = g_header->include_fullscreen != 0;
+    const std::vector<HWND> targets = CollectTargets(include_fullscreen);
     int changed = 0;
     for (HWND window : targets) {
-        const int kind = KindOfWindow(window, true);
+        const int kind = KindOfWindow(window, include_fullscreen);
         if (kind == JIYU_WINDOW_KIND_OTHER) {
             continue;
         }
@@ -311,10 +313,11 @@ extern "C" __declspec(dllexport) int JiyuWindowSetTopmost(void) {
         return 0;
     }
     const bool enabled = g_header->topmost != 0;
-    const std::vector<HWND> targets = CollectTargets(true);
+    const bool include_fullscreen = g_header->include_fullscreen != 0;
+    const std::vector<HWND> targets = CollectTargets(include_fullscreen);
     int changed = 0;
     for (HWND window : targets) {
-        if (KindOfWindow(window, true) == JIYU_WINDOW_KIND_BLACK) {
+        if (KindOfWindow(window, include_fullscreen) == JIYU_WINDOW_KIND_BLACK) {
             continue;
         }
         ApplyTopmost(window, enabled);
@@ -330,10 +333,11 @@ extern "C" __declspec(dllexport) int JiyuWindowSetFakeFull(void) {
     }
     const bool enabled = g_header->fake_full != 0;
     InterlockedExchange(&g_jiyu_fake_full, enabled ? 1 : 0);
-    const std::vector<HWND> targets = CollectTargets(true);
+    const bool include_fullscreen = g_header->include_fullscreen != 0;
+    const std::vector<HWND> targets = CollectTargets(include_fullscreen);
     int changed = 0;
     for (HWND window : targets) {
-        const int kind = KindOfWindow(window, true);
+        const int kind = KindOfWindow(window, include_fullscreen);
         if (kind == JIYU_WINDOW_KIND_OTHER) {
             continue;
         }

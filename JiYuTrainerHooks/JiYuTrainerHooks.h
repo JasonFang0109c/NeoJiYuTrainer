@@ -19,7 +19,7 @@ extern "C" {
 // 窗口标题缓冲，与上游 MAX_PATH 级别的长度一致。
 #define JIYU_WINDOW_TITLE 128
 // 共享区头长度，保持 8 字节对齐，后面的记录可以直接按结构体读取。
-#define JIYU_WINDOW_HEADER_SIZE 24
+#define JIYU_WINDOW_HEADER_SIZE 28
 
 // 窗口种类，取值与桌面端 Windows.py 的 KIND_* 常量一致。
 #define JIYU_WINDOW_KIND_OTHER 0
@@ -44,6 +44,7 @@ typedef struct JiyuWindowHeader {
     volatile LONG hide_black;  // 1 表示把黑屏窗口缩到角落并隐藏
     volatile LONG topmost;     // 手动置顶的开关，供 JiyuWindowSetTopmost 读取
     volatile LONG fake_full;   // 假全屏开关，供 JiyuWindowSetFakeFull 读取
+    volatile LONG include_fullscreen;  // 1 表示把铺满屏幕的其它窗口一起处理
     volatile LONG count;       // DLL 写入的窗口数量
     volatile LONG capacity;    // 记录区容量，恒为 JIYU_WINDOW_MAX
 } JiyuWindowHeader;
