@@ -396,11 +396,9 @@ class GuiTests(unittest.TestCase):
             [
                 "curl",
                 "jiyu_udp_attack",
-                "memory_module",
                 "mhook",
                 "repository",
                 "source",
-                "xzip",
             ],
         )
         self.assertEqual(
@@ -422,14 +420,6 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(
             about.repository_card.rows["mhook"].getUrl().toString(),
             "https://github.com/martona/mhook",
-        )
-        self.assertEqual(
-            about.repository_card.rows["memory_module"].getUrl().toString(),
-            "https://github.com/fancycode/MemoryModule",
-        )
-        self.assertEqual(
-            about.repository_card.rows["xzip"].getUrl().toString(),
-            "https://github.com/yuanjia1011/XZip-XUnZip",
         )
         self.assertNotIn(
             "GitHub 仓库", [label.text() for label in about.findChildren(BodyLabel)]

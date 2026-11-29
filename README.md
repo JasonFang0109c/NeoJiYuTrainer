@@ -179,15 +179,13 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
 
 ### 项目来源
 
-- [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）<br>本项目的上游与主要功能参考：课堂助手的窗口识别与修复规则、假全屏尺寸、解锁密码读取与 Knock1 解密算法；课堂防护的进程内 Hook 思路、远程命令确认流程、内核驱动自保护与强杀思路，以及 Mhook/disasm-lib 第三方源码。驱动按本项目接口重新实现为可选组件；原项目的自动更新与崩溃报告未引入。
+- [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）<br>本项目的上游与主要功能参考：课堂助手的窗口识别与修复规则、假全屏尺寸、解锁密码读取与 Knock1 解密算法；课堂防护的进程内 Hook 思路、远程命令确认流程、内核驱动自保护与强杀思路，以及 Mhook/disasm-lib 第三方源码。驱动按本项目接口重新实现为可选组件。原项目的自动更新没有引入；崩溃改成把未捕获异常写进本地日志并在下次启动提示（见 `NeoJiYuTrainer/Shared/Crash.py`），不外发任何报错信息。
 
 ### 第三方仓库
 
 - [Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)（由 ht0Ruial 大佬提供 UDP 攻击的原理代码）
-- [curl](https://github.com/curl/curl)（用于自动更新模块）
+- [curl](https://github.com/curl/curl)（文件传送的下载脚本调用系统自带的 `curl.exe`）
 - [mhook](https://github.com/martona/mhook)（用于 JiYu HOOKER 模块）
-- [MemoryModule](https://github.com/fancycode/MemoryModule)
-- [XZip-XUnZip](https://github.com/yuanjia1011/XZip-XUnZip)
 
 当前仓库的具体行为以本项目代码和文档为准。
 
