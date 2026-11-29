@@ -695,6 +695,28 @@ class GuardSession:
             self.process.call_export(self.module, self.dll_path, "JiyuGuardBoom")
         )
 
+    def force_stop(self):
+        """强制卸载：先让 DLL 自杀退出，再卸钩子并释放模块。
+
+        与 :meth:`stop` 的差别是每一步都单独吞掉异常。目标进程卡死、DLL
+        已经自行退出、或钩子拒绝卸载时，仍然把本地视图、句柄与共享内存
+        清干净，避免界面这边一直以为防护还挂着。
+
+        Returns:
+            bool: 爆破是否成功通知到 DLL；卸载本身不返回结果。
+        """
+        boomed = False
+        with contextlib.suppress(Exception):
+            boomed = self.boom()
+        if self.process is not None and self.module:
+            with contextlib.suppress(Exception):
+                self.process.call_export(
+                    self.module, self.dll_path, "JiyuGuardUninstall"
+                )
+        with contextlib.suppress(Exception):
+            self.stop()
+        return boomed
+
     def poll_remote(self):
         """返回待确认的远程命令列表。"""
         if self.remote is None:

@@ -336,14 +336,58 @@ def start_guard(flags, data_dir=None):
     }
 
 
+def _session_list(session):
+    """把单个会话或会话列表统一成列表，顺手滤掉空值。"""
+    if session is None:
+        return []
+    items = session if isinstance(session, (list, tuple)) else [session]
+    return [item for item in items if item is not None]
+
+
 def stop_guard(session):
     """卸载课堂防护并释放目标进程中的 DLL。
 
     ``session`` 可以是单个会话，也可以是 ``start_guard`` 返回的会话列表。
     """
-    if session is None:
-        return
-    sessions = session if isinstance(session, (list, tuple)) else [session]
+    for item in _session_list(session):
+        item.stop()
+
+
+def boom_guard(session):
+    """通知注入的 DLL 走失联自杀路径。
+
+    对应来源项目调试台的“病毒端强制爆破”：DLL 收到通知后按同样的失联流程
+    退出，用于验证防护在没有桌面端时会不会自己收尾。这里只发通知，不卸载。
+
+    Args:
+        session: ``start_guard`` 返回的会话或会话列表。
+
+    Returns:
+        int: 成功通知到的会话数。
+    """
+    count = 0
+    for item in _session_list(session):
+        if item.boom():
+            count += 1
+    return count
+
+
+def force_stop_guard(session):
+    """强制卸载注入端：先爆破，再逐条卸载并释放 DLL。
+
+    与 :func:`stop_guard` 的区别是不抛异常：目标进程卡死或 DLL 拒绝卸载时
+    继续处理其余会话，最后仍然把本地句柄清干净，对应来源项目调试台的
+    “爆破并强制卸载全部注入”。
+
+    Args:
+        session: ``start_guard`` 返回的会话或会话列表。
+
+    Returns:
+        dict: ``boomed`` 爆破成功数、``stopped`` 处理的会话数。
+    """
+    boomed = 0
+    sessions = _session_list(session)
     for item in sessions:
-        if item is not None:
-            item.stop()
+        if item.force_stop():
+            boomed += 1
+    return {"boomed": boomed, "stopped": len(sessions)}
