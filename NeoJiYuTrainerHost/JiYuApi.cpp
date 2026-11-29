@@ -13,6 +13,7 @@ void JiyuTrainerSetDataDir(LPCWSTR dir);
 void JiyuTrainerApplyHookerPath(LPCWSTR path);
 void JiyuTrainerStartClassroom();
 LRESULT JiyuTrainerHostCall(UINT msg, WPARAM wParam, LPARAM lParam);
+bool JiyuTrainerHostReady(void);
 LPCWSTR JiyuTrainerHostPassword();
 long JiyuTrainerHostStudentPid();
 void JiyuTrainerStopHostWorker();
@@ -109,6 +110,23 @@ int JiyuClassroomRerun(void)
 	return JiyuTrainerHostCall(WM_APP + 5, 0, 0) ? 1 : 0;
 }
 
+int JiyuClassroomRepairWindows(void)
+{
+	if (!JiyuTrainerHostReady()) return -1;
+	const LRESULT result = JiyuTrainerHostCall(WM_APP + 6, 0, 0);
+	const int count = (int)JiyuTrainerHostCall(WM_APP + 16, 0, 0);
+	return result ? count : 0;
+}
+int JiyuClassroomSetInterval(int ms)
+{
+	if (!JiyuTrainerHostReady()) return 0;
+	return (int)JiyuTrainerHostCall(WM_APP + 15, 0, (LPARAM)ms);
+}
+int JiyuClassroomTakeWindowCount(void)
+{
+	if (!JiyuTrainerHostReady()) return 0;
+	return (int)JiyuTrainerHostCall(WM_APP + 16, 0, 0);
+}
 int JiyuClassroomFakeFull(int enable)
 {
 	return JiyuTrainerHostCall(WM_APP + 7, enable != 0 ? 1 : 0, 0) ? 1 : 0;

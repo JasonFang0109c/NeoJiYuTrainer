@@ -118,10 +118,23 @@ def save_option(key, value, data_dir=None):
     store = portable_settings(data_dir)
     store.set_value(key, value)
     store.sync()
+    if key in (SETTINGS_INTERVAL, SETTINGS_AUTO_REPAIR):
+        sync_repair_interval(data_dir)
     return {
         "ok": store.status() == STATUS_NO_ERROR,
         "message": store.message,
     }
+
+
+def sync_repair_interval(data_dir=None):
+    """把「自动看护间隔」下推给宿主的 CKInterval 定时器。
+
+    上游在 ``InitSettings`` 里读 ``CKInterval`` 后 ``SetTimer``；这里配置
+    只存 ``settings.json``，所以由界面在保存或启用防护时告诉宿主。
+    """
+    options = load_options(data_dir)
+    milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
+    return Native.set_interval(milliseconds)
 
 
 def student_pid(processes=None):
@@ -229,13 +242,15 @@ def repair(data_dir=None, options=None, session=None):
     options = options if options is not None else load_options(data_dir)
     pid = student_pid()
     active = _require_session(pid, session)
-    repaired = windows.dll_repair(
-        active,
-        pid,
-        options["allow_top"],
-        options["hide_black_screen"],
-        options["include_fullscreen"],
-    )
+    repaired = Native.repair_windows()
+    if repaired < 0:
+        repaired = windows.dll_repair(
+            active,
+            pid,
+            options["allow_top"],
+            options["hide_black_screen"],
+            options["include_fullscreen"],
+        )
     return {
         "repaired": repaired,
         "windows": collect(pid, options, active),
@@ -254,7 +269,20 @@ def auto_tick(data_dir=None):
         return {"repaired": 0, "enabled": False}
     if _session_for(student_pid()) is None:
         return {"repaired": 0, "enabled": True}
-    result = repair(options=options)
+    # 重扫由宿主按 CKInterval 自己跑，这里只把累计数取走给界面。
+    repaired = Native.take_window_count()
+    if repaired:
+        return {
+            "repaired": repaired,
+            "windows": collect(options=options),
+            "student_pid": student_pid(),
+            "enabled": True,
+        }
+    result = {
+        "repaired": 0,
+        "windows": collect(options=options),
+        "student_pid": student_pid(),
+    }
     result["enabled"] = True
     return result
 

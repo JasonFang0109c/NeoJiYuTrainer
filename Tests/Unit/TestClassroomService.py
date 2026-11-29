@@ -189,41 +189,55 @@ class ClassroomServiceTests(OfflineCase):
         classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
         with (
             patch.object(classroom, "_session_for", return_value=None),
-            patch.object(classroom, "repair") as repair,
+            patch.object(classroom.Native, "take_window_count") as take,
         ):
             self.assertEqual(
                 classroom.auto_tick(self.data_dir), {"repaired": 0, "enabled": True}
             )
-        repair.assert_not_called()
+        take.assert_not_called()
 
-    def test_auto_tick_repairs_when_injected(self):
+    def test_auto_tick_reports_the_native_counter(self):
         classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
         with (
             patch.object(classroom, "_session_for", return_value=object()),
-            patch.object(
-                classroom, "repair", return_value={"repaired": 2, "windows": []}
-            ),
+            patch.object(classroom.Native, "take_window_count", return_value=2),
+            patch.object(classroom, "collect", return_value=[_window()]),
         ):
-            self.assertEqual(
-                classroom.auto_tick(self.data_dir),
-                {"repaired": 2, "windows": [], "enabled": True},
-            )
+            result = classroom.auto_tick(self.data_dir)
+        self.assertEqual(result["repaired"], 2)
+        self.assertTrue(result["enabled"])
+        self.assertEqual(len(result["windows"]), 1)
 
-    def test_repair_uses_the_injected_session(self):
+    def test_repair_uses_the_native_loop(self):
         session = mock.Mock()
         session.pid = 17600
         classroom.set_window_session(session)
         self.addCleanup(classroom.set_window_session, None)
         with (
             patch.object(classroom, "student_pid", return_value=17600),
-            patch.object(windows, "dll_repair", return_value=2) as repair,
+            patch.object(classroom.Native, "repair_windows", return_value=3) as repair,
+            patch.object(windows, "dll_repair") as fallback,
             patch.object(windows, "dll_snapshot", return_value=[_window()]) as snapshot,
         ):
             result = classroom.repair(self.data_dir)
         repair.assert_called_once()
-        self.assertEqual(repair.call_args.args[0], session)
-        self.assertEqual(repair.call_args.args[2:], (False, True, True))
+        fallback.assert_not_called()
         snapshot.assert_called_once()
+        self.assertEqual(result["repaired"], 3)
+
+    def test_repair_falls_back_to_the_dll(self):
+        session = mock.Mock()
+        session.pid = 17600
+        classroom.set_window_session(session)
+        self.addCleanup(classroom.set_window_session, None)
+        with (
+            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(classroom.Native, "repair_windows", return_value=-1),
+            patch.object(windows, "dll_repair", return_value=2) as fallback,
+            patch.object(windows, "dll_snapshot", return_value=[_window()]),
+        ):
+            result = classroom.repair(self.data_dir)
+        fallback.assert_called_once()
         self.assertEqual(result["repaired"], 2)
 
     def test_collect_is_empty_without_session(self):

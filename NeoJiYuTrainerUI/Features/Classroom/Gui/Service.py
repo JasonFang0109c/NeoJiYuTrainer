@@ -4,6 +4,7 @@
 工作类；自动看护即使页面隐藏也按设置继续运行。
 """
 
+import ctypes
 import time
 from functools import partial
 
@@ -21,6 +22,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INTERVAL,
 )
+from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 
 CATEGORY = "课堂助手"
@@ -145,6 +147,7 @@ class ClassroomService:
             self._guard = None
             self._guard_sessions = []
             classroom.set_window_session(None)
+            self._stop_classroom_host()
         # 关闭时等待查询/动作线程结束，避免 QThread 在运行中被析构导致进程退出。
         for name in ("_probe", "_action"):
             worker = getattr(self, name)
@@ -340,6 +343,26 @@ class ClassroomService:
         self._action = worker
         worker.start()
 
+    def _start_classroom_host(self):
+        """启动原生主程序宿主并把 CKInterval 下推过去。
+
+        上游主窗口在启动时就 ``Init/Start`` 了 ``TrainerWorker``；这里改成
+        跟随「启用防护」启动，避免没开防护时也去注入 DLL。
+        """
+        if not classroom.Native.available():
+            return
+        name = "GuardX86.dll" if ctypes.sizeof(ctypes.c_void_p) == 4 else "GuardX64.dll"
+        hooker = resource_path("Native", name)
+        classroom.Native.start(self.window.data_dir, hooker=hooker)
+        classroom.sync_repair_interval(self.window.data_dir)
+
+    def _stop_classroom_host(self):
+        """停掉原生宿主；它只负责上游那套窗口重扫与解锁密码。"""
+        if not classroom.Native.available():
+            return
+        classroom.Native.stop()
+        classroom.Native.close()
+
     def _guard_started(self, result):
         """防护加载成功：保存会话并更新状态。"""
         if self._quit or self.page is None:
@@ -360,6 +383,7 @@ class ClassroomService:
                 CATEGORY, "助手进程注入失败，已跳过", "；".join(skipped)
             )
         self._sync_remote_timer(int(result.get("flags", 0)))
+        self._start_classroom_host()
         self.window.logs.info(
             CATEGORY,
             "已启用课堂防护",
@@ -530,6 +554,7 @@ class ClassroomService:
         else:
             self.window.logs.info(CATEGORY, "已停止课堂防护", "")
             self.window._notify("课堂助手", "课堂防护已停止", "成功")
+        self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
 

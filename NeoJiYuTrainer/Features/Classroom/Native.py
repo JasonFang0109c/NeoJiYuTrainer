@@ -83,6 +83,11 @@ def _declare(library) -> None:
         ctypes.c_int,
     ]
     library.JiyuClassroomPassword.restype = ctypes.c_int
+    library.JiyuClassroomSetInterval.argtypes = [ctypes.c_int]
+    library.JiyuClassroomSetInterval.restype = ctypes.c_int
+    for name in ("JiyuClassroomRepairWindows", "JiyuClassroomTakeWindowCount"):
+        getattr(library, name).argtypes = []
+        getattr(library, name).restype = ctypes.c_int
 
 
 def _load():
@@ -192,6 +197,34 @@ def rerun() -> bool:
     if library is None:
         return False
     return bool(library.JiyuClassroomRerun())
+
+
+def repair_windows() -> int:
+    """立即重扫并修复课堂窗口，对应上游 ``RunCk``。
+
+    Returns:
+        int: 这次修过的窗口数；宿主没起来时返回 -1。
+    """
+    library = _load()
+    if library is None:
+        return -1
+    return int(library.JiyuClassroomRepairWindows())
+
+
+def take_window_count() -> int:
+    """取走并清零后台定时重扫累计修过的窗口数。"""
+    library = _load()
+    if library is None:
+        return 0
+    return int(library.JiyuClassroomTakeWindowCount())
+
+
+def set_interval(milliseconds: int) -> bool:
+    """把自动重扫间隔下推给宿主，0 表示停掉定时重扫。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomSetInterval(max(0, int(milliseconds))))
 
 
 def fake_full(enable: bool) -> bool:

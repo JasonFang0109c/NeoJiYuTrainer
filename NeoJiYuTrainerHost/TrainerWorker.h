@@ -105,6 +105,10 @@ public:
 	// 主程序换成 Python 后需要一个公开入口，实现本身没有改动。
 	void ApplyFakeFull(bool fk) { FakeFull(fk); }
 	void ApplyTopmost(bool fk) { ManualTop(fk); }
+	// 对应上游 TIMER_CK 触发的那次 RunCk，界面点“立即修复”也走这里。
+	bool ResolveWindows() { return RunCk(); }
+	int TakeWindowCount();
+	void SetCheckInterval(int ms);
 
 private:
 
@@ -141,6 +145,8 @@ private:
 	bool _LastResoveBroadcastWindow = false, _LastResoveBlackScreenWindow = false;
 	bool _FirstBlackScreenWindow = false;
 	int _LastResolveWindowCount = 0;
+	// RunCk 修过的窗口数累计到下一次被取走，供界面显示“本次修复 N 个”。
+	int _PendingWindowCount = 0;
 	bool _FakeBroadcastFull = false, _FakeBlackScreenFull = false;
 	HWND _CurrentBroadcastWnd, _CurrentBlackScreenWnd;
 

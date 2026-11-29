@@ -92,8 +92,10 @@ void TrainerWorkerInternal::Start()
 
 		//Settings
 		
-		// 窗口修复只走注入进学生端的 DLL（上游 FixWindow 那段逻辑已搬进
-		// NeoJiYuTrainerHooks.cpp），这里不再按 CKInterval 定时重扫。
+		// 对应上游 TIMER_CK：按 CKInterval 定时重扫课堂窗口。间隔由界面的
+		// “自动看护间隔”经 JiyuClassroomSetInterval 下推，0 表示关掉定时重扫。
+		if (setCkInterval > 0)
+			SetTimer(hWndMain, TIMER_CK, (UINT)setCkInterval, TimerProc);
 		SetTimer(hWndMain, TIMER_RESET_PID, 2000, TimerProc);
 
 		UpdateState();
@@ -111,6 +113,7 @@ void TrainerWorkerInternal::StopInternal() {
 	if (_Running) {
 		_Running = false;
 		KillTimer(hWndMain, TIMER_RESET_PID);
+		KillTimer(hWndMain, TIMER_CK);
 	}
 }
 
@@ -143,6 +146,7 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
 			}
 			else if (arr[1] == L"immck") {
 				currentLogger->LogInfo(L"Receive  immck message ");
+				RunCk();
 			}
 			else if (arr[1] == L"jyk") {
 				if (arr.size() >= 3) {
@@ -359,7 +363,26 @@ bool TrainerWorkerInternal::RunCk()
 
 	MsgCenterSendHWNDS(hWndMain);
 
+	_PendingWindowCount += _LastResolveWindowCount;
+
 	return _LastResolveWindowCount > 0;
+}
+int TrainerWorkerInternal::TakeWindowCount()
+{
+	int count = _PendingWindowCount;
+	_PendingWindowCount = 0;
+	return count;
+}
+void TrainerWorkerInternal::SetCheckInterval(int ms)
+{
+	if (ms < 0) ms = 0;
+	if (ms > 60000) ms = 60000;
+	setCkInterval = ms;
+	if (hWndMain != nullptr && _Running) {
+		KillTimer(hWndMain, TIMER_CK);
+		if (ms > 0)
+			SetTimer(hWndMain, TIMER_CK, (UINT)ms, TimerProc);
+	}
 }
 void TrainerWorkerInternal::RunResetPid()
 {
@@ -1120,6 +1143,9 @@ VOID CALLBACK TrainerWorkerInternal::TimerProc(HWND hWnd, UINT message, UINT_PTR
 	{
 		if (iTimerID == TIMER_RESET_PID) {
 			currentTrainerWorker->RunResetPid();
+		}
+		else if (iTimerID == TIMER_CK) {
+			currentTrainerWorker->RunCk();
 		}
 	}
 }

@@ -117,6 +117,26 @@ class NativeTests(unittest.TestCase):
             ["JiyuClassroomUnloadVirus", "JiyuClassroomUnloadNetFilter"],
         )
 
+    def test_repair_and_count_use_the_native_loop(self):
+        self.assertEqual(Native.repair_windows(), 1)
+        self.assertEqual(Native.take_window_count(), 1)
+        self.assertEqual(
+            [call[0] for call in self.library.calls],
+            ["JiyuClassroomRepairWindows", "JiyuClassroomTakeWindowCount"],
+        )
+
+    def test_repair_reports_missing_host(self):
+        self.library.action_result = -1
+        self.assertEqual(Native.repair_windows(), -1)
+
+    def test_set_interval_clamps_negative_values(self):
+        self.assertTrue(Native.set_interval(4000))
+        Native.set_interval(-5)
+        self.assertEqual(
+            self.library.calls,
+            [("JiyuClassroomSetInterval", 4000), ("JiyuClassroomSetInterval", 0)],
+        )
+
     def test_password_copies_the_buffer(self):
         self.assertEqual(Native.password(True), "hunter2")
         self.assertEqual(self.library.calls[0][0], "JiyuClassroomPassword")

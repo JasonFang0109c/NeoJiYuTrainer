@@ -42,6 +42,13 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 		return (g_hostWorker && g_hostWorker->Kill(true)) ? 1 : 0;
 	case WM_APP + 5:
 		return (g_hostWorker && g_hostWorker->Rerun(true)) ? 1 : 0;
+	case WM_APP + 6:
+		return (g_hostWorker && g_hostWorker->ResolveWindows()) ? 1 : 0;
+	case WM_APP + 15:
+		if (g_hostWorker) g_hostWorker->SetCheckInterval((int)lParam);
+		return 1;
+	case WM_APP + 16:
+		return g_hostWorker ? g_hostWorker->TakeWindowCount() : 0;
 	case WM_APP + 7:
 		if (g_hostWorker) g_hostWorker->ApplyFakeFull(wParam != 0);
 		return 1;
@@ -116,6 +123,11 @@ void JTAppInternal::StartHostWorker()
 }
 
 // 由 JiYuApi.cpp 的课堂助手导出调用：把请求转给宿主线程执行。
+bool JiyuTrainerHostReady(void)
+{
+	return g_hostWindow != nullptr;
+}
+
 LRESULT JiyuTrainerHostCall(UINT msg, WPARAM wParam, LPARAM lParam)
 {
 	if (g_hostWindow == nullptr) {
