@@ -137,6 +137,7 @@ class ClassroomService:
                 self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
             self._guard = None
             self._guard_sessions = []
+            classroom.set_window_session(None)
         # 关闭时等待查询/动作线程结束，避免 QThread 在运行中被析构导致进程退出。
         for name in ("_probe", "_action"):
             worker = getattr(self, name)
@@ -343,6 +344,7 @@ class ClassroomService:
             return
         self._guard = result.get("session")
         self._guard_sessions = list(result.get("sessions") or [self._guard])
+        classroom.set_window_session(self._guard)
         self.page.set_busy(False)
         self.page.set_guard_state(True, result.get("flags", 0), result.get("pid", 0))
         skipped = result.get("skipped") or []
@@ -508,6 +510,7 @@ class ClassroomService:
         session = self._guard_sessions or ([self._guard] if self._guard else [])
         self._guard = None
         self._guard_sessions = []
+        classroom.set_window_session(None)
         self._remote_timer.stop()
         self._remote_allow_all = False
         try:

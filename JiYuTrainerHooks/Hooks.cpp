@@ -21,6 +21,7 @@
 #define DWM_EC_DISABLECOMPOSITION 0
 #endif
 
+#include "JiYuTrainerHooks.h"
 #include "Menu.h"
 #include "Mhook/mhook.h"
 #include "Policy.h"
@@ -1900,6 +1901,14 @@ BOOL WINAPI HookSetWindowPos(HWND window, HWND insert_after, int x, int y,
             x == 0 && y == 0 && cx == ScreenWidth() && cy == ScreenHeight();
         if (full_screen) {
             SetLockState(window, true);
+            // 上游 hkSetWindowPos：假全屏开启时放行广播窗口自己的铺满请求，
+            // 否则 JiyuWindowSetFakeFull 的动作会先被这里吞掉。
+            if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window)) {
+                return TrueSetWindowPos
+                           ? TrueSetWindowPos(window, insert_after, x, y, cx, cy,
+                                              flags)
+                           : FALSE;
+            }
             if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && WindowIsBroadcastOrBlack(window)) {
                 return TrueSetWindowPos
                            ? TrueSetWindowPos(window, insert_after, x, y, cx, cy,

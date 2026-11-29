@@ -1,6 +1,7 @@
 """课堂助手业务层的离线回归测试：设置、进程选择与动作编排。"""
 
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 import NeoJiYuTrainer.Features.Classroom.Passwords as passwords
@@ -148,6 +149,55 @@ class ClassroomServiceTests(OfflineCase):
                 classroom.auto_tick(self.data_dir),
                 {"repaired": 2, "windows": [], "enabled": True},
             )
+
+    def test_repair_uses_the_injected_session(self):
+        session = mock.Mock()
+        session.pid = 17600
+        classroom.set_window_session(session)
+        self.addCleanup(classroom.set_window_session, None)
+        with (
+            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(windows, "dll_repair", return_value=2) as repair,
+            patch.object(windows, "dll_snapshot", return_value=[_window()]) as snapshot,
+        ):
+            result = classroom.repair(self.data_dir)
+        repair.assert_called_once()
+        self.assertEqual(repair.call_args.args[0], session)
+        snapshot.assert_called_once()
+        self.assertEqual(result["repaired"], 2)
+
+    def test_collect_falls_back_when_the_session_is_another_process(self):
+        session = mock.Mock()
+        session.pid = 999
+        classroom.set_window_session(session)
+        self.addCleanup(classroom.set_window_session, None)
+        with (
+            patch.object(
+                windows, "collect_windows", return_value=[_window()]
+            ) as collect,
+            patch.object(windows, "dll_snapshot") as snapshot,
+        ):
+            result = classroom.collect(17600, {"include_fullscreen": True})
+        collect.assert_called_once()
+        snapshot.assert_not_called()
+        self.assertEqual(len(result), 1)
+
+    def test_set_topmost_and_fake_full_use_the_dll(self):
+        session = mock.Mock()
+        session.pid = 17600
+        classroom.set_window_session(session)
+        self.addCleanup(classroom.set_window_session, None)
+        with (
+            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(windows, "dll_set_topmost", return_value=1) as topmost,
+            patch.object(windows, "dll_set_fake_full", return_value=1) as fake,
+            patch.object(windows, "dll_snapshot", return_value=[]),
+        ):
+            classroom.set_topmost(True, self.data_dir)
+            classroom.toggle_fake_full(True, self.data_dir)
+        topmost.assert_called_once()
+        fake.assert_called_once()
+        self.assertEqual(topmost.call_args.args[2], True)
 
     def test_fake_full_and_topmost_delegate(self):
         with (

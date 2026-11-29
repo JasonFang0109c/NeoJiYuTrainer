@@ -1,7 +1,9 @@
 """课堂助手业务层：识别课堂窗口、按设置批量修复并读取解锁密码。
 
-本模块不依赖 Qt，界面服务与单元测试都直接调用这些函数；所有操作只作用于
-``StudentMain.exe`` 自己的顶层窗口，不注入进程、不触碰驱动。
+本模块不依赖 Qt，界面服务与单元测试都直接调用这些函数。窗口修复有两条
+路径：课堂防护启用时由注入学生端进程的 ``JiYuTrainerHooks.dll`` 在进程内
+完成（与上游做法一致），没有注入时退回本进程内的 user32 调用。两条路径都
+只改窗口样式与 Z 序，不碰驱动。
 """
 
 from NeoJiYuTrainer.Features.Classroom import Passwords as passwords
@@ -119,10 +121,46 @@ def student_pid(processes=None):
     return int((genuine or rows)[0]["pid"])
 
 
-def collect(pid, options):
-    """按设置收集某进程的课堂窗口。"""
+_window_session = None
+
+
+def set_window_session(session):
+    """登记当前注入的 Hook 会话，None 表示没有注入。
+
+    Args:
+        session: ``Guard.GuardSession``。界面在防护启动成功后登记，停止或
+            退出时清空。
+    """
+    global _window_session
+    _window_session = session
+
+
+def window_session():
+    """返回当前登记的会话，供界面与测试查询。"""
+    return _window_session
+
+
+def _session_for(pid, session=None):
+    """挑出与 ``pid`` 匹配的会话；没有注入或进程不同时返回 None。"""
+    active = _window_session if session is None else session
+    if active is None:
+        return None
+    return active if int(getattr(active, "pid", 0)) == int(pid) else None
+
+
+def collect(pid, options, session=None):
+    """按设置收集某进程的课堂窗口。
+
+    有注入的 Hook DLL 时由它枚举并刷新快照（与上游一致），没有注入时退回
+    进程内的 ctypes 实现。
+    """
     if not pid or not windows.available():
         return []
+    active = _session_for(pid, session)
+    if active is not None:
+        return windows.dll_snapshot(
+            active, pid, options["allow_top"], options["hide_black_screen"]
+        )
     return windows.collect_windows(pid, options["include_fullscreen"])
 
 
@@ -146,8 +184,11 @@ def snapshot(data_dir=None):
     }
 
 
-def repair(data_dir=None, options=None):
+def repair(data_dir=None, options=None, session=None):
     """立即修复所有需要处理的课堂窗口。
+
+    有注入的 Hook DLL 时把修复交给它，由 DLL 在学生端进程内改样式，极域
+    再也改不回去；没有注入时退回进程内的 ctypes 实现。
 
     Returns:
         dict: ``repaired`` 改动数量，``windows`` 修复后的窗口列表，
@@ -155,6 +196,16 @@ def repair(data_dir=None, options=None):
     """
     options = options if options is not None else load_options(data_dir)
     pid = student_pid()
+    active = _session_for(pid, session)
+    if active is not None:
+        repaired = windows.dll_repair(
+            active, pid, options["allow_top"], options["hide_black_screen"]
+        )
+        return {
+            "repaired": repaired,
+            "windows": collect(pid, options, active),
+            "student_pid": pid,
+        }
     targets = collect(pid, options)
     repaired = 0
     for window in targets:
@@ -193,6 +244,20 @@ def toggle_fake_full(enabled, data_dir=None):
     """
     options = load_options(data_dir)
     pid = student_pid()
+    active = _session_for(pid)
+    if active is not None:
+        windows.dll_set_fake_full(
+            active,
+            pid,
+            enabled,
+            options["allow_top"],
+            options["hide_black_screen"],
+        )
+        return {
+            "enabled": bool(enabled),
+            "windows": collect(pid, options, active),
+            "student_pid": pid,
+        }
     targets = collect(pid, options)
     if enabled:
         windows.fake_full(targets)
@@ -211,6 +276,19 @@ def set_topmost(enabled, data_dir=None):
     """批量设置广播窗口置顶。"""
     options = load_options(data_dir)
     pid = student_pid()
+    active = _session_for(pid)
+    if active is not None:
+        windows.dll_set_topmost(
+            active,
+            pid,
+            enabled,
+            options["allow_top"],
+            options["hide_black_screen"],
+        )
+        return {
+            "topmost": bool(enabled),
+            "windows": collect(pid, options, active),
+        }
     targets = collect(pid, options)
     windows.set_topmost(targets, enabled)
     return {"topmost": bool(enabled), "windows": collect(pid, options)}

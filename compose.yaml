@@ -11,7 +11,7 @@ services:
     isolation: hyperv
     mem_limit: 6g
     cpus: 4.0
-    # 仓库根挂到 C:\src，NeoJiYuTrainerHooks/Build.ps1 等脚本按这个名字找源码。
+    # 仓库根挂到 C:\src，JiYuTrainerHooks/Build.ps1 等脚本按这个名字找源码。
     volumes:
       - .:C:\src
     # 容器只当编译器用，没有常驻服务，靠一条长睡命令保持运行，等 docker exec 调用。

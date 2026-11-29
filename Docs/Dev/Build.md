@@ -29,7 +29,7 @@ python -m pip install -r requirements.txt
 | 环境 | 用途 | 不装的后果 |
 | --- | --- | --- |
 | Python 3.13 + `.venv` | 跑界面、命令行、测试、打包 EXE | 无法开发和构建 |
-| Docker Desktop（Windows 容器模式） | 编译 `NeoJiYuTrainerHooks/` 与 `NeoJiYuTrainerDriver/` 里的 C/C++ 源码 | 只改 Python 与界面时不受影响；仓库里已有预编译的 DLL 与 SYS，普通打包不需要它 |
+| Docker Desktop（Windows 容器模式） | 编译 `JiYuTrainerHooks/` 与 `NeoJiYuTrainerDriver/` 里的 C/C++ 源码 | 只改 Python 与界面时不受影响；仓库里已有预编译的 DLL 与 SYS，普通打包不需要它 |
 
 Docker 装好后执行 `docker compose up -d` 启动编译容器，准备方式见下一节。
 
@@ -107,9 +107,9 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 
 ### 课堂防护原生组件
 
-- 源码在 `NeoJiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `JiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
+- 源码在 `JiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `JiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略与防护钩子；`JiYuTrainerHooks.cpp` 与同名头文件负责课堂窗口，把上游 `TrainerWorker.cpp` 里的 `EnumDesktopWindows`、`FixWindow`、`FakeFull`、`ManualTop` 搬进学生端进程，导出 `JiyuWindowRefresh`/`JiyuWindowRepair`/`JiyuWindowSetTopmost`/`JiyuWindowSetFakeFull`/`JiyuWindowVersion`，窗口记录与开关放在 `Local\JiyuGuardWindow_<pid>` 共享内存里。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
 - 仓库提交 `NeoJiYuTrainer/Resources/Native/GuardX86.dll`、`GuardX64.dll` 的预编译产物，普通 EXE 构建不需要编译器；PyInstaller 通过 `Pack/NeoJiYuTrainer.spec` 一并收集。
-- 只有修改 `Hooks.cpp` 或升级第三方源码时才需要重新编译：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `NeoJiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建两个原生项目时，依次执行 `NeoJiYuTrainerHooks/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
+- 只有修改 `Hooks.cpp`、`JiYuTrainerHooks.cpp` 或升级第三方源码时才需要重新编译：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `JiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建两个原生项目时，依次执行 `JiYuTrainerHooks/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
 - `Build/Native/Hooks/` 里只有 `GuardX64.dll` 与 `GuardX86.dll` 两个产物，构建脚本不再生成任何自测程序。
 
 ### 内核驱动（可选）

@@ -1,6 +1,6 @@
-# 课堂防护原生组件(NeoJiYuTrainerHooks)
+# 课堂防护原生组件(JiYuTrainerHooks)
 
-本目录对应 JiYuTrainer 上游的 `JiYuTrainerHooks` 工程,是独立的原生项目边界:只放课堂防护 DLL、广播窗口菜单与自测夹具的 C++ 源码,不依赖 Python 代码即可编译。
+本目录对应 JiYuTrainer 上游的 `JiYuTrainerHooks` 工程,是独立的原生项目边界:只放课堂防护 DLL、课堂窗口修复、广播窗口菜单的 C++ 源码,不依赖 Python 代码即可编译。
 
 `Hooks.dll` 是课堂助手的可选进程内防护模块，提供五类窄接口拦截与一个广播窗口菜单：
 
@@ -11,9 +11,12 @@
 - 监控远程命令：拦截 `CreateProcessW/A`、`WinExec` 与 `ExitWindowsEx`，在被控进程内弹出确认窗口；同一时刻只显示一个对话框，没人处理就一直等待（与上游一致）。
 - 运行白名单：确认窗口的“允许全部运行”会写入 DLL 同目录的 `JiYuKillerOpWhiteList.txt`，下次启动自动放行。
 - 广播窗口右键菜单：在注入进程内子类化标题含“广播/演示/共享”的窗口，提供全屏、还原、置顶与关闭。
+- 课堂窗口：`JiYuTrainerHooks.cpp` 在注入进程内枚举窗口，按上游 `FixWindow` 的规则取消置顶、补上标题栏与边框、把黑屏窗口挪走并隐藏，以及 `FakeFull` 的铺满屏幕与恢复，并把结果写进 `Local\JiyuGuardWindow_<pid>` 共享内存，供桌面端读取。
 
 策略通过命名共享内存 `Local\JiyuGuardPolicy_<pid>` 传递，Python 侧见
-`NeoJiYuTrainer/System/Windows/Guard.py`。DLL 不安装驱动、不写注册表、不改系统设置，
+`NeoJiYuTrainer/System/Windows/Guard.py`；窗口记录与开关放在
+`Local\JiyuGuardWindow_<pid>`，布局见 `JiYuTrainerHooks.h`，Python 侧见
+`NeoJiYuTrainer/Features/Classroom/Windows.py`。DLL 不安装驱动、不写注册表、不改系统设置，
 卸载时恢复全部钩子并释放自身。
 
 ## 构建
@@ -21,7 +24,7 @@
 需要 Windows x64 环境中的 MSVC 与 Windows SDK。仓库开发环境把这些编译器放在容器里，宿主机不安装，容器名固定为 `jiyu-native`：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\NeoJiYuTrainerHooks\Build.ps1
+powershell -ExecutionPolicy Bypass -File .\JiYuTrainerHooks\Build.ps1
 ```
 
 容器怎么来：镜像由 `Pack/Dockerfile.native` 定义，容器参数写在根目录 `compose.yaml`。第一次要先构建镜像，15–20 分钟；之后每次只需 `docker compose up -d`，再跑上面的构建命令：
