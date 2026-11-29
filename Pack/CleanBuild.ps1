@@ -14,7 +14,7 @@ if (
     -not (Test-Path -LiteralPath (Join-Path $root "Pack/Build.ps1") -PathType Leaf) -or
     -not (Test-Path -LiteralPath (Join-Path $root "NeoJiYuTrainer") -PathType Container)
 ) {
-    throw "ProjectRoot 必须指向包含 Pack/Build.ps1 与 NeoJiYuTrainer/ 的项目根目录。"
+    throw "ProjectRoot 必须指向包含 Pack/Build.ps1 与 NeoJiYuTrainerHost/ 的项目根目录。"
 }
 $outputRoot = Join-Path $root "Output"
 

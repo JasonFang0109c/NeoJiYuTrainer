@@ -73,7 +73,7 @@ jobs:
             git cat-file -e "$before^{commit}" 2>$null
             if ($LASTEXITCODE -eq 0) { $range = @("$before..$env:GITHUB_SHA") }
           }
-          $patterns = '^(NeoJiYuTrainer/|NeoJiYuTrainerUI/|Pack/|Scripts/|requirements\.txt|\.github/workflows/)'
+          $patterns = '^(NeoJiYuTrainerHost/|NeoJiYuTrainerUI/|Pack/|Scripts/|requirements\.txt|\.github/workflows/)'
           $selected = ""
           foreach ($sha in (git log --format=%H @range)) {
             $changed = git show --pretty=format: --name-only $sha

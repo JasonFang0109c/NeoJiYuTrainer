@@ -1,7 +1,7 @@
-"""JiYuTrainer 原生内核驱动层（``JiYuTrainerX64.dll``）的 Python 接口。
+"""JiYuTrainer 原生内核驱动层（``NeoJiYuTrainerHostX64.dll``）的 Python 接口。
 
-对应上游 ``JiYuTrainer/DriverLoader.cpp`` 与 ``KernelUtils.cpp``：
-这两份源码原样搬到了仓库的 ``JiYuTrainer/`` 目录，编成 DLL 后由这里调用，
+对应上游 ``NeoJiYuTrainerHost/DriverLoader.cpp`` 与 ``KernelUtils.cpp``：
+这两份源码原样搬到了仓库的 ``NeoJiYuTrainerHost/`` 目录，编成 DLL 后由这里调用，
 所以载入驱动、自保护、内核强杀、内核关机与重启的行为与上游一致。
 
 DLL 缺失时 :func:`available` 返回 False，调用方退回纯 Python 的
@@ -17,7 +17,7 @@ from threading import Lock
 
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
-DLL_NAMES = {8: "JiYuTrainerX64.dll", 4: "JiYuTrainerX86.dll"}
+DLL_NAMES = {8: "NeoJiYuTrainerHostX64.dll", 4: "NeoJiYuTrainerHostX86.dll"}
 _LIBRARY = None
 _LOAD_FAILED = False
 _LOCK = Lock()
@@ -78,7 +78,7 @@ def available() -> bool:
 def missing_message() -> str:
     """DLL 缺失时给用户看的一句话。"""
     return (
-        "缺少原生内核驱动层 %s，请用 JiYuTrainer/Build.ps1 重新构建，"
+        "缺少原生内核驱动层 %s，请用 NeoJiYuTrainerHost/Build.ps1 重新构建，"
         "或从仓库的 Resources/Native 目录补齐" % _dll_name()
     )
 

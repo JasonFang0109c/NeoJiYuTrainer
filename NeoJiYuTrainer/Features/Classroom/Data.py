@@ -32,7 +32,7 @@ INTERVAL_RANGE = (1, 10)
 DEFAULT_ALLOW_TOP = False
 DEFAULT_INCLUDE_FULLSCREEN = True
 DEFAULT_HIDE_BLACK_SCREEN = True
-# 课堂防护位与 JiYuTrainerHooks/Policy.h 的 JIYU_GUARD_* 一一对应。
+# 课堂防护位与 NeoJiYuTrainerHooks/Policy.h 的 JIYU_GUARD_* 一一对应。
 # 默认值与上游「程序配置」一致：允许屏幕监视，阻止远程控制，禁止关闭窗口
 # 与结束进程；监控远程命令默认不开，需要逐条询问时自己勾。
 DEFAULT_GUARD_FLAGS = 2 | 4 | 8

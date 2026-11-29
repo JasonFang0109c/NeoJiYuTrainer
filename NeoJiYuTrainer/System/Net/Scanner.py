@@ -1,7 +1,7 @@
 """局域网主机扫描：地址展开与范围校验，实际探测交给原生库。
 
 同一个网段里主机就算关掉了 ICMP 回显、也没有开 UDP 端口，只要网卡在工作
-就会响应 ARP。ARP 请求由 ``JiYuNetX64.dll``（对应上游 ``JyUdpAttack.cpp``
+就会响应 ARP。ARP 请求由 ``NeoJiYuTrainerNetX64.dll``（对应上游 ``JyUdpAttack.cpp``
 的 ``ScanNetworkIPThread`` 与 ``NetUtils.cpp`` 的 ``GetMacByIP``）多线程发出，
 这里只负责把起止地址展开、校验范围，再把结果交回界面。
 """

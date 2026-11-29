@@ -1,7 +1,7 @@
 """课堂助手的窗口通道。
 
 窗口枚举、样式修复、假全屏与置顶全部由注入学生端进程的
-``JiYuTrainerHooks.dll`` 完成（源码见 ``JiYuTrainerHooks/JiYuTrainerHooks.cpp``，
+``NeoJiYuTrainerHooks.dll`` 完成（源码见 ``NeoJiYuTrainerHooks/NeoJiYuTrainerHooks.cpp``，
 与上游做法一致）。桌面端只负责建共享内存、写开关、读 DLL 写回的窗口快照，
 本进程不再直接调用 user32 改别人的窗口。
 """
@@ -23,8 +23,8 @@ def available():
 # ---------------------------------------------------------------------------
 # 注入后的 DLL 通道
 #
-# 上游把窗口修复放在注入学生端的 JiYuTrainerHooks.dll 里做，本目录的
-# JiYuTrainerHooks.cpp 是同一套逻辑的 C++ 实现。桌面端先在 Local 命名空间建
+# 上游把窗口修复放在注入学生端的 NeoJiYuTrainerHooks.dll 里做，本目录的
+# NeoJiYuTrainerHooks.cpp 是同一套逻辑的 C++ 实现。桌面端先在 Local 命名空间建
 # 一块共享内存，DLL 注入后打开同名映射：桌面端写开关，DLL 写窗口快照。
 # ---------------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ WINDOW_HEADER_SIZE = 28
 
 
 class _WindowHeader(ctypes.Structure):
-    """共享区头，字段顺序与 JiYuTrainerHooks.h 的 JiyuWindowHeader 一致。"""
+    """共享区头，字段顺序与 NeoJiYuTrainerHooks.h 的 JiyuWindowHeader 一致。"""
 
     _fields_ = [
         ("allow_top", ctypes.c_long),

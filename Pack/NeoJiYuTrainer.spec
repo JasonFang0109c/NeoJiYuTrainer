@@ -28,10 +28,10 @@ a = Analysis(
               for name in (
                   "GuardX64.dll",
                   "GuardX86.dll",
-                  "JiYuNetX64.dll",
-                  "JiYuNetX86.dll",
-                  "JiYuTrainerX64.dll",
-                  "JiYuTrainerX86.dll",
+                  "NeoJiYuTrainerNetX64.dll",
+                  "NeoJiYuTrainerNetX86.dll",
+                  "NeoJiYuTrainerHostX64.dll",
+                  "NeoJiYuTrainerHostX86.dll",
                   "LICENSE-JiYuTrainer.txt",
               )
           ]

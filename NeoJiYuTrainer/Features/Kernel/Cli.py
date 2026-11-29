@@ -1,7 +1,7 @@
 """内核关机与内核重启的命令行入口。
 
 对应上游调试命令台里的 ``ssss``（内核关机）与 ``sssr``（内核重启）：
-它们经 ``JiYuTrainerX64.dll`` 调驱动，驱动再用 ``NtShutdownSystem`` 完成动作。
+它们经 ``NeoJiYuTrainerHostX64.dll`` 调驱动，驱动再用 ``NtShutdownSystem`` 完成动作。
 只有驱动已经安装并正在运行时才会成功。
 """
 

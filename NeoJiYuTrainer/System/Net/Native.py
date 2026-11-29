@@ -1,7 +1,7 @@
 """原生网络库：UDP 批量发送与ARP 主动扫描。
 
 对应上游 JiYuTrainer 的 ``JyUdpAttack.cpp`` 与 ``NetUtils.cpp``，编译成
-``JiYuNetX64.dll`` / ``JiYuNetX86.dll`` 放进 ``NeoJiYuTrainer/Resources/Native``。
+``NeoJiYuTrainerNetX64.dll`` / ``NeoJiYuTrainerNetX86.dll`` 放进 ``NeoJiYuTrainer/Resources/Native``。
 “地址 × 报文”的发送内层循环与 ARP 请求的并发都在 C++ 里完成，Python 只负责
 轮次、间隔、进度回调与界面展示。
 """
@@ -11,7 +11,7 @@ import threading
 
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
-# 与 JiYuTrainerNet/JyUdpAttack.h 的 JIYU_NET_HOST_MAX 一致。
+# 与 NeoJiYuTrainerNet/JyUdpAttack.h 的 JIYU_NET_HOST_MAX 一致。
 HOST_LIMIT = 4096
 HOST_IP_LENGTH = 16
 HOST_MAC_LENGTH = 18
@@ -41,7 +41,11 @@ _lock = threading.Lock()
 
 def _dll_name():
     """按解释器位数挑 DLL，与 Hook DLL 的命名方式一致。"""
-    return "JiYuNetX64.dll" if ctypes.sizeof(ctypes.c_void_p) == 8 else "JiYuNetX86.dll"
+    return (
+        "NeoJiYuTrainerNetX64.dll"
+        if ctypes.sizeof(ctypes.c_void_p) == 8
+        else "NeoJiYuTrainerNetX86.dll"
+    )
 
 
 def _declare(library):
@@ -117,7 +121,7 @@ def version():
 def missing_message():
     """原生库缺失时的统一说明。"""
     return (
-        "缺少原生网络库 %s，请用 JiYuTrainerNet/Build.ps1 重新构建，"
+        "缺少原生网络库 %s，请用 NeoJiYuTrainerNet/Build.ps1 重新构建，"
         "或从仓库的 Resources/Native 目录补齐" % _dll_name()
     )
 
