@@ -24,6 +24,17 @@ python -m pip install -r requirements-dev.txt
 
 `requirements-dev.txt` 只放本地开发工具（目前是 ruff），不需要打进 EXE。
 
+## 联网查证
+
+开发过程中遇到不确定或不清楚的内容，随时自己联网搜索，不需要等用户提醒或确认。典型场景：
+
+- 第三方库（`PySide6-Fluent-Widgets`、`ctypes`、`ruff`）的接口、参数含义与版本差异；
+- Windows 接口的行为（窗口样式、令牌、IOCTL、注册表布局、`sc.exe` 参数）；
+- 报错信息的真实含义与常见修法；
+- 上游项目与本项目行为不一致时，先查上游源码与文档再判断。
+
+要求：不确定就查，宁可多查几次也不凭印象写；结论以官方文档或源码为准，把关键依据写进代码注释或文档，便于后来的人复核。查到的内容与本地实测冲突时，以本地实测为准，并在文档里写明差异。
+
 激活后可查看解释器版本或脚本帮助，也可直接使用虚拟环境解释器：
 
 ```powershell
@@ -46,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)，当前处于 `0.y.z` 阶段，完整规则与发布流程见[版本规范](Versioning.md)。
 
-- 权威来源是 `NeoJiYuTrainer/Shared/Version.py` 的 `__version__`；`NeoJiYuTrainer/__init__.py` 只重新导出该值，命令行 `--version` 也读取同一来源，由 `Tests/Pack/TestVersioning.py` 校验。
+- 权威来源是 `NeoJiYuTrainer/Shared/Version.py` 的 `__version__`；`NeoJiYuTrainerHost/__init__.py` 只重新导出该值，命令行 `--version` 也读取同一来源，由 `Tests/Pack/TestVersioning.py` 校验。
 - 新增功能升次版本号，修复升修订号，文档、测试、工作流等不影响产物的改动不递增。
 - nightly 与正式版共用同一版本号；nightly 的显示版本由工作流在基础版本号后追加 7 位提交哈希，带日期的版本号只出现在发布说明与标签里，都不需要手工维护。
 - 正式版通过 Actions 页面的 `Release` 工作流手动发布，不要在本地打标签后手工上传资产。
@@ -67,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 | 改命令行启动或 `NeoJiYuTrainer/Features/*/Cli.py` | 跑 `Tests.Unit.TestCliParser` 及对应的 `Tests.Integration.TestCliCommands`、`Tests.Integration.TestCliLifecycle`、`Tests.Integration.TestEntry` | 截图、构建 |
 | 改 `NeoJiYuTrainerUI/Gui/`、`NeoJiYuTrainer/Start/Gui.py` 或 `NeoJiYuTrainerUI/Features/*/Gui/` 的逻辑（线程、任务分发、信号） | 跑 `Tests.Gui.TestWindow` 加对应界面或业务测试 | 截图（除非外观也变了） |
 | 改 GUI 外观、布局、文案或交互（含功能目录中的 GUI） | 跑 `Tests.Gui.TestWindow` 与对应界面测试，并按需截图确认 | 全量测试 |
-| 改 `Pack/`、`Scripts/`、依赖清单、构建配置 | 实际执行一次[构建](Build.md#构建-exe)，并用构建出的 EXE 冒烟 | 全量测试（除非同时改了 `NeoJiYuTrainer/`） |
+| 改 `Pack/`、`Scripts/`、依赖清单、构建配置 | 实际执行一次[构建](Build.md#构建-exe)，并用构建出的 EXE 冒烟 | 全量测试（除非同时改了 `NeoJiYuTrainerHost/`） |
 | 同时涉及多类 | 取并集，但每一项只做一次 | — |
 
 ```powershell

@@ -1,7 +1,7 @@
 <div align="center">
 <h1>CLI 模式使用说明</h1>
 <p>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly"><img alt="Nightly Build" src="https://img.shields.io/badge/Nightly-Build-blue?style=for-the-badge&logo=githubactions&labelColor=212121"></a>
+   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainerHost/releases/tag/nightly"><img alt="Nightly Build" src="https://img.shields.io/badge/Nightly-Build-blue?style=for-the-badge&logo=githubactions&labelColor=212121"></a>
    <img alt="Single EXE" src="https://img.shields.io/badge/运行-单文件%20EXE-2CA5E0?style=for-the-badge&labelColor=212121">
    <img alt="No Python" src="https://img.shields.io/badge/依赖-无需%20Python-3ddc84?style=for-the-badge&labelColor=212121">
 </p>
@@ -10,14 +10,14 @@
 
 ---
 
-GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) 或 [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) 下载 **NeoJiYuTrainer.exe** 即可。无参数启动打开图形界面；带参数启动运行命令行模式，无需安装 Python 或 PySide6。正式版偏稳定，nightly 随 `main` 更新，两者版本号格式见[版本规范](../Dev/Versioning.md)。
+GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainerHost/releases/tag/nightly) 或 [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainerHost/releases/latest) 下载 **NeoJiYuTrainer.exe** 即可。无参数启动打开图形界面；带参数启动运行命令行模式，无需安装 Python 或 PySide6。正式版偏稳定，nightly 随 `main` 更新，两者版本号格式见[版本规范](../Dev/Versioning.md)。
 
 > **提示**
 > 单文件即可运行，不需要克隆仓库，也不需要安装 Python。双击 EXE 打开 GUI，在终端带参数运行进入 CLI；相对文件路径按终端当前工作目录解析。
 
 ## 使用概览
 
-命令行模式通过命令执行图形界面中的主要操作，包括向一台或多台学生机发送消息或指令、执行设备操作，以及在本机启动反弹终端。命令按界面分组组织：先写分组和子命令，再填写该子命令对应的参数，例如 `remote message` 是文本消息页、`remote device` 是设备操作页、`app uninstall` 是卸载命令。常用参数包括：`-ip` 指定目标地址，`-msg` 指定消息内容，`-c` 指定命令，`--reboot` / `--shutdown` 执行重启或关机；其他以 `--` 开头的选项由对应子命令定义。
+命令行模式通过命令执行图形界面中的主要操作，包括向一台或多台学生机发送消息或指令、执行设备操作，以及在本机启动反弹终端。命令按界面分组组织：先写分组和子命令，再填写该子命令对应的参数，例如 `remote message` 是文本消息页、`remote device` 是设备操作页、`app shutdown` 是内核关机命令。常用参数包括：`-ip` 指定目标地址，`-msg` 指定消息内容，`-c` 指定命令，`--reboot` / `--shutdown` 执行重启或关机；其他以 `--` 开头的选项由对应子命令定义。
 
 ### 术语说明
 
@@ -43,7 +43,6 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `classroom student` | 启停学生端 | 按当前状态启动或结束本机极域学生端，腾出被独占的 4705 端口 |
 | `app shutdown` | 无界面入口（对应上游调试命令台的 `ssss`） | 通过内核驱动关闭本机，驱动没加载时报错退出 |
 | `app reboot` | 无界面入口（对应上游调试命令台的 `sssr`） | 通过内核驱动重启本机，驱动没加载时报错退出 |
-| `app uninstall` | 设置 → 卸载应用 | 删除快捷方式、可选驱动服务与安装目录，`--keep-data` 保留用户数据 |
 
 ### 常见疑问
 
@@ -104,7 +103,7 @@ Windows 10/11。EXE 已包含 Python 运行时，命令行模式无需安装 Pyt
 NeoJiYuTrainer.exe <分组> <子命令> [-ip <目标地址>] [-p <目标端口>] <该页面的参数>
 ```
 
-先写分组与子命令，再跟这个页面的参数。`-ip` 只有需要目标的功能才要求，默认 UDP 端口为 `4705`；`app uninstall` 与 `classroom student` 不需要目标地址。无参数启动会打开 GUI，带 `-h`、`--version` 或其他参数时运行 CLI；GUI 的启动与操作见 [GUI 模式使用说明](Gui.md)。
+先写分组与子命令，再跟这个页面的参数。`-ip` 只有需要目标的功能才要求，默认 UDP 端口为 `4705`；`app shutdown` / `app reboot` 与 `classroom student` 不需要目标地址。无参数启动会打开 GUI，带 `-h`、`--version` 或其他参数时运行 CLI；GUI 的启动与操作见 [GUI 模式使用说明](Gui.md)。
 
 在命令提示符（cmd）中可直接运行：
 
@@ -143,7 +142,6 @@ start /wait NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Hello"
 | `remote scan` | `remote scan`、`remote scan --start 192.168.1.1 --end 192.168.1.50` |
 | `app shutdown` | `app shutdown` |
 | `app reboot` | `app reboot` |
-| `app uninstall` | `app uninstall`、`app uninstall --keep-data` |
 
 子命令之后的参数见下方“参数参考”。旧的扁平写法已移除；原命令需要迁移为对应的分组子命令，例如 `-ip 地址 -msg 内容` 改为 `remote message -ip 地址 -msg 内容`。
 
@@ -236,23 +234,15 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 
 ### app shutdown（内核关机）
 
-没有额外参数。调用 `JiYuTrainerX64.dll` 里的 `JiyuKernelShutdown`，由驱动执行 `NtShutdownSystem(ShutdownPowerOff)`。驱动没有安装、没有启动或系统不支持时打印失败提示并返回退出码 1，不会退回用户态关机。
+没有额外参数。调用 `NeoJiYuTrainerHostX64.dll` 里的 `JiyuKernelShutdown`，由驱动执行 `NtShutdownSystem(ShutdownPowerOff)`。驱动没有安装、没有启动或系统不支持时打印失败提示并返回退出码 1，不会退回用户态关机。
 
 ### app reboot（内核重启）
 
 与上一节相同，动作改为重启（`NtShutdownSystem(ShutdownReboot)`）。
 
-### app uninstall（卸载应用）
-
-| 参数 | 类型 | 默认值 | 用途与说明 |
-| --- | --- | --- | --- |
-| `--keep-data` | 开关 | 关 | 保留 `Data`；不写该选项时连同备注、设置与日志一起删除 |
-
-只允许在打包后的 EXE 中执行：源码运行时没有可清理的安装目录，会直接返回提示。卸载会删除桌面与开始菜单快捷方式，尝试停止并删除 `JiyuGuardDriver` 服务，然后安排退出后清理 EXE 所在目录；建议先关闭正在运行的程序。
-
 ### 从旧命令迁移
 
-旧的扁平命令不再支持；请使用对应的分组子命令。例如，原 `-e r` 改为 `remote device --reboot`，`-e g` 改为 `app uninstall`，`--start-student` 改为 `classroom student --start`。原来一次组合的多项操作需要分别执行多个子命令。分组名也统一成界面称呼：原 `restriction student` 改为 `classroom student`。
+旧的扁平命令不再支持；请使用对应的分组子命令。例如，原 `-e r` 改为 `remote device --reboot`，`--start-student` 改为 `classroom student --start`。原来一次组合的多项操作需要分别执行多个子命令。分组名也统一成界面称呼：原 `restriction student` 改为 `classroom student`。
 
 ## 目标地址格式
 

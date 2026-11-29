@@ -34,7 +34,7 @@ python -m pip install -r requirements-dev.txt
 | `.github/workflows/` 目录 | 全小写 | GitHub Actions 只认这个目录名;目录里的工作流文件名仍用大驼峰 |
 | `__init__.py`、`__main__.py` | 固定 | Python 包与入口的固定名字 |
 | `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`.gitignore`、`.gitattributes`、`.gitmessage`、`AGENTS.md`、`README.md`、`LICENSE` | 固定 | 工具与平台按名字识别 |
-| `JiYuTrainerHooks/Mhook/`、`JiYuTrainerHooks/DisasmLib/` 内部文件 | 原样 | 第三方裸源码,保持与本家一致,便于比对升级 |
+| `NeoJiYuTrainerHooks/Mhook/`、`NeoJiYuTrainerHooks/DisasmLib/` 内部文件 | 原样 | 第三方裸源码,保持与本家一致,便于比对升级 |
 | `Pack/Hooks/` 里的 PyInstaller 钩子 | 固定 `hook-<模块名>.py` | PyInstaller 按文件名识别钩子 |
 | 构建产物 | 由打包脚本决定 | `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Debug-<版本号>.exe` |
 | 运行数据文件名 | 大驼峰，`settings.json` 例外 | `Log/Runtime.log`、`Log/Cli.log`、`Log/Fatal.log`、`Log/Pending.txt`、`CrashInfo-<时间>.txt`；`settings.json` 是既有数据契约，保持小写 |

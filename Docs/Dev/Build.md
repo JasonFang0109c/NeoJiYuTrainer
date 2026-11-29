@@ -29,7 +29,7 @@ python -m pip install -r requirements.txt
 | 环境 | 用途 | 不装的后果 |
 | --- | --- | --- |
 | Python 3.13 + `.venv` | 跑界面、命令行、测试、打包 EXE | 无法开发和构建 |
-| Docker Desktop（Windows 容器模式） | 编译 `JiYuTrainer/`、`JiYuTrainerHooks/`、`JiYuTrainerNet/` 与 `JiYuTrainerDriver/` 里的 C/C++ 源码 | 只改 Python 与界面时不受影响；仓库里已有预编译的 DLL 与 SYS，普通打包不需要它 |
+| Docker Desktop（Windows 容器模式） | 编译 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/` 与 `NeoJiYuTrainerDriver/` 里的 C/C++ 源码 | 只改 Python 与界面时不受影响；仓库里已有预编译的 DLL 与 SYS，普通打包不需要它 |
 
 Docker 装好后执行 `docker compose up -d` 启动编译容器，准备方式见下一节。
 
@@ -79,7 +79,7 @@ docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\Program Fi
 | 命令行帮助 | `python -m NeoJiYuTrainer -h` |
 | 虚拟环境启动脚本 | `powershell -ExecutionPolicy Bypass -File .\Scripts\RunGui.ps1` |
 
-`NeoJiYuTrainer/__main__.py` 保留统一入口，并交给 `NeoJiYuTrainer/Start/Service.py` 分流：无参数时调用 `NeoJiYuTrainer/Start/Gui.py`，带参数时调用 `NeoJiYuTrainer/Start/Cli.py`。运行时代码集中在 `NeoJiYuTrainer/`：`Features/` 按功能组织业务与 CLI/GUI 适配，`Packets/` 负责报文编解码，`System/` 负责网络和 Windows 适配，`Shared/` 保存配置、日志与版本等公共基础，`Gui/` 提供通用界面组件与装配。EXE 以普通用户权限启动，避免在终端运行 CLI 时另开提升窗口；只有防火墙操作在未提升时按需通过 UAC 启动隐藏助手。
+`NeoJiYuTrainer/__main__.py` 保留统一入口，并交给 `NeoJiYuTrainer/Start/Service.py` 分流：无参数时调用 `NeoJiYuTrainer/Start/Gui.py`，带参数时调用 `NeoJiYuTrainer/Start/Cli.py`。运行时代码集中在 `NeoJiYuTrainerHost/`：`Features/` 按功能组织业务与 CLI/GUI 适配，`Packets/` 负责报文编解码，`System/` 负责网络和 Windows 适配，`Shared/` 保存配置、日志与版本等公共基础，`Gui/` 提供通用界面组件与装配。EXE 以普通用户权限启动，避免在终端运行 CLI 时另开提升窗口；只有防火墙操作在未提升时按需通过 UAC 启动隐藏助手。
 
 ## 构建 EXE
 
@@ -109,28 +109,27 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 
 ### 课堂防护原生组件
 
-- 源码在 `JiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `JiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略与防护钩子；`JiYuTrainerHooks.cpp` 与同名头文件负责课堂窗口，把上游 `TrainerWorker.cpp` 里的 `EnumDesktopWindows`、`FixWindow`、`FakeFull`、`ManualTop` 搬进学生端进程，导出 `JiyuWindowRefresh`/`JiyuWindowRepair`/`JiyuWindowSetTopmost`/`JiyuWindowSetFakeFull`/`JiyuWindowVersion`，窗口记录与开关放在 `Local\JiyuGuardWindow_<pid>` 共享内存里。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
+- 源码在 `NeoJiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `NeoJiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略与防护钩子；`NeoJiYuTrainerHooks.cpp` 与同名头文件负责课堂窗口，把上游 `TrainerWorker.cpp` 里的 `EnumDesktopWindows`、`FixWindow`、`FakeFull`、`ManualTop` 搬进学生端进程，导出 `JiyuWindowRefresh`/`JiyuWindowRepair`/`JiyuWindowSetTopmost`/`JiyuWindowSetFakeFull`/`JiyuWindowVersion`，窗口记录与开关放在 `Local\JiyuGuardWindow_<pid>` 共享内存里。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
 - 仓库提交 `NeoJiYuTrainer/Resources/Native/GuardX86.dll`、`GuardX64.dll` 的预编译产物，普通 EXE 构建不需要编译器；PyInstaller 通过 `Pack/NeoJiYuTrainer.spec` 一并收集。
-- 只有修改 `Hooks.cpp`、`JiYuTrainerHooks.cpp` 或升级第三方源码时才需要重新编译：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `JiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建全部原生项目时，依次执行 `JiYuTrainer/Build.ps1`、`JiYuTrainerHooks/Build.ps1`、`JiYuTrainerNet/Build.ps1` 与 `JiYuTrainerDriver/Build.ps1`。
+- 只有修改 `Hooks.cpp`、`NeoJiYuTrainerHooks.cpp` 或升级第三方源码时才需要重新编译：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `NeoJiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建全部原生项目时，依次执行 `NeoJiYuTrainerHost/Build.ps1`、`NeoJiYuTrainerHooks/Build.ps1`、`NeoJiYuTrainerNet/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
 
 ### 原生网络库
 
-- 源码在 `JiYuTrainerNet/`（对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`JyUdpAttack.cpp` 是 UDP 批量发送与 ARP 扫描的主体，`NetUtils.cpp` 是从上游照搬的 `GetIP`/`GetMacByIP`/`IPToStringW`，`JiYuNetApi.cpp` 只做 `extern "C"` 导出。导出四个：`JiyuNetSend`、`JiyuNetSendBatch`、`JiyuNetScanARP`、`JiyuNetVersion`。
-- 重新编译：容器起来后执行 `JiYuTrainerNet/Build.ps1`，用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Net/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。运行 `JiYuNetX64.dll` 的机器不需要额外运行库（`/MT` 静态链接）。
+- 源码在 `NeoJiYuTrainerNet/`（对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`JyUdpAttack.cpp` 是 UDP 批量发送与 ARP 扫描的主体，`NetUtils.cpp` 是从上游照搬的 `GetIP`/`GetMacByIP`/`IPToStringW`，`JiYuNetApi.cpp` 只做 `extern "C"` 导出。导出四个：`JiyuNetSend`、`JiyuNetSendBatch`、`JiyuNetScanARP`、`JiyuNetVersion`。
+- 重新编译：容器起来后执行 `NeoJiYuTrainerNet/Build.ps1`，用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Net/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。运行 `NeoJiYuTrainerNetX64.dll` 的机器不需要额外运行库（`/MT` 静态链接）。
 
 ### 原生主程序层
 
-- 源码在 `JiYuTrainer/`（与上游 JiYuTrainer 的主程序目录同名）：`DriverLoader.cpp`、`KernelUtils.cpp`、`TrainerWorker.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`SettingHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp`、`CAutoLock.cpp`、`TxtUtils.cpp` 都是从上游原样复制的；`App.cpp` 是去掉界面的宿主（额外建了一个 message-only 窗口，供课堂助手的两秒定时器使用），`JiYuApi.cpp` 只把上面这些函数导出成 C 接口。
-- 导出三十四个：驱动相关的十一个（`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuDriverLoad`、`JiyuDriverUnload`、`JiyuDriverReady`、`JiyuDriverSelfProtect`、`JiyuDriverUnloadSelfProtect`、`JiyuKernelKill`、`JiyuKernelShutdown`、`JiyuKernelReboot`、`JiyuDriverClose`），课堂助手的 `JiyuTrainerSetHookerPath` 与 `JiyuClassroomStart/Stop/Running/StudentPid/Kill/Rerun/RepairWindows/FakeFull/Topmost/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close/RefreshSettings`，以及设置层的 `JiyuSettingGetInt/SetInt/GetBool/SetBool/GetStr/SetStr/Has` 与 `JiyuHotkeyToKeyCode`。
-- 早先的驱动导出说明保留如下：`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuDriverLoad`、`JiyuDriverUnload`、`JiyuDriverReady`、`JiyuDriverSelfProtect`、`JiyuDriverUnloadSelfProtect`、`JiyuKernelKill`、`JiyuKernelShutdown`、`JiyuKernelReboot`、`JiyuDriverClose`。
-- 重新编译：执行 `JiYuTrainer/Build.ps1`，脚本会把 `JiYuTrainer/` 与同级 `JiYuTrainerDriver/` 的头文件一起拷进容器（`KernelUtils.cpp` 用相对路径引 `../JiYuTrainerDriver/IoCtl.h`），产物落在 `Build/Native/JiYuTrainer/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。
+- 源码在 `NeoJiYuTrainerHost/`（对应上游 `JiYuTrainer/` 里的同名文件）：`DriverLoader.cpp`、`KernelUtils.cpp`、`TrainerWorker.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp`、`CAutoLock.cpp`、`TxtUtils.cpp` 都是从上游原样复制的；`App.cpp` 是去掉界面的宿主（额外建了一个 message-only 窗口，供课堂助手的两秒定时器使用），`JiYuApi.cpp` 只把上面这些函数导出成 C 接口。
+- 导出二十六个：驱动相关的十一个（`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuDriverLoad`、`JiyuDriverUnload`、`JiyuDriverReady`、`JiyuDriverSelfProtect`、`JiyuDriverUnloadSelfProtect`、`JiyuKernelKill`、`JiyuKernelShutdown`、`JiyuKernelReboot`、`JiyuDriverClose`），课堂助手的 `JiyuTrainerSetHookerPath` 与 `JiyuClassroomStart/Stop/Running/StudentPid/Kill/Rerun/RepairWindows/FakeFull/Topmost/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`。
+- 重新编译：执行 `NeoJiYuTrainerHost/Build.ps1`，脚本会把 `NeoJiYuTrainerHost/` 与同级 `NeoJiYuTrainerDriver/` 的头文件一起拷进容器（`KernelUtils.cpp` 用相对路径引 `../NeoJiYuTrainerDriver/IoCtl.h`），产物落在 `Build/Native/NeoJiYuTrainerHost/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。
 - 缺少这两个 DLL 时，发送与扫描都会给出中文提示而不是静默降级，界面上的“局域网扫描”与文本消息发送会明确报错，因此改动原生网络代码后必须同步产物。
 - `Build/Native/Hooks/` 里只有 `GuardX64.dll` 与 `GuardX86.dll` 两个产物，构建脚本不再生成任何自测程序。
 
 ### 内核驱动（可选）
 
-- 源码在 `JiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `JiYuTrainerDriver`）：`Driver.c` 是 WDM 驱动入口，`Protect.c` 用 `ObRegisterCallbacks` 阻止其它进程结束受保护进程，`UnExp.c` 定位未导出例程做逐线程强杀，`IoCtl.h` 定义设备名与请求结构。
-- 在同一个 `jiyu-native` 容器内执行 `JiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集。
+- 源码在 `NeoJiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `NeoJiYuTrainerDriver`）：`Driver.c` 是 WDM 驱动入口，`Protect.c` 用 `ObRegisterCallbacks` 阻止其它进程结束受保护进程，`UnExp.c` 定位未导出例程做逐线程强杀，`IoCtl.h` 定义设备名与请求结构。
+- 在同一个 `jiyu-native` 容器内执行 `NeoJiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集。
 - 驱动默认不加载、不安装服务；只有用户在“设置 → 内核驱动（可选）”里显式启用才调用 `sc.exe` 创建并启动 `JiyuGuardDriver`。测试时必须使用可丢弃的隔离虚拟机或启用了测试签名的环境，宿主机不要加载未通过微软正式签名的驱动。
 - 测试签名用 `Pack/SignDriver.ps1`：脚本在当前用户证书库生成 `CN=JiYuGuard Test` 代码签名证书，导出到 `Build/Signing/`，再调用容器内的 x86 `signtool.exe` 给 `NeoJiYuTrainer/Resources/Native/Driver/JiYuGuardDriver.sys` 签名；签名后重新执行 `Pack/Build.ps1` 打包。整个 `Build/` 被删除后重新签名会得到一张新证书（指纹随之改变），目标机器要重新导入新的 cer。目标机器需要管理员导入 `Build/Signing/JiYuGuardTest.cer` 到 `LocalMachine\Root` 与 `LocalMachine\TrustedPublisher`，并以管理员执行 `bcdedit /set Testsigning on` 后重启，Secure Boot 必须关闭。
 - 驱动加载失败、系统未开启测试签名或权限不足时，课堂防护与其它纯用户态功能不受影响。
@@ -156,7 +155,7 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1
 powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 ```
 
-清理脚本只接受包含 `Pack/Build.ps1` 与 `NeoJiYuTrainer/` 的项目根目录，并按下表删除固定目标。构建前请关闭正在运行的 EXE；若检测到项目旧 EXE 仍在运行，脚本会报错并中止构建。
+清理脚本只接受包含 `Pack/Build.ps1` 与 `NeoJiYuTrainerHost/` 的项目根目录，并按下表删除固定目标。构建前请关闭正在运行的 EXE；若检测到项目旧 EXE 仍在运行，脚本会报错并中止构建。
 
 | 清理目标 | 说明 |
 | --- | --- |
@@ -165,7 +164,7 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 | `Output/Data/Log/`（整个目录） | 清理 EXE 数据目录中的运行日志与崩溃报告 |
 | `Data/Log/`（整个目录） | 清理源码运行目录中的运行日志与崩溃报告 |
 | `.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/` | 清除工具缓存与覆盖率结果 |
-| `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`Tests/` 下的 `__pycache__/` | 清除源码字节码缓存，不遍历 `.venv/` |
+| `NeoJiYuTrainerHost/`、`Pack/`、`Scripts/`、`Tests/` 下的 `__pycache__/` | 清除源码字节码缓存，不遍历 `.venv/` |
 
 **明确保留 `settings.json`、备注和其他运行数据**：脚本仅删除上表列出的 `Log` 目录，不删除 `Data/` 目录，也不会递归清理 `Output/`。由于脚本会删除旧 EXE，不要在构建完成后再次运行；验证产生的截图、脚本与数据目录按下一节处理。需要干净的验证环境时改用临时数据目录（截图验证用 `Build/VerifyGuiData`）。
 
@@ -199,7 +198,7 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 
 `_is_qt_translation` 另外滤掉 `PySide6	ranslations` 下的 `.qm`：Qt 自带翻译只有显式 `QTranslator` 加载才生效，界面用的是组件库自带的中文资源。过滤按文件名比对，`_stem` 会去掉扩展名与 ABI 后缀，因此 `_avif.cp313-win_amd64.pyd` 这类带后缀的扩展模块也能命中。
 
-改动这份清单前先确认运行期确实不加载：`pyi-archive_viewer -l Output/NeoJiYuTrainer-<显示版本>.exe` 看打进包里的文件，`pyi-archive_viewer -r -b` 看 Python 模块清单。裁剪后必须启动一次打包版界面，并跑 `-h`、`app uninstall`、`classroom student --list`，确认平台插件、图标与命令行都没坏。按当前清单，两份 EXE 从 84 MB 降到 62 MB 左右。
+改动这份清单前先确认运行期确实不加载：`pyi-archive_viewer -l Output/NeoJiYuTrainer-<显示版本>.exe` 看打进包里的文件，`pyi-archive_viewer -r -b` 看 Python 模块清单。裁剪后必须启动一次打包版界面，并跑 `-h`、`app shutdown`、`classroom student --list`，确认平台插件、图标与命令行都没坏。按当前清单，两份 EXE 从 84 MB 降到 62 MB 左右。
 
 ## 运行数据
 
@@ -224,14 +223,14 @@ EXE 在其所在目录创建 `data` 子文件夹，目录内容与不可写时�
 
 ### Nightly Build
 
-- 推送到 `main` 时按改动路径决定是否运行：只有 `NeoJiYuTrainer/`（含 `NeoJiYuTrainer/Resources/`）、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件本身发生变化才会触发，纯文档与测试改动不会重新编译 EXE。
+- 推送到 `main` 时按改动路径决定是否运行：只有 `NeoJiYuTrainerHost/`（含 `NeoJiYuTrainer/Resources/`）、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件本身发生变化才会触发，纯文档与测试改动不会重新编译 EXE。
 - 也可在 Actions 页面选择该工作流并点击 `Run workflow` 手动运行，手动运行需选择 `main` 分支才会发布；手动运行不受路径过滤限制。
 - 工作流文件首次进入默认分支后，Actions 页面才会显示手动运行入口。
 - 在 `windows-latest` 上使用 Python 3.13 安装依赖、执行离线检查（见[验证](Contributing.md#验证)）并运行 `Pack/Build.ps1 -Clean`；构建脚本直接产出 `Output/NeoJiYuTrainer-<显示版本>.exe` 与对应的调试版本，工作流再据此准备 `dist/` 下的资产。
 - 构建成功后更新标签为 `nightly`、标题为 `Nightly Build <版本>` 的预发布版本，资产只有两个：`NeoJiYuTrainer-<显示版本>.exe` 与 `NeoJiYuTrainer_Debug-<显示版本>.exe`，显示版本是基础版本号加提交哈希（如 `0.1.0-1a8ede3`）。不再发布固定名副本，避免每次推送都在发布页额外保留两个文件（GUI 与 CLI 共用同一个 EXE，调试版只差日志等级）。
 - 发布说明包含版本号、构建时间、工作流运行记录、两个资产的 SHA256，`Commits` 章节列出本次构建对应的那条提交。
 - 路径过滤按整个推送的 `before..head` 判定，因此把文档提交与代码提交一起推送时仍会构建；`Commits` 章节据此说明本次构建实际包含哪些改动。
-- 同一天内重复构建不新建发布：先比对现有 `nightly` 预发布的标题是否含本次的日期后缀，相同就原地更新资产与说明，标签 `nightly` 与下载地址 `https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly` 都保持不变。
+- 同一天内重复构建不新建发布：先比对现有 `nightly` 预发布的标题是否含本次的日期后缀，相同就原地更新资产与说明，标签 `nightly` 与下载地址 `https://github.com/JasonFang0109c/NeoJiYuTrainerHost/releases/tag/nightly` 都保持不变。
 - 只有日期变了（例如旧的是 `-nightly.20261103`、新的是 `-nightly.20261104`）才删除旧预发布与 `nightly` 标签再重新创建，保证每天最多一次新的发布通知，不让关注者的动态被每次推送刷屏。
 - 日期取自构建版本号的 `-nightly.YYYYMMDD` 后缀，与产物里记录的日期同源；后缀按 UTC 计日，不受运行器时区与本地时区影响。
 - 资产名带提交哈希，每次构建都是新名字，`overwrite_files` 覆盖不到旧名字，因此复用当天的预发布前会先删掉全部已有资产；同一天内发布维护的历史说明由本次构建的说明整体覆盖，资产始终是两个文件。
@@ -250,7 +249,7 @@ EXE 在其所在目录创建 `data` 子文件夹，目录内容与不可写时�
 
 ## 验证
 
-验证按改动范围选择，完整规则、命令与残留清理见[开发与提交规范](Contributing.md#验证)。与构建相关的只有一条硬要求：改动 `Pack/`、`Scripts/`、依赖清单或 `NeoJiYuTrainer/` 后必须实际构建，并用产出的 EXE 冒烟——`Output\NeoJiYuTrainer-<显示版本>.exe --version`、`-h`，再打开一次图形界面确认平台插件、图标与命令行都没坏。
+验证按改动范围选择，完整规则、命令与残留清理见[开发与提交规范](Contributing.md#验证)。与构建相关的只有一条硬要求：改动 `Pack/`、`Scripts/`、依赖清单或 `NeoJiYuTrainerHost/` 后必须实际构建，并用产出的 EXE 冒烟——`Output\NeoJiYuTrainer-<显示版本>.exe --version`、`-h`，再打开一次图形界面确认平台插件、图标与命令行都没坏。
 
 没有第二台测试设备时，可另外运行本机 IP 自测：
 
