@@ -13,7 +13,7 @@ DOCUMENTS = [
 
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 BLOB = re.compile(
-    r"https://github\.com/[^/\s\"']+/NeoJiYuTrainer/blob/[^/\s\"']+/([^\s)\"']+)"
+    r"https://github\.com/[^/\s\"']+/NeoJiYuTrainerHost/blob/[^/\s\"']+/([^\s)\"']+)"
 )
 HEADING = re.compile(r"#{1,6}\s+(.*)")
 

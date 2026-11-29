@@ -1,4 +1,4 @@
-"""原生内核驱动层（JiYuTrainerX64.dll）的接口测试。"""
+"""原生内核驱动层（NeoJiYuTrainerHostX64.dll）的接口测试。"""
 
 import ctypes
 import unittest
@@ -48,8 +48,8 @@ class LoadTests(unittest.TestCase):
 
     def test_dll_name_follows_pointer_size(self):
         with patch.object(ctypes, "sizeof", return_value=4):
-            self.assertEqual(kernel._dll_name(), "JiYuTrainerX86.dll")
-        self.assertEqual(kernel._dll_name(), "JiYuTrainerX64.dll")
+            self.assertEqual(kernel._dll_name(), "NeoJiYuTrainerHostX86.dll")
+        self.assertEqual(kernel._dll_name(), "NeoJiYuTrainerHostX64.dll")
 
 
 class ExportTests(unittest.TestCase):

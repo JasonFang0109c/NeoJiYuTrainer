@@ -26,7 +26,7 @@ class NightlyWorkflowTests(unittest.TestCase):
     def test_workflow_skips_docs_only_changes(self):
         self.assertIn("paths:", self.workflow)
         for pattern in (
-            '"NeoJiYuTrainer/**"',
+            '"NeoJiYuTrainerHost/**"',
             '"Pack/**"',
             '"Scripts/**"',
             '"requirements.txt"',
@@ -165,7 +165,7 @@ class NightlyWorkflowTests(unittest.TestCase):
         for path in (
             "Docs/Dev/Build.md",
             "Tests/Integration/TestEntry.py",
-            "JiYuTrainerHooks/Build.ps1",
+            "NeoJiYuTrainerHooks/Build.ps1",
         ):
             with self.subTest(path=path):
                 self.assertIsNone(pattern.match(path))
@@ -292,7 +292,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             'git rev-parse -q --verify "refs/tags/v${version}"', self.workflow
         )
         self.assertIn("NeoJiYuTrainer/Shared/Version.py", self.workflow)
-        self.assertNotIn("NeoJiYuTrainer/core/constants.py", self.workflow)
+        self.assertNotIn("NeoJiYuTrainerHost/core/constants.py", self.workflow)
         self.assertIn("正式版版本号不能带预发布后缀", self.workflow)
 
     def test_release_creates_semver_tag_and_marks_latest(self):
