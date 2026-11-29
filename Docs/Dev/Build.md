@@ -161,8 +161,11 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 | 清理对象 | 处理方式 |
 | --- | --- |
 | 一次性脚本（探针、批量替换、截图、临时校验） | 用完立即删除，不留到下一次改动 |
-| `Build/` 整个目录 | 直接删除，或交给 `Pack/CleanBuild.ps1 -WhatIf` 预览后删除；目录里的一切都可由构建脚本重建 |
+| `Build/` 整个目录 | 收尾时执行 `Pack/CleanBuild.ps1 -KeepExecutables`；目录里的一切都可由构建脚本重建，`-WhatIf` 可先预览 |
+| `Data/` 与 `Output/Data/` | 同一个脚本只删其中的 `Log/`；目录里没有别的东西时连空目录一起删，免得项目根看起来像还有运行残留 |
 | 工具缓存与字节码：`.ruff_cache/`、`.pytest_cache/`、`.coverage`、`__pycache__/` | 同上，由清理脚本统一删除 |
+
+`Pack/Build.ps1` 在每次构建前会自动调用同一个脚本（不带 `-KeepExecutables`），把上一轮的 EXE 也一并删掉，避免两个版本的产物混在 `Output/`；收尾清理要保留最近一轮 EXE 用于冒烟，所以手动执行时加上 `-KeepExecutables`。
 
 **保留**：`Output/Data/`（用户备注、设置与日志，任何时候都不删）。构建产物 `Output/*.exe` 保留最近一轮用于冒烟，下一轮构建前由清理脚本删除。`Build/Signing/` 里是测试签名证书与 `signtool` 批处理，删掉后由 `Pack/SignDriver.ps1` 重新签发，不需要手工备份。
 
