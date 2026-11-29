@@ -59,6 +59,7 @@ class FilePage(Page):
         row.addWidget(self.count_label)
         # 说明挂在页标题行里会被顶部导航容器整行隐藏，所以放在控件行内。
         self.info_button = info_button(
+            "可一次添加多个文件或整个文件夹，勾选后点击“传送文件”。"
             "勾选项发送到目标桌面并保留文件夹结构；目标需支持远程命令和 curl。",
             self.content_card,
         )
@@ -78,13 +79,6 @@ class FilePage(Page):
         )
         row.addWidget(self.choose_folder_button)
         self.content_card.body.addLayout(row)
-
-        self.empty_label = CaptionLabel(
-            "尚未选择文件。可一次添加多个文件或整个文件夹，勾选后点击“传送文件”。",
-            self.content_card,
-        )
-        self.empty_label.setWordWrap(True)
-        self.content_card.body.addWidget(self.empty_label)
 
         self.tree = FileTreeWidget(self.content_card)
         self.tree.setObjectName("transferFileTree")
@@ -163,7 +157,6 @@ class FilePage(Page):
         for _, relative, _ in added:
             states[relative.casefold()] = True
         self._rebuild_tree(states)
-        self.empty_label.hide()
         self.tree.show()
         self.footer.set_status("已添加 %d 个文件" % len(added))
         return len(added), sum(size for _, _, size in added)
@@ -232,7 +225,6 @@ class FilePage(Page):
         self._rebuild_tree(states)
         if not self.items:
             self.tree.hide()
-            self.empty_label.show()
         self.footer.set_status("已移除 %d 个文件" % len(removed))
         return removed
 

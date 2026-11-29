@@ -141,17 +141,16 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertEqual(self.page.table.item(0, 0).text(), "屏幕广播")
         self.assertEqual(self.page.table.item(0, 1).text(), "广播")
         self.assertEqual(self.page.table.item(1, 1).text(), "黑屏")
-        self.assertIn("发现 2 个课堂窗口", self.page.status.text())
-        self.assertIn("17600", self.page.status.text())
+        # 页面顶部不再有单独的状态卡，状态只从表格里看。
+        self.assertFalse(hasattr(self.page, "status"))
 
     def test_snapshot_without_student(self):
         self.page.set_snapshot(_snapshot([], running=False))
         self.assertEqual(self.page.table.rowCount(), 0)
-        self.assertIn("没有正在运行的学生端", self.page.status.text())
 
     def test_snapshot_on_unsupported_system(self):
         self.page.set_snapshot(_snapshot([], running=False, supported=False))
-        self.assertIn("不支持窗口操作", self.page.status.text())
+        self.assertEqual(self.page.table.rowCount(), 0)
 
     def test_password_success_and_failure(self):
         self.password_page.set_password(

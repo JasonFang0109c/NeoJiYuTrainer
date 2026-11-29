@@ -1991,6 +1991,7 @@ class GuiTests(unittest.TestCase):
         self.assertIs(page.info_button.parent(), page.content_card)
         self.assertEqual(
             page.info_button.toolTip(),
+            "可一次添加多个文件或整个文件夹，勾选后点击“传送文件”。"
             "勾选项发送到目标桌面并保留文件夹结构；目标需支持远程命令和 curl。",
         )
         self.assertEqual(page.info_button.size().width(), 28)

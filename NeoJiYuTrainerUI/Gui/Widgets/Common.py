@@ -252,6 +252,40 @@ def page_heading(layout, title, action=None):
     return label
 
 
+def card_heading(card, title, hint=None, parent=None):
+    """在卡片顶部插入“标题 + 可选信息图标”的一行。
+
+    ``hint`` 不为空时，说明文字收进标题右侧的信息图标，鼠标悬停才展开，
+    卡片里只留控件本身，避免每张卡都先摆一段解释。整行装成单独控件再加
+    进 ``card.body``，这样 ``body`` 的布局项仍是控件而不是子布局，按布局
+    项取标签的既有页面测试不受影响。返回标题标签本身，方便调用方改字号。
+    """
+    holder = QWidget(parent or card)
+    row = QHBoxLayout(holder)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    label = BodyLabel(title, holder)
+    row.addWidget(label)
+    if hint:
+        holder.info_button = info_button(hint, holder)
+        row.addWidget(holder.info_button)
+    row.addStretch()
+    card.body.addWidget(holder)
+    return label
+
+
+def hint_row(text, hint, parent):
+    """小标题行：说明标签在左，信息图标在右，整行作为一个控件返回。"""
+    holder = QWidget(parent)
+    row = QHBoxLayout(holder)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(6)
+    row.addWidget(CaptionLabel(text, holder))
+    row.addWidget(info_button(hint, holder))
+    row.addStretch()
+    return holder
+
+
 class FluentCard(SimpleCardWidget):
     """按 WinUI 3 的卡片资源绘制圆角、填充与描边。
 

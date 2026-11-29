@@ -217,7 +217,7 @@ NeoJiYuTrainer/
 - `NeoJiYuTrainerUI/Gui/Window/Main.py` 的 `MainWindow` 显式创建页面和服务、连接信号并保留 Qt 槽与事件入口；具体交互交给 `Gui/Service.py`、`Gui/Menu/Service.py`、`Gui/Workers/Service.py`、`Gui/Window/Service.py`、`Gui/Window/Tray.py` 和各页面目录的 `Service.py`。
 - 页面位于 `NeoJiYuTrainerUI/Features/<功能>/Gui/Page.py`,与核心包同名功能目录一一对应;同目录的 `Service.py` 负责页面内交互协调,需要 Qt 信号适配时放同目录的 `Data.py`。界面只调用核心包的服务与数据约定,不导入核心包内部的私有实现,也不把 Qt 对象传回核心包。
 - 导航常量位于 `Gui/Window/Data.py`，`Gui/Menu/Service.py` 注册一级入口、页面路由与返回按钮；`Gui/Menu/Sidebar.py` 处理侧边栏绘制、宽度动画与顶部工具按钮排列。侧边栏只有一级入口，组内页面由 `TabbedPage` 用 `Pivot` 承载。
-- `Gui/Widgets/Common.py` 提供 `FluentCard`、`FluentDialog`、`FluentComboBox`、浮出层圆角的覆盖函数，连接参数与任务栏；`Gui/Widgets/Page.py` 提供页面基类、文件树和日志表格；`Gui/Theme.py` 集中保存视觉数值。
+- `Gui/Widgets/Common.py` 提供 `FluentCard`、`FluentDialog`、`FluentComboBox`、浮出层圆角的覆盖函数，页面与卡片的标题行（`page_heading`、`card_heading`、`hint_row`）与标题旁的解释按钮（`info_button`），连接参数与任务栏；`Gui/Widgets/Page.py` 提供页面基类、文件树和日志表格；`Gui/Theme.py` 集中保存视觉数值。
 - `Gui/Workers/Tasks.py` 定义后台线程与结果信号，`Gui/Workers/Service.py` 管理排队、取消和线程收尾。失败信号携带异常消息与堆栈，由 GUI 主线程恢复界面状态。
 - 只有 `Gui/Data.py` 的 `ConnectionState` 属于跨页面共用数据；设备备注的数据约定与业务在 `Features/Names/Data.py`、`Service.py`，`Features/Names/Gui/Data.py` 的 `DeviceAliasStore` 只做 Qt 信号适配；日志实体在 `Features/Logs/Data.py`，带线程通知与持久化的 `LogStore` 位于 `Features/Logs/Gui/Data.py`；设置键与存储入口在 `Features/Settings/Data.py`、`Service.py`，页面在 `Features/Settings/Gui/Page.py`。
 - `settings.json` 中的 `core`、`gui` 分组是既有持久化格式，不随源代码目录划分改变。通用 JSONC 与分组存储分别由 `Shared/Config.py`、`Shared/Settings.py` 提供。

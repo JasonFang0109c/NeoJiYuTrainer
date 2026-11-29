@@ -37,6 +37,7 @@ from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentComboBox,
     SectionCard,
+    card_heading,
     clear_scroll_background,
     page_heading,
 )
@@ -181,13 +182,12 @@ class SettingsPage(Page):
 
         settings_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         settings_card.setObjectName("settingsBehaviorCard")
-        settings_card.body.addWidget(BodyLabel("程序配置", self))
-        behavior_hint = CaptionLabel(
+        card_heading(
+            settings_card,
+            "程序配置",
             "关掉窗口以后怎么走，以及记多少日志。",
             self,
         )
-        behavior_hint.setWordWrap(True)
-        settings_card.body.addWidget(behavior_hint)
         close_row = QHBoxLayout()
         close_row.addWidget(setting_label("关闭时最小化到托盘", self))
         close_row.addStretch()
@@ -231,13 +231,12 @@ class SettingsPage(Page):
 
         hotkey_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         hotkey_card.setObjectName("settingsHotkeyCard")
-        hotkey_card.body.addWidget(BodyLabel("快捷键", hotkey_card))
-        hotkey_hint = CaptionLabel(
+        card_heading(
+            hotkey_card,
+            "快捷键",
             "留空表示禁用，格式如 Ctrl+Alt+H，保存后立即生效。",
             hotkey_card,
         )
-        hotkey_hint.setWordWrap(True)
-        hotkey_card.body.addWidget(hotkey_hint)
         self.fake_full_hotkey_edit = LineEdit(hotkey_card)
         self.fake_full_hotkey_edit.setText(fake_full_hotkey)
         self.fake_full_hotkey_edit.setPlaceholderText(DEFAULT_HOTKEY_FAKE_FULL)
@@ -270,13 +269,12 @@ class SettingsPage(Page):
 
         driver_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         driver_card.setObjectName("settingsDriverCard")
-        driver_card.body.addWidget(BodyLabel("内核驱动（可选）", driver_card))
-        driver_hint = CaptionLabel(
+        card_heading(
+            driver_card,
+            "内核驱动（可选）",
             "驱动可能不适用于较新的系统，出现蓝屏等故障时勾选「禁用内核驱动」。",
             driver_card,
         )
-        driver_hint.setWordWrap(True)
-        driver_card.body.addWidget(driver_hint)
         self.driver_status_label = CaptionLabel(
             "未启用。驱动需要管理员权限与测试签名环境。", driver_card
         )
@@ -313,17 +311,14 @@ class SettingsPage(Page):
         self.data_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         data_card = self.data_card
         data_card.setObjectName("settingsDataCard")
-        data_row = QHBoxLayout()
-        data_copy = QVBoxLayout()
-        data_copy.setSpacing(4)
-        data_copy.addWidget(BodyLabel("本地数据", data_card))
-        data_hint = CaptionLabel(
+        card_heading(
+            data_card,
+            "本地数据",
             "删除设备备注、界面设置与运行日志所在的 Data 文件夹。",
             data_card,
         )
-        data_hint.setWordWrap(True)
-        data_copy.addWidget(data_hint)
-        data_row.addLayout(data_copy, 1)
+        data_row = QHBoxLayout()
+        data_row.addStretch()
         self.clear_data_button = PushButton("清除数据", data_card)
         self.clear_data_button.setIcon(FIF.DELETE)
         self.clear_data_button.clicked.connect(
@@ -335,14 +330,17 @@ class SettingsPage(Page):
 
         uninstall_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         uninstall_card.setObjectName("settingsUninstallCard")
-        uninstall_row = QHBoxLayout()
-        uninstall_copy = QVBoxLayout()
-        uninstall_copy.setSpacing(4)
-        uninstall_copy.addWidget(BodyLabel("卸载应用", uninstall_card))
-        uninstall_copy.addWidget(
-            CaptionLabel("删除快捷方式与可选的内核驱动服务。", uninstall_card)
+        card_heading(
+            uninstall_card,
+            "卸载应用",
+            "卸载会删掉桌面与开始菜单里的快捷方式，停止并删除本程序注册的内核驱动服务，"
+            "并按右边的开关决定要不要一并删除 Output/Data 里的备注、设置与日志。"
+            "用 EXE 运行时还会在程序退出后删除程序所在目录，所以别把 EXE 放在还想保留的文件夹里；"
+            "源码运行不会删程序目录。",
+            uninstall_card,
         )
-        uninstall_row.addLayout(uninstall_copy, 1)
+        uninstall_row = QHBoxLayout()
+        uninstall_row.addStretch()
         self.keep_data_switch = SwitchButton(uninstall_card)
         self.keep_data_switch.setChecked(True)
         self.keep_data_switch.setOnText("")
@@ -457,13 +455,12 @@ class SettingsPage(Page):
         """构造高级配置卡片：日常开关与窗口行为。"""
         card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         card.setObjectName("settingsAdvancedCard")
-        card.body.addWidget(BodyLabel("高级配置", card))
-        hint = CaptionLabel(
+        card_heading(
+            card,
+            "高级配置",
             "改动立即保存，下次操作时生效。",
             card,
         )
-        hint.setWordWrap(True)
-        card.body.addWidget(hint)
         self._add_switch_rows(card, self.ADVANCED_SWITCHES)
         return card
 
@@ -471,13 +468,12 @@ class SettingsPage(Page):
         """构造调试配置卡片：结束进程方式、注入方式与心跳开关。"""
         card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         card.setObjectName("settingsDebugCard")
-        card.body.addWidget(BodyLabel("调试配置", card))
-        hint = CaptionLabel(
+        card_heading(
+            card,
+            "调试配置",
             "只影响结束学生端与注入 DLL 的细节，不确定时保持默认。",
             card,
         )
-        hint.setWordWrap(True)
-        card.body.addWidget(hint)
         current_kill = normalize_kill_mode(self.advanced.get("kill_mode"))
         self.kill_mode_box = self._combo_row(
             card,

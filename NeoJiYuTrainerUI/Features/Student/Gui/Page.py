@@ -153,6 +153,7 @@ class StudentProcessPage(Page):
             detail: 第二行的补充说明。
         """
         self.status_icon.setText(icon)
+        self.status_icon.setStyleSheet("color: %s;" % tone_color(tone).name())
         self.status.setText(text)
         self.status.setStyleSheet("color: %s;" % tone_color(tone).name())
         if detail:
@@ -249,10 +250,9 @@ class StudentProcessPage(Page):
         if not count:
             self._set_status(
                 "本机没有正在运行的学生端进程，%d 端口已腾出" % STUDENT_PORT,
-                "ok",
-                "✓",
-                "点“启动学生端”可以重新把它拉起来，恢复极域课堂管理。"
-                + self._port_probe_summary(),
+                "warning",
+                "●",
+                self._port_probe_summary(),
             )
         else:
             decoys = [item for item in self.processes if not item.get("genuine")]
@@ -261,13 +261,13 @@ class StudentProcessPage(Page):
                     self.port_owner,
                     STUDENT_PORT,
                 )
-                tone, icon = "error", "●"
+                tone, icon = "ok", "●"
             else:
                 text = "检测到 %d 个学生端进程，但都没有占用 %d" % (
                     count,
                     STUDENT_PORT,
                 )
-                tone, icon = "warning", "!"
+                tone, icon = "error", "!"
             detail = "共 %d 个学生端进程" % count
             if decoys:
                 detail += (

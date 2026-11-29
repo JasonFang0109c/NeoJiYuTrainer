@@ -38,6 +38,8 @@ from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     ReadableSpinBox,
     SectionCard,
     clear_scroll_background,
+    hint_row,
+    info_button,
     page_heading,
     tool_button,
 )
@@ -169,29 +171,10 @@ class ClassroomWindowPage(ClassroomPane):
         super().__init__("classroom", parent)
 
     def _fill(self, parent):
-        self.content.addWidget(self._build_status_card(parent))
         self.content.addWidget(self._build_window_card(parent))
         self.content.addWidget(self._build_option_card(parent))
 
     # ---- 布局 -------------------------------------------------------------
-
-    def _build_status_card(self, parent):
-        """状态卡片：一句话说明学生端与课堂窗口的当前情况。"""
-        card = SectionCard(parent, spacing=6)
-        row = QHBoxLayout()
-        row.setSpacing(10)
-        self.status_icon = BodyLabel("", card)
-        setFont(self.status_icon, 14)
-        row.addWidget(self.status_icon)
-        self.status = BodyLabel("正在读取课堂窗口…", card)
-        self.status.setWordWrap(True)
-        row.addWidget(self.status, 1)
-        card.body.addLayout(row)
-        self.detail = CaptionLabel("", card)
-        self.detail.setWordWrap(True)
-        self.detail.hide()
-        card.body.addWidget(self.detail)
-        return card
 
     def _build_window_card(self, parent):
         """窗口卡片：列表、修复按钮与假全屏、置顶开关。"""
@@ -200,6 +183,13 @@ class ClassroomWindowPage(ClassroomPane):
         title = BodyLabel("课堂窗口", card)
         setFont(title, 16)
         header.addWidget(title)
+        header.addWidget(
+            info_button(
+                "修复只改窗口样式：不注入学生端、不需要驱动。"
+                "需要反监视、防控制时再切到“课堂防护”。",
+                card,
+            )
+        )
         header.addStretch()
         self.refresh_button = tool_button(
             FIF.SYNC,
@@ -242,14 +232,6 @@ class ClassroomWindowPage(ClassroomPane):
         buttons.addWidget(self.topmost_button)
         buttons.addStretch()
         card.body.addLayout(buttons)
-
-        note = CaptionLabel(
-            "修复只改窗口样式：不注入学生端、不需要驱动。"
-            "需要反监视、防控制时再切到“课堂防护”。",
-            card,
-        )
-        note.setWordWrap(True)
-        card.body.addWidget(note)
         return card
 
     def _build_option_card(self, parent):
@@ -314,17 +296,6 @@ class ClassroomWindowPage(ClassroomPane):
 
     # ---- 状态刷新 ---------------------------------------------------------
 
-    def _set_status(self, text, tone="neutral", icon="", detail=""):
-        """更新状态行；``detail`` 为空时隐藏第二行。"""
-        self.status_icon.setText(icon)
-        self.status.setText(text)
-        self.status.setStyleSheet("color: %s;" % tone_color(tone).name())
-        if detail:
-            self.detail.setText(detail)
-            self.detail.show()
-        else:
-            self.detail.hide()
-
     def set_snapshot(self, snapshot):
         """按一次完整状态快照刷新页面。
 
@@ -336,7 +307,6 @@ class ClassroomWindowPage(ClassroomPane):
             self.set_options(options)
         self.windows = snapshot.get("windows") or []
         self._fill_table()
-        self._refresh_status(snapshot)
 
     def _fill_table(self):
         """把窗口记录写进表格，状态列组合出全屏、置顶与待修复。"""
@@ -365,41 +335,6 @@ class ClassroomWindowPage(ClassroomPane):
                     cell.setForeground(tone_color("warning"))
                 self.table.setItem(row, column, cell)
             self.table.setRowHeight(row, 38)
-
-    def _refresh_status(self, snapshot):
-        """按系统支持、学生端与窗口数量写状态说明。"""
-        if not snapshot.get("supported", True):
-            self._set_status(
-                "当前系统不支持窗口操作",
-                "error",
-                "!",
-                "课堂助手只处理 Windows 桌面窗口。",
-            )
-            return
-        pid = snapshot.get("student_pid") or 0
-        if not snapshot.get("student_running"):
-            self._set_status(
-                "本机没有正在运行的学生端",
-                "warning",
-                "!",
-                "在“启停学生端”里启动学生端后，课堂窗口才会出现。",
-            )
-            return
-        count = len(self.windows)
-        if count:
-            self._set_status(
-                "学生端运行中（PID %d），发现 %d 个课堂窗口" % (pid, count),
-                "ok",
-                "●",
-                "点“立即修复”恢复窗口，或开启自动看护让它在后台处理。",
-            )
-        else:
-            self._set_status(
-                "学生端运行中（PID %d），暂时没有广播窗口" % pid,
-                "neutral",
-                "○",
-                "教师开始广播或屏幕演示后会出现在这里。",
-            )
 
     def set_options(self, options):
         """把设置值填进控件，不触发保存。"""
@@ -464,19 +399,18 @@ class ClassroomGuardPage(ClassroomPane):
         title = BodyLabel("课堂防护", card)
         setFont(title, 16)
         header.addWidget(title)
+        header.addWidget(
+            info_button(
+                "启用后向学生端加载 guard DLL，可拦截监视、控制、关闭窗口和结束进程；"
+                "“监控远程命令”会在教师发起命令时逐条询问是否允许。"
+                "不加载驱动，退出课堂助手或点“停止防护”即可卸载。",
+                card,
+            )
+        )
         header.addStretch()
         self.guard_status = CaptionLabel("未启用", card)
         header.addWidget(self.guard_status)
         card.body.addLayout(header)
-
-        note = CaptionLabel(
-            "启用后向学生端加载 guard DLL，可拦截监视、控制、关闭窗口和结束进程；"
-            "“监控远程命令”会在教师发起命令时逐条询问是否允许。"
-            "不加载驱动，退出课堂助手或点“停止防护”即可卸载。",
-            card,
-        )
-        note.setWordWrap(True)
-        card.body.addWidget(note)
 
         self._guard_switches = []
         for flag, label in GUARD_ITEMS:
@@ -508,14 +442,14 @@ class ClassroomGuardPage(ClassroomPane):
         card.body.addLayout(primary)
 
         card.body.addSpacing(4)
-        card.body.addWidget(CaptionLabel("应急处理", card))
-        recovery_hint = CaptionLabel(
-            "只在上面的按钮不管用时才用：“爆破注入端”只发通知让 DLL 自己退出，"
-            "“强制卸载注入端”先爆破再调用卸载导出，两者都要二次确认。",
-            card,
+        card.body.addWidget(
+            hint_row(
+                "应急处理",
+                "只在上面的按钮不管用时才用：“爆破注入端”只发通知让 DLL 自己退出，"
+                "“强制卸载注入端”先爆破再调用卸载导出，两者都要二次确认。",
+                card,
+            )
         )
-        recovery_hint.setWordWrap(True)
-        card.body.addWidget(recovery_hint)
         recovery = QHBoxLayout()
         recovery.setSpacing(8)
         self.guard_boom_button = PushButton(FIF.BROOM, "爆破注入端", card)
