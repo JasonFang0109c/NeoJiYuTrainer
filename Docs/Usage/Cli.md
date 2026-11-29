@@ -41,6 +41,8 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `remote shell` | 反弹终端 | 在学生机上建立可持续交互的命令行会话 |
 | `remote scan` | 局域网扫描 | 扫描一段地址，列出在线主机的 IP 与 MAC；`--start` / `--end` 不写时按本机地址推整个网段 |
 | `classroom student` | 启停学生端 | 按当前状态启动或结束本机极域学生端，腾出被独占的 4705 端口 |
+| `app shutdown` | 无界面入口（对应上游调试命令台的 `ssss`） | 通过内核驱动关闭本机，驱动没加载时报错退出 |
+| `app reboot` | 无界面入口（对应上游调试命令台的 `sssr`） | 通过内核驱动重启本机，驱动没加载时报错退出 |
 | `app uninstall` | 设置 → 卸载应用 | 删除快捷方式、可选驱动服务与安装目录，`--keep-data` 保留用户数据 |
 
 ### 常见疑问
@@ -139,6 +141,8 @@ start /wait NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Hello"
 | `remote command` | `remote command -ip 192.168.1.10 -c whoami` |
 | `remote shell` | `remote shell -ip 192.168.1.10` |
 | `remote scan` | `remote scan`、`remote scan --start 192.168.1.1 --end 192.168.1.50` |
+| `app shutdown` | `app shutdown` |
+| `app reboot` | `app reboot` |
 | `app uninstall` | `app uninstall`、`app uninstall --keep-data` |
 
 子命令之后的参数见下方“参数参考”。旧的扁平写法已移除；原命令需要迁移为对应的分组子命令，例如 `-ip 地址 -msg 内容` 改为 `remote message -ip 地址 -msg 内容`。
@@ -229,6 +233,14 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--exe PATH` | 路径 | 无 | 配合 `--start` 指定主程序的完整路径 |
 | `--pid PID` | 整数 | 无 | 只结束指定进程，可重复 |
 | `--no-guardian` | 开关 | 关 | 结束后不等待复查，直接返回；默认为停留 2 秒确认没有被守护服务重新拉起 |
+
+### app shutdown（内核关机）
+
+没有额外参数。调用 `JiYuTrainerX64.dll` 里的 `JiyuKernelShutdown`，由驱动执行 `NtShutdownSystem(ShutdownPowerOff)`。驱动没有安装、没有启动或系统不支持时打印失败提示并返回退出码 1，不会退回用户态关机。
+
+### app reboot（内核重启）
+
+与上一节相同，动作改为重启（`NtShutdownSystem(ShutdownReboot)`）。
 
 ### app uninstall（卸载应用）
 

@@ -29,7 +29,7 @@ python -m pip install -r requirements.txt
 | 环境 | 用途 | 不装的后果 |
 | --- | --- | --- |
 | Python 3.13 + `.venv` | 跑界面、命令行、测试、打包 EXE | 无法开发和构建 |
-| Docker Desktop（Windows 容器模式） | 编译 `JiYuTrainerHooks/` 与 `NeoJiYuTrainerDriver/` 里的 C/C++ 源码 | 只改 Python 与界面时不受影响；仓库里已有预编译的 DLL 与 SYS，普通打包不需要它 |
+| Docker Desktop（Windows 容器模式） | 编译 `JiYuTrainer/`、`JiYuTrainerHooks/`、`JiYuTrainerNet/` 与 `JiYuTrainerDriver/` 里的 C/C++ 源码 | 只改 Python 与界面时不受影响；仓库里已有预编译的 DLL 与 SYS，普通打包不需要它 |
 
 Docker 装好后执行 `docker compose up -d` 启动编译容器，准备方式见下一节。
 
@@ -111,19 +111,25 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 
 - 源码在 `JiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `JiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略与防护钩子；`JiYuTrainerHooks.cpp` 与同名头文件负责课堂窗口，把上游 `TrainerWorker.cpp` 里的 `EnumDesktopWindows`、`FixWindow`、`FakeFull`、`ManualTop` 搬进学生端进程，导出 `JiyuWindowRefresh`/`JiyuWindowRepair`/`JiyuWindowSetTopmost`/`JiyuWindowSetFakeFull`/`JiyuWindowVersion`，窗口记录与开关放在 `Local\JiyuGuardWindow_<pid>` 共享内存里。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
 - 仓库提交 `NeoJiYuTrainer/Resources/Native/GuardX86.dll`、`GuardX64.dll` 的预编译产物，普通 EXE 构建不需要编译器；PyInstaller 通过 `Pack/NeoJiYuTrainer.spec` 一并收集。
-- 只有修改 `Hooks.cpp`、`JiYuTrainerHooks.cpp` 或升级第三方源码时才需要重新编译：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `JiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建全部原生项目时，依次执行 `JiYuTrainerHooks/Build.ps1`、`JiYuTrainerNet/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
+- 只有修改 `Hooks.cpp`、`JiYuTrainerHooks.cpp` 或升级第三方源码时才需要重新编译：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `JiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建全部原生项目时，依次执行 `JiYuTrainer/Build.ps1`、`JiYuTrainerHooks/Build.ps1`、`JiYuTrainerNet/Build.ps1` 与 `JiYuTrainerDriver/Build.ps1`。
 
 ### 原生网络库
 
 - 源码在 `JiYuTrainerNet/`（对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`JyUdpAttack.cpp` 是 UDP 批量发送与 ARP 扫描的主体，`NetUtils.cpp` 是从上游照搬的 `GetIP`/`GetMacByIP`/`IPToStringW`，`JiYuNetApi.cpp` 只做 `extern "C"` 导出。导出四个：`JiyuNetSend`、`JiyuNetSendBatch`、`JiyuNetScanARP`、`JiyuNetVersion`。
 - 重新编译：容器起来后执行 `JiYuTrainerNet/Build.ps1`，用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Net/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。运行 `JiYuNetX64.dll` 的机器不需要额外运行库（`/MT` 静态链接）。
+
+### 原生内核驱动层
+
+- 源码在 `JiYuTrainer/`（与上游 JiYuTrainer 的主程序目录同名）：`DriverLoader.cpp`、`KernelUtils.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`SettingHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp`、`CAutoLock.cpp`、`TxtUtils.cpp` 都是从上游原样复制的；`App.cpp` 是去掉界面的宿主，`JiYuApi.cpp` 只把上面这些函数导出成 C 接口。
+- 导出十一个：`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuDriverLoad`、`JiyuDriverUnload`、`JiyuDriverReady`、`JiyuDriverSelfProtect`、`JiyuDriverUnloadSelfProtect`、`JiyuKernelKill`、`JiyuKernelShutdown`、`JiyuKernelReboot`、`JiyuDriverClose`。
+- 重新编译：执行 `JiYuTrainer/Build.ps1`，脚本会把 `JiYuTrainer/` 与同级 `JiYuTrainerDriver/` 的头文件一起拷进容器（`KernelUtils.cpp` 用相对路径引 `../JiYuTrainerDriver/IoCtl.h`），产物落在 `Build/Native/JiYuTrainer/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。
 - 缺少这两个 DLL 时，发送与扫描都会给出中文提示而不是静默降级，界面上的“局域网扫描”与文本消息发送会明确报错，因此改动原生网络代码后必须同步产物。
 - `Build/Native/Hooks/` 里只有 `GuardX64.dll` 与 `GuardX86.dll` 两个产物，构建脚本不再生成任何自测程序。
 
 ### 内核驱动（可选）
 
-- 源码在 `NeoJiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `JiYuTrainerDriver`）：`Driver.c` 是 WDM 驱动入口，`Protect.c` 用 `ObRegisterCallbacks` 阻止其它进程结束受保护进程，`UnExp.c` 定位未导出例程做逐线程强杀，`IoCtl.h` 定义设备名与请求结构。
-- 在同一个 `jiyu-native` 容器内执行 `NeoJiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集。
+- 源码在 `JiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `JiYuTrainerDriver`）：`Driver.c` 是 WDM 驱动入口，`Protect.c` 用 `ObRegisterCallbacks` 阻止其它进程结束受保护进程，`UnExp.c` 定位未导出例程做逐线程强杀，`IoCtl.h` 定义设备名与请求结构。
+- 在同一个 `jiyu-native` 容器内执行 `JiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集。
 - 驱动默认不加载、不安装服务；只有用户在“设置 → 内核驱动（可选）”里显式启用才调用 `sc.exe` 创建并启动 `JiyuGuardDriver`。测试时必须使用可丢弃的隔离虚拟机或启用了测试签名的环境，宿主机不要加载未通过微软正式签名的驱动。
 - 测试签名用 `Pack/SignDriver.ps1`：脚本在当前用户证书库生成 `CN=JiYuGuard Test` 代码签名证书，导出到 `Build/Signing/`，再调用容器内的 x86 `signtool.exe` 给 `NeoJiYuTrainer/Resources/Native/Driver/JiYuGuardDriver.sys` 签名；签名后重新执行 `Pack/Build.ps1` 打包。整个 `Build/` 被删除后重新签名会得到一张新证书（指纹随之改变），目标机器要重新导入新的 cer。目标机器需要管理员导入 `Build/Signing/JiYuGuardTest.cer` 到 `LocalMachine\Root` 与 `LocalMachine\TrustedPublisher`，并以管理员执行 `bcdedit /set Testsigning on` 后重启，Secure Boot 必须关闭。
 - 驱动加载失败、系统未开启测试签名或权限不足时，课堂防护与其它纯用户态功能不受影响。

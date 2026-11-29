@@ -5,6 +5,7 @@ import argparse
 from NeoJiYuTrainer.Features.Command import Cli as command_cli
 from NeoJiYuTrainer.Features.Device import Cli as device_cli
 from NeoJiYuTrainer.Features.Files import Cli as files_cli
+from NeoJiYuTrainer.Features.Kernel import Cli as kernel_cli
 from NeoJiYuTrainer.Features.Message import Cli as message_cli
 from NeoJiYuTrainer.Features.Scan import Cli as scan_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
@@ -116,6 +117,7 @@ def build_group_parser():
     app_commands = app.add_subparsers(
         title="子命令", dest="command", metavar="子命令", required=True
     )
+    kernel_cli.register(app_commands, _base_defaults())
     uninstall_cli.register(app_commands, _base_defaults())
 
     return parser

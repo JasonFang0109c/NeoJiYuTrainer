@@ -3,6 +3,7 @@
 import sys
 
 from NeoJiYuTrainer.Features.Files import Cli as files_cli
+from NeoJiYuTrainer.Features.Kernel import Cli as kernel_cli
 from NeoJiYuTrainer.Features.Scan import Cli as scan_cli
 from NeoJiYuTrainer.Features.Send import Cli as send_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
@@ -56,6 +57,10 @@ def run_from_cmd(arguments):
     try:
         if arguments.group == "classroom":
             return student_cli.run_student_command(arguments)
+        if arguments.command == "shutdown":
+            return kernel_cli.run_shutdown_command(arguments)
+        if arguments.command == "reboot":
+            return kernel_cli.run_reboot_command(arguments)
         if arguments.group == "app":
             return uninstall_cli.run_uninstall_command(arguments)
         if arguments.command == "shell":

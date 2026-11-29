@@ -51,8 +51,12 @@
 #define CTL_RESUME_PROCESS \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x909, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
-// 0x90A / 0x90B（内核关机、内核重启）有意不实现：保留空号，
-// 分发里没有对应分支，调用会被 default 判为非法请求。
+// 上游 JiYuTrainerDriver/IoCtl.h:16-17 的内核关机与内核重启，
+// 功能码与上游同名同值；分发在 Driver.c，实现见 JiyuGuardShutdownSystem。
+#define CTL_SHUTDOWN \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90A, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define CTL_REBOOT \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90B, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define CTL_CLIENT_QUIT \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90c, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define CTL_UNINIT \

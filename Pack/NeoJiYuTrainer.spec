@@ -30,6 +30,8 @@ a = Analysis(
                   "GuardX86.dll",
                   "JiYuNetX64.dll",
                   "JiYuNetX86.dll",
+                  "JiYuTrainerX64.dll",
+                  "JiYuTrainerX86.dll",
                   "LICENSE-JiYuTrainer.txt",
               )
           ]

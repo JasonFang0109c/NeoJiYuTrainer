@@ -12,7 +12,7 @@
     Windows 容器名,默认 jiyu-native。
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\NeoJiYuTrainerDriver\Build.ps1
+    powershell -ExecutionPolicy Bypass -File .\JiYuTrainerDriver\Build.ps1
 #>
 
 param(
@@ -31,11 +31,11 @@ if ($LASTEXITCODE -ne 0 -or $running -ne "true") {
 }
 
 docker exec $Container cmd /c "if exist $work rmdir /s /q $work"
-docker exec $Container cmd /c "xcopy /E /I /Y C:\src\NeoJiYuTrainerDriver $work >nul"
+docker exec $Container cmd /c "xcopy /E /I /Y C:\src\JiYuTrainerDriver $work >nul"
 if ($LASTEXITCODE -ne 0) {
     throw "驱动程序源码复制失败:$LASTEXITCODE"
 }
-docker exec $Container cmd /c "call C:\src\NeoJiYuTrainerDriver\Build.bat $work $out"
+docker exec $Container cmd /c "call C:\src\JiYuTrainerDriver\Build.bat $work $out"
 if ($LASTEXITCODE -ne 0) {
     throw "驱动程序构建失败:$LASTEXITCODE"
 }
