@@ -2,7 +2,13 @@
 
 import unittest
 
-from NeoJiYuTrainer.System.Windows.Hotkey import MOD_ALT, MOD_CONTROL, parse_hotkey
+from NeoJiYuTrainer.System.Windows.Hotkey import (
+    MOD_ALT,
+    MOD_CONTROL,
+    MOD_SHIFT,
+    pack_code,
+    parse_hotkey,
+)
 
 
 class HotkeyTests(unittest.TestCase):
@@ -22,6 +28,15 @@ class HotkeyTests(unittest.TestCase):
         self.assertIsNone(parse_hotkey("Ctrl+"))
         self.assertIsNone(parse_hotkey("H"))
         self.assertIsNone(parse_hotkey("Ctrl+Unknown"))
+
+
+class PackCodeTests(unittest.TestCase):
+    def test_packs_modifiers_above_virtual_key(self) -> None:
+        """上游编码：高字节是 HOTKEYF 修饰位，低字节是虚拟键码。"""
+        self.assertEqual(pack_code(MOD_CONTROL | MOD_ALT, 0x44), 0x0644)
+        self.assertEqual(pack_code(MOD_CONTROL | MOD_ALT, 0x46), 0x0646)
+        self.assertEqual(pack_code(MOD_SHIFT, 0x70), 0x0170)
+        self.assertEqual(pack_code(0, 0x41), 0x0041)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,81 @@ public:
 
 static JiyuHostCallback g_hostCallback;
 
+// 全局热键：上游在 MainWindow 里 RegisterHotKey 并处理 WM_HOTKEY，
+// 换成 Python 界面后由宿主单独建一个消息窗口做同样的事。
+static HWND g_hotkeyWindow = nullptr;
+static HANDLE g_hotkeyReady = nullptr;
+static volatile LONG g_hotkeyMask = 0;
+
+static LRESULT CALLBACK JiyuHotkeyProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+	if (msg == WM_HOTKEY) {
+		// 低 16 位存热键 id，按位记录下来等界面来取。
+		InterlockedOr(&g_hotkeyMask, 1L << (((int)wParam) & 0x0F));
+		return 0;
+	}
+	if (msg == WM_APP + 1) {
+		// RegisterHotKey 只允许在窗口所属线程调用，这里代界面线程注册。
+		return RegisterHotKey(hWnd, (int)wParam, LOWORD(lParam), HIWORD(lParam)) ? 1 : 0;
+	}
+	if (msg == WM_APP + 2) {
+		return UnregisterHotKey(hWnd, (int)wParam) ? 1 : 0;
+	}
+	return DefWindowProcW(hWnd, msg, wParam, lParam);
+}
+
+static DWORD WINAPI JiyuHotkeyThread(LPVOID)
+{
+	WNDCLASSEXW wc = { sizeof(wc) };
+	wc.lpfnWndProc = JiyuHotkeyProc;
+	wc.hInstance = GetModuleHandleW(nullptr);
+	wc.lpszClassName = L"NeoJiYuTrainerHotkeyHost";
+	RegisterClassExW(&wc);
+	g_hotkeyWindow = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0,
+	                                  HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+	if (g_hotkeyWindow == nullptr) {
+		SetEvent(g_hotkeyReady);
+		return 0;
+	}
+	SetEvent(g_hotkeyReady);
+	MSG msg;
+	while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+		TranslateMessage(&msg);
+		DispatchMessageW(&msg);
+	}
+	return 0;
+}
+
+bool JiyuHotkeyEnsureWindow(void)
+{
+	if (g_hotkeyWindow != nullptr) return true;
+	if (g_hotkeyReady == nullptr) {
+		g_hotkeyReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		if (g_hotkeyReady == nullptr) return false;
+		CreateThread(nullptr, 0, JiyuHotkeyThread, nullptr, 0, nullptr);
+	}
+	WaitForSingleObject(g_hotkeyReady, 3000);
+	return g_hotkeyWindow != nullptr;
+}
+
+int JiyuHotkeyRegisterHost(int id, unsigned int modifiers, unsigned int key)
+{
+	if (!JiyuHotkeyEnsureWindow()) return 0;
+	return (int)SendMessageW(g_hotkeyWindow, WM_APP + 1, (WPARAM)id,
+	                         MAKEWPARAM(modifiers, key));
+}
+
+int JiyuHotkeyUnregisterHost(int id)
+{
+	if (g_hotkeyWindow == nullptr) return 0;
+	return (int)SendMessageW(g_hotkeyWindow, WM_APP + 2, (WPARAM)id, 0);
+}
+
+int JiyuHotkeyTakeMask(void)
+{
+	return (int)InterlockedExchange(&g_hotkeyMask, 0);
+}
+
 static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
 	switch (msg) {

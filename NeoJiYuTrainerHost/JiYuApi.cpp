@@ -14,6 +14,10 @@ void JiyuTrainerApplyHookerPath(LPCWSTR path);
 void JiyuTrainerStartClassroom();
 LRESULT JiyuTrainerHostCall(UINT msg, WPARAM wParam, LPARAM lParam);
 bool JiyuTrainerHostReady(void);
+bool JiyuHotkeyEnsureWindow(void);
+int JiyuHotkeyRegisterHost(int id, unsigned int modifiers, unsigned int key);
+int JiyuHotkeyUnregisterHost(int id);
+int JiyuHotkeyTakeMask(void);
 LPCWSTR JiyuTrainerHostPassword();
 long JiyuTrainerHostStudentPid();
 void JiyuTrainerStopHostWorker();
@@ -110,6 +114,27 @@ int JiyuClassroomRerun(void)
 	return JiyuTrainerHostCall(WM_APP + 5, 0, 0) ? 1 : 0;
 }
 
+int JiyuHotkeyToKeyCode(int code, unsigned int* modifiers, unsigned int* key)
+{
+	UINT mode = 0;
+	UINT vk = 0;
+	if (!SysHlp::HotKeyCtlToKeyCode(code, &mode, &vk)) return 0;
+	if (modifiers != nullptr) *modifiers = mode;
+	if (key != nullptr) *key = vk;
+	return 1;
+}
+int JiyuHotkeyRegister(int id, unsigned int modifiers, unsigned int key)
+{
+	return JiyuHotkeyRegisterHost(id, modifiers, key);
+}
+int JiyuHotkeyUnregister(int id)
+{
+	return JiyuHotkeyUnregisterHost(id);
+}
+int JiyuHotkeyTake(void)
+{
+	return JiyuHotkeyTakeMask();
+}
 int JiyuClassroomRepairWindows(void)
 {
 	if (!JiyuTrainerHostReady()) return -1;

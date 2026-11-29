@@ -6,9 +6,18 @@ import ctypes
 from ctypes import wintypes
 from typing import Callable
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
-from NeoJiYuTrainer.System.Windows.Hotkey import WM_HOTKEY, parse_hotkey
+from NeoJiYuTrainer.System.Windows.Hotkey import (
+    WM_HOTKEY,
+    host_available,
+    host_decode,
+    host_register,
+    host_take,
+    host_unregister,
+    pack_code,
+    parse_hotkey,
+)
 
 _WNDPROC = ctypes.WINFUNCTYPE(
     ctypes.c_ssize_t,
@@ -93,17 +102,24 @@ _WINDOW_PROC = _WNDPROC(_window_proc)
 
 
 class HotkeyManager(QObject):
-    """注册全局热键并把 WM_HOTKEY 转成回调。"""
+    """注册全局热键并把按键转成回调。
+
+    宿主 DLL 可用时用它的消息窗口（与上游同一套编码与注册方式），
+    否则退回本项目自建的隐藏窗口。
+    """
 
     triggered = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._callbacks: dict[int, Callable[[], None]] = {}
+        self._host_bits: dict[int, int] = {}
         self._next_id = 0x4A59
+        self._next_host_id = 1
         self._installed = False
         self._failed: list[str] = []
         self._hwnd: int | None = None
+        self._poll: QTimer | None = None
 
     @property
     def failed(self) -> list[str]:
@@ -147,17 +163,54 @@ class HotkeyManager(QObject):
         return True
 
     def install(self) -> None:
-        """创建隐藏消息窗口；重复调用无副作用。"""
+        """准备消息窗口；宿主路径不需要它。"""
         if self._installed:
             return
+        if host_available():
+            self._installed = self._ensure_poll()
+            return
         self._installed = self._ensure_window()
+
+    def _ensure_poll(self) -> bool:
+        if self._poll is None:
+            self._poll = QTimer(self)
+            self._poll.setInterval(100)
+            self._poll.timeout.connect(self._poll_host)
+        self._poll.start()
+        return True
+
+    def _poll_host(self) -> None:
+        mask = host_take()
+        if not mask:
+            return
+        for hotkey_id, bit in list(self._host_bits.items()):
+            if mask & (1 << bit):
+                self._dispatch(hotkey_id)
+
+    def _free_host_id(self) -> int:
+        for candidate in range(1, 16):
+            if candidate not in self._callbacks:
+                return candidate
+        return 0
 
     def register(self, text: str, callback: Callable[[], None]) -> bool:
         """注册一个热键；失败时返回 False。"""
         parsed = parse_hotkey(text)
         if parsed is None:
             return False
+        if host_available():
+            decoded = host_decode(pack_code(parsed.modifiers, parsed.virtual_key))
+            if decoded is not None:
+                hotkey_id = self._free_host_id()
+                if hotkey_id and host_register(hotkey_id, decoded[0], decoded[1]):
+                    self._callbacks[hotkey_id] = callback
+                    self._host_bits[hotkey_id] = hotkey_id & 0x0F
+                    self._ensure_poll()
+                    return True
         if not self._installed and not self._ensure_window():
+            self._failed.append(text)
+            return False
+        if not self._ensure_window():
             self._failed.append(text)
             return False
         hotkey_id = self._next_id
@@ -173,13 +226,19 @@ class HotkeyManager(QObject):
     def unregister_all(self) -> None:
         """注销全部热键。"""
         for hotkey_id in list(self._callbacks):
-            _USER32.UnregisterHotKey(self._hwnd, hotkey_id)
+            if hotkey_id in self._host_bits:
+                host_unregister(hotkey_id)
+                self._host_bits.pop(hotkey_id, None)
+            elif self._hwnd is not None:
+                _USER32.UnregisterHotKey(self._hwnd, hotkey_id)
         self._callbacks.clear()
         self._failed.clear()
 
     def shutdown(self) -> None:
         """注销热键并释放隐藏窗口。"""
         self.unregister_all()
+        if self._poll is not None:
+            self._poll.stop()
         if self._hwnd is not None:
             _HOTKEY_WINDOWS.pop(self._hwnd, None)
             _USER32.DestroyWindow(self._hwnd)
