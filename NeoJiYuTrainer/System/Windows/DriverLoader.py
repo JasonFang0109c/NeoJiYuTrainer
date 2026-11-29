@@ -301,31 +301,3 @@ def kernel_kill(pid: int, exit_code: int = 1) -> bool:
         return False
     finally:
         session.close()
-
-
-def kernel_shutdown() -> bool:
-    """通过驱动关闭本机（对应上游 KFShutdown）。
-
-    Returns:
-        bool: 驱动返回成功时为 True；没有原生层或驱动未就绪时为 False。
-    """
-    from NeoJiYuTrainer.System.Windows import Kernel as kernel
-
-    if not kernel.available():
-        return False
-    try:
-        return kernel.shutdown()
-    except OSError:
-        return False
-
-
-def kernel_reboot() -> bool:
-    """通过驱动重启本机（对应上游 KFReboot）。"""
-    from NeoJiYuTrainer.System.Windows import Kernel as kernel
-
-    if not kernel.available():
-        return False
-    try:
-        return kernel.reboot()
-    except OSError:
-        return False

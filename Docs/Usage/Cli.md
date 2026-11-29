@@ -17,7 +17,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 
 ## 使用概览
 
-命令行模式通过命令执行图形界面中的主要操作，包括向一台或多台学生机发送消息或指令、执行设备操作，以及在本机启动反弹终端。命令按界面分组组织：先写分组和子命令，再填写该子命令对应的参数，例如 `remote message` 是文本消息页、`remote device` 是设备操作页、`app shutdown` 是内核关机命令。常用参数包括：`-ip` 指定目标地址，`-msg` 指定消息内容，`-c` 指定命令，`--reboot` / `--shutdown` 执行重启或关机；其他以 `--` 开头的选项由对应子命令定义。
+命令行模式通过命令执行图形界面中的主要操作，包括向一台或多台学生机发送消息或指令、执行设备操作，以及在本机启动反弹终端。命令按界面分组组织：先写分组和子命令，再填写该子命令对应的参数，例如 `remote message` 是文本消息页、`remote device` 是设备操作页。常用参数包括：`-ip` 指定目标地址，`-msg` 指定消息内容，`-c` 指定命令，`--reboot` / `--shutdown` 执行重启或关机；其他以 `--` 开头的选项由对应子命令定义。
 
 ### 术语说明
 
@@ -41,8 +41,6 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `remote shell` | 反弹终端 | 在学生机上建立可持续交互的命令行会话 |
 | `remote scan` | 局域网扫描 | 扫描一段地址，列出在线主机的 IP 与 MAC；`--start` / `--end` 不写时按本机地址推整个网段 |
 | `classroom student` | 启停学生端 | 按当前状态启动或结束本机极域学生端，腾出被独占的 4705 端口 |
-| `app shutdown` | 无界面入口（对应上游调试命令台的 `ssss`） | 通过内核驱动关闭本机，驱动没加载时报错退出 |
-| `app reboot` | 无界面入口（对应上游调试命令台的 `sssr`） | 通过内核驱动重启本机，驱动没加载时报错退出 |
 
 ### 常见疑问
 
@@ -103,7 +101,7 @@ Windows 10/11。EXE 已包含 Python 运行时，命令行模式无需安装 Pyt
 NeoJiYuTrainer.exe <分组> <子命令> [-ip <目标地址>] [-p <目标端口>] <该页面的参数>
 ```
 
-先写分组与子命令，再跟这个页面的参数。`-ip` 只有需要目标的功能才要求，默认 UDP 端口为 `4705`；`app shutdown` / `app reboot` 与 `classroom student` 不需要目标地址。无参数启动会打开 GUI，带 `-h`、`--version` 或其他参数时运行 CLI；GUI 的启动与操作见 [GUI 模式使用说明](Gui.md)。
+先写分组与子命令，再跟这个页面的参数。`-ip` 只有需要目标的功能才要求，默认 UDP 端口为 `4705`；`classroom student` 不需要目标地址。无参数启动会打开 GUI，带 `-h`、`--version` 或其他参数时运行 CLI；GUI 的启动与操作见 [GUI 模式使用说明](Gui.md)。
 
 在命令提示符（cmd）中可直接运行：
 
@@ -140,8 +138,6 @@ start /wait NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Hello"
 | `remote command` | `remote command -ip 192.168.1.10 -c whoami` |
 | `remote shell` | `remote shell -ip 192.168.1.10` |
 | `remote scan` | `remote scan`、`remote scan --start 192.168.1.1 --end 192.168.1.50` |
-| `app shutdown` | `app shutdown` |
-| `app reboot` | `app reboot` |
 
 子命令之后的参数见下方“参数参考”。旧的扁平写法已移除；原命令需要迁移为对应的分组子命令，例如 `-ip 地址 -msg 内容` 改为 `remote message -ip 地址 -msg 内容`。
 
@@ -231,14 +227,6 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--exe PATH` | 路径 | 无 | 配合 `--start` 指定主程序的完整路径 |
 | `--pid PID` | 整数 | 无 | 只结束指定进程，可重复 |
 | `--no-guardian` | 开关 | 关 | 结束后不等待复查，直接返回；默认为停留 2 秒确认没有被守护服务重新拉起 |
-
-### app shutdown（内核关机）
-
-没有额外参数。调用 `NeoJiYuTrainerHostX64.dll` 里的 `JiyuKernelShutdown`，由驱动执行 `NtShutdownSystem(ShutdownPowerOff)`。驱动没有安装、没有启动或系统不支持时打印失败提示并返回退出码 1，不会退回用户态关机。
-
-### app reboot（内核重启）
-
-与上一节相同，动作改为重启（`NtShutdownSystem(ShutdownReboot)`）。
 
 ### 从旧命令迁移
 

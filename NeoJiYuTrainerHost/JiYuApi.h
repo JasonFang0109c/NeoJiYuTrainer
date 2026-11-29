@@ -34,10 +34,6 @@ __declspec(dllexport) int JiyuDriverUnloadSelfProtect(void);
 // 对应 KForceKill：从内核结束进程，status 收 NTSTATUS。
 __declspec(dllexport) int JiyuKernelKill(unsigned long pid, long* status);
 
-// 对应 KFShutdown / KFReboot。
-__declspec(dllexport) int JiyuKernelShutdown(void);
-__declspec(dllexport) int JiyuKernelReboot(void);
-
 // 关闭设备句柄，等价上游 XCloseDriverHandle。
 __declspec(dllexport) void JiyuDriverClose(void);
 

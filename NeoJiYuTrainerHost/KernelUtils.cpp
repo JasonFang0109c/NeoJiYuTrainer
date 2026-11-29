@@ -1,5 +1,4 @@
 #include "KernelUtils.h"
-#include "KernelUtils.h"
 #include "stdafx.h"
 #include "NeoJiYuTrainer.h"
 #include "DriverLoader.h"
@@ -13,34 +12,6 @@
 extern HANDLE hKDrv;
 extern LoggerInternal * currentLogger;
 
-BOOL KFShutdown()
-{
-	if (XDriverLoaded())
-	{
-		DWORD ReturnLength = 0;
-		BOOL rs = DeviceIoControl(hKDrv, CTL_SHUTDOWN, NULL, 0, NULL, 0, &ReturnLength, NULL);
-		currentLogger->LogInfo(L"DeviceIoControl CTL_SHUTDOWN %s", rs ? L"TRUE" : L"FALSE");
-		if (!rs) currentLogger->LogError(L"DeviceIoControl CTL_SHUTDOWN %d", GetLastError());
-
-		return rs;
-	}
-	else currentLogger->LogWarn(L"驱动未加载！");
-	return false;
-}
-BOOL KFReboot()
-{
-	if (XDriverLoaded())
-	{
-		DWORD ReturnLength = 0;
-		BOOL rs = DeviceIoControl(hKDrv, CTL_REBOOT, NULL, 0, NULL, 0, &ReturnLength, NULL);
-		currentLogger->LogInfo(L"DeviceIoControl CTL_REBOOT %s", rs ? L"TRUE" : L"FALSE");
-		if(!rs) currentLogger->LogError(L"DeviceIoControl CTL_REBOOT %d",GetLastError());
-
-		return rs;
-	}
-	else currentLogger->LogWarn(L"驱动未加载！");
-	return false;
-}
 BOOL KForceKill(DWORD pid, NTSTATUS *pStatus)
 {
 	if (XDriverLoaded())

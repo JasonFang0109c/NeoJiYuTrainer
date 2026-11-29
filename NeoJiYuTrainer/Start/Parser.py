@@ -5,7 +5,6 @@ import argparse
 from NeoJiYuTrainer.Features.Command import Cli as command_cli
 from NeoJiYuTrainer.Features.Device import Cli as device_cli
 from NeoJiYuTrainer.Features.Files import Cli as files_cli
-from NeoJiYuTrainer.Features.Kernel import Cli as kernel_cli
 from NeoJiYuTrainer.Features.Message import Cli as message_cli
 from NeoJiYuTrainer.Features.Scan import Cli as scan_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
@@ -16,7 +15,6 @@ from NeoJiYuTrainer.Shared.Version import runtime_version
 GROUPS = {
     "classroom": "课堂助手",
     "remote": "远程攻击",
-    "app": "应用",
 }
 
 # 每个分组下的子命令，同样对应图形界面的页面。
@@ -31,10 +29,6 @@ COMMANDS = {
         "command": "远程命令",
         "shell": "反弹终端",
         "scan": "局域网扫描",
-    },
-    "app": {
-        "shutdown": "内核关机",
-        "reboot": "内核重启",
     },
 }
 
@@ -82,7 +76,7 @@ def build_group_parser():
     parser = argparse.ArgumentParser(
         prog="NeoJiYuTrainer",
         description="NeoJiYuTrainer：对抗极域电子教室的课堂工具，命令按图形界面的分组组织",
-        epilog="分组：classroom 课堂助手、remote 远程攻击、app 应用。"
+        epilog="分组：classroom 课堂助手、remote 远程攻击。"
         "每条子命令对应图形界面里的一个页面，例如 remote message 对应“文本消息”。",
     )
     parser.add_argument(
@@ -112,11 +106,5 @@ def build_group_parser():
     command_cli.register(remote_commands, _base_defaults())
     shell_cli.register(remote_commands, _base_defaults())
     scan_cli.register(remote_commands, _base_defaults())
-
-    app = groups.add_parser("app", help="应用")
-    app_commands = app.add_subparsers(
-        title="子命令", dest="command", metavar="子命令", required=True
-    )
-    kernel_cli.register(app_commands, _base_defaults())
 
     return parser

@@ -46,22 +46,3 @@ extern JIYU_PS_NEXT_PROCESS_THREAD g_JiyuGuardNextProcessThread;
 // Driver.c
 NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode);
 
-// 上游 Driver.h:75-79、:138：关机动作与未导出的 NtShutdownSystem。
-// 上游另有一段直接执行特权指令的 shellcode 兜底，本项目只用 NtShutdownSystem：
-// 现代 Windows 上它已经会完成断电/重启，不再向端口 0x1004、0x64 写字节。
-typedef enum _SHUTDOWN_ACTION {
-    ShutdownNoReboot,
-    ShutdownReboot,
-    ShutdownPowerOff,
-} SHUTDOWN_ACTION, *PSHUTDOWN_ACTION;
-
-typedef NTSTATUS(NTAPI *JIYU_NT_SHUTDOWN_SYSTEM)(_In_ SHUTDOWN_ACTION Action);
-
-typedef NTSTATUS(NTAPI *JIYU_RTL_ADJUST_PRIVILEGE)(
-    _In_ ULONG Privilege,
-    _In_ BOOLEAN Enable,
-    _In_ BOOLEAN CurrentThread,
-    _Out_ PBOOLEAN Enabled);
-
-// Driver.c
-NTSTATUS JiyuGuardShutdownSystem(_In_ SHUTDOWN_ACTION Action);

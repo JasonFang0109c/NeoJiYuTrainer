@@ -64,16 +64,6 @@ int JiyuKernelKill(unsigned long pid, long* status)
 	return ok ? 1 : 0;
 }
 
-int JiyuKernelShutdown(void)
-{
-	return KFShutdown() ? 1 : 0;
-}
-
-int JiyuKernelReboot(void)
-{
-	return KFReboot() ? 1 : 0;
-}
-
 void JiyuDriverClose(void)
 {
 	XCloseDriverHandle();
