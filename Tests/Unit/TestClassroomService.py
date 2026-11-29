@@ -1,5 +1,6 @@
 """课堂助手业务层的离线回归测试：设置、进程选择与动作编排。"""
 
+import pathlib
 import unittest
 from unittest import mock
 from unittest.mock import patch
@@ -8,6 +9,7 @@ import NeoJiYuTrainer.Features.Classroom.Passwords as passwords
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.Features.Classroom.Windows as windows
 import NeoJiYuTrainer.Features.Settings.Data as settings_data
+import NeoJiYuTrainer.Features.Settings.Service as settings_service
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_INTERVAL,
     SETTINGS_ALLOW_TOP,
@@ -341,19 +343,12 @@ class ClassroomServiceTests(OfflineCase):
         self.assertTrue(second.forced)
         self.assertEqual(classroom.force_stop_guard(None), {"boomed": 0, "stopped": 0})
 
-    def test_saved_option_is_mirrored_and_refreshed(self):
-        with (
-            mock.patch.object(
-                classroom.native_settings, "mirror", return_value=True
-            ) as mirror,
-            mock.patch.object(
-                classroom.native_settings, "refresh_classroom"
-            ) as refresh,
-        ):
-            result = classroom.save_option(SETTINGS_INTERVAL, 5, self.data_dir)
+    def test_saved_option_only_writes_json(self):
+        result = classroom.save_option(SETTINGS_INTERVAL, 5, self.data_dir)
         self.assertTrue(result["ok"], result["message"])
-        mirror.assert_called_once_with(SETTINGS_INTERVAL, 5, self.data_dir)
-        refresh.assert_called_once_with(self.data_dir)
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertEqual(store.value(SETTINGS_INTERVAL), 5)
+        self.assertFalse((pathlib.Path(self.data_dir) / "NeoJiYuTrainer.ini").exists())
 
 
 if __name__ == "__main__":

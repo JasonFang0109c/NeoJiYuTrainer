@@ -1,7 +1,7 @@
 """课堂助手业务层：识别课堂窗口、按设置批量修复并读取解锁密码。
 
 本模块不依赖 Qt，界面服务与单元测试都直接调用这些函数。窗口的枚举与修复
-全部由注入学生端进程的 ``JiYuTrainerHooks.dll`` 完成（与上游做法一致），
+全部由注入学生端进程的 ``NeoJiYuTrainerHooks.dll`` 完成（与上游做法一致），
 桌面端只写开关、读快照，不直接调用 user32 改别人的窗口；没有启用课堂防护
 时课堂窗口功能不可用。
 """
@@ -24,7 +24,6 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
-from NeoJiYuTrainer.Features.Settings import Native as native_settings
 from NeoJiYuTrainer.Features.Settings.Service import advanced_options, portable_settings
 from NeoJiYuTrainer.Features.Student.Service import find_student_processes
 from NeoJiYuTrainer.Shared.Resources import resource_path
@@ -108,9 +107,6 @@ def save_option(key, value, data_dir=None):
     store = portable_settings(data_dir)
     store.set_value(key, value)
     store.sync()
-    # 同一份值再写进 JiYuTrainer.ini：照搬过来的 C++ 只认 INI。
-    if native_settings.mirror(key, value, data_dir):
-        native_settings.refresh_classroom(data_dir)
     return {
         "ok": store.status() == STATUS_NO_ERROR,
         "message": store.message,
@@ -301,7 +297,7 @@ def set_topmost(enabled, data_dir=None):
 def uninstall_net_filter() -> str:
     """停止并删除极域安装的 TDNetFilter 网络过滤驱动。
 
-    先走 ``JiYuTrainerX64.dll`` 里照搬自上游的
+    先走 ``NeoJiYuTrainerHostX64.dll`` 里照搬自上游的
     ``TrainerWorkerInternal::UnLoadNetFilterDriver``，失败再回到本进程的
     服务控制实现，两者删的是同一个服务。
     """

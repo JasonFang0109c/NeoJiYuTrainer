@@ -1,9 +1,9 @@
 """高级配置读写的回归测试。"""
 
+import pathlib
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from NeoJiYuTrainer.Features.Settings import Data as settings_data
 from NeoJiYuTrainer.Features.Settings import Service as settings_service
@@ -110,17 +110,14 @@ class AdvancedOptionsTests(unittest.TestCase):
         )
         self.assertEqual(len(set(settings_data.KILL_MODE_LABELS.values())), 3)
 
-    def test_saved_option_is_mirrored_to_the_native_layer(self):
-        with mock.patch.object(
-            settings_service.native_settings, "mirror", return_value=True
-        ) as mirror:
-            result = settings_service.save_advanced_option(
-                settings_data.DISABLE_DRIVER_SETTINGS_KEY, True, self.data_dir
-            )
-        self.assertTrue(result["ok"], result["message"])
-        mirror.assert_called_once_with(
+    def test_saved_option_only_writes_json(self):
+        result = settings_service.save_advanced_option(
             settings_data.DISABLE_DRIVER_SETTINGS_KEY, True, self.data_dir
         )
+        self.assertTrue(result["ok"], result["message"])
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertTrue(store.value(settings_data.DISABLE_DRIVER_SETTINGS_KEY))
+        self.assertFalse((pathlib.Path(self.data_dir) / "NeoJiYuTrainer.ini").exists())
 
 
 if __name__ == "__main__":

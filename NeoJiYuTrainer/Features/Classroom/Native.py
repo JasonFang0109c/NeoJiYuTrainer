@@ -1,10 +1,10 @@
-"""课堂助手的原生实现：直接调用 ``JiYuTrainerX64.dll``。
+"""课堂助手的原生实现：直接调用 ``NeoJiYuTrainerHostX64.dll``。
 
-上游 JiYuTrainer 把课堂助手写在 ``JiYuTrainer/TrainerWorker.cpp`` 里，由主程序
+上游 JiYuTrainer 把课堂助手写在 ``NeoJiYuTrainerHost/TrainerWorker.cpp`` 里，由主程序
 直接调用；本项目的主程序是 Python，所以同一份 ``TrainerWorker.cpp`` 被编进
-``JiYuTrainerX64.dll``，这里只负责准备参数、切到 Windows 与转发结果。
+``NeoJiYuTrainerHostX64.dll``，这里只负责准备参数、切到 Windows 与转发结果。
 
-DLL 缺失（例如没跑 ``JiYuTrainer/Build.ps1``）时所有函数都返回空结果，
+DLL 缺失（例如没跑 ``NeoJiYuTrainerHost/Build.ps1``）时所有函数都返回空结果，
 调用方各自回退到纯 Python 实现。
 """
 
@@ -24,7 +24,6 @@ __all__ = [
     "locate",
     "missing_message",
     "password",
-    "refresh_settings",
     "repair_windows",
     "rerun",
     "running",
@@ -37,7 +36,7 @@ __all__ = [
     "version",
 ]
 
-DLL_NAMES = {8: "JiYuTrainerX64.dll", 4: "JiYuTrainerX86.dll"}
+DLL_NAMES = {8: "NeoJiYuTrainerHostX64.dll", 4: "NeoJiYuTrainerHostX86.dll"}
 PASSWORD_LENGTH = 256
 
 _LIBRARY = None
@@ -68,7 +67,6 @@ def _declare(library) -> None:
         "JiyuClassroomUnloadVirus",
         "JiyuClassroomUnloadNetFilter",
         "JiyuClassroomClose",
-        "JiyuClassroomRefreshSettings",
     ):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = ctypes.c_int
@@ -126,7 +124,7 @@ def missing_message() -> str:
         return ""
     return (
         _LOAD_FAILED
-        + "；请用 JiYuTrainer/Build.ps1 重新构建，或从仓库的 Resources/Native 目录补齐"
+        + "；请用 NeoJiYuTrainerHost/Build.ps1 重新构建，或从仓库的 Resources/Native 目录补齐"
     )
 
 
@@ -259,14 +257,6 @@ def password(force: bool = False) -> str:
     if not library.JiyuClassroomPassword(1 if force else 0, buffer, PASSWORD_LENGTH):
         return ""
     return buffer.value
-
-
-def refresh_settings() -> bool:
-    """让原生课堂助手重新读 JiYuTrainer.ini 里的配置。"""
-    library = _load()
-    if library is None:
-        return False
-    return bool(library.JiyuClassroomRefreshSettings())
 
 
 def close() -> None:
