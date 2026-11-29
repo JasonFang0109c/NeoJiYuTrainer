@@ -13,6 +13,7 @@ from qfluentwidgets import FluentIcon as FIF
 from NeoJiYuTrainerUI.Gui.Theme import tone_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     SectionCard,
+    card_heading,
     page_heading,
     task_footer_card,
 )
@@ -38,14 +39,13 @@ class ScanPage(Page):
         self.range_card = SectionCard(self)
         self.range_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.vbox.addWidget(self.range_card)
-        hint = CaptionLabel(
+        card_heading(
+            self.range_card,
+            "扫描范围",
             "判断依据是 ARP 应答：主机屏蔽 ping 或不开放端口时同样能被发现。"
             "一次只扫一个网段，网络地址与广播地址不参与。",
             self.range_card,
         )
-        hint.setWordWrap(True)
-        self.range_card.body.addWidget(hint)
-
         row = QHBoxLayout()
         row.setSpacing(10)
         row.addWidget(BodyLabel("起始地址", self.range_card))

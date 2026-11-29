@@ -6,6 +6,7 @@ from unittest.mock import patch
 import NeoJiYuTrainer.Features.Classroom.Passwords as passwords
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.Features.Classroom.Windows as windows
+import NeoJiYuTrainer.Features.Settings.Data as settings_data
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_INTERVAL,
     SETTINGS_ALLOW_TOP,
@@ -185,9 +186,10 @@ class ClassroomServiceTests(OfflineCase):
 
     def test_start_and_stop_guard_use_session(self):
         class FakeSession:
-            def __init__(self, pid, dll_path):
+            def __init__(self, pid, dll_path, inject_mode=None):
                 self.pid = pid
                 self.dll_path = dll_path
+                self.inject_mode = inject_mode
                 self.flags = None
                 self.stopped = False
 
@@ -200,8 +202,8 @@ class ClassroomServiceTests(OfflineCase):
 
         created = []
 
-        def factory(pid, dll_path):
-            session = FakeSession(pid, dll_path)
+        def factory(pid, dll_path, inject_mode=None):
+            session = FakeSession(pid, dll_path, inject_mode)
             created.append(session)
             return session
 
@@ -214,6 +216,7 @@ class ClassroomServiceTests(OfflineCase):
             result = classroom.start_guard(0xFF)
             self.assertEqual(result["flags"], 31)
             self.assertEqual(created[0].flags, 31)
+            self.assertEqual(created[0].inject_mode, settings_data.DEFAULT_INJECT_MODE)
             classroom.stop_guard(result["session"])
             self.assertTrue(created[0].stopped)
 

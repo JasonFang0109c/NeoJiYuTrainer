@@ -424,8 +424,7 @@ class ClassroomService:
         self.window.logs.warning(
             CATEGORY,
             "与学生端失去联系",
-            "心跳已停止 %d 秒，按上游行为结束学生端并重启主程序"
-            % HEARTBEAT_STALE_SECONDS,
+            "心跳已停止 %d 秒，结束学生端并重启主程序" % HEARTBEAT_STALE_SECONDS,
         )
         try:
             self.window._student_service.kill_before_exit()

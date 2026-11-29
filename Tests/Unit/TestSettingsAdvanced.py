@@ -9,7 +9,7 @@ from NeoJiYuTrainer.Features.Settings import Service as settings_service
 
 
 class AdvancedOptionsTests(unittest.TestCase):
-    """验证十项高级配置的默认值、规范化与落盘。"""
+    """验证十一项高级配置的默认值、规范化与落盘。"""
 
     def setUp(self):
         Path("Build").mkdir(exist_ok=True)
@@ -32,6 +32,7 @@ class AdvancedOptionsTests(unittest.TestCase):
                 "inject_master_helper": False,
                 "inject_proc_helper": False,
                 "kill_mode": settings_data.KILL_MODE_NT,
+                "inject_mode": settings_data.DEFAULT_INJECT_MODE,
                 "top_most": False,
                 "antivirus_disable_driver": True,
             },
@@ -49,6 +50,10 @@ class AdvancedOptionsTests(unittest.TestCase):
             (settings_data.TOP_MOST_SETTINGS_KEY, True),
             (settings_data.ANTIVIRUS_DRIVER_SETTINGS_KEY, False),
             (settings_data.KILL_MODE_SETTINGS_KEY, settings_data.KILL_MODE_KERNEL),
+            (
+                settings_data.INJECT_MODE_SETTINGS_KEY,
+                settings_data.INJECT_MODE_QUEUE_APC,
+            ),
         ):
             result = settings_service.save_advanced_option(key, value, self.data_dir)
             self.assertTrue(result["ok"], result["message"])
@@ -62,6 +67,7 @@ class AdvancedOptionsTests(unittest.TestCase):
         self.assertTrue(options["auto_force_kill"])
         self.assertTrue(options["top_most"])
         self.assertEqual(options["kill_mode"], settings_data.KILL_MODE_KERNEL)
+        self.assertEqual(options["inject_mode"], settings_data.INJECT_MODE_QUEUE_APC)
         self.assertFalse(options["antivirus_disable_driver"])
 
     def test_unknown_kill_mode_falls_back_to_default(self):
@@ -70,6 +76,28 @@ class AdvancedOptionsTests(unittest.TestCase):
         )
         options = settings_service.advanced_options(self.data_dir)
         self.assertEqual(options["kill_mode"], settings_data.DEFAULT_KILL_MODE)
+
+    def test_unknown_inject_mode_falls_back_to_default(self):
+        settings_service.portable_settings(self.data_dir).set_value(
+            settings_data.INJECT_MODE_SETTINGS_KEY, "NoSuchMode"
+        )
+        options = settings_service.advanced_options(self.data_dir)
+        self.assertEqual(options["inject_mode"], settings_data.DEFAULT_INJECT_MODE)
+
+    def test_inject_mode_labels_cover_every_mode(self):
+        self.assertEqual(
+            sorted(settings_data.INJECT_MODES),
+            sorted(settings_data.INJECT_MODE_LABELS),
+        )
+        self.assertEqual(len(set(settings_data.INJECT_MODE_LABELS.values())), 3)
+
+    def test_inject_mode_names_match_the_injection_layer(self):
+        # 设置层与注入层的字符串必须一致，否则选了界面上也传不下去。
+        from NeoJiYuTrainer.System.Windows import Guard as guard
+
+        self.assertEqual(settings_data.INJECT_MODES, guard.INJECT_MODES)
+        self.assertEqual(settings_data.INJECT_MODE_LABELS, guard.INJECT_MODE_LABELS)
+        self.assertEqual(settings_data.DEFAULT_INJECT_MODE, guard.DEFAULT_INJECT_MODE)
 
     def test_kill_mode_labels_cover_every_mode(self):
         self.assertEqual(

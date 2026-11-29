@@ -95,6 +95,8 @@ class AboutDetailCard(SectionCard):
         """
         if self._row_height is None:
             probe = HyperlinkButton("https://example.invalid", "参考", self)
+            # 探针只用来量高度，必须藏起来：否则会在卡片左上角画出“参考”两字。
+            probe.hide()
             self._row_height = probe.sizeHint().height()
             probe.deleteLater()
         return self._row_height
@@ -105,6 +107,8 @@ class AboutDetailCard(SectionCard):
             probe = HyperlinkButton(
                 "https://example.invalid", "示例", self, icon=FIF.LINK
             )
+            # 同上：探针只量尺寸，留在界面上会在卡片标题上叠一行“示例”。
+            probe.hide()
             metrics = QFontMetrics(probe.font())
             spare = (
                 probe.sizeHint().width()
@@ -151,7 +155,7 @@ class AboutPage(Page):
         scroll = SmoothScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll.setObjectName("aboutScroll")
         bar_width = scroll.verticalScrollBar().sizeHint().width()
         content_host = QWidget(scroll)
@@ -192,6 +196,8 @@ class AboutPage(Page):
         ):
             subtitle = BodyLabel(line, hero)
             subtitle.setAlignment(Qt.AlignCenter)
+            # 窗口变窄时按可用宽度换行，否则整句会被裁在右边界外。
+            subtitle.setWordWrap(True)
             hero_body.addWidget(subtitle)
         content.addWidget(hero)
 

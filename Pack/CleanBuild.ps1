@@ -1,6 +1,8 @@
 ﻿[CmdletBinding(SupportsShouldProcess = $true)]
 param(
-    [string]$ProjectRoot = ""
+    [string]$ProjectRoot = "",
+    # 收尾清理时保留 Output 下最近一轮的 EXE，只清中间目录与缓存。
+    [switch]$KeepExecutables
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,13 +29,19 @@ function Remove-CleanupTarget {
         return
     }
     if ($PSCmdlet.ShouldProcess($LiteralPath, "remove build residue")) {
-        Remove-Item -LiteralPath $LiteralPath -Recurse -Force
-        Write-Host ("Cleaned: " + $LiteralPath)
+        try {
+            Remove-Item -LiteralPath $LiteralPath -Recurse -Force -ErrorAction Stop
+            Write-Host ("Cleaned: " + $LiteralPath)
+        } catch [System.IO.IOException] {
+            # A running program keeps its log file open; skip it and keep going
+            # instead of aborting the whole cleanup half way through.
+            Write-Warning ("跳过（正在被占用）：" + $LiteralPath)
+        }
     }
 }
 
 # Check old executables before removing them so a running build cannot be deleted.
-if (Test-Path -LiteralPath $outputRoot -PathType Container) {
+if (-not $KeepExecutables -and (Test-Path -LiteralPath $outputRoot -PathType Container)) {
     $oldExecutables = @(
         Get-ChildItem -LiteralPath $outputRoot -File -Filter "NeoJiYuTrainer*.exe"
     )
@@ -72,6 +80,14 @@ foreach ($dataDirectory in @(
 )) {
     # Log holds Runtime.log, Cli.log and the crash reports; settings stay put.
     Remove-CleanupTarget -LiteralPath (Join-Path $dataDirectory "Log")
+    # A data directory that only ever held logs is empty now; removing it keeps
+    # the project root from looking like it still has runtime residue.
+    if (
+        (Test-Path -LiteralPath $dataDirectory -PathType Container) -and
+        @(Get-ChildItem -LiteralPath $dataDirectory -Force).Count -eq 0
+    ) {
+        Remove-CleanupTarget -LiteralPath $dataDirectory
+    }
 }
 
 # Remove common tool caches without traversing .venv or user data directories.

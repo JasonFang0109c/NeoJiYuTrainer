@@ -182,6 +182,143 @@ class GuardSessionTests(unittest.TestCase):
         self.assertTrue(channel.closed)
         self.assertTrue(process.closed)
 
+    def test_inject_mode_is_passed_to_remote_process(self):
+        # 设置里选的注入方式要一路传到 RemoteProcess，否则选项等于没接。
+        session, channel, _process = self._session()
+        session.inject_mode = guard.INJECT_NT_CREATE_THREAD
+        seen = []
+
+        def make(pid, mode=None):
+            seen.append(mode)
+            return FakeProcess(pid)
+
+        with (
+            patch.object(guard, "PolicyChannel", return_value=channel),
+            patch.object(guard, "RemoteProcess", side_effect=make),
+        ):
+            session.start(1)
+        self.assertEqual(seen, [guard.INJECT_NT_CREATE_THREAD])
+
+
+def _alloc(*args):
+    return 0x5000
+
+
+def _succeed(*args):
+    return 1
+
+
+class _FakeKernel32:
+    """只提供 load_library 用到的三个内存函数，不碰真实进程。"""
+
+    def __init__(self):
+        self.VirtualAllocEx = _alloc
+        self.WriteProcessMemory = _succeed
+        self.VirtualFreeEx = _succeed
+
+
+class InjectModeTests(unittest.TestCase):
+    """注入方式的选择与分派：纯内存测试，不真正注入。"""
+
+    def test_normalize_inject_mode(self):
+        self.assertEqual(
+            guard.normalize_inject_mode("ntcreatethread"), guard.INJECT_NT_CREATE_THREAD
+        )
+        self.assertEqual(
+            guard.normalize_inject_mode("QueueUserAPC"), guard.INJECT_QUEUE_APC
+        )
+        self.assertEqual(guard.normalize_inject_mode(None), guard.DEFAULT_INJECT_MODE)
+        self.assertEqual(
+            guard.normalize_inject_mode("不存在的方式"), guard.DEFAULT_INJECT_MODE
+        )
+
+    def test_labels_cover_every_mode(self):
+        self.assertEqual(set(guard.INJECT_MODE_LABELS), set(guard.INJECT_MODES))
+
+    def _process(self, mode):
+        process = object.__new__(guard.RemoteProcess)
+        process.pid = 17600
+        process.inject_mode = mode
+        process.handle = 0x400
+        return process
+
+    def test_thread_dispatch_follows_mode(self):
+        calls = []
+        process = self._process(guard.INJECT_NT_CREATE_THREAD)
+        with (
+            patch.object(
+                guard.RemoteProcess,
+                "_remote_thread",
+                lambda self, address, parameter: calls.append("remote") or 1,
+            ),
+            patch.object(
+                guard.RemoteProcess,
+                "_native_thread",
+                lambda self, address, parameter: calls.append("native") or 2,
+            ),
+        ):
+            self.assertEqual(process._thread(0x1000, None), 2)
+            process.inject_mode = guard.INJECT_REMOTE_THREAD
+            self.assertEqual(process._thread(0x1000, None), 1)
+        self.assertEqual(calls, ["native", "remote"])
+
+    def test_load_library_uses_apc_path_in_apc_mode(self):
+        process = self._process(guard.INJECT_QUEUE_APC)
+        seen = []
+        with (
+            patch.object(guard, "_kernel32", _FakeKernel32),
+            patch.object(guard, "_kernel32_export_address", return_value=0x1000),
+            patch.object(guard, "_module_base", return_value=0x2000),
+            patch.object(
+                guard.RemoteProcess,
+                "_apc_thread",
+                lambda self, address, parameter, name: seen.append(name) or 1,
+            ),
+            patch.object(
+                guard.RemoteProcess,
+                "_remote_thread",
+                lambda self, address, parameter: self.fail("APC 模式不该新建线程"),
+            ),
+        ):
+            self.assertEqual(process.load_library("C:/x/GuardX64.dll"), 0x2000)
+        self.assertEqual(seen, ["GuardX64.dll"])
+
+    def test_apc_thread_queues_all_threads(self):
+        # 投递阶段：每个线程都发一次 APC，成功一次即可返回。
+        process = self._process(guard.INJECT_QUEUE_APC)
+        queued = []
+
+        class _Kernel:
+            def OpenThread(self, access, inherit, thread_id):
+                return 0x900 + thread_id
+
+            def QueueUserAPC(self, address, thread, parameter):
+                queued.append(thread)
+                return 1
+
+            def CloseHandle(self, handle):
+                return 1
+
+            def Sleep(self, milliseconds):
+                return 0
+
+        with (
+            patch.object(guard, "_kernel32", _Kernel),
+            patch.object(guard, "thread_ids", return_value=[11, 22]),
+            patch.object(guard, "_module_base", return_value=0x2000),
+        ):
+            self.assertEqual(process._apc_thread(0x1000, None, "GuardX64.dll"), 1)
+        self.assertEqual(queued, [0x900 + 11, 0x900 + 22])
+
+    def test_apc_thread_without_threads_raises(self):
+        process = self._process(guard.INJECT_QUEUE_APC)
+        with (
+            patch.object(guard, "_kernel32", _FakeKernel32),
+            patch.object(guard, "thread_ids", return_value=[]),
+            self.assertRaises(RuntimeError),
+        ):
+            process._apc_thread(0x1000, None, "GuardX64.dll")
+
 
 if __name__ == "__main__":
     unittest.main()

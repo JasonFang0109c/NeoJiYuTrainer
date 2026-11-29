@@ -302,7 +302,8 @@ def start_guard(flags, data_dir=None):
 
     Returns:
         dict: ``pid`` 学生端进程号、``flags`` 防护位、``extend`` 扩展位、
-        ``session`` 学生端会话（供停止时使用）与 ``sessions`` 全部会话。
+        ``session`` 学生端会话（供停止时使用）、``sessions`` 全部会话与
+        ``inject_mode`` 实际使用的注入方式。
         助手进程注入失败只降级为不注入，不影响学生端那条会话。
     """
     if not guard.supported():
@@ -312,7 +313,8 @@ def start_guard(flags, data_dir=None):
         raise RuntimeError("学生端未运行，无法启用课堂防护")
     masked = int(flags) & guard.GUARD_ALL
     extend = guard_extend(data_dir)
-    session = guard.GuardSession(pid, str(_guard_dll(pid)))
+    mode = advanced_options(data_dir).get("inject_mode")
+    session = guard.GuardSession(pid, str(_guard_dll(pid)), mode)
     session.start(masked, extend)
     sessions = [session]
     skipped = []
@@ -320,7 +322,7 @@ def start_guard(flags, data_dir=None):
         if target_pid == pid:
             continue
         try:
-            extra = guard.GuardSession(target_pid, str(_guard_dll(target_pid)))
+            extra = guard.GuardSession(target_pid, str(_guard_dll(target_pid)), mode)
             extra.start(masked, extend)
         except Exception:
             skipped.append("%s（进程 %d）" % (label, target_pid))
@@ -333,6 +335,7 @@ def start_guard(flags, data_dir=None):
         "session": session,
         "sessions": sessions,
         "skipped": skipped,
+        "inject_mode": session.inject_mode,
     }
 
 

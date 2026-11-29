@@ -19,12 +19,15 @@ from NeoJiYuTrainer.Features.Logs.Data import LOG_LEVELS, normalize_log_level
 from NeoJiYuTrainer.Features.Settings.Data import (
     DEFAULT_HOTKEY_FAKE_FULL,
     DEFAULT_HOTKEY_SHOW_HIDE,
+    INJECT_MODE_LABELS,
+    INJECT_MODES,
     KILL_MODE_LABELS,
     KILL_MODES,
     THEME_ACCENT_LABELS,
     THEME_ACCENTS,
     WINDOW_MATERIAL_LABELS,
     WINDOW_MATERIALS,
+    normalize_inject_mode,
     normalize_kill_mode,
     normalize_theme_accent,
     normalize_window_material,
@@ -34,6 +37,7 @@ from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentComboBox,
     SectionCard,
+    card_heading,
     clear_scroll_background,
     page_heading,
 )
@@ -42,6 +46,7 @@ from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 # 设置项标签用 13 像素：比卡片标题（BodyLabel 默认 14）小一档，
 # 又比关于页的 CaptionLabel（12）大一点，保证中文小字仍清晰。
 SETTING_LABEL_PIXELS = 13
+HOTKEY_EDIT_WIDTH = 180
 
 
 def setting_label(text, parent):
@@ -96,6 +101,7 @@ class SettingsPage(Page):
         super().__init__("settings", parent)
         self.log_store = log_store
         self.advanced = dict(advanced or {})
+        self.advanced_switches = {}
         # 卡片总高度超过窗口可视区，整页改成滚动容器，控件才不会被压扁
         # （下拉框曾经被压到 9 像素，文字整行看不见）。
         self.vbox.setContentsMargins(0, 0, 0, 0)
@@ -174,8 +180,14 @@ class SettingsPage(Page):
         theme_card.body.addLayout(accent_row)
         content.addWidget(theme_card)
 
-        settings_card = SectionCard(self, spacing=16)
+        settings_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         settings_card.setObjectName("settingsBehaviorCard")
+        card_heading(
+            settings_card,
+            "程序配置",
+            "关掉窗口以后怎么走，以及记多少日志。",
+            self,
+        )
         close_row = QHBoxLayout()
         close_row.addWidget(setting_label("关闭时最小化到托盘", self))
         close_row.addStretch()
@@ -217,52 +229,14 @@ class SettingsPage(Page):
         content.addWidget(settings_card)
         self.log_store.levelChanged.connect(self._log_level_changed)
 
-        self.data_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
-        data_card = self.data_card
-        data_card.setObjectName("settingsDataCard")
-        data_row = QHBoxLayout()
-        data_copy = QVBoxLayout()
-        data_copy.setSpacing(4)
-        data_copy.addWidget(BodyLabel("本地数据", data_card))
-        data_hint = CaptionLabel(
-            "删除设备备注、界面设置与运行日志所在的 Data 文件夹。",
-            data_card,
-        )
-        data_hint.setWordWrap(True)
-        data_copy.addWidget(data_hint)
-        data_row.addLayout(data_copy, 1)
-        self.clear_data_button = PushButton("清除数据", data_card)
-        self.clear_data_button.setIcon(FIF.DELETE)
-        self.clear_data_button.clicked.connect(
-            lambda checked=False: self.clearDataRequested.emit()
-        )
-        data_row.addWidget(self.clear_data_button, 0, Qt.AlignVCenter)
-        data_card.body.addLayout(data_row)
-        content.addWidget(data_card)
-
         hotkey_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         hotkey_card.setObjectName("settingsHotkeyCard")
-        hotkey_title = BodyLabel("全局热键", hotkey_card)
-        hotkey_card.body.addWidget(hotkey_title)
-        hotkey_hint = CaptionLabel(
-            "留空表示禁用；格式如 Ctrl+Alt+H，保存后立即生效。", hotkey_card
+        card_heading(
+            hotkey_card,
+            "快捷键",
+            "留空表示禁用，格式如 Ctrl+Alt+H，保存后立即生效。",
+            hotkey_card,
         )
-        hotkey_hint.setWordWrap(True)
-        hotkey_card.body.addWidget(hotkey_hint)
-        self.show_hide_hotkey_edit = LineEdit(hotkey_card)
-        self.show_hide_hotkey_edit.setText(show_hide_hotkey)
-        self.show_hide_hotkey_edit.setPlaceholderText(DEFAULT_HOTKEY_SHOW_HIDE)
-        self.show_hide_hotkey_edit.editingFinished.connect(
-            lambda: self.hotkeyRequested.emit(
-                "show_hide", self.show_hide_hotkey_edit.text().strip()
-            )
-        )
-        show_hide_row = QHBoxLayout()
-        show_hide_row.addWidget(setting_label("显示 / 隐藏主窗口", hotkey_card))
-        show_hide_row.addStretch()
-        self.show_hide_hotkey_edit.setMinimumWidth(180)
-        show_hide_row.addWidget(self.show_hide_hotkey_edit)
-        hotkey_card.body.addLayout(show_hide_row)
         self.fake_full_hotkey_edit = LineEdit(hotkey_card)
         self.fake_full_hotkey_edit.setText(fake_full_hotkey)
         self.fake_full_hotkey_edit.setPlaceholderText(DEFAULT_HOTKEY_FAKE_FULL)
@@ -272,21 +246,41 @@ class SettingsPage(Page):
             )
         )
         fake_full_row = QHBoxLayout()
-        fake_full_row.addWidget(setting_label("切换课堂假全屏", hotkey_card))
+        fake_full_row.addWidget(setting_label("紧急全屏", hotkey_card))
         fake_full_row.addStretch()
-        self.fake_full_hotkey_edit.setMinimumWidth(180)
+        self.fake_full_hotkey_edit.setFixedWidth(HOTKEY_EDIT_WIDTH)
         fake_full_row.addWidget(self.fake_full_hotkey_edit)
         hotkey_card.body.addLayout(fake_full_row)
+        self.show_hide_hotkey_edit = LineEdit(hotkey_card)
+        self.show_hide_hotkey_edit.setText(show_hide_hotkey)
+        self.show_hide_hotkey_edit.setPlaceholderText(DEFAULT_HOTKEY_SHOW_HIDE)
+        self.show_hide_hotkey_edit.editingFinished.connect(
+            lambda: self.hotkeyRequested.emit(
+                "show_hide", self.show_hide_hotkey_edit.text().strip()
+            )
+        )
+        show_hide_row = QHBoxLayout()
+        show_hide_row.addWidget(setting_label("快速显示 / 隐藏窗口", hotkey_card))
+        show_hide_row.addStretch()
+        self.show_hide_hotkey_edit.setFixedWidth(HOTKEY_EDIT_WIDTH)
+        show_hide_row.addWidget(self.show_hide_hotkey_edit)
+        hotkey_card.body.addLayout(show_hide_row)
         content.addWidget(hotkey_card)
 
         driver_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         driver_card.setObjectName("settingsDriverCard")
-        driver_card.body.addWidget(BodyLabel("内核驱动（可选）", driver_card))
+        card_heading(
+            driver_card,
+            "内核驱动（可选）",
+            "驱动可能不适用于较新的系统，出现蓝屏等故障时勾选「禁用内核驱动」。",
+            driver_card,
+        )
         self.driver_status_label = CaptionLabel(
             "未启用。驱动需要管理员权限与测试签名环境。", driver_card
         )
         self.driver_status_label.setWordWrap(True)
         driver_card.body.addWidget(self.driver_status_label)
+        self._add_switch_rows(driver_card, self.DRIVER_SWITCHES)
         driver_row = QHBoxLayout()
         self.driver_start_button = PushButton("安装并启用", driver_card)
         self.driver_start_button.setIcon(FIF.PLAY)
@@ -312,17 +306,41 @@ class SettingsPage(Page):
         content.addWidget(driver_card)
 
         content.addWidget(self._build_advanced_card())
+        content.addWidget(self._build_debug_card())
+
+        self.data_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
+        data_card = self.data_card
+        data_card.setObjectName("settingsDataCard")
+        card_heading(
+            data_card,
+            "本地数据",
+            "删除设备备注、界面设置与运行日志所在的 Data 文件夹。",
+            data_card,
+        )
+        data_row = QHBoxLayout()
+        data_row.addStretch()
+        self.clear_data_button = PushButton("清除数据", data_card)
+        self.clear_data_button.setIcon(FIF.DELETE)
+        self.clear_data_button.clicked.connect(
+            lambda checked=False: self.clearDataRequested.emit()
+        )
+        data_row.addWidget(self.clear_data_button, 0, Qt.AlignVCenter)
+        data_card.body.addLayout(data_row)
+        content.addWidget(data_card)
 
         uninstall_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         uninstall_card.setObjectName("settingsUninstallCard")
-        uninstall_row = QHBoxLayout()
-        uninstall_copy = QVBoxLayout()
-        uninstall_copy.setSpacing(4)
-        uninstall_copy.addWidget(BodyLabel("卸载应用", uninstall_card))
-        uninstall_copy.addWidget(
-            CaptionLabel("删除快捷方式与可选的内核驱动服务。", uninstall_card)
+        card_heading(
+            uninstall_card,
+            "卸载应用",
+            "卸载会删掉桌面与开始菜单里的快捷方式，停止并删除本程序注册的内核驱动服务，"
+            "并按右边的开关决定要不要一并删除 Output/Data 里的备注、设置与日志。"
+            "用 EXE 运行时还会在程序退出后删除程序所在目录，所以别把 EXE 放在还想保留的文件夹里；"
+            "源码运行不会删程序目录。",
+            uninstall_card,
         )
-        uninstall_row.addLayout(uninstall_copy, 1)
+        uninstall_row = QHBoxLayout()
+        uninstall_row.addStretch()
         self.keep_data_switch = SwitchButton(uninstall_card)
         self.keep_data_switch.setChecked(True)
         self.keep_data_switch.setOnText("")
@@ -348,39 +366,59 @@ class SettingsPage(Page):
         clear_scroll_background(scroll)
         self.vbox.addWidget(scroll)
 
-    ADVANCED_SWITCHES = (
+    DRIVER_SWITCHES = (
         (
             "disable_driver",
-            "强制不使用内核驱动",
-            "与 JiYuTrainer 的 DisableDriver 对应",
+            "禁用内核驱动",
+            "不加载本程序的内核驱动，只用用户态方式工作",
         ),
-        ("self_protect", "启动时自我保护", "装驱动并保护本进程，对应 SelfProtect"),
-        ("auto_force_kill", "无法结束时自动强杀", "对应 AutoForceKill"),
-        ("show_tray_icon", "显示系统托盘图标", "对应 DoNotShowTrayIcon 的反向开关"),
-        ("disable_watchdog", "关闭防护心跳", "对应 ForceDisableWatchDog"),
-        ("inject_master_helper", "同时注入 MasterHelper", "对应 InjectMasterHelper"),
-        ("inject_proc_helper", "同时注入 ProcHelper64", "对应 InjectProcHelper64"),
-        ("top_most", "主窗口置顶", "对应 TopMost"),
+        (
+            "self_protect",
+            "驱动层自我保护",
+            "驱动加载期间一并保护本进程，被结束时由驱动拦下",
+        ),
         (
             "antivirus_disable_driver",
             "检测到杀毒软件时不加载驱动",
-            "对应 CheckAntiVirusSoftware：命中 360、火绒等进程就只用用户态",
+            "命中 360、火绒等进程时只用用户态，避免与安全软件互相干扰",
         ),
     )
 
-    def _build_advanced_card(self):
-        """构造高级配置卡片：九个开关加结束进程方式下拉框。"""
-        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
-        card.setObjectName("settingsAdvancedCard")
-        card.body.addWidget(BodyLabel("高级配置", card))
-        hint = CaptionLabel(
-            "对应 JiYuTrainer 程序配置里的同名项，改动立即保存并在下次操作时生效。",
-            card,
-        )
-        hint.setWordWrap(True)
-        card.body.addWidget(hint)
-        self.advanced_switches = {}
-        for key, title, tip in self.ADVANCED_SWITCHES:
+    ADVANCED_SWITCHES = (
+        (
+            "auto_force_kill",
+            "不客气模式",
+            "操作失败时直接清除极域相关进程，不建议使用",
+        ),
+        (
+            "show_tray_icon",
+            "显示系统托盘图标",
+            "关掉后托盘里不显示图标，仍可用快捷键唤出窗口",
+        ),
+        ("top_most", "主窗口置顶", "主窗口始终压在最前面，不会被其他窗口盖住"),
+    )
+
+    DEBUG_SWITCHES = (
+        (
+            "inject_master_helper",
+            "同时注入 MasterHelper",
+            "注入防护时一并处理 MasterHelper 进程",
+        ),
+        (
+            "inject_proc_helper",
+            "同时注入 ProcHelper64",
+            "注入防护时一并处理 64 位助手进程",
+        ),
+        (
+            "disable_watchdog",
+            "关闭防护心跳",
+            "不再定时发心跳，失联时不会自动结束学生端",
+        ),
+    )
+
+    def _add_switch_rows(self, card, entries):
+        """按 (键, 标题, 提示) 三元组在一张卡片里追加若干开关行。"""
+        for key, title, tip in entries:
             row = QHBoxLayout()
             label = setting_label(title, card)
             label.setToolTip(tip)
@@ -397,18 +435,64 @@ class SettingsPage(Page):
             self.advanced_switches[key] = switch
             row.addWidget(switch, 0, Qt.AlignVCenter)
             card.body.addLayout(row)
-        kill_row = QHBoxLayout()
-        kill_row.addWidget(setting_label("结束学生端方式", card), 1)
-        self.kill_mode_box = FluentComboBox(card)
-        self.kill_mode_box.addItems([KILL_MODE_LABELS[mode] for mode in KILL_MODES])
-        current = normalize_kill_mode(self.advanced.get("kill_mode"))
-        self.kill_mode_box.setCurrentIndex(KILL_MODES.index(current))
-        self.kill_mode_box.setMinimumWidth(240)
-        self.kill_mode_box.currentIndexChanged.connect(
-            lambda index: self.advancedRequested.emit("kill_mode", KILL_MODES[index])
+
+    def _combo_row(self, card, title, labels, index, signal_name, values):
+        """加一行“标题 + 下拉框”，选中变化时发出 ``advancedRequested``。"""
+        row = QHBoxLayout()
+        row.addWidget(setting_label(title, card), 1)
+        box = FluentComboBox(card)
+        box.addItems(labels)
+        box.setCurrentIndex(index)
+        box.setMinimumWidth(240)
+        box.currentIndexChanged.connect(
+            lambda selected: self.advancedRequested.emit(signal_name, values[selected])
         )
-        kill_row.addWidget(self.kill_mode_box, 0, Qt.AlignVCenter)
-        card.body.addLayout(kill_row)
+        row.addWidget(box, 0, Qt.AlignVCenter)
+        card.body.addLayout(row)
+        return box
+
+    def _build_advanced_card(self):
+        """构造高级配置卡片：日常开关与窗口行为。"""
+        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
+        card.setObjectName("settingsAdvancedCard")
+        card_heading(
+            card,
+            "高级配置",
+            "改动立即保存，下次操作时生效。",
+            card,
+        )
+        self._add_switch_rows(card, self.ADVANCED_SWITCHES)
+        return card
+
+    def _build_debug_card(self):
+        """构造调试配置卡片：结束进程方式、注入方式与心跳开关。"""
+        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
+        card.setObjectName("settingsDebugCard")
+        card_heading(
+            card,
+            "调试配置",
+            "只影响结束学生端与注入 DLL 的细节，不确定时保持默认。",
+            card,
+        )
+        current_kill = normalize_kill_mode(self.advanced.get("kill_mode"))
+        self.kill_mode_box = self._combo_row(
+            card,
+            "结束进程模式",
+            [KILL_MODE_LABELS[mode] for mode in KILL_MODES],
+            KILL_MODES.index(current_kill),
+            "kill_mode",
+            KILL_MODES,
+        )
+        current_inject = normalize_inject_mode(self.advanced.get("inject_mode"))
+        self.inject_mode_box = self._combo_row(
+            card,
+            "病毒注入模式",
+            [INJECT_MODE_LABELS[mode] for mode in INJECT_MODES],
+            INJECT_MODES.index(current_inject),
+            "inject_mode",
+            INJECT_MODES,
+        )
+        self._add_switch_rows(card, self.DEBUG_SWITCHES)
         return card
 
     def set_advanced(self, options):
@@ -424,6 +508,9 @@ class SettingsPage(Page):
         with QSignalBlocker(self.kill_mode_box):
             mode = normalize_kill_mode(self.advanced.get("kill_mode"))
             self.kill_mode_box.setCurrentIndex(KILL_MODES.index(mode))
+        with QSignalBlocker(self.inject_mode_box):
+            inject = normalize_inject_mode(self.advanced.get("inject_mode"))
+            self.inject_mode_box.setCurrentIndex(INJECT_MODES.index(inject))
 
     def _select_theme(self, index):
         self.themeRequested.emit([Theme.LIGHT, Theme.DARK, Theme.AUTO][index])

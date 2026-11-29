@@ -687,7 +687,7 @@ class GuiTests(unittest.TestCase):
             remote.vbox.indexOf(remote.pivot.parentWidget()),
             remote.vbox.indexOf(remote.stack),
         )
-        self.assertEqual(remote.pivot.currentRouteKey(), "message")
+        self.assertEqual(remote.pivot.currentRouteKey(), "scan")
         self.assertEqual(remote.stack.currentIndex(), 0)
         # 指示条沿用 WinUI 选中条的 16×3，导航项字号与卡片正文一致。
         self.assertEqual(remote.pivot.indicatorLength(), 16)
@@ -717,7 +717,7 @@ class GuiTests(unittest.TestCase):
         QTest.mouseClick(remote.pivot.items["file"], Qt.MouseButton.LeftButton)
         self.application.processEvents()
         self.assertEqual(remote.pivot.currentRouteKey(), "file")
-        self.assertEqual(remote.stack.currentIndex(), 1)
+        self.assertEqual(remote.stack.currentIndex(), 2)
         self.assertEqual(self.window.current_page(), "file")
 
     def test_tables_allow_column_resizing(self):
@@ -742,12 +742,12 @@ class GuiTests(unittest.TestCase):
         routes = (
             "home",
             "studentproc",
+            "scan",
             "message",
             "file",
             "device",
             "command",
             "shell",
-            "scan",
             "aliases",
             "logs",
             "settings",
@@ -779,7 +779,7 @@ class GuiTests(unittest.TestCase):
         remote = self.window.pages["remote"]
         self.assertEqual(
             [item.text() for item in remote.pivot.items.values()],
-            ["文本消息", "文件传送", "设备操作", "远程命令", "反弹终端", "局域网扫描"],
+            ["局域网扫描", "文本消息", "文件传送", "设备操作", "远程命令", "反弹终端"],
         )
 
     def test_navigation_groups_have_no_header_text(self):
@@ -851,7 +851,7 @@ class GuiTests(unittest.TestCase):
                 self.assertTrue(item.itemWidget._canDrawIndicator())
                 panel.expand(useAni=False)
                 self.application.processEvents()
-                expected = {"remote": "message", "aliases": "aliases"}[route]
+                expected = {"remote": "scan", "aliases": "aliases"}[route]
                 self.assertEqual(self.window.current_page(), expected)
                 self.assertEqual(item.itemWidget.width(), 190)
 
@@ -1001,7 +1001,7 @@ class GuiTests(unittest.TestCase):
         self.assertIsInstance(clone, SidebarTreeWidget)
         clone.setCompacted(False)
         clone._onClicked(True, False)
-        self.assertEqual(self.window.current_page(), "message")
+        self.assertEqual(self.window.current_page(), "scan")
         self.assertEqual(clone.expandAni.state(), QAbstractAnimation.State.Stopped)
         self.assertEqual(original.expandAni.state(), QAbstractAnimation.State.Stopped)
         # 一级入口没有子项，收起时仍以图标形式可见。
@@ -1991,6 +1991,7 @@ class GuiTests(unittest.TestCase):
         self.assertIs(page.info_button.parent(), page.content_card)
         self.assertEqual(
             page.info_button.toolTip(),
+            "可一次添加多个文件或整个文件夹，勾选后点击“传送文件”。"
             "勾选项发送到目标桌面并保留文件夹结构；目标需支持远程命令和 curl。",
         )
         self.assertEqual(page.info_button.size().width(), 28)
@@ -3050,6 +3051,22 @@ class GuiTests(unittest.TestCase):
                 settings_data.DEFAULT_KILL_MODE,
             ),
             settings_data.KILL_MODE_TERMINATE,
+        )
+
+    def test_advanced_inject_mode_defaults_to_remote_thread_and_persists(self):
+        settings_page = self.window.pages["settings"]
+        self.assertEqual(
+            settings_page.inject_mode_box.currentIndex(),
+            settings_data.INJECT_MODES.index(settings_data.DEFAULT_INJECT_MODE),
+        )
+        settings_page.inject_mode_box.setCurrentIndex(1)
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertEqual(
+            store.value(
+                settings_data.INJECT_MODE_SETTINGS_KEY,
+                settings_data.DEFAULT_INJECT_MODE,
+            ),
+            settings_data.INJECT_MODES[1],
         )
 
     def test_student_page_choose_path_saves_executable(self):

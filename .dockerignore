@@ -1,0 +1,4 @@
+# 编译器镜像的构建上下文只需要 Dockerfile 本身：里面的组件全部从网络下载，
+# 不 COPY 任何源码。排除其余内容，避免把 .venv、Output/ 等大目录传给 Docker 守护进程。
+*
+!Pack/Dockerfile.native
