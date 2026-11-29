@@ -454,7 +454,7 @@ class TargetControls(QWidget):
     输入值直接写回共享的 ``ConnectionState``，其它页面通过它的 changed
     信号保持同步；地址未填完整时右侧会显示“地址未完成”。文本消息、文件
     传送、设备操作、远程命令与反弹终端共用同一份目标，页面上不重复出现
-    第二套目标输入。
+    第二套目标输入；局域网扫描页选中结果后也写这一份地址。
     """
 
     def __init__(self, state, parent=None, show_round_options=True):

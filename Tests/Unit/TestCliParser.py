@@ -13,7 +13,7 @@ class GroupParserTests(unittest.TestCase):
         )
         self.assertEqual(
             list(cli_parser.COMMANDS["remote"]),
-            ["message", "file", "device", "command", "shell"],
+            ["message", "file", "device", "command", "shell", "scan"],
         )
         self.assertEqual(list(cli_parser.COMMANDS["app"]), ["uninstall"])
         self.assertEqual(list(cli_parser.COMMANDS["classroom"]), ["student"])

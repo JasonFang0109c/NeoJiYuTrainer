@@ -9,7 +9,7 @@ from NeoJiYuTrainer.Features.Settings import Service as settings_service
 
 
 class AdvancedOptionsTests(unittest.TestCase):
-    """验证九项高级配置的默认值、规范化与落盘。"""
+    """验证十项高级配置的默认值、规范化与落盘。"""
 
     def setUp(self):
         Path("Build").mkdir(exist_ok=True)
@@ -33,6 +33,7 @@ class AdvancedOptionsTests(unittest.TestCase):
                 "inject_proc_helper": False,
                 "kill_mode": settings_data.KILL_MODE_NT,
                 "top_most": False,
+                "antivirus_disable_driver": True,
             },
         )
 
@@ -46,6 +47,7 @@ class AdvancedOptionsTests(unittest.TestCase):
             (settings_data.INJECT_PROC_HELPER_SETTINGS_KEY, True),
             (settings_data.AUTO_FORCE_KILL_SETTINGS_KEY, True),
             (settings_data.TOP_MOST_SETTINGS_KEY, True),
+            (settings_data.ANTIVIRUS_DRIVER_SETTINGS_KEY, False),
             (settings_data.KILL_MODE_SETTINGS_KEY, settings_data.KILL_MODE_KERNEL),
         ):
             result = settings_service.save_advanced_option(key, value, self.data_dir)
@@ -60,6 +62,7 @@ class AdvancedOptionsTests(unittest.TestCase):
         self.assertTrue(options["auto_force_kill"])
         self.assertTrue(options["top_most"])
         self.assertEqual(options["kill_mode"], settings_data.KILL_MODE_KERNEL)
+        self.assertFalse(options["antivirus_disable_driver"])
 
     def test_unknown_kill_mode_falls_back_to_default(self):
         settings_service.portable_settings(self.data_dir).set_value(

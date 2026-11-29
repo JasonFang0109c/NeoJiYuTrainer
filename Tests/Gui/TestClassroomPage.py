@@ -219,6 +219,8 @@ class ClassroomPageTests(unittest.TestCase):
             self.password_page.read_password_button,
             self.guard_page.guard_start_button,
             self.guard_page.guard_stop_button,
+            self.guard_page.guard_boom_button,
+            self.guard_page.guard_force_stop_button,
         ):
             self.assertFalse(button.isEnabled())
         self.views.set_busy(False)
@@ -234,6 +236,32 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertIn("卸载网络过滤驱动", self.guard_page.netfilter_button.text())
         self.guard_page.netfilter_button.click()
         self.assertEqual(requests, [True])
+
+    def test_guard_force_buttons_follow_guard_state(self):
+        # 爆破与强制卸载只在防护启用时可点，任务期间与服务复位后都要跟着变。
+        booms = []
+        forces = []
+        self.guard_page.guardBoomRequested.connect(lambda: booms.append(True))
+        self.guard_page.guardForceStopRequested.connect(lambda: forces.append(True))
+        self.assertIn("爆破注入端", self.guard_page.guard_boom_button.text())
+        self.assertIn("强制卸载注入端", self.guard_page.guard_force_stop_button.text())
+        self.assertFalse(self.guard_page.guard_boom_button.isEnabled())
+        self.assertFalse(self.guard_page.guard_force_stop_button.isEnabled())
+        self.guard_page.set_guard_state(True, 5, 17600)
+        self.assertTrue(self.guard_page.guard_boom_button.isEnabled())
+        self.assertTrue(self.guard_page.guard_force_stop_button.isEnabled())
+        self.guard_page.guard_boom_button.click()
+        self.guard_page.guard_force_stop_button.click()
+        self.assertEqual(booms, [True])
+        self.assertEqual(forces, [True])
+        self.guard_page.set_busy(True)
+        self.assertFalse(self.guard_page.guard_boom_button.isEnabled())
+        self.assertFalse(self.guard_page.guard_force_stop_button.isEnabled())
+        self.guard_page.set_busy(False)
+        self.assertTrue(self.guard_page.guard_boom_button.isEnabled())
+        self.guard_page.set_guard_state(False)
+        self.assertFalse(self.guard_page.guard_boom_button.isEnabled())
+        self.assertFalse(self.guard_page.guard_force_stop_button.isEnabled())
 
     def test_views_forward_guard_and_password(self):
         self.views.set_guard_state(True, 3, 17600)

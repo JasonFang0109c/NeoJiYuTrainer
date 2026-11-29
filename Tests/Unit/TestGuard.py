@@ -150,6 +150,38 @@ class GuardSessionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             session.update(1)
 
+    def test_force_stop_booms_then_releases(self):
+        # 强制卸载：先发爆破，再卸钩子，最后照常释放模块与句柄。
+        session, channel, process = self._session()
+        with (
+            patch.object(guard, "PolicyChannel", return_value=channel),
+            patch.object(guard, "RemoteProcess", return_value=process),
+        ):
+            session.start(1)
+            self.assertTrue(session.force_stop())
+        names = [name for kind, name in process.calls if kind == "call"]
+        self.assertLess(names.index("JiyuGuardBoom"), names.index("JiyuGuardUninstall"))
+        self.assertTrue(channel.closed)
+        self.assertTrue(process.closed)
+        self.assertEqual(process.freed, [0x1000])
+
+    def test_force_stop_survives_failures(self):
+        # 目标进程已退出时爆破与卸载都会抛异常，本地状态仍然要清干净。
+        session, channel, process = self._session()
+
+        def fail(module, dll_path, name):
+            raise OSError("进程已退出")
+
+        with (
+            patch.object(guard, "PolicyChannel", return_value=channel),
+            patch.object(guard, "RemoteProcess", return_value=process),
+        ):
+            session.start(1)
+            process.call_export = fail
+            self.assertFalse(session.force_stop())
+        self.assertTrue(channel.closed)
+        self.assertTrue(process.closed)
+
 
 if __name__ == "__main__":
     unittest.main()

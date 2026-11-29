@@ -361,10 +361,15 @@ class SettingsPage(Page):
         ("inject_master_helper", "同时注入 MasterHelper", "对应 InjectMasterHelper"),
         ("inject_proc_helper", "同时注入 ProcHelper64", "对应 InjectProcHelper64"),
         ("top_most", "主窗口置顶", "对应 TopMost"),
+        (
+            "antivirus_disable_driver",
+            "检测到杀毒软件时不加载驱动",
+            "对应 CheckAntiVirusSoftware：命中 360、火绒等进程就只用用户态",
+        ),
     )
 
     def _build_advanced_card(self):
-        """构造高级配置卡片：八个开关加结束进程方式下拉框。"""
+        """构造高级配置卡片：九个开关加结束进程方式下拉框。"""
         card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         card.setObjectName("settingsAdvancedCard")
         card.body.addWidget(BodyLabel("高级配置", card))

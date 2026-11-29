@@ -6,6 +6,7 @@ from NeoJiYuTrainer.Features.Command import Cli as command_cli
 from NeoJiYuTrainer.Features.Device import Cli as device_cli
 from NeoJiYuTrainer.Features.Files import Cli as files_cli
 from NeoJiYuTrainer.Features.Message import Cli as message_cli
+from NeoJiYuTrainer.Features.Scan import Cli as scan_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
 from NeoJiYuTrainer.Features.Student import Cli as student_cli
 from NeoJiYuTrainer.Features.Uninstall import Cli as uninstall_cli
@@ -29,6 +30,7 @@ COMMANDS = {
         "device": "设备操作",
         "command": "远程命令",
         "shell": "反弹终端",
+        "scan": "局域网扫描",
     },
     "app": {
         "uninstall": "卸载应用",
@@ -108,6 +110,7 @@ def build_group_parser():
     device_cli.register(remote_commands, _base_defaults())
     command_cli.register(remote_commands, _base_defaults())
     shell_cli.register(remote_commands, _base_defaults())
+    scan_cli.register(remote_commands, _base_defaults())
 
     app = groups.add_parser("app", help="应用")
     app_commands = app.add_subparsers(

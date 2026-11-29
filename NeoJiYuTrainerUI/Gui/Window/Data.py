@@ -71,6 +71,7 @@ TAB_GROUPS = (
             ("device", FIF.POWER_BUTTON, "设备操作"),
             ("command", FIF.COMMAND_PROMPT, "远程命令"),
             ("shell", FIF.SPEED_HIGH, "反弹终端"),
+            ("scan", FIF.SEARCH, "局域网扫描"),
         ),
     ),
 )

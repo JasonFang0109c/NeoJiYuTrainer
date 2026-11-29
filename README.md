@@ -10,7 +10,7 @@
    <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/JasonFang0109c/NeoJiYuTrainer?label=Issues&style=flat&color=red&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00xMiAyYTEwIDEwIDAgMSAwIDAgMjAgMTAgMTAgMCAwIDAgMC0yMHptMSAxNWgtMnYtMmgydjJ6bTAtNGgtMlY3aDJ2NnonLz48L3N2Zz4="></a>
 </p>
 <p>专门对抗极域电子教室的课堂工具：老师全屏广播时自动改成窗口，既能自由操作，也能继续看演示；还可以阻止远程控制、自动处理“黑屏安静”</p>
-<p>同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE</p>
+<p>同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、局域网扫描、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE</p>
 <p>界面使用 PySide6-Fluent-Widgets 组件库，提供统一的 Fluent 风格窗口与控件</p>
 </div>
 
@@ -59,6 +59,7 @@
         <li><b>文件传送</b>：勾选文件树下载到桌面</li>
         <li><b>设备操作</b>：重发固定的重启、关机报文，或经远程命令注销、蓝屏</li>
         <li><b>设备备注</b>：IPv4 映射易读名称</li>
+        <li><b>局域网扫描</b>：ARP 扫一段地址，列出在线主机的 IP 与 MAC，可一键设为当前目标</li>
       </ul>
     </td>
     <td width="33%" valign="top" style="padding: 16px 16px 32px;">
@@ -72,7 +73,7 @@
       <h3 style="margin: 0 0 10px 0;">🛡️ 课堂助手与终端</h3>
       <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
         <li><b>课堂助手</b>：广播窗口化、假全屏、右键菜单与解锁密码</li>
-        <li><b>课堂防护</b>：阻止屏幕监视、远程控制、关闭窗口、结束进程，逐条确认远程命令，并可在用户态失败后调用可选内核驱动强杀学生端</li>
+        <li><b>课堂防护</b>：阻止屏幕监视、远程控制、关闭窗口、结束进程，逐条确认远程命令，可爆破或强制卸载已经注入的防护 DLL，并可在用户态失败后调用可选内核驱动强杀学生端</li>
         <li><b>目标地址</b>：IPv4、末段与 <code>/24</code></li>
       </ul>
     </td>
@@ -98,7 +99,7 @@
 </table>
 </div>
 
-目标地址与 UDP 端口会在文本消息、文件传送、设备操作和远程命令页面之间同步。
+目标地址与 UDP 端口会在文本消息、文件传送、设备操作和远程命令页面之间同步，局域网扫描页的“设为当前目标”也写这同一份地址。
 
 ## 操作模式
 
@@ -178,15 +179,13 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
 
 ### 项目来源
 
-- [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）<br>本项目的上游与主要功能参考：课堂助手的窗口识别与修复规则、假全屏尺寸、解锁密码读取与 Knock1 解密算法；课堂防护的进程内 Hook 思路、远程命令确认流程、内核驱动自保护与强杀思路，以及 Mhook/disasm-lib 第三方源码。驱动按本项目接口重新实现为可选组件；原项目的自动更新与崩溃报告未引入。
+- [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）<br>本项目的上游与主要功能参考：课堂助手的窗口识别与修复规则、假全屏尺寸、解锁密码读取与 Knock1 解密算法；课堂防护的进程内 Hook 思路、远程命令确认流程、内核驱动自保护与强杀思路，以及 Mhook/disasm-lib 第三方源码。驱动按本项目接口重新实现为可选组件。原项目的自动更新没有引入；崩溃改成把未捕获异常写进本地日志并在下次启动提示（见 `NeoJiYuTrainer/Shared/Crash.py`），不外发任何报错信息。
 
 ### 第三方仓库
 
 - [Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)（由 ht0Ruial 大佬提供 UDP 攻击的原理代码）
-- [curl](https://github.com/curl/curl)（用于自动更新模块）
+- [curl](https://github.com/curl/curl)（文件传送的下载脚本调用系统自带的 `curl.exe`）
 - [mhook](https://github.com/martona/mhook)（用于 JiYu HOOKER 模块）
-- [MemoryModule](https://github.com/fancycode/MemoryModule)
-- [XZip-XUnZip](https://github.com/yuanjia1011/XZip-XUnZip)
 
 当前仓库的具体行为以本项目代码和文档为准。
 

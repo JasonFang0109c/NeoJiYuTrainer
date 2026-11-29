@@ -74,6 +74,8 @@ class ClassroomPane(Page):
     optionChanged = Signal(str, object)
     guardRequested = Signal(int)
     guardStopRequested = Signal()
+    guardBoomRequested = Signal()
+    guardForceStopRequested = Signal()
     netFilterRequested = Signal()
     # 标签页被切换显示时才轮询，隐藏后不再占用后台线程。
     activated = Signal()
@@ -501,6 +503,23 @@ class ClassroomGuardPage(ClassroomPane):
         self.guard_stop_button.setEnabled(False)
         self.guard_stop_button.clicked.connect(self.guardStopRequested.emit)
         buttons.addWidget(self.guard_stop_button)
+        self.guard_boom_button = PushButton(FIF.BROOM, "爆破注入端", card)
+        self.guard_boom_button.setMinimumHeight(34)
+        self.guard_boom_button.setEnabled(False)
+        self.guard_boom_button.setToolTip(
+            "通知注入的 DLL 走失联自杀路径，模拟与桌面端失去联系；"
+            "只发通知，不卸载这里的会话。"
+        )
+        self.guard_boom_button.clicked.connect(self.guardBoomRequested.emit)
+        buttons.addWidget(self.guard_boom_button)
+        self.guard_force_stop_button = PushButton(FIF.REMOVE, "强制卸载注入端", card)
+        self.guard_force_stop_button.setMinimumHeight(34)
+        self.guard_force_stop_button.setEnabled(False)
+        self.guard_force_stop_button.setToolTip(
+            "先爆破再强制卸载：DLL 拒绝卸载或学生端卡死时仍然清理本地句柄与共享内存。"
+        )
+        self.guard_force_stop_button.clicked.connect(self.guardForceStopRequested.emit)
+        buttons.addWidget(self.guard_force_stop_button)
         self.netfilter_button = PushButton(FIF.DELETE, "卸载网络过滤驱动", card)
         self.netfilter_button.setMinimumHeight(34)
         self.netfilter_button.setToolTip(
@@ -536,6 +555,8 @@ class ClassroomGuardPage(ClassroomPane):
             self.guard_status.setStyleSheet("color: %s;" % tone_color("neutral").name())
         self.guard_start_button.setEnabled(not enabled)
         self.guard_stop_button.setEnabled(enabled)
+        self.guard_boom_button.setEnabled(enabled)
+        self.guard_force_stop_button.setEnabled(enabled)
 
     def set_options(self, options):
         """把保存的防护位填进开关，不触发保存。"""
@@ -552,9 +573,13 @@ class ClassroomGuardPage(ClassroomPane):
         if busy:
             self.guard_start_button.setEnabled(False)
             self.guard_stop_button.setEnabled(False)
+            self.guard_boom_button.setEnabled(False)
+            self.guard_force_stop_button.setEnabled(False)
             return
         self.guard_start_button.setEnabled(not self.guard_enabled)
         self.guard_stop_button.setEnabled(self.guard_enabled)
+        self.guard_boom_button.setEnabled(self.guard_enabled)
+        self.guard_force_stop_button.setEnabled(self.guard_enabled)
 
 
 class ClassroomPasswordPage(ClassroomPane):

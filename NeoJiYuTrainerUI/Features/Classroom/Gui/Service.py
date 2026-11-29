@@ -112,6 +112,8 @@ class ClassroomService:
             page.optionChanged.connect(self.set_option)
             page.guardRequested.connect(self.apply_guard)
             page.guardStopRequested.connect(self.stop_guard)
+            page.guardBoomRequested.connect(self.boom_guard)
+            page.guardForceStopRequested.connect(self.force_stop_guard)
             page.netFilterRequested.connect(self.uninstall_net_filter)
         # 只有课堂窗口页负责轮询：它一显示就开始扫描，切走就停。
         views.window.activated.connect(self._start_polling)
@@ -522,7 +524,62 @@ class ClassroomService:
         if self.page is not None:
             self.page.set_guard_state(False)
 
-    # ---- 密码 -------------------------------------------------------------
+    def boom_guard(self):
+        """通知注入端走失联自杀路径，对应来源调试台的 ``ss``。"""
+        sessions = self._guard_sessions or ([self._guard] if self._guard else [])
+        if not sessions:
+            return
+        if not self.window._confirm(
+            "爆破注入端",
+            "会通知注入的 DLL 按失联流程自杀退出，学生端上的防护随即失效。\n"
+            "这一侧不会自动卸载会话，需要继续清理请接着点“强制卸载注入端”。",
+            "爆破注入端",
+        ):
+            return
+        try:
+            count = classroom.boom_guard(sessions)
+        except Exception as error:
+            self.window.logs.error(CATEGORY, "爆破注入端失败", str(error))
+            self.window._notify("课堂助手", "爆破注入端失败", "错误")
+            return
+        self.window.logs.info(CATEGORY, "已通知注入端退出", "会话 %d 条" % count)
+        self.window._notify("课堂助手", "已通知注入端退出", "成功")
+
+    def force_stop_guard(self):
+        """先爆破再强制卸载，对应来源调试台的 ``uj``。"""
+        sessions = self._guard_sessions or ([self._guard] if self._guard else [])
+        if not sessions:
+            return
+        if not self.window._confirm(
+            "强制卸载注入端",
+            "先通知 DLL 退出，再逐条卸载并释放模块；DLL 不响应或学生端卡死时"
+            "仍然清理本地句柄与共享内存。\n"
+            "这条路径不保证学生端里的钩子全部还原，适合“停止防护”失败后用。",
+            "强制卸载",
+        ):
+            return
+        self._remote_timer.stop()
+        self._heartbeat_timer.stop()
+        self._remote_allow_all = False
+        self._guard = None
+        self._guard_sessions = []
+        try:
+            result = classroom.force_stop_guard(sessions)
+        except Exception as error:
+            self.window.logs.error(CATEGORY, "强制卸载注入端失败", str(error))
+            self.window._notify("课堂助手", "强制卸载注入端失败", "错误")
+            if self.page is not None:
+                self.page.set_guard_state(False)
+            return
+        self.window.logs.info(
+            CATEGORY,
+            "已强制卸载注入端",
+            "爆破 %d 条，处理 %d 条"
+            % (result.get("boomed", 0), result.get("stopped", 0)),
+        )
+        self.window._notify("课堂助手", "注入端已强制卸载", "成功")
+        if self.page is not None:
+            self.page.set_guard_state(False)
 
     def uninstall_net_filter(self):
         """卸载极域网络过滤驱动（TDNetFilter）。"""
@@ -535,6 +592,8 @@ class ClassroomService:
         self.page.set_busy(False)
         self.window.logs.info(CATEGORY, "卸载网络过滤驱动", message)
         self.window._notify("课堂助手", message, "成功")
+
+    # ---- 密码 -------------------------------------------------------------
 
     def read_password(self):
         """后台读取注册表里的极域解锁密码。"""

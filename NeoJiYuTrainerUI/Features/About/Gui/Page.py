@@ -187,7 +187,7 @@ class AboutPage(Page):
         # 与 README 首页说明保持一致。
         for line in (
             "专门对抗极域电子教室的课堂工具：老师全屏广播时自动改成窗口，既能自由操作，也能继续看演示；还可以阻止远程控制、自动处理“黑屏安静”",
-            "同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE",
+            "同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、局域网扫描、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE",
             "界面使用 PySide6-Fluent-Widgets 组件库，提供统一的 Fluent 风格窗口与控件",
         ):
             subtitle = BodyLabel(line, hero)
@@ -226,24 +226,12 @@ class AboutPage(Page):
                 "https://github.com/ht0Ruial/Jiyu_udp_attack",
                 "由 ht0Ruial 大佬提供 UDP 攻击的原理代码",
             ),
-            ("curl", "curl", "https://github.com/curl/curl", "用于自动更新模块"),
+            ("curl", "curl", "https://github.com/curl/curl", "用于文件传送的下载脚本"),
             (
                 "mhook",
                 "mhook",
                 "https://github.com/martona/mhook",
                 "用于 JiYu HOOKER 模块",
-            ),
-            (
-                "memory_module",
-                "MemoryModule",
-                "https://github.com/fancycode/MemoryModule",
-                None,
-            ),
-            (
-                "xzip",
-                "XZip-XUnZip",
-                "https://github.com/yuanjia1011/XZip-XUnZip",
-                None,
             ),
         ):
             self.repository_card.add_row(
