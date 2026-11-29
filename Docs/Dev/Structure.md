@@ -26,6 +26,8 @@ NeoJiYuTrainer/
 |-- requirements.txt                # GUI 与构建依赖
 |-- requirements-dev.txt            # 本地开发工具
 |-- pyproject.toml                  # ruff 配置
+|-- compose.yaml                    # 原生构建容器编排，容器名固定为 jiyu-native
+|-- .dockerignore                   # 只放行 Pack/Dockerfile.native，不把 .venv 与产物传给 Docker
 |-- NeoJiYuTrainer/                 # 核心包：业务、报文、系统适配、公共基础
 |   |-- __init__.py                 # 重新导出版本号
 |   |-- __main__.py                 # python -m NeoJiYuTrainer 与 PyInstaller 入口
@@ -152,6 +154,7 @@ NeoJiYuTrainer/
 |           `-- Tray.py             # 托盘菜单、关闭行为与退出
 |-- Pack/
 |   |-- Build.ps1                   # EXE 构建脚本
+|   |-- Dockerfile.native           # 编译器镜像：MSVC、Windows SDK、WDK 与 signtool
 |   |-- CleanBuild.ps1             # 构建产物清理
 |   |-- GenVersionInfo.py         # EXE 版本资源生成器
 |   |-- SignDriver.ps1             # 驱动签名辅助
@@ -204,8 +207,8 @@ NeoJiYuTrainer/
 | `System/Windows/` | Windows 命令、进程枚举与结束、端口表、提权助手、热键解析与可选内核驱动接口。进程与端口直接走 `kernel32` 与 `iphlpapi`，不依赖 `tasklist` / `netstat` 的文本输出。`Guard.py` 负责课堂防护 DLL 的注入、策略与远程命令共享内存，扩展位承载自动强杀与心跳开关，心跳共享内存供界面判断是否与学生端失联；注入本身有三种投递路径（`CreateRemoteThread`、`NtCreateThreadEx`、`QueueUserAPC`），由设置里的 `core/app/inject_mode` 选择，线程 APC 那条路因为没有线程句柄可等，改为轮询模块表确认 DLL 是否真的加载；`DriverLoader.py` 只封装 `sc.exe` 与 IOCTL，不在导入时加载驱动；`NetFilter.py` 停止并删除极域安装的 `TDNetFilter` 服务；`Relaunch.py` 用 `-r1`/`-r2`/`-r3` 重新拉起主程序，让新进程知道是怎么重新起来的；`Hotkey.py` 只做文本解析，不创建窗口或消息循环；`AntiVirus.py` 按进程名识别常见安全软件，命中时由界面决定本次运行不加载驱动（对应上游的 `CheckAntiVirusSoftware`），它本身不结束任何进程。 |
 | `Shared/` | JSONC、设置存储、数据路径、构建信息、版本与日志基础；不依赖界面功能。 |
 | `Resources/` | 仅放静态资源。图标源为 `Icons/App.svg`；`Native/` 放课堂防护的 x86/x64 DLL、可选内核驱动 `Driver/JiYuGuardDriver.sys` 与上游许可证。运行时通过 `Shared/Resources.py` 的 `resource_path()` 统一定位源码与解包目录，Qt 图标由界面项目的 `Resources.py` 适配。 |
-| `NeoJiYuTrainerHooks/` | 独立原生项目：Hook DLL、窗口处理、输入拦截、远程命令与广播窗口菜单。由 `Build.bat` 单独构建，产物由 `Pack/` 收集进 `Resources/Native/`；Python 侧只通过 `Guard.py` 的注入与共享内存协议交互。`disasm-lib`、`mhook` 是第三方裸源码，原样保留。 |
-| `NeoJiYuTrainerDriver/` | 独立原生项目：WDM 驱动、自保护、进程强杀与 IOCTL。由 `Build.bat` 单独构建，产物由 `Pack/SignDriver.ps1` 签名后随包分发；Python 侧只通过 `DriverLoader.py` 调用，默认不加载。 |
+| `NeoJiYuTrainerHooks/` | 独立原生项目：Hook DLL、窗口处理、输入拦截、远程命令与广播窗口菜单。由 `Build.bat` 单独构建，产物由 `Pack/` 收集进 `Resources/Native/`；Python 侧只通过 `Guard.py` 的注入与共享内存协议交互。`disasm-lib`、`mhook` 是第三方裸源码，原样保留。编译器不打在宿主机上，装在 `Pack/Dockerfile.native` 建出来的 `jiyu-native` 容器里。 |
+| `NeoJiYuTrainerDriver/` | 独立原生项目：WDM 驱动、自保护、进程强杀与 IOCTL。由 `Build.bat` 单独构建，产物由 `Pack/SignDriver.ps1` 签名后随包分发；Python 侧只通过 `DriverLoader.py` 调用，默认不加载。与 Hook DLL 共用同一个 `jiyu-native` 容器，容器参数写在根目录 `compose.yaml`。 |
 
 版本号唯一来源是 `Shared/Version.py` 的 `__version__`；核心包 `__init__.py` 只重新导出，`Shared/BuildInfo.py` 转调版本读取接口并提供构建时间。`Packets/Constants.py` 只维护报文相关常量，不能把版本号放回该文件。
 

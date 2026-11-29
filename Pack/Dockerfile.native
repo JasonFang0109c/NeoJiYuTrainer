@@ -1,0 +1,54 @@
+# escape=`
+# 课堂防护 DLL（GuardX86.dll / GuardX64.dll）与内核驱动（JiYuGuardDriver.sys）的原生构建环境。
+# 宿主机不安装 MSVC、Windows SDK 与 WDK，全部编译与签名都在这个容器里完成。
+# 构建、验证与排错方式见 Docs/Dev/Build.md「原生构建容器」。
+FROM mcr.microsoft.com/windows/servercore:ltsc2022
+
+SHELL ["powershell", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';"]
+
+# 下面每条 RUN 里的 PowerShell 只用单引号：Docker 拼接命令行时会把双引号吃掉，
+# 写成 "…$env:FOO…" 会变成裸字符串并让整条命令失败。需要拼字符串一律用 '…' + $var。
+
+ARG VS_BUILDTOOLS_URL=https://aka.ms/vs/17/release/vs_buildtools.exe
+ARG WDK_VERSION=10.0.26100.6584
+
+# VS Build Tools 提供 cl.exe 与 vcvarsall.bat；Windows 11 SDK 26100 提供 signtool.exe。
+# 安装器是 bootstrapper，Start-Process -Wait 可能提前返回，所以再轮询 vcvarsall.bat 等到真正装完。
+# 注意不要加 --log：bootstrapper 会把它原样转给 setup.exe，而 setup.exe 不认这个参数，直接以
+# ERROR_INVALID_PARAMETER(87) 退出。诊断信息看 %TEMP%\dd_bootstrapper_*.log。
+RUN $installer = 'C:\vs_buildtools.exe'; `
+    Invoke-WebRequest -UseBasicParsing $env:VS_BUILDTOOLS_URL -OutFile $installer; `
+    $process = Start-Process $installer -Wait -PassThru -ArgumentList @( `
+        '--quiet', '--wait', '--norestart', '--nocache', `
+        '--installPath', 'C:\BuildTools', `
+        '--add', 'Microsoft.VisualStudio.Workload.VCTools', `
+        '--add', 'Microsoft.VisualStudio.Component.Windows11SDK.26100', `
+        '--includeRecommended'); `
+    $deadline = (Get-Date).AddMinutes(45); `
+    while (-not (Test-Path 'C:\BuildTools\VC\Auxiliary\Build\vcvarsall.bat')) { `
+        if ((Get-Date) -gt $deadline) { `
+            Get-Content (Join-Path $env:TEMP 'dd_bootstrapper_*.log') -Tail 40 -ErrorAction SilentlyContinue; `
+            throw "VS Build Tools 安装超时，安装器退出码 $($process.ExitCode)" }; `
+        Start-Sleep -Seconds 15 }; `
+    Remove-Item $installer -Force -ErrorAction SilentlyContinue
+
+# WDK 走 NuGet 包解压到 C:\wdk：wdksetup.exe 在 Server Core 里静默安装不可靠，
+# 而包里的 c\ 目录正好是 Build.bat 需要的 km 头文件、共享头与 ntoskrnl.lib。
+RUN $nupkg = 'C:\wdk.nupkg'; `
+    $version = $env:WDK_VERSION; `
+    $url = 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.wdk.x64/' + $version + '/microsoft.windows.wdk.x64.' + $version + '.nupkg'; `
+    Invoke-WebRequest -UseBasicParsing $url -OutFile $nupkg; `
+    Add-Type -AssemblyName System.IO.Compression.FileSystem; `
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($nupkg, 'C:\wdk'); `
+    Remove-Item $nupkg -Force; `
+    if (-not (Test-Path 'C:\wdk\c\Include\10.0.26100.0\km\ntifs.h')) { throw 'WDK 头文件缺失：km\ntifs.h' }; `
+    if (-not (Test-Path 'C:\wdk\c\Lib\10.0.26100.0\km\x64\ntoskrnl.lib')) { throw 'WDK 库缺失：ntoskrnl.lib' }
+
+# 构建期自检：三个编译入口缺一个就让构建失败，避免拿到半成品镜像。
+RUN $msvc = Get-ChildItem 'C:\BuildTools\VC\Tools\MSVC' -Directory | Select-Object -Last 1; `
+    if (-not $msvc) { throw '没有找到 MSVC 工具集' }; `
+    if (-not (Test-Path 'C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat')) { throw '缺少 vcvars64.bat' }; `
+    if (-not (Test-Path 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x86\signtool.exe')) { throw '缺少 signtool.exe' }; `
+    Write-Host ('构建环境自检通过：MSVC ' + $msvc.Name + '，WDK ' + $env:WDK_VERSION)
+
+WORKDIR C:\src

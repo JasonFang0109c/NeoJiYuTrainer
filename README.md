@@ -149,8 +149,10 @@ EXE 无需安装 Python；从源码运行 CLI 需要按 `requirements.txt` 安�
 
 ## 开发环境
 
-- Python 3.13
-- GUI 使用 PySide6，EXE 构建使用 PyInstaller
+开发和编译一共两套环境：
+
+- Python 3.13，界面使用 PySide6，EXE 构建使用 PyInstaller
+- Docker Desktop（Windows 容器模式），只用于编译课堂防护 DLL 与内核驱动；不改 C/C++ 源码时不装也能开发和打包
 
 ```powershell
 py -3.13 -m venv .venv
@@ -160,6 +162,16 @@ python -m NeoJiYuTrainer
 ```
 
 `python -m NeoJiYuTrainer` 是无参数统一入口；源码运行 CLI 可用 `python -m NeoJiYuTrainer -h`。
+
+需要编译原生项目时，先构建一次编译器镜像，再启动容器：
+
+```powershell
+$env:DOCKER_BUILDKIT='0'
+docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Dockerfile.native .
+docker compose up -d
+```
+
+容器名固定为 `jiyu-native`，构建脚本按这个名字找它。镜像里没有 Python，Python 侧始终在宿主机跑；完整步骤、验证命令与改 Dockerfile 的注意事项见[EXE 构建](Docs/Dev/Build.md#原生构建容器)。
 
 构建 EXE：
 

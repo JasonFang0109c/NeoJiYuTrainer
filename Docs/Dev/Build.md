@@ -24,6 +24,53 @@ python -m pip install -r requirements.txt
 
 `requirements.txt` 安装的是 `PySide6-Fluent-Widgets[full]`，比基础包多带 `scipy`、`pillow` 与 `colorthief`，组件库用它们做亚克力控件的高斯模糊与取色。缺这几个包时 `isAcrylicAvailable` 为假，亚克力控件会退化纯色背景。升级组件库时用 `pip install --upgrade` 不会自动补装 extra，需要写明 `[full]`。打包脚本按 `Pack/NeoJiYuTrainer.spec` 排除 `scipy` 里用不到的子包，只保留 `scipy.ndimage` 及其依赖；Qt 与 Pillow 的裁剪见下面的[体积控制](#体积控制)。
 
+开发和编译一共两套环境，按要动的东西装：
+
+| 环境 | 用途 | 不装的后果 |
+| --- | --- | --- |
+| Python 3.13 + `.venv` | 跑界面、命令行、测试、打包 EXE | 无法开发和构建 |
+| Docker Desktop（Windows 容器模式） | 编译 `NeoJiYuTrainerHooks/` 与 `NeoJiYuTrainerDriver/` 里的 C/C++ 源码 | 只改 Python 与界面时不受影响；仓库里已有预编译的 DLL 与 SYS，普通打包不需要它 |
+
+Docker 装好后执行 `docker compose up -d` 启动编译容器，准备方式见下一节。
+
+## 原生构建容器
+
+课堂防护 DLL 与内核驱动是 C/C++ 代码，编译需要 MSVC、Windows SDK 与 WDK。这三样不装在宿主机上，全部放在一个 Windows 容器里；仓库只提交源码、`Pack/Dockerfile.native` 与 `compose.yaml`。
+
+| 文件 | 作用 |
+| --- | --- |
+| `Pack/Dockerfile.native` | 编译器镜像 `jiyu/native-build:ltsc2022`：基于 `servercore:ltsc2022`，装 VS Build Tools（MSVC 14.44 与 Windows 11 SDK 10.0.26100）以及 WDK 10.0.26100（NuGet 包解压到 `C:\wdk`） |
+| `compose.yaml` | 固定容器名 `jiyu-native`、Hyper-V 隔离、6 GB 内存与 4 核，把仓库根挂到 `C:\src` |
+| `.dockerignore` | 只放行 `Pack/Dockerfile.native`，避免把 `.venv/`、`Output/`、`Build/` 传给 Docker |
+
+前置条件：Docker Desktop 已安装并切到 Windows 容器模式（托盘图标右键可见 “Switch to Windows containers”），`docker info` 的 `OSType` 为 `windows`。Linux 容器模式跑不了这个镜像。
+
+第一次使用或改过 Dockerfile 之后重建镜像，大约 15–20 分钟，绝大部分时间花在下载 4 GB 左右的 VS Build Tools：
+
+```powershell
+$env:DOCKER_BUILDKIT='0'
+docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Dockerfile.native .
+```
+
+之后启动容器。构建脚本按名字 `jiyu-native` 找它，所以用 compose 启动而不是手写 `docker run`：
+
+```powershell
+docker compose up -d
+```
+
+确认三件工具都在，三条都输出 `True` 才可用：
+
+```powershell
+docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat'"
+docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\wdk\c\Include\10.0.26100.0\km\ntifs.h'"
+docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x86\signtool.exe'"
+```
+
+镜像里没有 Python，它只负责编译，Python 侧代码始终在宿主机跑。改 Dockerfile 时注意两条，都是实际踩过的：
+
+- PowerShell 一律用单引号。Docker 拼接 `RUN` 命令行会吃掉双引号，`"…$env:FOO…"` 会变成裸字符串让整条命令失败；需要拼字符串就写 `'…' + $var`。
+- 不要给 VS 安装器加 `--log`。引导程序会把它原样转给 `setup.exe`，而 `setup.exe` 不认这个参数，直接以退出码 87 结束，表现是“装了十几分钟毫无动静”。真正的日志在容器内 `%TEMP%\dd_bootstrapper_*.log`。
+
 ## 源码运行
 
 | 运行方式 | 命令 |
@@ -62,13 +109,13 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 
 - 源码在 `NeoJiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `JiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
 - 仓库提交 `NeoJiYuTrainer/Resources/Native/GuardX86.dll`、`GuardX64.dll` 的预编译产物，普通 EXE 构建不需要编译器；PyInstaller 通过 `Pack/NeoJiYuTrainer.spec` 一并收集。
-- 只有修改 `Hooks.cpp` 或升级第三方源码时才需要重新编译：在装有 MSVC 与 Windows SDK 的 Windows 容器内执行 `NeoJiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建两个原生项目时，依次执行 `NeoJiYuTrainerHooks/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
+- 只有修改 `Hooks.cpp` 或升级第三方源码时才需要重新编译：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `NeoJiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建两个原生项目时，依次执行 `NeoJiYuTrainerHooks/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
 - `Build/Native/Hooks/` 里只有 `GuardX64.dll` 与 `GuardX86.dll` 两个产物，构建脚本不再生成任何自测程序。
 
 ### 内核驱动（可选）
 
 - 源码在 `NeoJiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `JiYuTrainerDriver`）：`Driver.c` 是 WDM 驱动入口，`Protect.c` 用 `ObRegisterCallbacks` 阻止其它进程结束受保护进程，`UnExp.c` 定位未导出例程做逐线程强杀，`IoCtl.h` 定义设备名与请求结构。
-- 在装有 WDK 10.0.26100 与 MSVC 的 Windows 容器内执行 `NeoJiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集。
+- 在同一个 `jiyu-native` 容器内执行 `NeoJiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集。
 - 驱动默认不加载、不安装服务；只有用户在“设置 → 内核驱动（可选）”里显式启用才调用 `sc.exe` 创建并启动 `JiyuGuardDriver`。测试时必须使用可丢弃的隔离虚拟机或启用了测试签名的环境，宿主机不要加载未通过微软正式签名的驱动。
 - 测试签名用 `Pack/SignDriver.ps1`：脚本在当前用户证书库生成 `CN=JiYuGuard Test` 代码签名证书，导出到 `Build/Signing/`，再调用容器内的 x86 `signtool.exe` 给 `NeoJiYuTrainer/Resources/Native/Driver/JiYuGuardDriver.sys` 签名；签名后重新执行 `Pack/Build.ps1` 打包。整个 `Build/` 被删除后重新签名会得到一张新证书（指纹随之改变），目标机器要重新导入新的 cer。目标机器需要管理员导入 `Build/Signing/JiYuGuardTest.cer` 到 `LocalMachine\Root` 与 `LocalMachine\TrustedPublisher`，并以管理员执行 `bcdedit /set Testsigning on` 后重启，Secure Boot 必须关闭。
 - 驱动加载失败、系统未开启测试签名或权限不足时，课堂防护与其它纯用户态功能不受影响。

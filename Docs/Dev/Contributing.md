@@ -13,6 +13,8 @@
 
 Python 3.13，虚拟环境目录为 `.venv`。命令行模式只依赖标准库；GUI 使用 PySide6，EXE 构建使用 PyInstaller。
 
+编译课堂防护 DLL 与内核驱动另需 Docker Desktop（Windows 容器模式），容器名固定为 `jiyu-native`，用 `docker compose up -d` 启动；镜像构建与验证步骤见[原生构建容器](Build.md#原生构建容器)。不改 C/C++ 源码时不需要 Docker，仓库里已有预编译产物。
+
 ```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1

@@ -1,0 +1,19 @@
+# 原生构建容器：编译课堂防护 DLL（GuardX86/GuardX64）与内核驱动（JiYuGuardDriver.sys）。
+# 镜像本身由 Pack/Dockerfile.native 构建，本文件只负责按固定参数把容器跑起来，
+# 免得每次手敲一长串 docker run。用法与验证见 Docs/Dev/Build.md「原生构建容器」。
+name: jiyu
+
+services:
+  native:
+    image: jiyu/native-build:ltsc2022
+    container_name: jiyu-native
+    # ltsc2022 容器跑在 Windows 11 宿主上必须用 Hyper-V 隔离。
+    isolation: hyperv
+    mem_limit: 6g
+    cpus: 4.0
+    # 仓库根挂到 C:\src，NeoJiYuTrainerHooks/Build.ps1 等脚本按这个名字找源码。
+    volumes:
+      - .:C:\src
+    # 容器只当编译器用，没有常驻服务，靠一条长睡命令保持运行，等 docker exec 调用。
+    command: ["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 86400"]
+    restart: unless-stopped

@@ -18,12 +18,21 @@
 
 ## 构建
 
-需要 Windows x64 环境中的 MSVC 与 Windows SDK。仓库开发环境使用 Windows
-容器构建，宿主机不安装编译器：
+需要 Windows x64 环境中的 MSVC 与 Windows SDK。仓库开发环境把这些编译器放在容器里，宿主机不安装，容器名固定为 `jiyu-native`：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\NeoJiYuTrainerHooks\Build.ps1
 ```
+
+容器怎么来：镜像由 `Pack/Dockerfile.native` 定义，容器参数写在根目录 `compose.yaml`。第一次要先构建镜像，15–20 分钟；之后每次只需 `docker compose up -d`，再跑上面的构建命令：
+
+```powershell
+$env:DOCKER_BUILDKIT='0'
+docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Dockerfile.native .
+docker compose up -d
+```
+
+镜像里没有 Python，构建脚本仍由宿主机的 PowerShell 执行，进容器只为调用 `Build.bat`。
 
 脚本在容器 `jiyu-native` 内分别执行 `Build.bat x64` 与 `Build.bat x86`，产物
 写入 `Build/Native/Hooks/`。把 `GuardX64.dll` 与 `GuardX86.dll` 复制到
