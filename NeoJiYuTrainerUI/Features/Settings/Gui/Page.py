@@ -183,7 +183,7 @@ class SettingsPage(Page):
         settings_card.setObjectName("settingsBehaviorCard")
         settings_card.body.addWidget(BodyLabel("程序配置", self))
         behavior_hint = CaptionLabel(
-            "对应 JiYuTrainer 主界面的盾牌按钮：关掉窗口以后怎么走，以及记多少日志。",
+            "关掉窗口以后怎么走，以及记多少日志。",
             self,
         )
         behavior_hint.setWordWrap(True)
@@ -233,8 +233,7 @@ class SettingsPage(Page):
         hotkey_card.setObjectName("settingsHotkeyCard")
         hotkey_card.body.addWidget(BodyLabel("快捷键", hotkey_card))
         hotkey_hint = CaptionLabel(
-            "对应 JiYuTrainer 的「快捷键」组：留空表示禁用，格式如 Ctrl+Alt+H。"
-            "上游改动后要重启，这里保存即生效。",
+            "留空表示禁用，格式如 Ctrl+Alt+H，保存后立即生效。",
             hotkey_card,
         )
         hotkey_hint.setWordWrap(True)
@@ -273,8 +272,7 @@ class SettingsPage(Page):
         driver_card.setObjectName("settingsDriverCard")
         driver_card.body.addWidget(BodyLabel("内核驱动（可选）", driver_card))
         driver_hint = CaptionLabel(
-            "对应 JiYuTrainer 的「本软件驱动」组。驱动可能不适用于较新的系统，"
-            "出现蓝屏等故障时勾选「禁用内核驱动」。",
+            "驱动可能不适用于较新的系统，出现蓝屏等故障时勾选「禁用内核驱动」。",
             driver_card,
         )
         driver_hint.setWordWrap(True)
@@ -374,13 +372,17 @@ class SettingsPage(Page):
         (
             "disable_driver",
             "禁用内核驱动",
-            "对应 DisableDriver：不加载本程序的内核驱动",
+            "不加载本程序的内核驱动，只用用户态方式工作",
         ),
-        ("self_protect", "驱动层自我保护", "对应 SelfProtect：装驱动并保护本进程"),
+        (
+            "self_protect",
+            "驱动层自我保护",
+            "驱动加载期间一并保护本进程，被结束时由驱动拦下",
+        ),
         (
             "antivirus_disable_driver",
             "检测到杀毒软件时不加载驱动",
-            "对应 CheckAntiVirusSoftware：命中 360、火绒等进程就只用用户态",
+            "命中 360、火绒等进程时只用用户态，避免与安全软件互相干扰",
         ),
     )
 
@@ -388,16 +390,32 @@ class SettingsPage(Page):
         (
             "auto_force_kill",
             "不客气模式",
-            "对应 AutoForceKill：操作失败时直接清除极域相关进程，不建议使用",
+            "操作失败时直接清除极域相关进程，不建议使用",
         ),
-        ("show_tray_icon", "显示系统托盘图标", "对应 DoNotShowTrayIcon 的反向开关"),
-        ("top_most", "主窗口置顶", "对应主窗口底部的图钉按钮"),
+        (
+            "show_tray_icon",
+            "显示系统托盘图标",
+            "关掉后托盘里不显示图标，仍可用快捷键唤出窗口",
+        ),
+        ("top_most", "主窗口置顶", "主窗口始终压在最前面，不会被其他窗口盖住"),
     )
 
     DEBUG_SWITCHES = (
-        ("inject_master_helper", "同时注入 MasterHelper", "对应 InjectMasterHelper"),
-        ("inject_proc_helper", "同时注入 ProcHelper64", "对应 InjectProcHelper64"),
-        ("disable_watchdog", "关闭防护心跳", "对应 ForceDisableWatchDog"),
+        (
+            "inject_master_helper",
+            "同时注入 MasterHelper",
+            "注入防护时一并处理 MasterHelper 进程",
+        ),
+        (
+            "inject_proc_helper",
+            "同时注入 ProcHelper64",
+            "注入防护时一并处理 64 位助手进程",
+        ),
+        (
+            "disable_watchdog",
+            "关闭防护心跳",
+            "不再定时发心跳，失联时不会自动结束学生端",
+        ),
     )
 
     def _add_switch_rows(self, card, entries):
@@ -436,12 +454,11 @@ class SettingsPage(Page):
         return box
 
     def _build_advanced_card(self):
-        """构造高级配置卡片：对应上游「高级配置」页的常规开关。"""
+        """构造高级配置卡片：日常开关与窗口行为。"""
         card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         card.setObjectName("settingsAdvancedCard")
         card.body.addWidget(BodyLabel("高级配置", card))
         hint = CaptionLabel(
-            "对应 JiYuTrainer 的「极域附加控制」「程序隐藏」两组，以及主界面底部的图钉按钮；"
             "改动立即保存，下次操作时生效。",
             card,
         )
@@ -456,8 +473,7 @@ class SettingsPage(Page):
         card.setObjectName("settingsDebugCard")
         card.body.addWidget(BodyLabel("调试配置", card))
         hint = CaptionLabel(
-            "对应 JiYuTrainer「调试配置」页：只影响结束学生端与注入 DLL 的细节，"
-            "不确定时保持默认。",
+            "只影响结束学生端与注入 DLL 的细节，不确定时保持默认。",
             card,
         )
         hint.setWordWrap(True)

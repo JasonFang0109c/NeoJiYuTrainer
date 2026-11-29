@@ -538,8 +538,7 @@ class ClassroomGuardPage(ClassroomPane):
         self.netfilter_button = PushButton(FIF.DELETE, "解除网络控制", card)
         self.netfilter_button.setMinimumHeight(34)
         self.netfilter_button.setToolTip(
-            "停止并删除极域安装的 TDNetFilter 服务，对应 JiYuTrainer 程序配置里的"
-            "同名链接；没有安装时只提示，不会报错。"
+            "停止并删除极域安装的 TDNetFilter 服务；没有安装时只提示，不会报错。"
         )
         self.netfilter_button.clicked.connect(self.netFilterRequested.emit)
         recovery.addWidget(self.netfilter_button)
