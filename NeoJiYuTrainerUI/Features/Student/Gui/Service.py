@@ -221,6 +221,71 @@ class StudentService:
             window._local_failed,
         )
 
+    def choose_student_executable(self):
+        """用文件对话框手动指定学生端主程序，保存后立即刷新状态。"""
+        from PySide6.QtWidgets import QFileDialog
+
+        window = self.window
+        current = student_service._saved_executable() or ""
+        path, _filter = QFileDialog.getOpenFileName(
+            window,
+            "选择极域主进程位置",
+            current or "C:/",
+            "极域学生端 (StudentMain.exe StudentMain64.exe Student.exe);;可执行文件 (*.exe)",
+        )
+        if not path:
+            return
+        ok = student_service.save_executable(path)
+        if not ok:
+            window.logs.error("课堂助手", "保存学生端路径失败", "路径：%s" % path)
+            window._notify("保存失败", "无法写入设置文件", "错误")
+            return
+        window.logs.info("课堂助手", "已手动指定学生端路径", "路径：%s" % path)
+        window._notify("已保存学生端位置", path, "成功")
+        window.refresh_student_processes("poll")
+
+    def probe_student_ports(self):
+        """只读查询：列出学生端在回环地址上监听的 TCP 端口。"""
+        from NeoJiYuTrainer.System.Windows.Ports import loopback_listen_ports
+
+        window = self.window
+        page = window.pages["studentproc"]
+        pids = {int(item["pid"]) for item in page.processes if item.get("pid")}
+        try:
+            ports = loopback_listen_ports(pids) if pids else {}
+        except OSError as error:
+            window.logs.error("课堂助手", "读取回环监听端口失败", str(error))
+            window._notify("读取端口失败", str(error), "错误")
+            page.set_port_probe({}, checked=False)
+            return
+        page.set_port_probe(ports, checked=True)
+        hit = [pid for pid, values in ports.items() if values]
+        summary = "、".join("PID %d" % pid for pid in hit)
+        if summary:
+            window.logs.info("课堂助手", "学生端回环监听端口", summary)
+            window._notify("检测完成", "查到 %d 个进程的监听端口" % len(hit), "成功")
+        else:
+            window.logs.info("课堂助手", "学生端没有回环监听端口")
+            window._notify(
+                "检测完成",
+                "没有查到学生端在 127.0.0.1 上的监听端口",
+                "警告",
+            )
+
+    def kill_before_exit(self):
+        """退出前结束本机学生端，不再询问，只写日志。
+
+        对应上游“杀死极域退出”分支；连提权都失败时也不阻塞退出。
+
+        Returns:
+            bool: 所有发现的进程都已结束时为 True。
+        """
+        try:
+            return bool(student_service.kill_before_exit())
+        except Exception as error:
+            self.window.logs.error("课堂助手", "退出前结束学生端失败", str(error))
+            return False
+
     def stop_local_student(self):
         """先确认最新状态，再结束本机学生端进程。"""
         window = self.window

@@ -38,6 +38,10 @@ class StudentProcessPage(Page):
 
     toggleRequested = Signal()
     copyPortRequested = Signal()
+    # 手动指定学生端主程序位置，对应上游“选择极域主进程位置”。
+    choosePathRequested = Signal()
+    # 只读检测：查学生端在回环地址上监听的 TCP 端口。
+    probePortsRequested = Signal()
     # 双击某一行时把这一行的路径交给界面服务复制并写日志。
     rowPathRequested = Signal(str)
 
@@ -45,6 +49,9 @@ class StudentProcessPage(Page):
         super().__init__("studentproc", parent)
         self.processes = []
         self.port_owner = 0
+        self.exe_path = ""
+        self.port_probe = {}
+        self.port_probe_checked = False
         # 首次查询即使结果为空也要写入页面，不能因为“和初始列表一样”而跳过。
         self.loaded = False
         page_heading(self.vbox, "启停学生端")
@@ -78,6 +85,22 @@ class StudentProcessPage(Page):
                 "复制 %d 端口" % STUDENT_PORT,
                 self.content_card,
                 lambda: self.copyPortRequested.emit(),
+            )
+        )
+        action_row.addWidget(
+            tool_button(
+                FIF.FOLDER,
+                "选择极域主进程位置",
+                self.content_card,
+                lambda: self.choosePathRequested.emit(),
+            )
+        )
+        action_row.addWidget(
+            tool_button(
+                FIF.SEARCH,
+                "检测学生端监听端口",
+                self.content_card,
+                lambda: self.probePortsRequested.emit(),
             )
         )
         action_row.addStretch()
@@ -165,6 +188,7 @@ class StudentProcessPage(Page):
             exe_path: 可执行文件路径，用于状态说明的第二行。
         """
         self.processes = list(processes or [])
+        self.exe_path = exe_path or ""
         self.loaded = True
         if port_owner is None:
             port_owner = next(
@@ -193,6 +217,32 @@ class StudentProcessPage(Page):
             self.table.setRowHeight(row, 38)
         self._refresh_status(exe_path)
 
+    def _port_probe_summary(self):
+        """把回环监听端口的检测结果拼成一行补充说明。"""
+        if not self.port_probe_checked:
+            return ""
+        if not self.port_probe:
+            return "。未检测到学生端在回环地址上的监听端口"
+        parts = [
+            "PID %d：%s" % (pid, "、".join(str(port) for port in ports))
+            for pid, ports in sorted(self.port_probe.items())
+            if ports
+        ]
+        if not parts:
+            return "。未检测到学生端在回环地址上的监听端口"
+        return "。回环监听端口 %s" % "；".join(parts)
+
+    def set_port_probe(self, ports_by_pid, checked=False):
+        """显示回环监听端口的检测结果。
+
+        Args:
+            ports_by_pid: ``{进程号: [端口]}``，空字典表示没有查到。
+            checked: 是否已经做过一次检测；未检测时只显示提示。
+        """
+        self.port_probe = dict(ports_by_pid or {})
+        self.port_probe_checked = bool(checked)
+        self._refresh_status(self.exe_path)
+
     def _refresh_status(self, exe_path=""):
         """按进程、端口与路径三样事实写状态说明。"""
         count = len(self.processes)
@@ -201,7 +251,8 @@ class StudentProcessPage(Page):
                 "本机没有正在运行的学生端进程，%d 端口已腾出" % STUDENT_PORT,
                 "ok",
                 "✓",
-                "点“启动学生端”可以重新把它拉起来，恢复极域课堂管理。",
+                "点“启动学生端”可以重新把它拉起来，恢复极域课堂管理。"
+                + self._port_probe_summary(),
             )
         else:
             decoys = [item for item in self.processes if not item.get("genuine")]
@@ -228,6 +279,7 @@ class StudentProcessPage(Page):
             )
             if path:
                 detail += "。程序位置：%s" % path
+            detail += self._port_probe_summary()
             self._set_status(text, tone, icon, detail)
         self._update_toggle()
 

@@ -19,10 +19,13 @@ from NeoJiYuTrainer.Features.Logs.Data import LOG_LEVELS, normalize_log_level
 from NeoJiYuTrainer.Features.Settings.Data import (
     DEFAULT_HOTKEY_FAKE_FULL,
     DEFAULT_HOTKEY_SHOW_HIDE,
+    KILL_MODE_LABELS,
+    KILL_MODES,
     THEME_ACCENT_LABELS,
     THEME_ACCENTS,
     WINDOW_MATERIAL_LABELS,
     WINDOW_MATERIALS,
+    normalize_kill_mode,
     normalize_theme_accent,
     normalize_window_material,
     window_material_available,
@@ -76,6 +79,7 @@ class SettingsPage(Page):
     clearDataRequested = Signal()
     hotkeyRequested = Signal(str, str)
     driverRequested = Signal(str, int)
+    advancedRequested = Signal(str, object)
     uninstallRequested = Signal(bool)
 
     def __init__(
@@ -86,10 +90,12 @@ class SettingsPage(Page):
         theme_accent,
         show_hide_hotkey=DEFAULT_HOTKEY_SHOW_HIDE,
         fake_full_hotkey=DEFAULT_HOTKEY_FAKE_FULL,
+        advanced=None,
         parent=None,
     ):
         super().__init__("settings", parent)
         self.log_store = log_store
+        self.advanced = dict(advanced or {})
         # 卡片总高度超过窗口可视区，整页改成滚动容器，控件才不会被压扁
         # （下拉框曾经被压到 9 像素，文字整行看不见）。
         self.vbox.setContentsMargins(0, 0, 0, 0)
@@ -305,6 +311,8 @@ class SettingsPage(Page):
         driver_card.body.addLayout(driver_row)
         content.addWidget(driver_card)
 
+        content.addWidget(self._build_advanced_card())
+
         uninstall_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         uninstall_card.setObjectName("settingsUninstallCard")
         uninstall_row = QHBoxLayout()
@@ -339,6 +347,78 @@ class SettingsPage(Page):
         scroll.setWidget(host)
         clear_scroll_background(scroll)
         self.vbox.addWidget(scroll)
+
+    ADVANCED_SWITCHES = (
+        (
+            "disable_driver",
+            "强制不使用内核驱动",
+            "与 JiYuTrainer 的 DisableDriver 对应",
+        ),
+        ("self_protect", "启动时自我保护", "装驱动并保护本进程，对应 SelfProtect"),
+        ("auto_force_kill", "无法结束时自动强杀", "对应 AutoForceKill"),
+        ("show_tray_icon", "显示系统托盘图标", "对应 DoNotShowTrayIcon 的反向开关"),
+        ("disable_watchdog", "关闭防护心跳", "对应 ForceDisableWatchDog"),
+        ("inject_master_helper", "同时注入 MasterHelper", "对应 InjectMasterHelper"),
+        ("inject_proc_helper", "同时注入 ProcHelper64", "对应 InjectProcHelper64"),
+        ("top_most", "主窗口置顶", "对应 TopMost"),
+    )
+
+    def _build_advanced_card(self):
+        """构造高级配置卡片：八个开关加结束进程方式下拉框。"""
+        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
+        card.setObjectName("settingsAdvancedCard")
+        card.body.addWidget(BodyLabel("高级配置", card))
+        hint = CaptionLabel(
+            "对应 JiYuTrainer 程序配置里的同名项，改动立即保存并在下次操作时生效。",
+            card,
+        )
+        hint.setWordWrap(True)
+        card.body.addWidget(hint)
+        self.advanced_switches = {}
+        for key, title, tip in self.ADVANCED_SWITCHES:
+            row = QHBoxLayout()
+            label = setting_label(title, card)
+            label.setToolTip(tip)
+            row.addWidget(label, 1)
+            switch = SwitchButton(card)
+            switch.setChecked(bool(self.advanced.get(key, False)))
+            switch.setOnText("")
+            switch.setOffText("")
+            switch.setSpacing(0)
+            switch.label.hide()
+            switch.checkedChanged.connect(
+                lambda checked, name=key: self.advancedRequested.emit(name, checked)
+            )
+            self.advanced_switches[key] = switch
+            row.addWidget(switch, 0, Qt.AlignVCenter)
+            card.body.addLayout(row)
+        kill_row = QHBoxLayout()
+        kill_row.addWidget(setting_label("结束学生端方式", card), 1)
+        self.kill_mode_box = FluentComboBox(card)
+        self.kill_mode_box.addItems([KILL_MODE_LABELS[mode] for mode in KILL_MODES])
+        current = normalize_kill_mode(self.advanced.get("kill_mode"))
+        self.kill_mode_box.setCurrentIndex(KILL_MODES.index(current))
+        self.kill_mode_box.setMinimumWidth(240)
+        self.kill_mode_box.currentIndexChanged.connect(
+            lambda index: self.advancedRequested.emit("kill_mode", KILL_MODES[index])
+        )
+        kill_row.addWidget(self.kill_mode_box, 0, Qt.AlignVCenter)
+        card.body.addLayout(kill_row)
+        return card
+
+    def set_advanced(self, options):
+        """同步高级配置控件，供设置被外部改动后刷新界面。
+
+        Args:
+            options: 与 ``advanced_options`` 同结构的字典。
+        """
+        self.advanced = dict(options or {})
+        for key, switch in self.advanced_switches.items():
+            with QSignalBlocker(switch):
+                switch.setChecked(bool(self.advanced.get(key, False)))
+        with QSignalBlocker(self.kill_mode_box):
+            mode = normalize_kill_mode(self.advanced.get("kill_mode"))
+            self.kill_mode_box.setCurrentIndex(KILL_MODES.index(mode))
 
     def _select_theme(self, index):
         self.themeRequested.emit([Theme.LIGHT, Theme.DARK, Theme.AUTO][index])

@@ -16,6 +16,7 @@ os.environ.setdefault(
     "QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen"
 )
 
+import PySide6.QtWidgets
 from PySide6.QtCore import (
     QAbstractAnimation,
     QBuffer,
@@ -149,6 +150,13 @@ class GuiTests(unittest.TestCase):
         notify = patch.object(self.window, "_notify")
         self.notify = notify.start()
         self.addCleanup(notify.stop)
+        # 退出三分支会弹模态框；用例里只关心关闭流程本身，统一按“取消”之外的
+        # “杀死极域退出”处理，避免模态框阻塞事件循环。
+        exit_choice = patch.object(
+            self.window, "_ask_student_exit_choice", return_value="kill"
+        )
+        self.exit_choice = exit_choice.start()
+        self.addCleanup(exit_choice.stop)
         confirm = patch.object(self.window, "_confirm", return_value=True)
         self.confirm_patcher = confirm
         self.confirm = confirm.start()
@@ -3020,6 +3028,100 @@ class GuiTests(unittest.TestCase):
     def test_theme_control_switches_to_dark(self):
         self.window.pages["settings"].theme_box.setCurrentIndex(1)
         self.assertEqual(qconfig.theme, Theme.DARK)
+
+    def test_advanced_switch_persists_and_updates_driver_state(self):
+        settings_page = self.window.pages["settings"]
+        # 默认值与上游一致：自我保护开、强制不用驱动关。
+        self.assertTrue(settings_page.advanced_switches["self_protect"].isChecked())
+        self.assertFalse(settings_page.advanced_switches["disable_driver"].isChecked())
+        settings_page.advanced_switches["disable_driver"].setChecked(True)
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertTrue(
+            store.value(
+                settings_data.DISABLE_DRIVER_SETTINGS_KEY,
+                settings_data.DEFAULT_DISABLE_DRIVER,
+            )
+        )
+        # 关掉驱动后要立刻反映到设置页的驱动状态文案。
+        self.assertIn("已按高级配置停用驱动", settings_page.driver_status_label.text())
+
+    def test_advanced_kill_mode_defaults_to_nt_and_persists(self):
+        settings_page = self.window.pages["settings"]
+        self.assertEqual(
+            settings_page.kill_mode_box.currentIndex(),
+            settings_data.KILL_MODES.index(settings_data.DEFAULT_KILL_MODE),
+        )
+        settings_page.kill_mode_box.setCurrentIndex(0)
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertEqual(
+            store.value(
+                settings_data.KILL_MODE_SETTINGS_KEY,
+                settings_data.DEFAULT_KILL_MODE,
+            ),
+            settings_data.KILL_MODE_TERMINATE,
+        )
+
+    def test_student_page_choose_path_saves_executable(self):
+        page = self.window.pages["studentproc"]
+        chosen = "C:/Program Files/TopDomain/StudentMain.exe"
+        with (
+            patch.object(
+                PySide6.QtWidgets.QFileDialog,
+                "getOpenFileName",
+                return_value=(chosen, ""),
+            ),
+            patch.object(student_service, "save_executable", return_value=True) as save,
+            patch.object(self.window, "refresh_student_processes") as refresh,
+        ):
+            page.choosePathRequested.emit()
+        save.assert_called_once_with(chosen)
+        refresh.assert_called_once_with("poll")
+        self.assertIn("已保存学生端位置", self.notify.call_args.args[0])
+
+    def test_student_page_probe_reports_loopback_ports(self):
+        page = self.window.pages["studentproc"]
+        page.set_processes(
+            [
+                {
+                    "pid": 17600,
+                    "name": "StudentMain.exe",
+                    "ports": [4705],
+                    "path": "",
+                    "genuine": True,
+                }
+            ]
+        )
+        with patch(
+            "NeoJiYuTrainer.System.Windows.Ports.loopback_listen_ports",
+            return_value={17600: [4705, 51767]},
+        ) as probe:
+            page.probePortsRequested.emit()
+        probe.assert_called_once_with({17600})
+        self.assertEqual(page.port_probe, {17600: [4705, 51767]})
+        self.assertTrue(page.port_probe_checked)
+        self.assertIn("回环监听端口", page.detail.text())
+        self.assertIn("4705", page.detail.text())
+
+    def test_student_page_probe_without_ports_warns(self):
+        page = self.window.pages["studentproc"]
+        page.set_processes(
+            [
+                {
+                    "pid": 17600,
+                    "name": "StudentMain.exe",
+                    "ports": [4705],
+                    "path": "",
+                    "genuine": True,
+                }
+            ]
+        )
+        with patch(
+            "NeoJiYuTrainer.System.Windows.Ports.loopback_listen_ports",
+            return_value={},
+        ):
+            page.probePortsRequested.emit()
+        self.assertIn("未检测到学生端在回环地址上的监听端口", page.detail.text())
+        self.assertIn("没有查到", self.notify.call_args.args[1])
 
     def test_close_cancels_worker_before_destroying_window(self):
         self.window.show()

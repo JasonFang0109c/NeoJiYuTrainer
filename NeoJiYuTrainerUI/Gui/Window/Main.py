@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import (
     QEvent,
+    Qt,
     QTimer,
     Signal,
     Slot,
@@ -17,22 +18,35 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QSystemTrayIcon
 from qfluentwidgets import (
     FluentWindow,
+    PushButton,
 )
 
 from NeoJiYuTrainer.Features.Settings.Data import (
+    AUTO_FORCE_KILL_SETTINGS_KEY,
     CLOSE_BEHAVIOR_QUIT,
     CLOSE_BEHAVIOR_TRAY,
     DEFAULT_CLOSE_BEHAVIOR,
     DEFAULT_HOTKEY_FAKE_FULL,
     DEFAULT_HOTKEY_SHOW_HIDE,
     DEFAULT_WINDOW_MATERIAL,
+    DISABLE_DRIVER_SETTINGS_KEY,
+    DISABLE_WATCHDOG_SETTINGS_KEY,
     HOTKEY_FAKE_FULL_SETTINGS_KEY,
     HOTKEY_SHOW_HIDE_SETTINGS_KEY,
+    INJECT_MASTER_HELPER_SETTINGS_KEY,
+    INJECT_PROC_HELPER_SETTINGS_KEY,
     MATERIAL_SOLID,
+    SELF_PROTECT_SETTINGS_KEY,
+    SHOW_TRAY_ICON_SETTINGS_KEY,
+    TOP_MOST_SETTINGS_KEY,
 )
-from NeoJiYuTrainer.Features.Settings.Service import portable_settings
+from NeoJiYuTrainer.Features.Settings.Service import (
+    advanced_options,
+    portable_settings,
+)
 from NeoJiYuTrainer.Features.Uninstall.Service import install_root, run_uninstall
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir, portable_log_path
+from NeoJiYuTrainer.System.Windows import Relaunch
 from NeoJiYuTrainer.System.Windows.DriverLoader import DriverSession
 from NeoJiYuTrainerUI.Features.About.Gui.Page import AboutPage
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
@@ -79,6 +93,18 @@ from NeoJiYuTrainerUI.Gui.Window.Service import WindowService
 from NeoJiYuTrainerUI.Gui.Window.Tray import TrayService
 from NeoJiYuTrainerUI.Gui.Workers.Service import TaskService
 
+# 高级配置项到设置键的映射，界面只传短名。
+_ADVANCED_KEYS = {
+    "disable_driver": DISABLE_DRIVER_SETTINGS_KEY,
+    "self_protect": SELF_PROTECT_SETTINGS_KEY,
+    "auto_force_kill": AUTO_FORCE_KILL_SETTINGS_KEY,
+    "show_tray_icon": SHOW_TRAY_ICON_SETTINGS_KEY,
+    "disable_watchdog": DISABLE_WATCHDOG_SETTINGS_KEY,
+    "inject_master_helper": INJECT_MASTER_HELPER_SETTINGS_KEY,
+    "inject_proc_helper": INJECT_PROC_HELPER_SETTINGS_KEY,
+    "top_most": TOP_MOST_SETTINGS_KEY,
+}
+
 
 class MainWindow(FluentWindow):
     """主窗口：持有连接状态、日志与全部页面，并串行调度后台任务。
@@ -119,7 +145,9 @@ class MainWindow(FluentWindow):
         self.active_kind = ""
         self.active_started_at = None
         self.close_after_task = False
-        self.enable_tray = bool(enable_tray)
+        # 高级配置决定驱动、托盘、置顶与看门狗行为，启动时一次性读出来。
+        self.advanced = advanced_options(self.data_dir)
+        self.enable_tray = bool(enable_tray) and bool(self.advanced["show_tray_icon"])
         self.close_behavior = self._load_close_behavior()
         if not self.enable_tray:
             self.close_behavior = CLOSE_BEHAVIOR_QUIT
@@ -130,6 +158,8 @@ class MainWindow(FluentWindow):
         self.first_close_prompt_shown = self._load_first_close_prompt_shown()
         self._quit_requested = False
         self._quit_finished = False
+        # 由失联重启流程置位：退出后不再按“意外退出”再拉起一次。
+        self._relaunching = False
         self._navigation_closed = False
         self._navigation_refresh_timer = QTimer(self)
         self._navigation_refresh_timer.setSingleShot(True)
@@ -145,6 +175,8 @@ class MainWindow(FluentWindow):
         self._student_probe_thread = None
         self._student_probe_queued = None
         self._first_close_dialog_open = False
+        # 退出三分支的选择只问一次：取消后再次关闭时重新询问。
+        self._exit_student_choice = None
         self.tray_icon = None
         self.tray_menu = None
         self.connection_state = ConnectionState(alias_store, parent=self)
@@ -178,6 +210,8 @@ class MainWindow(FluentWindow):
         )
         self._hotkeys = HotkeyManager(self)
         self._driver_session = None
+        if self.advanced["top_most"]:
+            self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.pages = {
             "home": HomePage(self),
             "message": MessagePage(self.connection_state, self),
@@ -198,6 +232,7 @@ class MainWindow(FluentWindow):
                 self.theme_accent,
                 self.show_hide_hotkey,
                 self.fake_full_hotkey,
+                self.advanced,
                 self,
             ),
             "about": AboutPage(self),
@@ -244,6 +279,7 @@ class MainWindow(FluentWindow):
             self._notify("运行日志", self.logs.storage_error, "警告")
         if self._settings_error:
             self.logs.warning("设置", self._settings_error)
+        self._start_self_protect()
 
     def _load_close_behavior(self):
         return self._window_service._load_close_behavior()
@@ -330,6 +366,75 @@ class MainWindow(FluentWindow):
         except (OSError, ValueError) as error:
             self.logs.error("驱动", "操作失败", str(error))
             self._notify("驱动操作失败", str(error))
+
+    def _start_self_protect(self):
+        """按高级配置在建好界面后安装驱动并保护本进程。
+
+        与设置页的手动开关走同一条路径，失败只记日志：没有驱动时程序其余
+        功能不受影响，只是少了自我保护的拦截。
+        """
+        if self.advanced["disable_driver"] or not self.advanced["self_protect"]:
+            self.logs.info("驱动", "高级配置已关闭驱动或自保护，跳过启动自保护")
+            return
+        if self._driver_session is not None:
+            return
+        try:
+            if not os.path.exists(str(self._driver_path())):
+                self.logs.warning("驱动", "驱动文件不存在，跳过启动自保护")
+                return
+            session = DriverSession()
+            session.install()
+            session.open()
+            session.protect(os.getpid())
+        except OSError as error:
+            self.logs.warning("驱动", "启动自保护失败", str(error))
+            return
+        self._driver_session = session
+        self.logs.info("驱动", "启动自保护已启用", "PID：%d" % os.getpid())
+        self.pages["settings"].set_driver_status("已启用（启动自保护）", True)
+
+    def _change_advanced_option(self, key, value):
+        """保存一项高级配置，并把即时生效的项应用到当前窗口。"""
+        from NeoJiYuTrainer.Features.Settings.Data import (
+            KILL_MODE_SETTINGS_KEY,
+            normalize_kill_mode,
+        )
+        from NeoJiYuTrainer.Features.Settings.Service import save_advanced_option
+
+        if key == "kill_mode":
+            value = normalize_kill_mode(value)
+            settings_key = KILL_MODE_SETTINGS_KEY
+        else:
+            settings_key = _ADVANCED_KEYS.get(key)
+            if settings_key is None:
+                return
+            value = bool(value)
+        result = save_advanced_option(settings_key, value, self.data_dir)
+        if not result["ok"]:
+            self.logs.error(
+                "设置", "高级配置保存失败", str(result.get("message") or settings_key)
+            )
+            self._notify("设置保存失败", "无法写入设置文件", "错误")
+            return
+        self.advanced[key] = value
+        self.logs.info("设置", "高级配置已更新", "%s：%s" % (settings_key, value))
+        if key == "top_most":
+            self.setWindowFlag(Qt.WindowStaysOnTopHint, bool(value))
+            self.show()
+        if key in ("disable_driver", "self_protect"):
+            self._apply_advanced_driver()
+
+    def _apply_advanced_driver(self):
+        """按高级配置启用或停用驱动自保护，无需重启程序。"""
+        if self.advanced["disable_driver"] or not self.advanced["self_protect"]:
+            if self._driver_session is not None:
+                with contextlib.suppress(OSError):
+                    self._driver_session.unprotect(os.getpid())
+                self._driver_session.close()
+                self._driver_session = None
+            self.pages["settings"].set_driver_status("已按高级配置停用驱动。", False)
+            return
+        self._start_self_protect()
 
     def _driver_path(self):
         from NeoJiYuTrainer.System.Windows.DriverLoader import default_driver_path
@@ -474,6 +579,10 @@ class MainWindow(FluentWindow):
         self.pages["studentproc"].toggleRequested.connect(self.toggle_local_student)
         self.pages["studentproc"].copyPortRequested.connect(self.copy_student_port)
         self.pages["studentproc"].rowPathRequested.connect(self.copy_student_row_path)
+        self.pages["studentproc"].choosePathRequested.connect(
+            self.choose_student_executable
+        )
+        self.pages["studentproc"].probePortsRequested.connect(self.probe_student_ports)
         for page in self.task_pages:
             page.footer.cancelled.connect(self.cancel_task)
             page.footer.viewLogs.connect(lambda: self.show_page("logs"))
@@ -491,6 +600,7 @@ class MainWindow(FluentWindow):
         self.pages["settings"].clearDataRequested.connect(self.clear_data)
         self.pages["settings"].hotkeyRequested.connect(self._set_hotkey)
         self.pages["settings"].driverRequested.connect(self._driver_action)
+        self.pages["settings"].advancedRequested.connect(self._change_advanced_option)
         self.pages["settings"].uninstallRequested.connect(self._uninstall_application)
         self.pages["home"].pageRequested.connect(self._open_home_link)
 
@@ -514,6 +624,74 @@ class MainWindow(FluentWindow):
 
     def _dialog(self, title, content, confirm_text=None):
         return self._gui_service._dialog(title, content, confirm_text)
+
+    def _ask_student_exit_choice(self):
+        """极域正在运行时询问退出方式，返回 ``kill``/``detach``/``cancel``。
+
+        对应上游退出提示的三条分支：杀死极域退出、分离极域退出（只卸掉注入的
+        钩子，保留学生端进程）、取消。第三个按钮在组件库对话框里没有位置，
+        这里往按钮行前面插一个普通按钮。
+        """
+        dialog = self._dialog(
+            "退出 NeoJiYuTrainer",
+            "极域正在运行，您是否还要退出？\n"
+            "杀死极域退出：结束本机学生端进程，退出更彻底。\n"
+            "分离极域退出（不推荐）：只卸载课堂防护，学生端继续运行。",
+            "杀死极域退出",
+        )
+        detach = PushButton("分离极域退出（不推荐）", dialog)
+        dialog.buttonLayout.insertWidget(0, detach)
+        choice = {"value": "cancel"}
+
+        def choose(value):
+            choice["value"] = value
+            dialog.accept()
+
+        detach.clicked.connect(lambda: choose("detach"))
+        dialog.yesButton.clicked.disconnect()
+        dialog.yesButton.clicked.connect(lambda: choose("kill"))
+        try:
+            if not dialog.exec():
+                choice["value"] = "cancel"
+        finally:
+            self._first_close_dialog_open = False
+        return choice["value"]
+
+    def restart_after_crash(self):
+        """未捕获异常导致退出时，按上游 ``-r1`` 重新拉起主程序。
+
+        新进程会弹一次「刚才软件进程意外退出」的提示；用户主动退出时不重启。
+        """
+        if self._quit_requested or self._relaunching:
+            return False
+        if not Relaunch.schedule_relaunch(Relaunch.NOTICE_CRASH):
+            return False
+        self._relaunching = True
+        self.logs.warning(
+            "应用",
+            "未捕获异常，已重新拉起主程序",
+            "启动参数：%s" % Relaunch.NOTICE_CRASH,
+        )
+        return True
+
+    def restart_after_guard_lost(self):
+        """与学生端失联后按上游行为重启主程序。
+
+        上游 ``VSendMessageBack`` 在拿不到主窗口且开了强杀时，先结束极域再带
+        ``-r2`` 重新拉起自己；这里保持一致：拉起新进程后关闭当前窗口。
+        """
+        self.logs.warning(
+            "课堂助手",
+            "与学生端失去联系，准备重启主程序",
+            "启动参数：%s" % Relaunch.NOTICE_LOST,
+        )
+        if not Relaunch.schedule_relaunch(Relaunch.NOTICE_LOST):
+            self.logs.error("课堂助手", "重启主程序失败", "无法拉起新进程")
+            return False
+        self._quit_requested = True
+        self._relaunching = True
+        self.quit_application()
+        return True
 
     def _confirm(self, title, content, confirm_text="确认执行"):
         return self._gui_service._confirm(title, content, confirm_text)
@@ -596,6 +774,12 @@ class MainWindow(FluentWindow):
 
     def copy_student_port(self):
         return self._student_service.copy_student_port()
+
+    def choose_student_executable(self):
+        return self._student_service.choose_student_executable()
+
+    def probe_student_ports(self):
+        return self._student_service.probe_student_ports()
 
     @Slot(str)
     def copy_student_row_path(self, path):
@@ -797,6 +981,20 @@ class MainWindow(FluentWindow):
             event.ignore()
             return
 
+        if not self._exit_student_choice and self.pages["studentproc"].processes:
+            self._first_close_dialog_open = True
+            self._exit_student_choice = self._ask_student_exit_choice()
+            if self._exit_student_choice == "cancel":
+                # 取消后把选择清空，下次关闭窗口时重新询问。
+                self._exit_student_choice = None
+                event.ignore()
+                return
+            if self._exit_student_choice == "kill":
+                self.logs.info("应用", "退出前结束学生端", "按用户选择杀死极域")
+                self._student_service.kill_before_exit()
+            else:
+                self.logs.info("应用", "退出前分离极域", "按用户选择只卸载课堂防护")
+                self._classroom_service.detach_guard()
         self._quit_requested = True
         self.close_after_task = True
         self._studentproc_timer.stop()
