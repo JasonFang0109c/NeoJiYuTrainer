@@ -85,7 +85,6 @@ class SettingsPage(Page):
     hotkeyRequested = Signal(str, str)
     driverRequested = Signal(str, int)
     advancedRequested = Signal(str, object)
-    uninstallRequested = Signal(bool)
 
     def __init__(
         self,
@@ -327,39 +326,6 @@ class SettingsPage(Page):
         data_row.addWidget(self.clear_data_button, 0, Qt.AlignVCenter)
         data_card.body.addLayout(data_row)
         content.addWidget(data_card)
-
-        uninstall_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
-        uninstall_card.setObjectName("settingsUninstallCard")
-        card_heading(
-            uninstall_card,
-            "卸载应用",
-            "卸载会删掉桌面与开始菜单里的快捷方式，停止并删除本程序注册的内核驱动服务，"
-            "并按右边的开关决定要不要一并删除 Output/Data 里的备注、设置与日志。"
-            "用 EXE 运行时还会在程序退出后删除程序所在目录，所以别把 EXE 放在还想保留的文件夹里；"
-            "源码运行不会删程序目录。",
-            uninstall_card,
-        )
-        uninstall_row = QHBoxLayout()
-        uninstall_row.addStretch()
-        self.keep_data_switch = SwitchButton(uninstall_card)
-        self.keep_data_switch.setChecked(True)
-        self.keep_data_switch.setOnText("")
-        self.keep_data_switch.setOffText("")
-        self.keep_data_switch.setSpacing(0)
-        self.keep_data_switch.label.hide()
-        keep_label = setting_label("保留用户数据", uninstall_card)
-        uninstall_row.addWidget(keep_label, 0, Qt.AlignVCenter)
-        uninstall_row.addWidget(self.keep_data_switch, 0, Qt.AlignVCenter)
-        self.uninstall_button = PushButton("卸载", uninstall_card)
-        self.uninstall_button.setIcon(FIF.DELETE)
-        self.uninstall_button.clicked.connect(
-            lambda checked=False: self.uninstallRequested.emit(
-                self.keep_data_switch.isChecked()
-            )
-        )
-        uninstall_row.addWidget(self.uninstall_button, 0, Qt.AlignVCenter)
-        uninstall_card.body.addLayout(uninstall_row)
-        content.addWidget(uninstall_card)
 
         content.addStretch(1)
         scroll.setWidget(host)

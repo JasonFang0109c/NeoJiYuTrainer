@@ -10,7 +10,6 @@ from NeoJiYuTrainer.Features.Message import Cli as message_cli
 from NeoJiYuTrainer.Features.Scan import Cli as scan_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
 from NeoJiYuTrainer.Features.Student import Cli as student_cli
-from NeoJiYuTrainer.Features.Uninstall import Cli as uninstall_cli
 from NeoJiYuTrainer.Shared.Version import runtime_version
 
 # 与图形界面侧边栏的分组一一对应。
@@ -34,7 +33,8 @@ COMMANDS = {
         "scan": "局域网扫描",
     },
     "app": {
-        "uninstall": "卸载应用",
+        "shutdown": "内核关机",
+        "reboot": "内核重启",
     },
 }
 
@@ -118,6 +118,5 @@ def build_group_parser():
         title="子命令", dest="command", metavar="子命令", required=True
     )
     kernel_cli.register(app_commands, _base_defaults())
-    uninstall_cli.register(app_commands, _base_defaults())
 
     return parser

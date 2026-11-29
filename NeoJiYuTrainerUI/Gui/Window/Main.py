@@ -49,7 +49,6 @@ from NeoJiYuTrainer.Features.Settings.Service import (
     advanced_options,
     portable_settings,
 )
-from NeoJiYuTrainer.Features.Uninstall.Service import install_root, run_uninstall
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir, portable_log_path
 from NeoJiYuTrainer.System.Windows import AntiVirus as antivirus
 from NeoJiYuTrainer.System.Windows import Relaunch
@@ -527,24 +526,6 @@ class MainWindow(FluentWindow):
 
         return default_driver_path()
 
-    def _uninstall_application(self, keep_user_data):
-        """确认后执行卸载并退出。"""
-        if install_root() is None:
-            self._notify("卸载", "源码运行时没有安装目录，已跳过卸载。")
-            return
-        message = "将删除快捷方式和应用文件"
-        if keep_user_data:
-            message += "，保留 data"
-        else:
-            message += "，并删除 data"
-        message += "。是否继续？"
-        if not self._confirm("卸载应用", message, "卸载"):
-            return
-        result = run_uninstall(keep_user_data=bool(keep_user_data), remove_driver=True)
-        self.logs.info("应用", "已执行卸载", str(result))
-        self._notify("卸载", "卸载操作已完成，应用即将退出。")
-        QTimer.singleShot(800, self.close)
-
     def _load_first_close_prompt_shown(self):
         return self._window_service._load_first_close_prompt_shown()
 
@@ -687,7 +668,6 @@ class MainWindow(FluentWindow):
         self.pages["settings"].hotkeyRequested.connect(self._set_hotkey)
         self.pages["settings"].driverRequested.connect(self._driver_action)
         self.pages["settings"].advancedRequested.connect(self._change_advanced_option)
-        self.pages["settings"].uninstallRequested.connect(self._uninstall_application)
         self.pages["home"].pageRequested.connect(self._open_home_link)
         self._scan_service.attach(self.pages["scan"])
 

@@ -15,7 +15,7 @@ class GroupParserTests(unittest.TestCase):
             list(cli_parser.COMMANDS["remote"]),
             ["message", "file", "device", "command", "shell", "scan"],
         )
-        self.assertEqual(list(cli_parser.COMMANDS["app"]), ["uninstall"])
+        self.assertEqual(list(cli_parser.COMMANDS["app"]), ["shutdown", "reboot"])
         self.assertEqual(list(cli_parser.COMMANDS["classroom"]), ["student"])
 
     def test_every_command_has_a_parser(self):
@@ -61,10 +61,8 @@ class GroupParserTests(unittest.TestCase):
 
     def test_app_commands(self):
         parser = cli_parser.build_group_parser()
-        self.assertFalse(parser.parse_args(["app", "uninstall"]).keep_data)
-        self.assertTrue(
-            parser.parse_args(["app", "uninstall", "--keep-data"]).keep_data
-        )
+        self.assertEqual(parser.parse_args(["app", "shutdown"]).command, "shutdown")
+        self.assertEqual(parser.parse_args(["app", "reboot"]).command, "reboot")
 
     def test_classroom_group_lists_stops_and_starts_student(self):
         parser = cli_parser.build_group_parser()

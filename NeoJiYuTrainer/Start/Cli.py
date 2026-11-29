@@ -12,7 +12,6 @@ from NeoJiYuTrainer.Features.Student.Service import (
     STUDENT_HELPER_ARGUMENT,
     run_student_helper,
 )
-from NeoJiYuTrainer.Features.Uninstall import Cli as uninstall_cli
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_cli_log_path
 from NeoJiYuTrainer.Start.Parser import build_group_parser
@@ -61,8 +60,6 @@ def run_from_cmd(arguments):
             return kernel_cli.run_shutdown_command(arguments)
         if arguments.command == "reboot":
             return kernel_cli.run_reboot_command(arguments)
-        if arguments.group == "app":
-            return uninstall_cli.run_uninstall_command(arguments)
         if arguments.command == "shell":
             return shell_cli.run_shell(arguments)
         if arguments.command == "scan":
