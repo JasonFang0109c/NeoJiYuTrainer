@@ -490,19 +490,34 @@ class ClassroomGuardPage(ClassroomPane):
             self._guard_switches.append((flag, switch))
             self._option_row(card, label, switch)
 
-        buttons = QHBoxLayout()
-        buttons.setSpacing(8)
+        card.body.addWidget(CaptionLabel("启停防护", card))
+        primary = QHBoxLayout()
+        primary.setSpacing(8)
         self.guard_start_button = PrimaryPushButton(FIF.PLAY, "启用防护", card)
         self.guard_start_button.setMinimumHeight(34)
         self.guard_start_button.clicked.connect(
             lambda: self.guardRequested.emit(self._guard_flags())
         )
-        buttons.addWidget(self.guard_start_button)
+        primary.addWidget(self.guard_start_button)
         self.guard_stop_button = PushButton(FIF.CANCEL_MEDIUM, "停止防护", card)
         self.guard_stop_button.setMinimumHeight(34)
         self.guard_stop_button.setEnabled(False)
         self.guard_stop_button.clicked.connect(self.guardStopRequested.emit)
-        buttons.addWidget(self.guard_stop_button)
+        primary.addWidget(self.guard_stop_button)
+        primary.addStretch()
+        card.body.addLayout(primary)
+
+        card.body.addSpacing(4)
+        card.body.addWidget(CaptionLabel("应急处理", card))
+        recovery_hint = CaptionLabel(
+            "只在上面的按钮不管用时才用：“爆破注入端”只发通知让 DLL 自己退出，"
+            "“强制卸载注入端”先爆破再调用卸载导出，两者都要二次确认。",
+            card,
+        )
+        recovery_hint.setWordWrap(True)
+        card.body.addWidget(recovery_hint)
+        recovery = QHBoxLayout()
+        recovery.setSpacing(8)
         self.guard_boom_button = PushButton(FIF.BROOM, "爆破注入端", card)
         self.guard_boom_button.setMinimumHeight(34)
         self.guard_boom_button.setEnabled(False)
@@ -511,7 +526,7 @@ class ClassroomGuardPage(ClassroomPane):
             "只发通知，不卸载这里的会话。"
         )
         self.guard_boom_button.clicked.connect(self.guardBoomRequested.emit)
-        buttons.addWidget(self.guard_boom_button)
+        recovery.addWidget(self.guard_boom_button)
         self.guard_force_stop_button = PushButton(FIF.REMOVE, "强制卸载注入端", card)
         self.guard_force_stop_button.setMinimumHeight(34)
         self.guard_force_stop_button.setEnabled(False)
@@ -519,16 +534,17 @@ class ClassroomGuardPage(ClassroomPane):
             "先爆破再强制卸载：DLL 拒绝卸载或学生端卡死时仍然清理本地句柄与共享内存。"
         )
         self.guard_force_stop_button.clicked.connect(self.guardForceStopRequested.emit)
-        buttons.addWidget(self.guard_force_stop_button)
-        self.netfilter_button = PushButton(FIF.DELETE, "卸载网络过滤驱动", card)
+        recovery.addWidget(self.guard_force_stop_button)
+        self.netfilter_button = PushButton(FIF.DELETE, "解除网络控制", card)
         self.netfilter_button.setMinimumHeight(34)
         self.netfilter_button.setToolTip(
-            "停止并删除极域安装的 TDNetFilter 服务；没有安装时只提示，不会报错。"
+            "停止并删除极域安装的 TDNetFilter 服务，对应 JiYuTrainer 程序配置里的"
+            "同名链接；没有安装时只提示，不会报错。"
         )
         self.netfilter_button.clicked.connect(self.netFilterRequested.emit)
-        buttons.addWidget(self.netfilter_button)
-        buttons.addStretch()
-        card.body.addLayout(buttons)
+        recovery.addWidget(self.netfilter_button)
+        recovery.addStretch()
+        card.body.addLayout(recovery)
         return card
 
     def _guard_flags(self):

@@ -45,6 +45,7 @@ from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 # 设置项标签用 13 像素：比卡片标题（BodyLabel 默认 14）小一档，
 # 又比关于页的 CaptionLabel（12）大一点，保证中文小字仍清晰。
 SETTING_LABEL_PIXELS = 13
+HOTKEY_EDIT_WIDTH = 180
 
 
 def setting_label(text, parent):
@@ -99,6 +100,7 @@ class SettingsPage(Page):
         super().__init__("settings", parent)
         self.log_store = log_store
         self.advanced = dict(advanced or {})
+        self.advanced_switches = {}
         # 卡片总高度超过窗口可视区，整页改成滚动容器，控件才不会被压扁
         # （下拉框曾经被压到 9 像素，文字整行看不见）。
         self.vbox.setContentsMargins(0, 0, 0, 0)
@@ -177,8 +179,15 @@ class SettingsPage(Page):
         theme_card.body.addLayout(accent_row)
         content.addWidget(theme_card)
 
-        settings_card = SectionCard(self, spacing=16)
+        settings_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         settings_card.setObjectName("settingsBehaviorCard")
+        settings_card.body.addWidget(BodyLabel("程序配置", self))
+        behavior_hint = CaptionLabel(
+            "对应 JiYuTrainer 主界面的盾牌按钮：关掉窗口以后怎么走，以及记多少日志。",
+            self,
+        )
+        behavior_hint.setWordWrap(True)
+        settings_card.body.addWidget(behavior_hint)
         close_row = QHBoxLayout()
         close_row.addWidget(setting_label("关闭时最小化到托盘", self))
         close_row.addStretch()
@@ -220,52 +229,16 @@ class SettingsPage(Page):
         content.addWidget(settings_card)
         self.log_store.levelChanged.connect(self._log_level_changed)
 
-        self.data_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
-        data_card = self.data_card
-        data_card.setObjectName("settingsDataCard")
-        data_row = QHBoxLayout()
-        data_copy = QVBoxLayout()
-        data_copy.setSpacing(4)
-        data_copy.addWidget(BodyLabel("本地数据", data_card))
-        data_hint = CaptionLabel(
-            "删除设备备注、界面设置与运行日志所在的 Data 文件夹。",
-            data_card,
-        )
-        data_hint.setWordWrap(True)
-        data_copy.addWidget(data_hint)
-        data_row.addLayout(data_copy, 1)
-        self.clear_data_button = PushButton("清除数据", data_card)
-        self.clear_data_button.setIcon(FIF.DELETE)
-        self.clear_data_button.clicked.connect(
-            lambda checked=False: self.clearDataRequested.emit()
-        )
-        data_row.addWidget(self.clear_data_button, 0, Qt.AlignVCenter)
-        data_card.body.addLayout(data_row)
-        content.addWidget(data_card)
-
         hotkey_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         hotkey_card.setObjectName("settingsHotkeyCard")
-        hotkey_title = BodyLabel("全局热键", hotkey_card)
-        hotkey_card.body.addWidget(hotkey_title)
+        hotkey_card.body.addWidget(BodyLabel("快捷键", hotkey_card))
         hotkey_hint = CaptionLabel(
-            "留空表示禁用；格式如 Ctrl+Alt+H，保存后立即生效。", hotkey_card
+            "对应 JiYuTrainer 的「快捷键」组：留空表示禁用，格式如 Ctrl+Alt+H。"
+            "上游改动后要重启，这里保存即生效。",
+            hotkey_card,
         )
         hotkey_hint.setWordWrap(True)
         hotkey_card.body.addWidget(hotkey_hint)
-        self.show_hide_hotkey_edit = LineEdit(hotkey_card)
-        self.show_hide_hotkey_edit.setText(show_hide_hotkey)
-        self.show_hide_hotkey_edit.setPlaceholderText(DEFAULT_HOTKEY_SHOW_HIDE)
-        self.show_hide_hotkey_edit.editingFinished.connect(
-            lambda: self.hotkeyRequested.emit(
-                "show_hide", self.show_hide_hotkey_edit.text().strip()
-            )
-        )
-        show_hide_row = QHBoxLayout()
-        show_hide_row.addWidget(setting_label("显示 / 隐藏主窗口", hotkey_card))
-        show_hide_row.addStretch()
-        self.show_hide_hotkey_edit.setMinimumWidth(180)
-        show_hide_row.addWidget(self.show_hide_hotkey_edit)
-        hotkey_card.body.addLayout(show_hide_row)
         self.fake_full_hotkey_edit = LineEdit(hotkey_card)
         self.fake_full_hotkey_edit.setText(fake_full_hotkey)
         self.fake_full_hotkey_edit.setPlaceholderText(DEFAULT_HOTKEY_FAKE_FULL)
@@ -275,21 +248,43 @@ class SettingsPage(Page):
             )
         )
         fake_full_row = QHBoxLayout()
-        fake_full_row.addWidget(setting_label("切换课堂假全屏", hotkey_card))
+        fake_full_row.addWidget(setting_label("紧急全屏", hotkey_card))
         fake_full_row.addStretch()
-        self.fake_full_hotkey_edit.setMinimumWidth(180)
+        self.fake_full_hotkey_edit.setFixedWidth(HOTKEY_EDIT_WIDTH)
         fake_full_row.addWidget(self.fake_full_hotkey_edit)
         hotkey_card.body.addLayout(fake_full_row)
+        self.show_hide_hotkey_edit = LineEdit(hotkey_card)
+        self.show_hide_hotkey_edit.setText(show_hide_hotkey)
+        self.show_hide_hotkey_edit.setPlaceholderText(DEFAULT_HOTKEY_SHOW_HIDE)
+        self.show_hide_hotkey_edit.editingFinished.connect(
+            lambda: self.hotkeyRequested.emit(
+                "show_hide", self.show_hide_hotkey_edit.text().strip()
+            )
+        )
+        show_hide_row = QHBoxLayout()
+        show_hide_row.addWidget(setting_label("快速显示 / 隐藏窗口", hotkey_card))
+        show_hide_row.addStretch()
+        self.show_hide_hotkey_edit.setFixedWidth(HOTKEY_EDIT_WIDTH)
+        show_hide_row.addWidget(self.show_hide_hotkey_edit)
+        hotkey_card.body.addLayout(show_hide_row)
         content.addWidget(hotkey_card)
 
         driver_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         driver_card.setObjectName("settingsDriverCard")
         driver_card.body.addWidget(BodyLabel("内核驱动（可选）", driver_card))
+        driver_hint = CaptionLabel(
+            "对应 JiYuTrainer 的「本软件驱动」组。驱动可能不适用于较新的系统，"
+            "出现蓝屏等故障时勾选「禁用内核驱动」。",
+            driver_card,
+        )
+        driver_hint.setWordWrap(True)
+        driver_card.body.addWidget(driver_hint)
         self.driver_status_label = CaptionLabel(
             "未启用。驱动需要管理员权限与测试签名环境。", driver_card
         )
         self.driver_status_label.setWordWrap(True)
         driver_card.body.addWidget(self.driver_status_label)
+        self._add_switch_rows(driver_card, self.DRIVER_SWITCHES)
         driver_row = QHBoxLayout()
         self.driver_start_button = PushButton("安装并启用", driver_card)
         self.driver_start_button.setIcon(FIF.PLAY)
@@ -315,6 +310,30 @@ class SettingsPage(Page):
         content.addWidget(driver_card)
 
         content.addWidget(self._build_advanced_card())
+        content.addWidget(self._build_debug_card())
+
+        self.data_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
+        data_card = self.data_card
+        data_card.setObjectName("settingsDataCard")
+        data_row = QHBoxLayout()
+        data_copy = QVBoxLayout()
+        data_copy.setSpacing(4)
+        data_copy.addWidget(BodyLabel("本地数据", data_card))
+        data_hint = CaptionLabel(
+            "删除设备备注、界面设置与运行日志所在的 Data 文件夹。",
+            data_card,
+        )
+        data_hint.setWordWrap(True)
+        data_copy.addWidget(data_hint)
+        data_row.addLayout(data_copy, 1)
+        self.clear_data_button = PushButton("清除数据", data_card)
+        self.clear_data_button.setIcon(FIF.DELETE)
+        self.clear_data_button.clicked.connect(
+            lambda checked=False: self.clearDataRequested.emit()
+        )
+        data_row.addWidget(self.clear_data_button, 0, Qt.AlignVCenter)
+        data_card.body.addLayout(data_row)
+        content.addWidget(data_card)
 
         uninstall_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         uninstall_card.setObjectName("settingsUninstallCard")
@@ -351,19 +370,13 @@ class SettingsPage(Page):
         clear_scroll_background(scroll)
         self.vbox.addWidget(scroll)
 
-    ADVANCED_SWITCHES = (
+    DRIVER_SWITCHES = (
         (
             "disable_driver",
-            "强制不使用内核驱动",
-            "与 JiYuTrainer 的 DisableDriver 对应",
+            "禁用内核驱动",
+            "对应 DisableDriver：不加载本程序的内核驱动",
         ),
-        ("self_protect", "启动时自我保护", "装驱动并保护本进程，对应 SelfProtect"),
-        ("auto_force_kill", "无法结束时自动强杀", "对应 AutoForceKill"),
-        ("show_tray_icon", "显示系统托盘图标", "对应 DoNotShowTrayIcon 的反向开关"),
-        ("disable_watchdog", "关闭防护心跳", "对应 ForceDisableWatchDog"),
-        ("inject_master_helper", "同时注入 MasterHelper", "对应 InjectMasterHelper"),
-        ("inject_proc_helper", "同时注入 ProcHelper64", "对应 InjectProcHelper64"),
-        ("top_most", "主窗口置顶", "对应 TopMost"),
+        ("self_protect", "驱动层自我保护", "对应 SelfProtect：装驱动并保护本进程"),
         (
             "antivirus_disable_driver",
             "检测到杀毒软件时不加载驱动",
@@ -371,19 +384,25 @@ class SettingsPage(Page):
         ),
     )
 
-    def _build_advanced_card(self):
-        """构造高级配置卡片：十个开关加结束进程与注入方式下拉框。"""
-        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
-        card.setObjectName("settingsAdvancedCard")
-        card.body.addWidget(BodyLabel("高级配置", card))
-        hint = CaptionLabel(
-            "对应 JiYuTrainer 程序配置里的同名项，改动立即保存并在下次操作时生效。",
-            card,
-        )
-        hint.setWordWrap(True)
-        card.body.addWidget(hint)
-        self.advanced_switches = {}
-        for key, title, tip in self.ADVANCED_SWITCHES:
+    ADVANCED_SWITCHES = (
+        (
+            "auto_force_kill",
+            "不客气模式",
+            "对应 AutoForceKill：操作失败时直接清除极域相关进程，不建议使用",
+        ),
+        ("show_tray_icon", "显示系统托盘图标", "对应 DoNotShowTrayIcon 的反向开关"),
+        ("top_most", "主窗口置顶", "对应主窗口底部的图钉按钮"),
+    )
+
+    DEBUG_SWITCHES = (
+        ("inject_master_helper", "同时注入 MasterHelper", "对应 InjectMasterHelper"),
+        ("inject_proc_helper", "同时注入 ProcHelper64", "对应 InjectProcHelper64"),
+        ("disable_watchdog", "关闭防护心跳", "对应 ForceDisableWatchDog"),
+    )
+
+    def _add_switch_rows(self, card, entries):
+        """按 (键, 标题, 提示) 三元组在一张卡片里追加若干开关行。"""
+        for key, title, tip in entries:
             row = QHBoxLayout()
             label = setting_label(title, card)
             label.setToolTip(tip)
@@ -400,34 +419,68 @@ class SettingsPage(Page):
             self.advanced_switches[key] = switch
             row.addWidget(switch, 0, Qt.AlignVCenter)
             card.body.addLayout(row)
-        kill_row = QHBoxLayout()
-        kill_row.addWidget(setting_label("结束学生端方式", card), 1)
-        self.kill_mode_box = FluentComboBox(card)
-        self.kill_mode_box.addItems([KILL_MODE_LABELS[mode] for mode in KILL_MODES])
-        current = normalize_kill_mode(self.advanced.get("kill_mode"))
-        self.kill_mode_box.setCurrentIndex(KILL_MODES.index(current))
-        self.kill_mode_box.setMinimumWidth(240)
-        self.kill_mode_box.currentIndexChanged.connect(
-            lambda index: self.advancedRequested.emit("kill_mode", KILL_MODES[index])
+
+    def _combo_row(self, card, title, labels, index, signal_name, values):
+        """加一行“标题 + 下拉框”，选中变化时发出 ``advancedRequested``。"""
+        row = QHBoxLayout()
+        row.addWidget(setting_label(title, card), 1)
+        box = FluentComboBox(card)
+        box.addItems(labels)
+        box.setCurrentIndex(index)
+        box.setMinimumWidth(240)
+        box.currentIndexChanged.connect(
+            lambda selected: self.advancedRequested.emit(signal_name, values[selected])
         )
-        kill_row.addWidget(self.kill_mode_box, 0, Qt.AlignVCenter)
-        card.body.addLayout(kill_row)
-        inject_row = QHBoxLayout()
-        inject_row.addWidget(setting_label("注入 DLL 的方式", card), 1)
-        self.inject_mode_box = FluentComboBox(card)
-        self.inject_mode_box.addItems(
-            [INJECT_MODE_LABELS[mode] for mode in INJECT_MODES]
+        row.addWidget(box, 0, Qt.AlignVCenter)
+        card.body.addLayout(row)
+        return box
+
+    def _build_advanced_card(self):
+        """构造高级配置卡片：对应上游「高级配置」页的常规开关。"""
+        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
+        card.setObjectName("settingsAdvancedCard")
+        card.body.addWidget(BodyLabel("高级配置", card))
+        hint = CaptionLabel(
+            "对应 JiYuTrainer 的「极域附加控制」「程序隐藏」两组，以及主界面底部的图钉按钮；"
+            "改动立即保存，下次操作时生效。",
+            card,
         )
-        current = normalize_inject_mode(self.advanced.get("inject_mode"))
-        self.inject_mode_box.setCurrentIndex(INJECT_MODES.index(current))
-        self.inject_mode_box.setMinimumWidth(240)
-        self.inject_mode_box.currentIndexChanged.connect(
-            lambda index: self.advancedRequested.emit(
-                "inject_mode", INJECT_MODES[index]
-            )
+        hint.setWordWrap(True)
+        card.body.addWidget(hint)
+        self._add_switch_rows(card, self.ADVANCED_SWITCHES)
+        return card
+
+    def _build_debug_card(self):
+        """构造调试配置卡片：结束进程方式、注入方式与心跳开关。"""
+        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
+        card.setObjectName("settingsDebugCard")
+        card.body.addWidget(BodyLabel("调试配置", card))
+        hint = CaptionLabel(
+            "对应 JiYuTrainer「调试配置」页：只影响结束学生端与注入 DLL 的细节，"
+            "不确定时保持默认。",
+            card,
         )
-        inject_row.addWidget(self.inject_mode_box, 0, Qt.AlignVCenter)
-        card.body.addLayout(inject_row)
+        hint.setWordWrap(True)
+        card.body.addWidget(hint)
+        current_kill = normalize_kill_mode(self.advanced.get("kill_mode"))
+        self.kill_mode_box = self._combo_row(
+            card,
+            "结束进程模式",
+            [KILL_MODE_LABELS[mode] for mode in KILL_MODES],
+            KILL_MODES.index(current_kill),
+            "kill_mode",
+            KILL_MODES,
+        )
+        current_inject = normalize_inject_mode(self.advanced.get("inject_mode"))
+        self.inject_mode_box = self._combo_row(
+            card,
+            "病毒注入模式",
+            [INJECT_MODE_LABELS[mode] for mode in INJECT_MODES],
+            INJECT_MODES.index(current_inject),
+            "inject_mode",
+            INJECT_MODES,
+        )
+        self._add_switch_rows(card, self.DEBUG_SWITCHES)
         return card
 
     def set_advanced(self, options):

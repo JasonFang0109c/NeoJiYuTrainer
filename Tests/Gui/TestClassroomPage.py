@@ -233,7 +233,7 @@ class ClassroomPageTests(unittest.TestCase):
     def test_net_filter_button_emits_request(self):
         requests = []
         self.guard_page.netFilterRequested.connect(lambda: requests.append(True))
-        self.assertIn("卸载网络过滤驱动", self.guard_page.netfilter_button.text())
+        self.assertIn("解除网络控制", self.guard_page.netfilter_button.text())
         self.guard_page.netfilter_button.click()
         self.assertEqual(requests, [True])
 
