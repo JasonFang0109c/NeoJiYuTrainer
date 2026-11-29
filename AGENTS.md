@@ -37,6 +37,7 @@
 | 忽略文件 | `.gitignore` 排除的内容不进 Git、不写进提交信息；`git add` 不用 `-f`、`-A` |
 | 用户数据 | `Output/Data/` 是用户的备注、设置与日志，任何时候都不删 |
 | 提交 | 一个任务一次提交，验证通过后立即提交，不集中到任务收尾时处理，见[提交粒度](Docs/Dev/Contributing.md#提交粒度) |
+| 构建时机 | 先提交再构建：EXE 文件名带的是构建那一刻 `HEAD` 的短哈希，提交前构建只会得到上一轮的版本号。顺序为改完 → 跑测试 → 提交 → 构建 → 冒烟；构建或冒烟发现问题就补一个提交再重新构建，见[EXE 构建](Docs/Dev/Build.md#构建-exe) |
 | 构建 | 改动 `NeoJiYuTrainer/`、`Pack/`、`Scripts/` 或依赖清单时必须构建并冒烟，命令见[EXE 构建](Docs/Dev/Build.md#构建-exe) |
 | 验证 | 只跑这次改动真正能打断的检查，见[验证](Docs/Dev/Contributing.md#验证) |
 | 收尾清理 | 汇报前执行 `Pack/CleanBuild.ps1 -KeepExecutables`：`Build/` 整个删掉，空的 `Data/` 一起删，`Output/` 里最近一轮 EXE 保留，见[残留清理](Docs/Dev/Build.md#残留清理) |

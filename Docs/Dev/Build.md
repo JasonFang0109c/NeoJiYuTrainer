@@ -83,6 +83,8 @@ docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\Program Fi
 
 ## 构建 EXE
 
+构建要放在提交之后。产物名里的短哈希取自构建那一刻的 `HEAD`，提交前构建只会得到上一轮提交的版本号，从文件名看不出这次改了什么。推荐顺序是“改完 → 跑测试 → `git commit` → 构建 → 冒烟”；构建或冒烟发现问题，修好后补一个提交再重新构建，不要靠改文件名或手写 `-Version` 掩盖。
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
