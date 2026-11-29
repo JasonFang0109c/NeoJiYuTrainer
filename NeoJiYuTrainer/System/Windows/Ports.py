@@ -54,6 +54,8 @@ class _MibTcp6RowOwnerPid(ctypes.Structure):
 
 # TCP 表里的状态码，只关心 LISTEN（2）。
 TCP_STATE_LISTEN = 2
+# 回环地址 127.0.0.1 按网络字节序读成 DWORD 时的值。
+LOOPBACK_ADDRESS = 0x0100007F
 # iphlpapi 用 AF_INET 与 AF_INET6 分开返回 IPv4 与 IPv6 表。
 AF_INET6 = 23
 
@@ -176,6 +178,43 @@ def tcp_listen_endpoints():
             if int(row.dwState) == TCP_STATE_LISTEN
         )
     return entries
+
+
+def loopback_listen_ports(pids):
+    """按进程号收集它们只监听 ``127.0.0.1`` 的 TCP 端口。
+
+    极域学生端会在回环地址上开管理端口，只有本机进程能连上它；这与对外的
+    4705 是两回事。参考 JiYuTrainer 的 ``CheckStudentMainTCPPortThread``：
+    遍历 ``LISTEN`` 行，只看本地地址为回环、进程号匹配的项。
+
+    Args:
+        pids: 进程号集合。
+
+    Returns:
+        dict[int, list[int]]: 进程号到端口列表，按端口升序去重；读取失败时
+        为空字典。
+    """
+    wanted = {int(pid) for pid in pids}
+    if not wanted or sys.platform != "win32":
+        return {}
+    try:
+        rows = _read_rows(
+            "GetExtendedTcpTable", TCP_TABLE_OWNER_PID_ALL, _MibTcpRowOwnerPid
+        )
+    except OSError:
+        return {}
+    ports = {}
+    for row in rows:
+        if int(row.dwState) != TCP_STATE_LISTEN:
+            continue
+        if int(row.dwOwningPid) not in wanted:
+            continue
+        # dwLocalAddr 是网络字节序的 DWORD，回环地址 127.0.0.1 读出来是
+        # 0x0100007F；直接和常量比较比做 inet_ntoa 便宜得多。
+        if int(row.dwLocalAddr) != LOOPBACK_ADDRESS:
+            continue
+        ports.setdefault(int(row.dwOwningPid), set()).add(_port_of(row))
+    return {pid: sorted(values) for pid, values in ports.items()}
 
 
 def listening_ports(pids):
