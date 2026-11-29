@@ -5,7 +5,6 @@ import unittest
 from unittest import mock
 from unittest.mock import patch
 
-import NeoJiYuTrainer.Features.Classroom.Passwords as passwords
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.Features.Classroom.Windows as windows
 import NeoJiYuTrainer.Features.Settings.Data as settings_data
@@ -285,27 +284,29 @@ class ClassroomServiceTests(OfflineCase):
         ):
             classroom.set_topmost(True, self.data_dir)
 
-    def test_read_password_prefers_the_native_layer(self):
+    def test_read_password_uses_the_native_layer(self):
         with (
             patch.object(classroom.Native, "available", return_value=True),
             patch.object(classroom.Native, "password", return_value="native-pass"),
-            patch.object(passwords, "read_password") as read,
         ):
             self.assertEqual(
                 classroom.read_password(),
                 {"password": "native-pass", "source": "native", "error": ""},
             )
-        read.assert_not_called()
 
-    def test_read_password_passthrough(self):
+    def test_read_password_reports_missing_dll(self):
         with (
             patch.object(classroom.Native, "available", return_value=False),
-            patch.object(
-                passwords, "read_password", return_value={"password": "x"}
-            ) as read,
+            patch.object(classroom.Native, "missing_message", return_value="缺少组件"),
         ):
-            self.assertEqual(classroom.read_password(), {"password": "x"})
-        read.assert_called_once()
+            self.assertEqual(
+                classroom.read_password(),
+                {"password": "", "source": "native", "error": "缺少组件"},
+            )
+
+    def test_uninstall_net_filter_reports_without_host(self):
+        with patch.object(classroom.Native, "available", return_value=False):
+            self.assertIn("没有找到", classroom.uninstall_net_filter())
 
     def test_start_guard_requires_student(self):
         with (

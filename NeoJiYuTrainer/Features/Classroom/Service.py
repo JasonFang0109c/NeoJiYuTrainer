@@ -7,7 +7,6 @@
 """
 
 from NeoJiYuTrainer.Features.Classroom import Native
-from NeoJiYuTrainer.Features.Classroom import Passwords as passwords
 from NeoJiYuTrainer.Features.Classroom import Windows as windows
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_ALLOW_RUN,
@@ -336,28 +335,32 @@ def set_topmost(enabled, data_dir=None):
 def uninstall_net_filter() -> str:
     """停止并删除极域安装的 TDNetFilter 网络过滤驱动。
 
-    先走 ``NeoJiYuTrainerHostX64.dll`` 里照搬自上游的
-    ``TrainerWorkerInternal::UnLoadNetFilterDriver``，失败再回到本进程的
-    服务控制实现，两者删的是同一个服务。
+    走 ``NeoJiYuTrainerHostX64.dll`` 里照搬自上游的
+    ``TrainerWorkerInternal::UnLoadNetFilterDriver``；宿主没起来时返回提示，
+    不再保留本进程的服务控制实现。
     """
     if Native.available() and Native.unload_net_filter():
         return "已卸载网络过滤驱动"
-    from NeoJiYuTrainer.System.Windows.NetFilter import uninstall
-
-    return uninstall()
+    return "没有找到可卸载的网络过滤驱动，或课堂防护尚未启用"
 
 
 def read_password():
-    """读取极域解锁密码。
+    """读取极域解锁密码，完全走上游的 ``ReadTopDomanPassword``。
 
-    先让原生层按上游 ``ReadTopDomanPassword`` 读一遍；原生层不可用或读不到时
-    再走本进程的 ``passwords.read_password``，两条路径解的是同一批注册表值。
+    Returns:
+        dict: ``password`` 明文（读不到为空串）、``source`` 固定 ``native``、
+        ``error`` 失败原因。
     """
-    if Native.available():
-        text = Native.password(False)
-        if text:
-            return {"password": text, "source": "native", "error": ""}
-    return passwords.read_password()
+    if not Native.available():
+        return {
+            "password": "",
+            "source": "native",
+            "error": Native.missing_message(),
+        }
+    text = Native.password(False)
+    if text:
+        return {"password": text, "source": "native", "error": ""}
+    return {"password": "", "source": "native", "error": "没有读到解锁密码"}
 
 
 def _guard_dll(pid):
