@@ -245,10 +245,25 @@ class ClassroomServiceTests(OfflineCase):
         ):
             classroom.set_topmost(True, self.data_dir)
 
+    def test_read_password_prefers_the_native_layer(self):
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "password", return_value="native-pass"),
+            patch.object(passwords, "read_password") as read,
+        ):
+            self.assertEqual(
+                classroom.read_password(),
+                {"password": "native-pass", "source": "native", "error": ""},
+            )
+        read.assert_not_called()
+
     def test_read_password_passthrough(self):
-        with patch.object(
-            passwords, "read_password", return_value={"password": "x"}
-        ) as read:
+        with (
+            patch.object(classroom.Native, "available", return_value=False),
+            patch.object(
+                passwords, "read_password", return_value={"password": "x"}
+            ) as read,
+        ):
             self.assertEqual(classroom.read_password(), {"password": "x"})
         read.assert_called_once()
 

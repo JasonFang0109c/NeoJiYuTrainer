@@ -21,8 +21,8 @@ if /I "%ARCH%"=="x64" (
 if errorlevel 1 goto failed
 
 pushd "%SRC%"
-cl /nologo /LD /MT /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE /DUNICODE /D_UNICODE ^
-    App.cpp JiYuApi.cpp DriverLoader.cpp KernelUtils.cpp Logger.cpp NtHlp.cpp RegHlp.cpp ^
+cl /nologo /LD /MT /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE /DUNICODE /D_UNICODE /DJTEXPORT /utf-8 ^
+    App.cpp JiYuApi.cpp TrainerWorker.cpp DriverLoader.cpp KernelUtils.cpp Logger.cpp NtHlp.cpp RegHlp.cpp ^
     StringHlp.cpp StringSplit.cpp PathHelper.cpp SysHlp.cpp SettingHlp.cpp MsgCenter.cpp ^
     CAutoLock.cpp TxtUtils.cpp ^
     /Fe:JiYuTrainer.dll ^

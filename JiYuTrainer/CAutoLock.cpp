@@ -4,7 +4,7 @@
 CAutoLock::CAutoLock()
 {
     InitializeCriticalSection(&m_Section);
-    //Lock();如果是用的时候只定义锁对象，可以不手动进入临界区和退出临界区
+    //Lock();濡傛灉鏄敤鐨勬椂鍊欏彧瀹氫箟閿佸璞★紝鍙互涓嶆墜鍔ㄨ繘鍏ヤ复鐣屽尯鍜岄��鍑轰复鐣屽尯
 }
 CAutoLock::~CAutoLock()
 {

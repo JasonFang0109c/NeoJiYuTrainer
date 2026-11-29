@@ -118,10 +118,11 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 - 源码在 `JiYuTrainerNet/`（对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`JyUdpAttack.cpp` 是 UDP 批量发送与 ARP 扫描的主体，`NetUtils.cpp` 是从上游照搬的 `GetIP`/`GetMacByIP`/`IPToStringW`，`JiYuNetApi.cpp` 只做 `extern "C"` 导出。导出四个：`JiyuNetSend`、`JiyuNetSendBatch`、`JiyuNetScanARP`、`JiyuNetVersion`。
 - 重新编译：容器起来后执行 `JiYuTrainerNet/Build.ps1`，用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Net/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。运行 `JiYuNetX64.dll` 的机器不需要额外运行库（`/MT` 静态链接）。
 
-### 原生内核驱动层
+### 原生主程序层
 
-- 源码在 `JiYuTrainer/`（与上游 JiYuTrainer 的主程序目录同名）：`DriverLoader.cpp`、`KernelUtils.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`SettingHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp`、`CAutoLock.cpp`、`TxtUtils.cpp` 都是从上游原样复制的；`App.cpp` 是去掉界面的宿主，`JiYuApi.cpp` 只把上面这些函数导出成 C 接口。
-- 导出十一个：`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuDriverLoad`、`JiyuDriverUnload`、`JiyuDriverReady`、`JiyuDriverSelfProtect`、`JiyuDriverUnloadSelfProtect`、`JiyuKernelKill`、`JiyuKernelShutdown`、`JiyuKernelReboot`、`JiyuDriverClose`。
+- 源码在 `JiYuTrainer/`（与上游 JiYuTrainer 的主程序目录同名）：`DriverLoader.cpp`、`KernelUtils.cpp`、`TrainerWorker.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`SettingHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp`、`CAutoLock.cpp`、`TxtUtils.cpp` 都是从上游原样复制的；`App.cpp` 是去掉界面的宿主（额外建了一个 message-only 窗口，供课堂助手的两秒定时器使用），`JiYuApi.cpp` 只把上面这些函数导出成 C 接口。
+- 导出二十六个：前三段是驱动相关的十一个（`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuDriverLoad`、`JiyuDriverUnload`、`JiyuDriverReady`、`JiyuDriverSelfProtect`、`JiyuDriverUnloadSelfProtect`、`JiyuKernelKill`、`JiyuKernelShutdown`、`JiyuKernelReboot`、`JiyuDriverClose`），另有课堂助手的 `JiyuTrainerSetHookerPath` 与 `JiyuClassroomStart/Stop/Running/StudentPid/Kill/Rerun/RepairWindows/FakeFull/Topmost/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`。
+- 早先的驱动导出说明保留如下：`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuDriverLoad`、`JiyuDriverUnload`、`JiyuDriverReady`、`JiyuDriverSelfProtect`、`JiyuDriverUnloadSelfProtect`、`JiyuKernelKill`、`JiyuKernelShutdown`、`JiyuKernelReboot`、`JiyuDriverClose`。
 - 重新编译：执行 `JiYuTrainer/Build.ps1`，脚本会把 `JiYuTrainer/` 与同级 `JiYuTrainerDriver/` 的头文件一起拷进容器（`KernelUtils.cpp` 用相对路径引 `../JiYuTrainerDriver/IoCtl.h`），产物落在 `Build/Native/JiYuTrainer/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。
 - 缺少这两个 DLL 时，发送与扫描都会给出中文提示而不是静默降级，界面上的“局域网扫描”与文本消息发送会明确报错，因此改动原生网络代码后必须同步产物。
 - `Build/Native/Hooks/` 里只有 `GuardX64.dll` 与 `GuardX86.dll` 两个产物，构建脚本不再生成任何自测程序。

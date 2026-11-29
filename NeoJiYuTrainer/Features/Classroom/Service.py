@@ -6,6 +6,7 @@
 时课堂窗口功能不可用。
 """
 
+from NeoJiYuTrainer.Features.Classroom import Native
 from NeoJiYuTrainer.Features.Classroom import Passwords as passwords
 from NeoJiYuTrainer.Features.Classroom import Windows as windows
 from NeoJiYuTrainer.Features.Classroom.Data import (
@@ -294,14 +295,29 @@ def set_topmost(enabled, data_dir=None):
 
 
 def uninstall_net_filter() -> str:
-    """停止并删除极域安装的 TDNetFilter 网络过滤驱动。"""
+    """停止并删除极域安装的 TDNetFilter 网络过滤驱动。
+
+    先走 ``JiYuTrainerX64.dll`` 里照搬自上游的
+    ``TrainerWorkerInternal::UnLoadNetFilterDriver``，失败再回到本进程的
+    服务控制实现，两者删的是同一个服务。
+    """
+    if Native.available() and Native.unload_net_filter():
+        return "已卸载网络过滤驱动"
     from NeoJiYuTrainer.System.Windows.NetFilter import uninstall
 
     return uninstall()
 
 
 def read_password():
-    """读取极域解锁密码，结果见 ``passwords.read_password``。"""
+    """读取极域解锁密码。
+
+    先让原生层按上游 ``ReadTopDomanPassword`` 读一遍；原生层不可用或读不到时
+    再走本进程的 ``passwords.read_password``，两条路径解的是同一批注册表值。
+    """
+    if Native.available():
+        text = Native.password(False)
+        if text:
+            return {"password": text, "source": "native", "error": ""}
     return passwords.read_password()
 
 

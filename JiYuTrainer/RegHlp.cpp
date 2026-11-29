@@ -8,7 +8,7 @@
 extern JTApp * currentApp;
 extern LoggerInternal * currentLogger;
 
-//删除注册表键以及子键
+//鍒犻櫎娉ㄥ唽琛ㄩ敭浠ュ強瀛愰敭
 BOOL MRegDeleteKey(HKEY hRootKey, LPWSTR path) {
 
 	DWORD lastErr = SHDeleteKey(hRootKey, path);

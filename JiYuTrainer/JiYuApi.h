@@ -41,6 +41,27 @@ __declspec(dllexport) int JiyuKernelReboot(void);
 // 关闭设备句柄，等价上游 XCloseDriverHandle。
 __declspec(dllexport) void JiyuDriverClose(void);
 
+// 指定注入学生端用的 Hook DLL，必须是完整路径。
+__declspec(dllexport) void JiyuTrainerSetHookerPath(const wchar_t* dllPath);
+
+// 课堂助手：对应上游 TrainerWorkerInternal。Start 会初始化并开始两秒一次的探测，
+// 期间自动定位学生端并注入 Hook DLL。
+__declspec(dllexport) int JiyuClassroomStart(void);
+__declspec(dllexport) int JiyuClassroomStop(void);
+__declspec(dllexport) int JiyuClassroomRunning(void);
+__declspec(dllexport) long JiyuClassroomStudentPid(void);
+__declspec(dllexport) int JiyuClassroomKill(void);
+__declspec(dllexport) int JiyuClassroomRerun(void);
+__declspec(dllexport) int JiyuClassroomRepairWindows(void);
+__declspec(dllexport) int JiyuClassroomFakeFull(int enable);
+__declspec(dllexport) int JiyuClassroomTopmost(int enable);
+__declspec(dllexport) int JiyuClassroomStudentPath(const wchar_t* fullPath);
+__declspec(dllexport) int JiyuClassroomUnloadVirus(void);
+__declspec(dllexport) int JiyuClassroomUnloadNetFilter(void);
+// force 为 0 时读 UninstallPasswd，为 1 时按上游 Knock1 重新解密。
+__declspec(dllexport) int JiyuClassroomPassword(int force, wchar_t* buffer, int capacity);
+__declspec(dllexport) void JiyuClassroomClose(void);
+
 #ifdef __cplusplus
 }
 #endif

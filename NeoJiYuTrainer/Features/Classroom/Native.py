@@ -1,0 +1,266 @@
+"""课堂助手的原生实现：直接调用 ``JiYuTrainerX64.dll``。
+
+上游 JiYuTrainer 把课堂助手写在 ``JiYuTrainer/TrainerWorker.cpp`` 里，由主程序
+直接调用；本项目的主程序是 Python，所以同一份 ``TrainerWorker.cpp`` 被编进
+``JiYuTrainerX64.dll``，这里只负责准备参数、切到 Windows 与转发结果。
+
+DLL 缺失（例如没跑 ``JiYuTrainer/Build.ps1``）时所有函数都返回空结果，
+调用方各自回退到纯 Python 实现。
+"""
+
+from __future__ import annotations
+
+import ctypes
+import sys
+from pathlib import Path
+
+from NeoJiYuTrainer.Shared.Resources import resource_path
+
+__all__ = [
+    "available",
+    "close",
+    "fake_full",
+    "kill",
+    "locate",
+    "missing_message",
+    "password",
+    "repair_windows",
+    "rerun",
+    "running",
+    "set_hooker_path",
+    "start",
+    "stop",
+    "topmost",
+    "unload_net_filter",
+    "unload_virus",
+    "version",
+]
+
+DLL_NAMES = {8: "JiYuTrainerX64.dll", 4: "JiYuTrainerX86.dll"}
+PASSWORD_LENGTH = 256
+
+_LIBRARY = None
+_LOAD_FAILED = ""
+_LOCK = None
+
+
+def _dll_name() -> str:
+    """按当前解释器的位数挑 DLL。"""
+    return DLL_NAMES[8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 4]
+
+
+def _declare(library) -> None:
+    """声明导出函数的参数与返回值类型。"""
+    library.JiyuTrainerVersion.restype = ctypes.c_wchar_p
+    library.JiyuTrainerInit.argtypes = [ctypes.c_wchar_p]
+    library.JiyuTrainerInit.restype = ctypes.c_int
+    library.JiyuTrainerSetHookerPath.argtypes = [ctypes.c_wchar_p]
+    library.JiyuTrainerSetHookerPath.restype = None
+
+    for name in (
+        "JiyuClassroomStart",
+        "JiyuClassroomStop",
+        "JiyuClassroomRunning",
+        "JiyuClassroomKill",
+        "JiyuClassroomRerun",
+        "JiyuClassroomRepairWindows",
+        "JiyuClassroomUnloadVirus",
+        "JiyuClassroomUnloadNetFilter",
+        "JiyuClassroomClose",
+    ):
+        getattr(library, name).argtypes = []
+        getattr(library, name).restype = ctypes.c_int
+
+    library.JiyuClassroomStudentPid.argtypes = []
+    library.JiyuClassroomStudentPid.restype = ctypes.c_long
+    library.JiyuClassroomFakeFull.argtypes = [ctypes.c_int]
+    library.JiyuClassroomFakeFull.restype = ctypes.c_int
+    library.JiyuClassroomTopmost.argtypes = [ctypes.c_int]
+    library.JiyuClassroomTopmost.restype = ctypes.c_int
+    library.JiyuClassroomStudentPath.argtypes = [ctypes.c_wchar_p]
+    library.JiyuClassroomStudentPath.restype = ctypes.c_int
+    library.JiyuClassroomPassword.argtypes = [
+        ctypes.c_int,
+        ctypes.c_wchar_p,
+        ctypes.c_int,
+    ]
+    library.JiyuClassroomPassword.restype = ctypes.c_int
+
+
+def _load():
+    """懒加载 DLL；失败时记住原因并返回 None。"""
+    global _LIBRARY, _LOAD_FAILED, _LOCK
+    if _LOCK is None:
+        import threading
+
+        _LOCK = threading.Lock()
+    with _LOCK:
+        if _LIBRARY is not None:
+            return _LIBRARY
+        if _LOAD_FAILED:
+            return None
+        if sys.platform != "win32":
+            _LOAD_FAILED = "课堂助手只支持 Windows"
+            return None
+        name = _dll_name()
+        try:
+            library = ctypes.WinDLL(str(resource_path("Native", name)))
+        except OSError as error:
+            _LOAD_FAILED = "缺少原生课堂助手 %s：%s" % (name, error)
+            return None
+        _declare(library)
+        _LIBRARY = library
+        return _LIBRARY
+
+
+def available() -> bool:
+    """原生课堂助手是否可用。"""
+    return _load() is not None
+
+
+def missing_message() -> str:
+    """原生实现不可用时给用户看的说明。"""
+    if _load() is not None:
+        return ""
+    return (
+        _LOAD_FAILED
+        + "；请用 JiYuTrainer/Build.ps1 重新构建，或从仓库的 Resources/Native 目录补齐"
+    )
+
+
+def version() -> str:
+    """DLL 的版本字符串，不可用时为空串。"""
+    library = _load()
+    if library is None:
+        return ""
+    return library.JiyuTrainerVersion()
+
+
+def set_hooker_path(dll_path) -> None:
+    """指定注入学生端用的 Hook DLL。"""
+    library = _load()
+    if library is None or not dll_path:
+        return
+    library.JiyuTrainerSetHookerPath(str(Path(dll_path)))
+
+
+def start(data_dir=None, hooker=None) -> bool:
+    """初始化并开始两秒一次的探测，期间自动定位并注入学生端。"""
+    library = _load()
+    if library is None:
+        return False
+    if data_dir:
+        library.JiyuTrainerInit(str(Path(data_dir)))
+    if hooker:
+        library.JiyuTrainerSetHookerPath(str(Path(hooker)))
+    return bool(library.JiyuClassroomStart())
+
+
+def stop() -> bool:
+    """停止定时器；已经注入的 DLL 不会被卸载，与上游一致。"""
+    library = _load()
+    if library is None:
+        return False
+    return not library.JiyuClassroomStop()
+
+
+def running() -> bool:
+    """定时器是否在跑。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomRunning())
+
+
+def locate() -> int:
+    """返回当前锁定的学生端进程号，未找到为 0。"""
+    library = _load()
+    if library is None:
+        return 0
+    return int(library.JiyuClassroomStudentPid())
+
+
+def kill() -> bool:
+    """结束学生端，走上游的 NtTerminateProcess 与驱动兜底，不弹提示框。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomKill())
+
+
+def rerun() -> bool:
+    """重新拉起学生端。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomRerun())
+
+
+def repair_windows() -> bool:
+    """按上游 ``FixWindow`` 修一遍窗口，返回是否有改动。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomRepairWindows())
+
+
+def fake_full(enable: bool) -> bool:
+    """切换假全屏。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomFakeFull(1 if enable else 0))
+
+
+def topmost(enable: bool) -> bool:
+    """切换广播窗口置顶。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomTopmost(1 if enable else 0))
+
+
+def set_student_path(full_path) -> bool:
+    """手工指定学生端位置，对应上游 ``AppointStudentMainLocation``。"""
+    library = _load()
+    if library is None or not full_path:
+        return False
+    return bool(library.JiyuClassroomStudentPath(str(Path(full_path))))
+
+
+def unload_virus() -> bool:
+    """强制卸载已经注入学生端的 Hook DLL。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomUnloadVirus())
+
+
+def unload_net_filter() -> bool:
+    """停止并删除极域安装的 TDNetFilter 服务。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomUnloadNetFilter())
+
+
+def password(force: bool = False) -> str:
+    """读取解锁密码；``force`` 为真时按上游 Knock1 重新解密。
+
+    Returns:
+        密码文本；读不到或原生实现不可用时为空串。
+    """
+    library = _load()
+    if library is None:
+        return ""
+    buffer = ctypes.create_unicode_buffer(PASSWORD_LENGTH)
+    if not library.JiyuClassroomPassword(1 if force else 0, buffer, PASSWORD_LENGTH):
+        return ""
+    return buffer.value
+
+
+def close() -> None:
+    """结束宿主线程，退出前调用。"""
+    library = _load()
+    if library is not None:
+        library.JiyuClassroomClose()

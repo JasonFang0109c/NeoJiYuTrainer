@@ -10,6 +10,8 @@
 
 #include <string>
 
+class TrainerWorkerInternal;
+
 class JTAppInternal : public JTApp
 {
 public:
@@ -18,6 +20,9 @@ public:
 	// 设定数据目录；驱动、配置文件、日志都放在这里。
 	void SetDataDir(LPCWSTR dir);
 
+	// 指定注入学生端用的 Hook DLL（GuardX64.dll / GuardX86.dll）。
+	void SetHookerPath(LPCWSTR path);
+
 	LPCWSTR GetPartFullPath(int partId) override;
 	LPCWSTR GetFullPath() override { return fullPath.c_str(); }
 	LPCWSTR GetCurrentDir() override { return fullDir.c_str(); }
@@ -25,8 +30,14 @@ public:
 	Logger* GetLogger() override { return appLogger; }
 	SettingHlp* GetSettings() override { return appSetting; }
 
+	// 课堂助手宿主：消息窗口的线程与上游 TrainerWorkerInternal 实例。
+	void StartHostWorker();
+	TrainerWorkerInternal* Worker() { return worker; }
+
 private:
 	void RefreshPaths();
+
+	TrainerWorkerInternal* worker;
 
 	std::wstring fullPath;
 	std::wstring fullDir;
