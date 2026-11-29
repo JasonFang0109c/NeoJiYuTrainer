@@ -377,7 +377,7 @@ class GuiTests(unittest.TestCase):
         texts = [label.text() for label in hero.findChildren(BodyLabel)]
         for line in (
             "专门对抗极域电子教室的课堂工具：老师全屏广播时自动改成窗口，既能自由操作，也能继续看演示；还可以阻止远程控制、自动处理“黑屏安静”",
-            "同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE",
+            "同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、局域网扫描、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE",
             "界面使用 PySide6-Fluent-Widgets 组件库，提供统一的 Fluent 风格窗口与控件",
         ):
             self.assertIn(line, texts)
@@ -757,6 +757,7 @@ class GuiTests(unittest.TestCase):
             "device",
             "command",
             "shell",
+            "scan",
             "aliases",
             "logs",
             "settings",
@@ -788,7 +789,7 @@ class GuiTests(unittest.TestCase):
         remote = self.window.pages["remote"]
         self.assertEqual(
             [item.text() for item in remote.pivot.items.values()],
-            ["文本消息", "文件传送", "设备操作", "远程命令", "反弹终端"],
+            ["文本消息", "文件传送", "设备操作", "远程命令", "反弹终端", "局域网扫描"],
         )
 
     def test_navigation_groups_have_no_header_text(self):

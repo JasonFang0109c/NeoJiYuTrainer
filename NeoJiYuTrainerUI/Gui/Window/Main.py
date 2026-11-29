@@ -68,6 +68,8 @@ from NeoJiYuTrainerUI.Features.Message.Gui.Page import MessagePage
 from NeoJiYuTrainerUI.Features.Message.Gui.Service import MessageService
 from NeoJiYuTrainerUI.Features.Names.Gui.Data import DeviceAliasStore
 from NeoJiYuTrainerUI.Features.Names.Gui.Page import AliasPage
+from NeoJiYuTrainerUI.Features.Scan.Gui.Page import ScanPage
+from NeoJiYuTrainerUI.Features.Scan.Gui.Service import ScanService
 from NeoJiYuTrainerUI.Features.Settings.Gui.Page import SettingsPage
 from NeoJiYuTrainerUI.Features.Shell.Gui.Page import ShellPage
 from NeoJiYuTrainerUI.Features.Student.Gui.Page import StudentProcessPage
@@ -131,6 +133,7 @@ class MainWindow(FluentWindow):
         self._file_service = FileService(self)
         self._message_service = MessageService(self)
         self._log_service = LogService(self)
+        self._scan_service = ScanService(self)
         self._gui_service = GuiService(self)
         self.data_dir = (
             Path(data_dir).resolve() if data_dir is not None else portable_data_dir()
@@ -219,6 +222,7 @@ class MainWindow(FluentWindow):
             "command": CommandPage(self.connection_state, self),
             "device": DevicePage(self.connection_state, self),
             "file": FilePage(self.connection_state, self),
+            "scan": ScanPage(self),
             "aliases": AliasPage(self.connection_state, self, logs=self.logs),
             "classroom": ClassroomWindowPage(self),
             "classroomguard": ClassroomGuardPage(self),
@@ -603,6 +607,7 @@ class MainWindow(FluentWindow):
         self.pages["settings"].advancedRequested.connect(self._change_advanced_option)
         self.pages["settings"].uninstallRequested.connect(self._uninstall_application)
         self.pages["home"].pageRequested.connect(self._open_home_link)
+        self._scan_service.attach(self.pages["scan"])
 
     def _open_home_link(self, target):
         return self._navigation_service._open_home_link(target)

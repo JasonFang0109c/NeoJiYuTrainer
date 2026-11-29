@@ -39,6 +39,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `remote file` | 文件传送 | 将文件或文件夹传送到学生机桌面（`--file`） |
 | `remote device` | 设备操作 | `--reboot` 重启、`--shutdown` 关机、`--logoff` 注销、`--bluescreen` 蓝屏；四个动作互斥，重启与关机用固定报文，不带倒计时与提示 |
 | `remote shell` | 反弹终端 | 在学生机上建立可持续交互的命令行会话 |
+| `remote scan` | 局域网扫描 | 扫描一段地址，列出在线主机的 IP 与 MAC；`--start` / `--end` 不写时按本机地址推整个网段 |
 | `classroom student` | 启停学生端 | 按当前状态启动或结束本机极域学生端，腾出被独占的 4705 端口 |
 | `app uninstall` | 设置 → 卸载应用 | 删除快捷方式、可选驱动服务与安装目录，`--keep-data` 保留用户数据 |
 
@@ -55,7 +56,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | --- | --- |
 | `JiYuTrainer` | 课堂助手、课堂防护与广播窗口右键菜单所依据的窗口处理规则、反监视/防控制 Hook 思路、远程命令确认流程和内核强杀思路；命令行不直接提供这些窗口操作 |
 | `Jiyu_udp_attack` | 文本消息（`remote message`）、远程命令（`remote command`）、重启与关机（`remote device`）的报文结构 |
-| 本程序新增 | 注销（`remote device --logoff`）、蓝屏（`remote device --bluescreen`）、文件传送（`remote file`）、反弹终端（`remote shell`）、启停学生端（`classroom student`） |
+| 本程序新增 | 注销（`remote device --logoff`）、蓝屏（`remote device --bluescreen`）、文件传送（`remote file`）、反弹终端（`remote shell`）、局域网扫描（`remote scan`）、启停学生端（`classroom student`） |
 
 来源的 `-e r` / `-e s` 是重发一份固定模板，本程序照旧重发同一份模板；来源的 `-e nc` 依赖外网脚本与 `powercat`，本程序的 `remote shell` 自己起脚本服务。
 
@@ -137,6 +138,7 @@ start /wait NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Hello"
 | `remote device` | `remote device -ip 192.168.1.10 --shutdown` |
 | `remote command` | `remote command -ip 192.168.1.10 -c whoami` |
 | `remote shell` | `remote shell -ip 192.168.1.10` |
+| `remote scan` | `remote scan`、`remote scan --start 192.168.1.1 --end 192.168.1.50` |
 | `app uninstall` | `app uninstall`、`app uninstall --keep-data` |
 
 子命令之后的参数见下方“参数参考”。旧的扁平写法已移除；原命令需要迁移为对应的分组子命令，例如 `-ip 地址 -msg 内容` 改为 `remote message -ip 地址 -msg 内容`。
@@ -206,6 +208,15 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `-p PORT` | 整数 | `4705` | 目标学生端 UDP 端口，连接命令通过它下发 |
 
 子命令本身就会启动反弹终端：先在本机随机空闲端口启动 TCP 终端监听和仅提供启动脚本的临时 HTTP 服务，再通过远程命令让目标下载脚本并连回来，连上后逐条输入命令。本机回连地址按目标地址自动挑选出口网卡，监听端口由系统分配，两者都不再提供单独开关；连接命令要挤进单条远程命令的 163 个 UTF-16 单元里，因此地址与端口都由程序自己挑选。目标是窗口化的 EXE 时，程序会把标准输入重新绑定到控制台，交互与在源码里运行一致。
+
+### remote scan（局域网扫描）
+
+| 参数 | 类型 | 默认值 | 用途与说明 |
+| --- | --- | --- | --- |
+| `--start ADDRESS` | 地址 | 无 | 起始地址，例如 `192.168.1.1`；不写时按本机地址补全前三段、末段从 1 开始 |
+| `--end ADDRESS` | 地址 | 无 | 结束地址，例如 `192.168.1.254`；不写时末段到 254。与 `--start` 前三段必须相同 |
+
+扫描用 ARP 请求逐台询问，只有同处一个网段、能通过二层直接回应的主机才会出现在结果里，跨路由的网段扫不出来。每台主机结果形如 `[+] 192.168.1.10 AA-BB-CC-DD-EE-FF`，末尾打印扫描总数与在线台数；扫描期间每 16 台打印一次进度。只做查询，不改动目标。
 
 ### classroom student（启停学生端）
 

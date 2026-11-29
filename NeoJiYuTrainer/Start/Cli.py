@@ -3,6 +3,7 @@
 import sys
 
 from NeoJiYuTrainer.Features.Files import Cli as files_cli
+from NeoJiYuTrainer.Features.Scan import Cli as scan_cli
 from NeoJiYuTrainer.Features.Send import Cli as send_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
 from NeoJiYuTrainer.Features.Student import Cli as student_cli
@@ -59,6 +60,8 @@ def run_from_cmd(arguments):
             return uninstall_cli.run_uninstall_command(arguments)
         if arguments.command == "shell":
             return shell_cli.run_shell(arguments)
+        if arguments.command == "scan":
+            return scan_cli.run_scan_command(arguments)
         if arguments.command == "file":
             return files_cli.run_file_transfer(arguments)
         return send_cli.run_send(arguments)

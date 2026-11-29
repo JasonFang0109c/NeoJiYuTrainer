@@ -1,0 +1,168 @@
+"""局域网扫描页的服务：跑后台扫描、填表、把结果设为当前目标。"""
+
+from PySide6.QtCore import QObject, Slot
+
+import NeoJiYuTrainer.System.Net.Scanner as net_scanner
+from NeoJiYuTrainer.Features.Scan import Service as scan_service
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import TaskWorker
+
+CATEGORY = "局域网扫描"
+# 一个 /24 有 254 个地址，每 8 台报一次进度，界面上看到的是连续走动而不是刷屏。
+PROGRESS_STEP = 8
+
+
+def _scan_task(start, end, report, cancel=None):
+    """后台执行的扫描任务；把 ``(已完成, 总数)`` 换算成进度文字。"""
+    last = {"done": 0}
+
+    def progress(done, total):
+        if done == total or done - last["done"] >= PROGRESS_STEP:
+            last["done"] = done
+            report("已扫描 %d/%d" % (done, total))
+
+    return scan_service.scan(start, end, progress=progress, cancel=cancel)
+
+
+class ScanService(QObject):
+    """把扫描页的请求接到后台线程，结果直接回填到页面。
+
+    Attributes:
+        window: 主窗口，用来写日志、弹提示与读写共享的目标地址。
+        page: 扫描页；``attach`` 之后才有值。
+    """
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.page = None
+        self._worker = None
+        self._cancel = None
+
+    def attach(self, page):
+        """连接页面信号，并先把本机网段填进输入框。"""
+        self.page = page
+        page.scanRequested.connect(self.start_scan)
+        page.cancelRequested.connect(self.cancel_scan)
+        page.targetRequested.connect(self.use_as_target)
+        page.localRangeRequested.connect(self.fill_local_range)
+        self.fill_local_range()
+
+    @Slot()
+    def fill_local_range(self):
+        """按当前目标所在网卡填出扫描范围，多网卡机器不用手输。"""
+        page = self.page
+        if page is None:
+            return
+        target = self.window.connection_state.values.get("target", "").strip()
+        try:
+            start, end = scan_service.default_range(target or None)
+        except Exception as error:
+            self.window.logs.warning(CATEGORY, "推算本机网段失败", str(error))
+            return
+        page.set_range(start, end)
+
+    @Slot(str, str)
+    def start_scan(self, start, end):
+        """校验范围后启动后台扫描；已有扫描在跑时提示等待。"""
+        page = self.page
+        window = self.window
+        if self._worker is not None:
+            window._notify("扫描正在进行", "等这一轮结束，或先点取消", "警告")
+            return
+        if not start or not end:
+            try:
+                start, end = scan_service.default_range()
+            except Exception as error:
+                window.logs.error(CATEGORY, "推算本机网段失败", str(error))
+                window._notify("无法确定扫描范围", str(error), "错误")
+                return
+        try:
+            hosts = net_scanner.expand_range(start, end)
+        except ValueError as error:
+            window.logs.warning(
+                CATEGORY, "扫描范围无效", "范围：%s-%s；%s" % (start, end, error)
+            )
+            window._notify("扫描范围无效", str(error), "警告")
+            return
+        page.set_range(start, end)
+        page.reset_progress()
+        page.set_busy(True, cancellable=True)
+        window.logs.info(
+            CATEGORY,
+            "开始扫描局域网",
+            "范围：%s-%s；地址数：%d" % (start, end, len(hosts)),
+        )
+        self._cancel = scan_service.cancel_event()
+        worker = TaskWorker(
+            _scan_task,
+            start,
+            end,
+            cancel=self._cancel,
+            logs=window.logs,
+            category=CATEGORY,
+        )
+        worker.setObjectName("scan-worker")
+        worker.progress.connect(page.set_status)
+        worker.completed.connect(self._scan_done)
+        worker.failed.connect(self._scan_failed)
+        worker.finished.connect(lambda w=worker: self._worker_finished(w))
+        worker.finished.connect(worker.deleteLater)
+        self._worker = worker
+        worker.start()
+
+    @Slot()
+    def cancel_scan(self):
+        """置位取消标志：已经发出去的请求跑完就停，不再继续下一批。"""
+        if self._cancel is None:
+            return
+        self._cancel.set()
+        self.window.logs.info(CATEGORY, "已请求停止扫描", "")
+        if self.page is not None:
+            self.page.set_status("正在停止…")
+
+    @Slot(str)
+    def use_as_target(self, host):
+        """把选中的地址写进“目标地址”，后续页面直接用。"""
+        if not host:
+            return
+        self.window.connection_state.set_value("target", host)
+        self.window.logs.info(CATEGORY, "已将扫描结果设为当前目标", "地址：%s" % host)
+        if self.page is not None:
+            self.page.set_status("已将 %s 设为当前目标" % host)
+
+    @Slot(object)
+    def _scan_done(self, result):
+        """扫描结束：回填列表，并在日志里记下范围与在线数。"""
+        page = self.page
+        if page is None:
+            return
+        hosts = result.get("hosts") or []
+        total = int(result.get("total") or 0)
+        page.set_hosts(hosts, total)
+        self.window.logs.info(
+            CATEGORY,
+            "局域网扫描完成",
+            "地址数：%d；在线：%d" % (total, len(hosts)),
+        )
+        if not hosts:
+            self.window.logs.warning(
+                CATEGORY, "扫描范围内没有主机响应", "地址数：%d" % total
+            )
+
+    @Slot(str, str)
+    def _scan_failed(self, message, details=""):
+        """扫描失败：写日志并弹一次错误提示。"""
+        page = self.page
+        if page is not None:
+            page.set_busy(False)
+        self.window.logs.error(CATEGORY, "局域网扫描失败", details or message)
+        self.window._notify("局域网扫描失败", message, "错误")
+
+    def _worker_finished(self, worker):
+        """线程收尾：清掉引用并解除页面忙碌状态。"""
+        if worker is self._worker:
+            self._worker = None
+            self._cancel = None
+        page = self.page
+        if page is not None:
+            page.set_busy(False)

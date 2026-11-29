@@ -1,0 +1,45 @@
+"""局域网扫描：把地址段展开并逐个发 ARP 请求，列出在线主机。"""
+
+import threading
+
+import NeoJiYuTrainer.System.Net.Local as net_local
+import NeoJiYuTrainer.System.Net.Scanner as scanner
+
+
+def default_range(target=None):
+    """按本机出口地址给出默认扫描范围。
+
+    Args:
+        target: 远端目标地址；给了就选能到达它的那块网卡，多网卡机器不用手选。
+
+    Returns:
+        tuple: ``(起始地址, 结束地址)``，覆盖本机所在 ``/24`` 的可用主机。
+    """
+    prefix = net_local.detect_local_ip(target).rsplit(".", 1)[0]
+    return (
+        "%s.%d" % (prefix, scanner.FIRST_OCTET),
+        "%s.%d" % (prefix, scanner.LAST_OCTET),
+    )
+
+
+def scan(start, end, progress=None, cancel=None):
+    """扫描起止地址之间的主机。
+
+    Args:
+        start: 起始地址，例如 ``192.168.1.1``。
+        end: 结束地址，必须与起始地址在同一 ``/24`` 内。
+        progress: 可选回调，参数为 ``(已完成数量, 总数)``。
+        cancel: 可选的 ``threading.Event``，置位后停止发起新请求。
+
+    Returns:
+        dict: ``hosts`` 为 ``{"ip", "mac"}`` 列表，``total`` 为地址数量。
+
+    Raises:
+        ValueError: 起止地址格式不对或不在同一网段。
+    """
+    return scanner.scan(start, end, progress=progress, cancel=cancel)
+
+
+def cancel_event():
+    """创建一个扫描取消标志，界面与命令行共用。"""
+    return threading.Event()

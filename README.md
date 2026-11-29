@@ -10,7 +10,7 @@
    <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/JasonFang0109c/NeoJiYuTrainer?label=Issues&style=flat&color=red&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00xMiAyYTEwIDEwIDAgMSAwIDAgMjAgMTAgMTAgMCAwIDAgMC0yMHptMSAxNWgtMnYtMmgydjJ6bTAtNGgtMlY3aDJ2NnonLz48L3N2Zz4="></a>
 </p>
 <p>专门对抗极域电子教室的课堂工具：老师全屏广播时自动改成窗口，既能自由操作，也能继续看演示；还可以阻止远程控制、自动处理“黑屏安静”</p>
-<p>同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE</p>
+<p>同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、局域网扫描、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE</p>
 <p>界面使用 PySide6-Fluent-Widgets 组件库，提供统一的 Fluent 风格窗口与控件</p>
 </div>
 
@@ -59,6 +59,7 @@
         <li><b>文件传送</b>：勾选文件树下载到桌面</li>
         <li><b>设备操作</b>：重发固定的重启、关机报文，或经远程命令注销、蓝屏</li>
         <li><b>设备备注</b>：IPv4 映射易读名称</li>
+        <li><b>局域网扫描</b>：ARP 扫一段地址，列出在线主机的 IP 与 MAC，可一键设为当前目标</li>
       </ul>
     </td>
     <td width="33%" valign="top" style="padding: 16px 16px 32px;">
@@ -98,7 +99,7 @@
 </table>
 </div>
 
-目标地址与 UDP 端口会在文本消息、文件传送、设备操作和远程命令页面之间同步。
+目标地址与 UDP 端口会在文本消息、文件传送、设备操作和远程命令页面之间同步，局域网扫描页的“设为当前目标”也写这同一份地址。
 
 ## 操作模式
 
