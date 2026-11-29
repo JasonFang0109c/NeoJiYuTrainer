@@ -92,7 +92,8 @@ void TrainerWorkerInternal::Start()
 
 		//Settings
 		
-		SetTimer(hWndMain, TIMER_CK, setCkInterval, TimerProc);
+		// 窗口修复只走注入进学生端的 DLL（上游 FixWindow 那段逻辑已搬进
+		// NeoJiYuTrainerHooks.cpp），这里不再按 CKInterval 定时重扫。
 		SetTimer(hWndMain, TIMER_RESET_PID, 2000, TimerProc);
 
 		UpdateState();
@@ -109,7 +110,6 @@ void TrainerWorkerInternal::Stop()
 void TrainerWorkerInternal::StopInternal() {
 	if (_Running) {
 		_Running = false;
-		KillTimer(hWndMain, TIMER_CK);
 		KillTimer(hWndMain, TIMER_RESET_PID);
 	}
 }
@@ -142,7 +142,6 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
 				SendMessageToVirus(str);
 			}
 			else if (arr[1] == L"immck") {
-				RunCk();
 				currentLogger->LogInfo(L"Receive  immck message ");
 			}
 			else if (arr[1] == L"jyk") {
@@ -1121,9 +1120,6 @@ VOID CALLBACK TrainerWorkerInternal::TimerProc(HWND hWnd, UINT message, UINT_PTR
 	{
 		if (iTimerID == TIMER_RESET_PID) {
 			currentTrainerWorker->RunResetPid();
-		}
-		if (iTimerID == TIMER_CK) {
-			currentTrainerWorker->RunCk();
 		}
 	}
 }

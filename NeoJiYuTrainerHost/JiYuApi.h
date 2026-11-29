@@ -48,7 +48,6 @@ __declspec(dllexport) int JiyuClassroomRunning(void);
 __declspec(dllexport) long JiyuClassroomStudentPid(void);
 __declspec(dllexport) int JiyuClassroomKill(void);
 __declspec(dllexport) int JiyuClassroomRerun(void);
-__declspec(dllexport) int JiyuClassroomRepairWindows(void);
 __declspec(dllexport) int JiyuClassroomFakeFull(int enable);
 __declspec(dllexport) int JiyuClassroomTopmost(int enable);
 __declspec(dllexport) int JiyuClassroomStudentPath(const wchar_t* fullPath);

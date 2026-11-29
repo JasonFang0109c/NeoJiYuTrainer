@@ -24,6 +24,8 @@ SETTINGS_ALLOW_TOP = "core/classroom/allow_top"
 SETTINGS_INCLUDE_FULLSCREEN = "core/classroom/include_fullscreen"
 SETTINGS_HIDE_BLACK_SCREEN = "core/classroom/hide_black_screen"
 SETTINGS_GUARD_FLAGS = "core/classroom/guard_flags"
+# 对应上游 DoNotShowVirusWindow：注入端的状态窗口缩到屏幕外后隐藏。
+SETTINGS_HIDE_CONTROL_WINDOW = "core/classroom/hide_control_window"
 
 DEFAULT_AUTO_REPAIR = True
 # 上游默认 3100 毫秒查一次窗口，这里取整成 3 秒。
@@ -32,6 +34,8 @@ INTERVAL_RANGE = (1, 10)
 DEFAULT_ALLOW_TOP = False
 DEFAULT_INCLUDE_FULLSCREEN = True
 DEFAULT_HIDE_BLACK_SCREEN = True
+# 上游该项默认是 TRUE，注入成功后不再显示状态窗口。
+DEFAULT_HIDE_CONTROL_WINDOW = True
 # 课堂防护位与 NeoJiYuTrainerHooks/Policy.h 的 JIYU_GUARD_* 一一对应。
 # 默认值与上游「程序配置」一致：允许屏幕监视，阻止远程控制，禁止关闭窗口
 # 与结束进程；监控远程命令默认不开，需要逐条询问时自己勾。
@@ -52,6 +56,7 @@ OPTION_NAMES = {
     SETTINGS_INCLUDE_FULLSCREEN: "include_fullscreen",
     SETTINGS_HIDE_BLACK_SCREEN: "hide_black_screen",
     SETTINGS_GUARD_FLAGS: "guard_flags",
+    SETTINGS_HIDE_CONTROL_WINDOW: "hide_control_window",
 }
 
 # 极域把卸载密码放在 Uninstall\e-Learning Class V6.0 之外的另一个键。

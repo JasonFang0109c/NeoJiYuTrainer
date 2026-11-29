@@ -14,6 +14,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_AUTO_REPAIR,
     DEFAULT_GUARD_FLAGS,
     DEFAULT_HIDE_BLACK_SCREEN,
+    DEFAULT_HIDE_CONTROL_WINDOW,
     DEFAULT_INCLUDE_FULLSCREEN,
     DEFAULT_INTERVAL,
     INTERVAL_RANGE,
@@ -21,6 +22,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_BLACK_SCREEN,
+    SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
@@ -94,6 +96,10 @@ def load_options(data_dir=None):
         ),
         "guard_flags": _as_flags(
             store.value(SETTINGS_GUARD_FLAGS, DEFAULT_GUARD_FLAGS)
+        ),
+        "hide_control_window": _as_bool(
+            store.value(SETTINGS_HIDE_CONTROL_WINDOW, DEFAULT_HIDE_CONTROL_WINDOW),
+            DEFAULT_HIDE_CONTROL_WINDOW,
         ),
     }
 
@@ -353,17 +359,20 @@ def _helper_pids(names):
 
 
 def guard_extend(data_dir=None):
-    """把高级配置里的两个钩子开关折算成策略扩展位。
+    """把设置里与钩子策略相关的开关折算成策略扩展位。
 
-    ``forceDisableWatchDog`` 与 ``autoForceKill`` 在这里没有独立开关：前者由
-    “禁用看门狗”决定，后者由“自动强杀”决定，与上游同名设置一一对应。
+    ``forceDisableWatchDog`` 与 ``autoForceKill`` 在高级配置里，前者由“禁用看
+    门狗”决定、后者由“自动强杀”决定，与上游同名设置一一对应；“隐藏防护状态
+    窗口”属于课堂防护自己的选项，对应上游 ``DoNotShowVirusWindow``。
     """
-    options = advanced_options(data_dir)
+    advanced = advanced_options(data_dir)
     extend = 0
-    if options.get("auto_force_kill"):
+    if advanced.get("auto_force_kill"):
         extend |= guard.GUARD_EXT_AUTO_FORCE_KILL
-    if options.get("disable_watchdog"):
+    if advanced.get("disable_watchdog"):
         extend |= guard.GUARD_EXT_DISABLE_WATCHDOG
+    if load_options(data_dir).get("hide_control_window", DEFAULT_HIDE_CONTROL_WINDOW):
+        extend |= guard.GUARD_EXT_DO_NOT_SHOW_WINDOW
     return extend
 
 

@@ -103,7 +103,6 @@ public:
 
 	// 本项目新增的访问器：上游由界面直接调用下面这几个私有实现，
 	// 主程序换成 Python 后需要一个公开入口，实现本身没有改动。
-	bool ResolveWindows() { return RunCk(); }
 	void ApplyFakeFull(bool fk) { FakeFull(fk); }
 	void ApplyTopmost(bool fk) { ManualTop(fk); }
 

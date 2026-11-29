@@ -15,6 +15,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
+    SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INTERVAL,
 )
 from Tests.Fixtures.Offline import OfflineCase
@@ -61,7 +62,19 @@ class ClassroomServiceTests(OfflineCase):
                 "include_fullscreen": True,
                 "hide_black_screen": True,
                 "guard_flags": classroom.DEFAULT_GUARD_FLAGS,
+                "hide_control_window": True,
             },
+        )
+
+    def test_hide_control_window_extends_the_policy(self):
+        self.assertTrue(
+            classroom.guard_extend(self.data_dir)
+            & classroom.guard.GUARD_EXT_DO_NOT_SHOW_WINDOW
+        )
+        classroom.save_option(SETTINGS_HIDE_CONTROL_WINDOW, False, self.data_dir)
+        self.assertFalse(
+            classroom.guard_extend(self.data_dir)
+            & classroom.guard.GUARD_EXT_DO_NOT_SHOW_WINDOW
         )
 
     def test_save_and_reload_options(self):

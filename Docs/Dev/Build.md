@@ -121,7 +121,8 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 ### 原生主程序层
 
 - 源码在 `NeoJiYuTrainerHost/`（对应上游 `JiYuTrainer/` 里的同名文件）：`DriverLoader.cpp`、`KernelUtils.cpp`、`TrainerWorker.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp`、`CAutoLock.cpp`、`TxtUtils.cpp` 都是从上游原样复制的；`App.cpp` 是去掉界面的宿主（额外建了一个 message-only 窗口，供课堂助手的两秒定时器使用），`JiYuApi.cpp` 只把上面这些函数导出成 C 接口。
-- 导出二十四个：驱动相关的九个（`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuDriverLoad`、`JiyuDriverUnload`、`JiyuDriverReady`、`JiyuDriverSelfProtect`、`JiyuDriverUnloadSelfProtect`、`JiyuKernelKill`、`JiyuDriverClose`），课堂助手的 `JiyuTrainerSetHookerPath` 与 `JiyuClassroomStart/Stop/Running/StudentPid/Kill/Rerun/RepairWindows/FakeFull/Topmost/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`。
+- 导出二十三个：驱动相关的九个（`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuDriverLoad`、`JiyuDriverUnload`、`JiyuDriverReady`、`JiyuDriverSelfProtect`、`JiyuDriverUnloadSelfProtect`、`JiyuKernelKill`、`JiyuDriverClose`），课堂助手的 `JiyuTrainerSetHookerPath` 与 `JiyuClassroomStart/Stop/Running/StudentPid/Kill/Rerun/FakeFull/Topmost/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`。
+- 窗口修复只在注入后的 DLL 里做，主程序不再按 `CKInterval` 定时重扫；`TrainerWorker.cpp` 只保留两秒一次的学生端进程定位。
 - 重新编译：执行 `NeoJiYuTrainerHost/Build.ps1`，脚本会把 `NeoJiYuTrainerHost/` 与同级 `NeoJiYuTrainerDriver/` 的头文件一起拷进容器（`KernelUtils.cpp` 用相对路径引 `../NeoJiYuTrainerDriver/IoCtl.h`），产物落在 `Build/Native/NeoJiYuTrainerHost/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。
 - 缺少这两个 DLL 时，发送与扫描都会给出中文提示而不是静默降级，界面上的“局域网扫描”与文本消息发送会明确报错，因此改动原生网络代码后必须同步产物。
 - `Build/Native/Hooks/` 里只有 `GuardX64.dll` 与 `GuardX86.dll` 两个产物，构建脚本不再生成任何自测程序。

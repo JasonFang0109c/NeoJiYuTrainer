@@ -24,7 +24,6 @@ __all__ = [
     "locate",
     "missing_message",
     "password",
-    "repair_windows",
     "rerun",
     "running",
     "set_hooker_path",
@@ -63,7 +62,6 @@ def _declare(library) -> None:
         "JiyuClassroomRunning",
         "JiyuClassroomKill",
         "JiyuClassroomRerun",
-        "JiyuClassroomRepairWindows",
         "JiyuClassroomUnloadVirus",
         "JiyuClassroomUnloadNetFilter",
         "JiyuClassroomClose",
@@ -194,14 +192,6 @@ def rerun() -> bool:
     if library is None:
         return False
     return bool(library.JiyuClassroomRerun())
-
-
-def repair_windows() -> bool:
-    """按上游 ``FixWindow`` 修一遍窗口，返回是否有改动。"""
-    library = _load()
-    if library is None:
-        return False
-    return bool(library.JiyuClassroomRepairWindows())
 
 
 def fake_full(enable: bool) -> bool:

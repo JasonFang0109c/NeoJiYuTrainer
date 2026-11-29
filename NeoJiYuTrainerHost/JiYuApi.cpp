@@ -109,11 +109,6 @@ int JiyuClassroomRerun(void)
 	return JiyuTrainerHostCall(WM_APP + 5, 0, 0) ? 1 : 0;
 }
 
-int JiyuClassroomRepairWindows(void)
-{
-	return JiyuTrainerHostCall(WM_APP + 6, 0, 0) ? 1 : 0;
-}
-
 int JiyuClassroomFakeFull(int enable)
 {
 	return JiyuTrainerHostCall(WM_APP + 7, enable != 0 ? 1 : 0, 0) ? 1 : 0;

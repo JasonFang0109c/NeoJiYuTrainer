@@ -17,6 +17,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
+    SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
@@ -205,6 +206,15 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertTrue(self.guard_page.guard_stop_button.isEnabled())
         self.guard_page.set_guard_state(False)
         self.assertIn("未启用", self.guard_page.guard_status.text())
+
+    def test_hide_control_window_switch_round_trips(self):
+        self.guard_page.set_options({"hide_control_window": True})
+        self.assertTrue(self.guard_page.hide_control_switch.isChecked())
+        self.emitted.clear()
+        self.guard_page.hide_control_switch.setChecked(False)
+        self.assertIn((SETTINGS_HIDE_CONTROL_WINDOW, False), self.emitted)
+        self.guard_page.set_options({"hide_control_window": False})
+        self.assertFalse(self.guard_page.hide_control_switch.isChecked())
         self.assertTrue(self.guard_page.guard_start_button.isEnabled())
         self.assertFalse(self.guard_page.guard_stop_button.isEnabled())
 

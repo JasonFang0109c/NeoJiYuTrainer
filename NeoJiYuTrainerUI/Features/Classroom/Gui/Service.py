@@ -17,6 +17,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     OPTION_NAMES,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
+    SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
@@ -673,13 +674,16 @@ class ClassroomService:
             self.options[name] = value
         if key in (SETTINGS_AUTO_REPAIR, SETTINGS_INTERVAL):
             self._apply_care_timer()
-        if key == SETTINGS_GUARD_FLAGS and self._guard is not None:
+        if key in (SETTINGS_GUARD_FLAGS, SETTINGS_HIDE_CONTROL_WINDOW) and (
+            self._guard is not None
+        ):
             try:
+                flags_now = int(self.options.get("guard_flags") or 0)
                 self._guard.update(
-                    int(value), classroom.guard_extend(self.window.data_dir)
+                    flags_now, classroom.guard_extend(self.window.data_dir)
                 )
-                self.page.set_guard_state(True, int(value))
-                self._sync_remote_timer(int(value))
+                self.page.set_guard_state(True, flags_now)
+                self._sync_remote_timer(flags_now)
             except Exception as error:
                 self.window.logs.warning(CATEGORY, "课堂防护策略更新失败", str(error))
         if key == SETTINGS_AUTO_REPAIR and value:

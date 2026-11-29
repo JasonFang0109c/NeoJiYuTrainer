@@ -30,6 +30,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_BLACK_SCREEN,
+    SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
@@ -435,6 +436,14 @@ class ClassroomGuardPage(ClassroomPane):
             self._guard_switches.append((flag, switch))
             self._option_row(card, label, switch)
 
+        self.hide_control_switch = SwitchButton(card)
+        self.hide_control_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(
+                SETTINGS_HIDE_CONTROL_WINDOW, bool(checked)
+            )
+        )
+        self._option_row(card, "隐藏防护状态窗口", self.hide_control_switch)
+
         card.body.addWidget(CaptionLabel("启停防护", card))
         primary = QHBoxLayout()
         primary.setSpacing(8)
@@ -525,6 +534,9 @@ class ClassroomGuardPage(ClassroomPane):
             flags = int(options.get("guard_flags") or 0)
             for flag, switch in self._guard_switches:
                 switch.setChecked(bool(flags & flag))
+            self.hide_control_switch.setChecked(
+                bool(options.get("hide_control_window", True))
+            )
         finally:
             self._suspend_options = False
 

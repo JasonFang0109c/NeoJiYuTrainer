@@ -102,14 +102,12 @@ class NativeTests(unittest.TestCase):
             [("JiyuClassroomFakeFull", 1), ("JiyuClassroomTopmost", 0)],
         )
 
-    def test_kill_rerun_and_repair_return_booleans(self):
+    def test_kill_and_rerun_return_booleans(self):
         self.assertTrue(Native.kill())
         self.assertTrue(Native.rerun())
-        self.assertTrue(Native.repair_windows())
         self.library.action_result = 0
         self.assertFalse(Native.kill())
         self.assertFalse(Native.rerun())
-        self.assertFalse(Native.repair_windows())
 
     def test_unload_helpers_forward(self):
         self.assertTrue(Native.unload_virus())
