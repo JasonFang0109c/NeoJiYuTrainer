@@ -3,10 +3,125 @@
 // 仅作为本地/隔离环境中的可选组件构建，不随主程序自动加载。
 // 设备名 \Device\JiyuGuard、符号链接 \??\JiyuGuard 与 5 个 IOCTL 功能码由用户态
 // 与已签名产物依赖，保持与旧实现完全一致。
+//
+// 另外照上游 JiYuTrainerDriver 补齐了 0x89F–0x989E 一组兼容功能码（见 IoCtl.h），
+// 但有意不实现上游的 CTL_SHUTDOWN(0x90A) / CTL_REBOOT(0x90B)：
+// 本项目不提供内核关机或内核重启能力，分发里就没有这两条执行路径。
 #include "Driver.h"
+#include "IoStructs.h"
 #include "Monitor.h"
 #include "Protect.h"
 #include "UnExp.h"
+
+// CTL_INITPARAM 记录的宿主机信息。本项目只支持 Win10/11，
+// IsWinXP 仅记录不使用（上游用它切 XP 的 ShadowSSDT Hook，这里没有该路径）。
+static BOOLEAN g_JiyuGuardIsWin7 = FALSE;
+static BOOLEAN g_JiyuGuardIsWinXp = FALSE;
+static ULONG g_JiyuGuardSystemVersion = 0;
+
+// METHOD_BUFFERED 的 SystemBuffer 由 IO 管理器分配，不保证 8 字节对齐，
+// 因此进程 ID / 线程 ID / 句柄 / NTSTATUS 一律用 RtlCopyMemory 读写，
+// 不对 SystemBuffer 做强转取指针。
+static VOID
+JiyuGuardReadPointer(_In_ PVOID Buffer, _Out_ PULONG_PTR Value)
+{
+    RtlCopyMemory(Value, Buffer, sizeof(*Value));
+}
+
+static VOID
+JiyuGuardWriteStatus(_In_ PVOID Buffer, _In_ NTSTATUS Value)
+{
+    RtlCopyMemory(Buffer, &Value, sizeof(Value));
+}
+
+static VOID
+JiyuGuardWriteHandle(_In_ PVOID Buffer, _In_ HANDLE Value)
+{
+    RtlCopyMemory(Buffer, &Value, sizeof(Value));
+}
+
+static NTSTATUS
+JiyuGuardOpenObjectHandle(
+    _In_ PVOID Object,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_ PHANDLE Handle)
+{
+    return ObOpenObjectByPointer(
+        Object,
+        0,
+        NULL,
+        DesiredAccess,
+        ObjectType,
+        UserMode,
+        Handle);
+}
+
+// 主路径：按指针开 PROCESS_ALL_ACCESS 句柄再 ZwTerminateProcess；
+// 受保护进程拿不到 PROCESS_TERMINATE，ObOpenObjectByPointer 或
+// ZwTerminateProcess 会回 STATUS_ACCESS_DENIED，此时退回逐线程强杀。
+// CTL_KILL_PROCESS 与 CTL_TREMINATE_PROCESS 共用这条路径。
+static NTSTATUS
+JiyuGuardKillProcessByHandle(_In_ ULONG_PTR ProcessId)
+{
+    PEPROCESS process = NULL;
+    HANDLE handle = NULL;
+    NTSTATUS status;
+
+    if (ProcessId == 0 || ProcessId > (ULONG_PTR)MAXULONG) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    status = PsLookupProcessByProcessId(ULongToHandle((ULONG)ProcessId), &process);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    status = JiyuGuardOpenObjectHandle(
+        process, *PsProcessType, PROCESS_ALL_ACCESS, &handle);
+    if (NT_SUCCESS(status)) {
+        status = ZwTerminateProcess(handle, STATUS_SUCCESS);
+        ZwClose(handle);
+    }
+    if (status == STATUS_ACCESS_DENIED) {
+        ULONG terminated = 0;
+        status = JiyuGuardTerminateProcessThreads(process, 0, &terminated);
+        if (NT_SUCCESS(status) && terminated > 0) {
+            status = STATUS_SUCCESS;
+        }
+    }
+    ObDereferenceObject(process);
+    return status;
+}
+
+// 只按线程级强杀，不走进程句柄。对应上游的 ZeroKill 语义，
+// 但不做上游 XP 的端口 shellcode 与 memset 进程空间那套破坏性操作。
+static NTSTATUS
+JiyuGuardKillProcessByThreads(_In_ ULONG_PTR ProcessId)
+{
+    PEPROCESS process = NULL;
+    NTSTATUS status;
+    ULONG terminated = 0;
+
+    if (ProcessId == 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    // 进程 ID 超出句柄可表示范围时 PsLookupProcessByProcessId 会直接失败，
+    // 这里先挡掉截断，避免把截断后的 ID 当成真实进程。
+    if (ProcessId > (ULONG_PTR)MAXULONG) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    status = PsLookupProcessByProcessId(ULongToHandle((ULONG)ProcessId), &process);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    status = JiyuGuardTerminateProcessThreads(process, 0, &terminated);
+    ObDereferenceObject(process);
+    return status;
+}
 
 // 内核强杀：先走未导出例程逐线程终止，失败再回退 ZwTerminateProcess。
 NTSTATUS
@@ -23,7 +138,7 @@ JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode)
         return STATUS_INVALID_PARAMETER;
     }
 
-    status = PsLookupProcessByProcessId(ULongToHandle(ProcessId), &process);
+    status = PsLookupProcessByProcessId(ULongToHandle((ULONG)ProcessId), &process);
     if (!NT_SUCCESS(status)) {
         return status;
     }
@@ -115,6 +230,307 @@ JiyuGuardDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp)
     case IOCTL_JIYU_GUARD_CLEAR:
         JiyuGuardProtectClear();
         break;
+
+    // ---------------------------------------------------------------
+    // 以下分支对应上游 JiYuTrainerDriver/Driver.c 的 IOControlDispatch，
+    // 功能码与语义照上游，关机/重启两条不实现。
+    // ---------------------------------------------------------------
+    case CTL_INITPARAM:
+        // 上游 Driver.c:148-157：记录宿主机信息，然后解析未导出例程。
+        // 上游在这里还会按 IsWinXP 切 XP 的 ShadowSSDT Hook；本项目没有该路径，
+        // IsWinXP 只记录不使用。
+        if (input_length < sizeof(JDRV_INITPARAM)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            JDRV_INITPARAM param;
+
+            // SystemBuffer 不保证对齐，先拷到栈上再读字段。
+            RtlCopyMemory(&param, buffer, sizeof(param));
+            g_JiyuGuardIsWin7 = param.IsWin7;
+            g_JiyuGuardIsWinXp = param.IsWinXP;
+            g_JiyuGuardSystemVersion = param.systemVersion;
+            DbgPrint("JiyuGuard: InitParam IsWin7 %u, IsWinXP %u, version %u\n",
+                     (ULONG)param.IsWin7,
+                     (ULONG)param.IsWinXP,
+                     param.systemVersion);
+        }
+        JiyuGuardResolveUnexported();
+        status = STATUS_SUCCESS;
+        break;
+
+    case CTL_INITSELFPROTECT:
+        // 上游 Driver.c:168-178：把当前调用方自己的 pid 加进保护表。
+        // 保护回调没注册成功（无有效签名时必然如此）就明确回失败，
+        // 不假装保护已生效。
+        if (input_length < sizeof(ULONG_PTR)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        if (!JiyuGuardCallbackActive()) {
+            status = STATUS_UNSUCCESSFUL;
+            break;
+        }
+        {
+            ULONG_PTR pid = 0;
+            JiyuGuardReadPointer(buffer, &pid);
+            if (pid == 0 || pid > (ULONG_PTR)MAXULONG ||
+                !JiyuGuardProtectAdd((ULONG)pid)) {
+                status = STATUS_UNSUCCESSFUL;
+            }
+        }
+        break;
+
+    case CTL_OPEN_PROCESS:
+        // 上游 Driver.c:179-196：查进程对象后按指针开 PROCESS_ALL_ACCESS 句柄。
+        if (input_length < sizeof(ULONG_PTR)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        if (output_length < sizeof(HANDLE)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG_PTR pid = 0;
+            PEPROCESS process = NULL;
+            HANDLE handle = NULL;
+
+            JiyuGuardReadPointer(buffer, &pid);
+            if (pid == 0 || pid > (ULONG_PTR)MAXULONG) {
+                status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            status = PsLookupProcessByProcessId(ULongToHandle((ULONG)pid), &process);
+            if (!NT_SUCCESS(status)) {
+                break;
+            }
+            status = JiyuGuardOpenObjectHandle(
+                process, *PsProcessType, PROCESS_ALL_ACCESS, &handle);
+            ObDereferenceObject(process);
+            if (NT_SUCCESS(status)) {
+                JiyuGuardWriteHandle(buffer, handle);
+                bytes = sizeof(HANDLE);
+            }
+        }
+        break;
+
+    case CTL_OPEN_THREAD:
+        // 上游 Driver.c:197-213：同上，句柄权限为 THREAD_ALL_ACCESS。
+        if (input_length < sizeof(ULONG_PTR)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        if (output_length < sizeof(HANDLE)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG_PTR tid = 0;
+            PETHREAD thread = NULL;
+            HANDLE handle = NULL;
+
+            JiyuGuardReadPointer(buffer, &tid);
+            if (tid == 0 || tid > (ULONG_PTR)MAXULONG) {
+                status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            status = PsLookupThreadByThreadId(ULongToHandle((ULONG)tid), &thread);
+            if (!NT_SUCCESS(status)) {
+                break;
+            }
+            status = JiyuGuardOpenObjectHandle(
+                thread, *PsThreadType, THREAD_ALL_ACCESS, &handle);
+            ObDereferenceObject(thread);
+            if (NT_SUCCESS(status)) {
+                JiyuGuardWriteHandle(buffer, handle);
+                bytes = sizeof(HANDLE);
+            }
+        }
+        break;
+
+    case CTL_KILL_PROCESS:
+        // 上游 Driver.c:214-235：先按句柄终止，被拒（受保护进程拿不到
+        // PROCESS_TERMINATE 时 ObOpenObjectByPointer 或 ZwTerminateProcess
+        // 会回 ACCESS_DENIED）再退回逐线程强杀。
+        if (input_length < sizeof(ULONG_PTR)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        if (output_length < sizeof(NTSTATUS)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG_PTR pid = 0;
+
+            JiyuGuardReadPointer(buffer, &pid);
+            // 上游在这里无条件把 Status 改成 STATUS_SUCCESS，会把失败也报成成功；
+            // 这里如实回写真实结果，用户态才能分辨到底有没有杀掉。
+            status = JiyuGuardKillProcessByHandle(pid);
+            JiyuGuardWriteStatus(buffer, status);
+            bytes = sizeof(NTSTATUS);
+        }
+        break;
+
+    case CTL_KILL_PROCESS_SPARE_NO_EFFORT:
+        // 上游 Driver.c:236-240 调 ZeroKill（XP 时代把进程地址空间刷成 0xCC
+        // 再按句柄终止）。本项目不做那种破坏性写入，等价语义就是不走句柄、
+        // 直接逐线程强杀。
+        if (input_length < sizeof(ULONG_PTR)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG_PTR pid = 0;
+            JiyuGuardReadPointer(buffer, &pid);
+            status = JiyuGuardKillProcessByThreads(pid);
+        }
+        break;
+
+    case CTL_KILL_THREAD:
+        // 上游 Driver.c:241-254：拿不到 PspTerminateThreadByPointer 就回
+        // STATUS_NOT_SUPPORTED，绝不退化成猜地址。
+        if (input_length < sizeof(ULONG_PTR)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG_PTR tid = 0;
+            PETHREAD thread = NULL;
+
+            JiyuGuardReadPointer(buffer, &tid);
+            if (tid == 0 || tid > (ULONG_PTR)MAXULONG) {
+                status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            if (g_JiyuGuardTerminateThread == NULL) {
+                status = STATUS_NOT_SUPPORTED;
+                break;
+            }
+            status = PsLookupThreadByThreadId(ULongToHandle((ULONG)tid), &thread);
+            if (NT_SUCCESS(status)) {
+                status = g_JiyuGuardTerminateThread(thread, 0, TRUE);
+                ObDereferenceObject(thread);
+            }
+        }
+        break;
+
+    case CTL_TREMINATE_PROCESS:
+        // 上游 IoCtl.h 定义了 0x906，但 Driver.c 的 switch 里没有对应 case
+        // （见上游 Driver.c:146-294，只有 0x90A/0x90B 的 SHUTDOWN/REBOOT）。
+        // 因此按任务约定等价于 CTL_KILL_PROCESS，直接复用同一套逻辑。
+        if (input_length < sizeof(ULONG_PTR) || output_length < sizeof(NTSTATUS)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG_PTR pid = 0;
+            JiyuGuardReadPointer(buffer, &pid);
+            status = JiyuGuardKillProcessByHandle(pid);
+            JiyuGuardWriteStatus(buffer, status);
+            bytes = sizeof(NTSTATUS);
+        }
+        break;
+
+    case CTL_TREMINATE_THREAD:
+        // 同上：上游没有 0x907 的 case，等价于 CTL_KILL_THREAD。
+        if (input_length < sizeof(ULONG_PTR)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG_PTR tid = 0;
+            PETHREAD thread = NULL;
+
+            JiyuGuardReadPointer(buffer, &tid);
+            if (tid == 0 || tid > (ULONG_PTR)MAXULONG) {
+                status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            if (g_JiyuGuardTerminateThread == NULL) {
+                status = STATUS_NOT_SUPPORTED;
+                break;
+            }
+            status = PsLookupThreadByThreadId(ULongToHandle((ULONG)tid), &thread);
+            if (NT_SUCCESS(status)) {
+                status = g_JiyuGuardTerminateThread(thread, 0, TRUE);
+                ObDereferenceObject(thread);
+            }
+        }
+        break;
+
+    case CTL_SUSPEND_PROCESS:
+        // 上游 Driver.c:255-267：PsSuspendProcess 结果原样回写。
+        if (input_length < sizeof(ULONG_PTR) || output_length < sizeof(NTSTATUS)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG_PTR pid = 0;
+            PEPROCESS process = NULL;
+
+            JiyuGuardReadPointer(buffer, &pid);
+            if (pid == 0 || pid > (ULONG_PTR)MAXULONG) {
+                status = STATUS_INVALID_PARAMETER;
+            } else if (g_JiyuGuardSuspendProcess == NULL) {
+                status = STATUS_NOT_SUPPORTED;
+            } else {
+                status = PsLookupProcessByProcessId(ULongToHandle((ULONG)pid), &process);
+                if (NT_SUCCESS(status)) {
+                    status = g_JiyuGuardSuspendProcess(process);
+                    ObDereferenceObject(process);
+                }
+            }
+            JiyuGuardWriteStatus(buffer, status);
+            bytes = sizeof(NTSTATUS);
+        }
+        break;
+
+    case CTL_RESUME_PROCESS:
+        // 上游 Driver.c:268-280：PsResumeProcess 结果原样回写。
+        if (input_length < sizeof(ULONG_PTR) || output_length < sizeof(NTSTATUS)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG_PTR pid = 0;
+            PEPROCESS process = NULL;
+
+            JiyuGuardReadPointer(buffer, &pid);
+            if (pid == 0 || pid > (ULONG_PTR)MAXULONG) {
+                status = STATUS_INVALID_PARAMETER;
+            } else if (g_JiyuGuardResumeProcess == NULL) {
+                status = STATUS_NOT_SUPPORTED;
+            } else {
+                status = PsLookupProcessByProcessId(ULongToHandle((ULONG)pid), &process);
+                if (NT_SUCCESS(status)) {
+                    status = g_JiyuGuardResumeProcess(process);
+                    ObDereferenceObject(process);
+                }
+            }
+            JiyuGuardWriteStatus(buffer, status);
+            bytes = sizeof(NTSTATUS);
+        }
+        break;
+
+    case CTL_CLIENT_QUIT:
+        // 上游 Driver.c:158-162：调用方退出时把自己从保护表摘掉，
+        // 免掉进程已经退出、表里还留着 PID 的情况。
+        JiyuGuardProtectRemove((ULONG)(ULONG_PTR)PsGetCurrentProcessId());
+        status = STATUS_SUCCESS;
+        break;
+
+    case CTL_UNINIT:
+        // 上游 Driver.c:163-167 这里解 ShadowSSDT Hook；本项目没有 Hook，
+        // 等价语义是清空保护表，与 IOCTL_JIYU_GUARD_CLEAR 一致。
+        JiyuGuardProtectClear();
+        status = STATUS_SUCCESS;
+        break;
+
+    // CTL_SHUTDOWN(0x90A) / CTL_REBOOT(0x90B) 有意不实现：
+    // 落到下面 default，返回 STATUS_INVALID_DEVICE_REQUEST。
     default:
         status = STATUS_INVALID_DEVICE_REQUEST;
         break;
