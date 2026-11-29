@@ -19,12 +19,15 @@ from NeoJiYuTrainer.Features.Logs.Data import LOG_LEVELS, normalize_log_level
 from NeoJiYuTrainer.Features.Settings.Data import (
     DEFAULT_HOTKEY_FAKE_FULL,
     DEFAULT_HOTKEY_SHOW_HIDE,
+    INJECT_MODE_LABELS,
+    INJECT_MODES,
     KILL_MODE_LABELS,
     KILL_MODES,
     THEME_ACCENT_LABELS,
     THEME_ACCENTS,
     WINDOW_MATERIAL_LABELS,
     WINDOW_MATERIALS,
+    normalize_inject_mode,
     normalize_kill_mode,
     normalize_theme_accent,
     normalize_window_material,
@@ -369,7 +372,7 @@ class SettingsPage(Page):
     )
 
     def _build_advanced_card(self):
-        """构造高级配置卡片：九个开关加结束进程方式下拉框。"""
+        """构造高级配置卡片：十个开关加结束进程与注入方式下拉框。"""
         card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         card.setObjectName("settingsAdvancedCard")
         card.body.addWidget(BodyLabel("高级配置", card))
@@ -409,6 +412,22 @@ class SettingsPage(Page):
         )
         kill_row.addWidget(self.kill_mode_box, 0, Qt.AlignVCenter)
         card.body.addLayout(kill_row)
+        inject_row = QHBoxLayout()
+        inject_row.addWidget(setting_label("注入 DLL 的方式", card), 1)
+        self.inject_mode_box = FluentComboBox(card)
+        self.inject_mode_box.addItems(
+            [INJECT_MODE_LABELS[mode] for mode in INJECT_MODES]
+        )
+        current = normalize_inject_mode(self.advanced.get("inject_mode"))
+        self.inject_mode_box.setCurrentIndex(INJECT_MODES.index(current))
+        self.inject_mode_box.setMinimumWidth(240)
+        self.inject_mode_box.currentIndexChanged.connect(
+            lambda index: self.advancedRequested.emit(
+                "inject_mode", INJECT_MODES[index]
+            )
+        )
+        inject_row.addWidget(self.inject_mode_box, 0, Qt.AlignVCenter)
+        card.body.addLayout(inject_row)
         return card
 
     def set_advanced(self, options):
@@ -424,6 +443,9 @@ class SettingsPage(Page):
         with QSignalBlocker(self.kill_mode_box):
             mode = normalize_kill_mode(self.advanced.get("kill_mode"))
             self.kill_mode_box.setCurrentIndex(KILL_MODES.index(mode))
+        with QSignalBlocker(self.inject_mode_box):
+            inject = normalize_inject_mode(self.advanced.get("inject_mode"))
+            self.inject_mode_box.setCurrentIndex(INJECT_MODES.index(inject))
 
     def _select_theme(self, index):
         self.themeRequested.emit([Theme.LIGHT, Theme.DARK, Theme.AUTO][index])

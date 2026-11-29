@@ -28,7 +28,38 @@ FILE_MAP_READ = 0x0004
 WAIT_TIMEOUT = 0x00000102
 TH32CS_SNAPMODULE = 0x00000008
 TH32CS_SNAPMODULE32 = 0x00000010
+TH32CS_SNAPTHREAD = 0x00000004
+THREAD_SET_CONTEXT = 0x0010
+THREAD_ALL_ACCESS = 0x1F03FF
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+# 注入方式：对应上游高级配置里的 InjectMode。上游那份代码只把选项存进了
+# 配置文件，注入路径始终走 CreateRemoteThread，等于没实现；这里三种都接通。
+# 慢速路径（APC）没有线程句柄可等，改为轮询目标进程的模块表确认 DLL 进来。
+INJECT_REMOTE_THREAD = "RemoteThread"
+INJECT_NT_CREATE_THREAD = "NtCreateThread"
+INJECT_QUEUE_APC = "QueueUserAPC"
+INJECT_MODES = (INJECT_REMOTE_THREAD, INJECT_NT_CREATE_THREAD, INJECT_QUEUE_APC)
+INJECT_MODE_LABELS = {
+    INJECT_REMOTE_THREAD: "远程线程（CreateRemoteThread，默认）",
+    INJECT_NT_CREATE_THREAD: "原生线程（NtCreateThreadEx，绕开 kernel32 钩子）",
+    INJECT_QUEUE_APC: "线程 APC（QueueUserAPC，不新建线程）",
+}
+DEFAULT_INJECT_MODE = INJECT_REMOTE_THREAD
+REMOTE_TIMEOUT_MS = 15000
+# APC 只能在目标线程进入可警告等待时执行，给它一段时间等目标自己进等待。
+APC_POLL_MS = 150
+APC_WAIT_MS = 5000
+
+
+def normalize_inject_mode(value):
+    """把设置里的注入方式规范成 ``INJECT_MODES`` 之一。"""
+    text = str(value or "").strip()
+    for mode in INJECT_MODES:
+        if text.lower() == mode.lower():
+            return mode
+    return DEFAULT_INJECT_MODE
+
 
 POLICY_MAGIC = 0x3150474A
 POLICY_VERSION = 1
@@ -126,8 +157,45 @@ def _kernel32():
     kernel32.UnmapViewOfFile.argtypes = (ctypes.c_void_p,)
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     kernel32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    kernel32.OpenThread.restype = wintypes.HANDLE
+    kernel32.OpenThread.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    # dwData 是 ULONG_PTR：64 位下必须按 c_size_t 传，否则参数被截断。
+    kernel32.QueueUserAPC.restype = wintypes.ULONG
+    kernel32.QueueUserAPC.argtypes = (
+        ctypes.c_void_p,
+        wintypes.HANDLE,
+        ctypes.c_size_t,
+    )
+    kernel32.Sleep.argtypes = (wintypes.DWORD,)
     _KERNEL32 = kernel32
     return _KERNEL32
+
+
+_NTDLL = None
+
+
+def _ntdll():
+    """延迟加载 ntdll，用于 ``NtCreateThreadEx`` 这条原生路线。"""
+    global _NTDLL
+    if _NTDLL is not None:
+        return _NTDLL
+    ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
+    ntdll.NtCreateThreadEx.restype = ctypes.c_int32
+    ntdll.NtCreateThreadEx.argtypes = (
+        ctypes.POINTER(wintypes.HANDLE),
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.ULONG,
+        ctypes.c_size_t,
+        ctypes.c_size_t,
+        ctypes.c_size_t,
+        ctypes.c_void_p,
+    )
+    _NTDLL = ntdll
+    return _NTDLL
 
 
 def supported():
@@ -399,6 +467,54 @@ def is_32bit(pid):
     return _is_wow64(pid)
 
 
+class _ThreadEntry32(ctypes.Structure):
+    """``THREADENTRY32``：只取线程号与所属进程号。"""
+
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ThreadID", wintypes.DWORD),
+        ("th32OwnerProcessID", wintypes.DWORD),
+        ("tpBasePri", wintypes.LONG),
+        ("tpDeltaPri", wintypes.LONG),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+def thread_ids(pid):
+    """列出目标进程的全部线程号，供 ``QueueUserAPC`` 逐个投递。
+
+    线程快照是全系统的，这里按 ``th32OwnerProcessID`` 过滤；拿不到快照
+    时返回空列表，由调用方决定是否换一种注入方式。
+    """
+    kernel32 = _kernel32()
+    kernel32.Thread32First.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(_ThreadEntry32),
+    )
+    kernel32.Thread32Next.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(_ThreadEntry32),
+    )
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
+    if snapshot == INVALID_HANDLE_VALUE:
+        return []
+    try:
+        entry = _ThreadEntry32()
+        entry.dwSize = ctypes.sizeof(entry)
+        if not kernel32.Thread32First(snapshot, ctypes.byref(entry)):
+            return []
+        found = []
+        while True:
+            if entry.th32OwnerProcessID == int(pid):
+                found.append(int(entry.th32ThreadID))
+            if not kernel32.Thread32Next(snapshot, ctypes.byref(entry)):
+                break
+        return found
+    finally:
+        kernel32.CloseHandle(snapshot)
+
+
 def _is_wow64(pid):
     """目标进程是否运行在 WOW64（32 位）下。"""
     kernel32 = _kernel32()
@@ -475,8 +591,9 @@ def _kernel32_export_address(pid, name):
 class RemoteProcess:
     """最小化的远程进程句柄包装，便于测试替换。"""
 
-    def __init__(self, pid):
+    def __init__(self, pid, inject_mode=None):
         self.pid = int(pid)
+        self.inject_mode = normalize_inject_mode(inject_mode)
         self.handle = _kernel32().OpenProcess(
             PROCESS_CREATE_THREAD
             | PROCESS_VM_OPERATION
@@ -501,7 +618,21 @@ class RemoteProcess:
     def __exit__(self, *exc_info):
         self.close()
 
-    def _thread(self, address, parameter):
+    def _wait_thread(self, thread):
+        """等远程线程结束并取退出码。
+
+        退出码只有 32 位，不能承载 x64 模块基址，只能在判断成败时用。
+        """
+        kernel32 = _kernel32()
+        if kernel32.WaitForSingleObject(thread, REMOTE_TIMEOUT_MS) == WAIT_TIMEOUT:
+            raise RuntimeError("远程线程执行超时")
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeThread(thread, ctypes.byref(code)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return code.value
+
+    def _remote_thread(self, address, parameter):
+        """``CreateRemoteThread``：最通用的一条路，也最容易被安全软件拦下。"""
         kernel32 = _kernel32()
         kernel32.CreateRemoteThread.restype = wintypes.HANDLE
         thread = kernel32.CreateRemoteThread(
@@ -510,17 +641,77 @@ class RemoteProcess:
         if not thread:
             raise ctypes.WinError(ctypes.get_last_error())
         try:
-            if kernel32.WaitForSingleObject(thread, 15000) == WAIT_TIMEOUT:
-                raise RuntimeError("远程线程执行超时")
-            code = wintypes.DWORD()
-            if not kernel32.GetExitCodeThread(thread, ctypes.byref(code)):
-                raise ctypes.WinError(ctypes.get_last_error())
-            return code.value
+            return self._wait_thread(thread)
         finally:
             kernel32.CloseHandle(thread)
 
+    def _native_thread(self, address, parameter):
+        """``NtCreateThreadEx``：直接调 ntdll，绕开 kernel32 上的用户态钩子。"""
+        ntdll = _ntdll()
+        thread = wintypes.HANDLE()
+        status = ntdll.NtCreateThreadEx(
+            ctypes.byref(thread),
+            THREAD_ALL_ACCESS,
+            None,
+            self.handle,
+            ctypes.c_void_p(address),
+            parameter,
+            0,
+            0,
+            0,
+            0,
+            None,
+        )
+        if status < 0:
+            raise OSError("NtCreateThreadEx 失败：0x%08X" % (status & 0xFFFFFFFF))
+        try:
+            return self._wait_thread(thread)
+        finally:
+            _kernel32().CloseHandle(thread)
+
+    def _apc_thread(self, address, parameter, module_name):
+        """``QueueUserAPC``：不新建线程，把 APC 塞给目标现存的线程。
+
+        线程只有处在可警告等待（``WaitForSingleObjectEx`` 之类）时才会执行
+        排队的 APC，而这条路拿不到线程句柄也就拿不到返回值，所以投递之后
+        改为轮询目标模块表，看到 DLL 进来就算成功。
+        """
+        kernel32 = _kernel32()
+        targets = thread_ids(self.pid)
+        if not targets:
+            raise RuntimeError("目标进程没有可用线程，无法投递 APC")
+        queued = 0
+        for thread_id in targets:
+            thread = kernel32.OpenThread(THREAD_SET_CONTEXT, False, thread_id)
+            if not thread:
+                continue
+            try:
+                if kernel32.QueueUserAPC(ctypes.c_void_p(address), thread, parameter):
+                    queued += 1
+            finally:
+                kernel32.CloseHandle(thread)
+        if not queued:
+            raise RuntimeError("没有线程接受 APC 请求")
+        waited = 0
+        while waited < APC_WAIT_MS:
+            kernel32.Sleep(APC_POLL_MS)
+            waited += APC_POLL_MS
+            with contextlib.suppress(Exception):
+                if _module_base(self.pid, module_name):
+                    return 1
+        raise RuntimeError("目标线程没有进入可警告等待，APC 未能执行")
+
+    def _thread(self, address, parameter):
+        """调用远程函数并返回退出码，按注入方式选择投递路径。
+
+        线程 APC 拿不到返回值，只能在加载 DLL 时用，这里退化为原生线程。
+        """
+        if self.inject_mode == INJECT_REMOTE_THREAD:
+            return self._remote_thread(address, parameter)
+        return self._native_thread(address, parameter)
+
     def load_library(self, dll_path):
-        """在目标进程加载 DLL，返回模块句柄。"""
+        """在目标进程加载 DLL，返回模块基址。"""
         path = str(Path(dll_path).resolve()).encode("utf-16-le") + b"\0"
         kernel32 = _kernel32()
         kernel32.VirtualAllocEx.restype = ctypes.c_void_p
@@ -536,10 +727,13 @@ class RemoteProcess:
             ):
                 raise ctypes.WinError(ctypes.get_last_error())
             load_address = _kernel32_export_address(self.pid, "LoadLibraryW")
-            if not self._thread(load_address, address):
+            module_name = Path(dll_path).name
+            if self.inject_mode == INJECT_QUEUE_APC:
+                self._apc_thread(load_address, address, module_name)
+            elif not self._thread(load_address, address):
                 raise RuntimeError("目标进程 LoadLibraryW 返回空")
             # 线程退出码只有 32 位，不能承载 x64 模块基址，改查模块快照。
-            return _module_base(self.pid, Path(dll_path).name)
+            return _module_base(self.pid, module_name)
         finally:
             kernel32.VirtualFreeEx(self.handle, address, 0, MEM_RELEASE)
 
@@ -635,9 +829,10 @@ class HeartbeatChannel:
 class GuardSession:
     """一次课堂防护注入的生命周期：策略共享内存 + DLL 加载/卸载。"""
 
-    def __init__(self, pid, dll_path):
+    def __init__(self, pid, dll_path, inject_mode=None):
         self.pid = int(pid)
         self.dll_path = str(dll_path)
+        self.inject_mode = normalize_inject_mode(inject_mode)
         self.channel = None
         self.remote = None
         self.process = None
@@ -656,7 +851,7 @@ class GuardSession:
             self.channel.update(flags, extend)
             if int(flags) & GUARD_BLOCK_REMOTE:
                 self.remote = RemoteCommandChannel(self.pid)
-            self.process = RemoteProcess(self.pid)
+            self.process = RemoteProcess(self.pid, self.inject_mode)
             self.module = self.process.load_library(self.dll_path)
             result = self.process.call_export(
                 self.module, self.dll_path, "JiyuGuardInstall"

@@ -311,6 +311,9 @@ cmd 在 EXE 所在目录可直接写 `NeoJiYuTrainer-<显示版本>.exe ...`；P
 | 同时注入 ProcHelper64 | `core/app/inject_proc_helper` | 同上，目标是 `ProcHelper64.exe` |
 | 主窗口置顶 | `gui/window/top_most` | 主窗口始终压在最前；对应上游的“本窗口置顶”，与“允许广播窗口置顶”是两个独立设置 |
 | 检测到杀毒软件时不加载驱动 | `core/app/antivirus_disable_driver` | 对应上游的 `CheckAntiVirusSoftware`：启动时按进程名识别 360、火绒、腾讯电脑管家、金山毒霸、Defender 等，命中就跳过内核驱动并写警告日志，默认开启；关掉后不管装了什么安全软件都照常加载驱动 |
+| 注入 DLL 的方式 | `core/app/inject_mode` | 三选一，只影响课堂防护往学生端及其它目标进程注入 Hook DLL 的那一步（见下） |
+
+“注入 DLL 的方式”也是三选一，默认“远程线程”。“远程线程（CreateRemoteThread）”是最通用的做法，在目标进程里新建一个线程去调 `LoadLibraryW`；“原生线程（NtCreateThreadEx）”绕过 `kernel32` 直接调 `ntdll`，用来对付给 `CreateRemoteThread` 挂钩子的安全软件；“线程 APC（QueueUserAPC）”完全不新建线程，把加载请求塞进目标已有的线程，目标线程要处在可警告等待时才会执行，所以选它会先轮询模块表、看到 DLL 真的进来才算成功，最长等 5 秒。注入之后的导出调用（安装钩子、刷新策略、卸载、爆破）仍走线程，因为只有线程句柄才能拿到返回值。对应上游配置窗口里的 `InjectMode`，只是上游那份代码把选项存进了配置文件却始终走 `CreateRemoteThread`，等于没实现。
 
 “结束学生端方式”是三选一：“TerminateProcess（用户态，最温和）”只用用户态结束接口；“NtTerminateProcess（原生调用，推荐）”在用户态被拒时改走 `ntdll` 原生调用；“KernelMode（内核驱动强杀）”直接交给可选内核驱动。默认是原生调用，任一方式失败时才会继续往下退。
 

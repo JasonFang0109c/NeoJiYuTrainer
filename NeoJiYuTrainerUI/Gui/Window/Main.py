@@ -35,6 +35,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     HOTKEY_FAKE_FULL_SETTINGS_KEY,
     HOTKEY_SHOW_HIDE_SETTINGS_KEY,
     INJECT_MASTER_HELPER_SETTINGS_KEY,
+    INJECT_MODE_SETTINGS_KEY,
     INJECT_PROC_HELPER_SETTINGS_KEY,
     MATERIAL_SOLID,
     SELF_PROTECT_SETTINGS_KEY,
@@ -106,6 +107,7 @@ _ADVANCED_KEYS = {
     "disable_watchdog": DISABLE_WATCHDOG_SETTINGS_KEY,
     "inject_master_helper": INJECT_MASTER_HELPER_SETTINGS_KEY,
     "inject_proc_helper": INJECT_PROC_HELPER_SETTINGS_KEY,
+    "inject_mode": INJECT_MODE_SETTINGS_KEY,
     "top_most": TOP_MOST_SETTINGS_KEY,
     "antivirus_disable_driver": ANTIVIRUS_DRIVER_SETTINGS_KEY,
 }
@@ -425,6 +427,7 @@ class MainWindow(FluentWindow):
         """保存一项高级配置，并把即时生效的项应用到当前窗口。"""
         from NeoJiYuTrainer.Features.Settings.Data import (
             KILL_MODE_SETTINGS_KEY,
+            normalize_inject_mode,
             normalize_kill_mode,
         )
         from NeoJiYuTrainer.Features.Settings.Service import save_advanced_option
@@ -432,6 +435,9 @@ class MainWindow(FluentWindow):
         if key == "kill_mode":
             value = normalize_kill_mode(value)
             settings_key = KILL_MODE_SETTINGS_KEY
+        elif key == "inject_mode":
+            value = normalize_inject_mode(value)
+            settings_key = INJECT_MODE_SETTINGS_KEY
         else:
             settings_key = _ADVANCED_KEYS.get(key)
             if settings_key is None:

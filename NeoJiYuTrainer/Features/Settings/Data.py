@@ -116,6 +116,28 @@ KILL_MODE_LABELS = {
 
 DEFAULT_KILL_MODE = KILL_MODE_NT
 
+INJECT_MODE_SETTINGS_KEY = "core/app/inject_mode"
+
+INJECT_MODE_REMOTE_THREAD = "RemoteThread"
+
+INJECT_MODE_NT_CREATE_THREAD = "NtCreateThread"
+
+INJECT_MODE_QUEUE_APC = "QueueUserAPC"
+
+INJECT_MODES = (
+    INJECT_MODE_REMOTE_THREAD,
+    INJECT_MODE_NT_CREATE_THREAD,
+    INJECT_MODE_QUEUE_APC,
+)
+
+INJECT_MODE_LABELS = {
+    INJECT_MODE_REMOTE_THREAD: "远程线程（CreateRemoteThread，默认）",
+    INJECT_MODE_NT_CREATE_THREAD: "原生线程（NtCreateThreadEx，绕开 kernel32 钩子）",
+    INJECT_MODE_QUEUE_APC: "线程 APC（QueueUserAPC，不新建线程）",
+}
+
+DEFAULT_INJECT_MODE = INJECT_MODE_REMOTE_THREAD
+
 TOP_MOST_SETTINGS_KEY = "gui/window/top_most"
 
 DEFAULT_TOP_MOST = False
@@ -183,6 +205,22 @@ def normalize_kill_mode(value):
         if text == mode or text.casefold() == KILL_MODE_LABELS[mode].casefold():
             return mode
     return DEFAULT_KILL_MODE
+
+
+def normalize_inject_mode(value):
+    """把设置值转换为受支持的注入方式。
+
+    Args:
+        value: 从 ``settings.json`` 读出的方式标识或显示名。
+
+    Returns:
+        str: ``INJECT_MODES`` 中的标识，无法识别时退回默认的远程线程。
+    """
+    text = str(value or "").strip()
+    for mode in INJECT_MODES:
+        if text == mode or text.casefold() == INJECT_MODE_LABELS[mode].casefold():
+            return mode
+    return DEFAULT_INJECT_MODE
 
 
 def normalize_theme_accent(value):

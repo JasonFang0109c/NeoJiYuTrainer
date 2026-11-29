@@ -10,6 +10,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     DEFAULT_DISABLE_DRIVER,
     DEFAULT_DISABLE_WATCHDOG,
     DEFAULT_INJECT_MASTER_HELPER,
+    DEFAULT_INJECT_MODE,
     DEFAULT_INJECT_PROC_HELPER,
     DEFAULT_KILL_MODE,
     DEFAULT_SELF_PROTECT,
@@ -18,12 +19,14 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     DISABLE_DRIVER_SETTINGS_KEY,
     DISABLE_WATCHDOG_SETTINGS_KEY,
     INJECT_MASTER_HELPER_SETTINGS_KEY,
+    INJECT_MODE_SETTINGS_KEY,
     INJECT_PROC_HELPER_SETTINGS_KEY,
     KILL_MODE_SETTINGS_KEY,
     SELF_PROTECT_SETTINGS_KEY,
     SETTINGS_FILE_NAME,
     SHOW_TRAY_ICON_SETTINGS_KEY,
     TOP_MOST_SETTINGS_KEY,
+    normalize_inject_mode,
     normalize_kill_mode,
     normalize_switch,
 )
@@ -54,8 +57,8 @@ def advanced_options(data_dir=None):
     Returns:
         dict: ``disable_driver``、``self_protect``、``auto_force_kill``、
         ``show_tray_icon``、``disable_watchdog``、``inject_master_helper``、
-        ``inject_proc_helper``、``kill_mode``、``top_most`` 与
-        ``antivirus_disable_driver``。
+        ``inject_proc_helper``、``kill_mode``、``inject_mode``、``top_most``
+        与 ``antivirus_disable_driver``。
     """
     store = portable_settings(data_dir)
     return {
@@ -80,6 +83,9 @@ def advanced_options(data_dir=None):
         ),
         "kill_mode": normalize_kill_mode(
             store.value(KILL_MODE_SETTINGS_KEY, DEFAULT_KILL_MODE)
+        ),
+        "inject_mode": normalize_inject_mode(
+            store.value(INJECT_MODE_SETTINGS_KEY, DEFAULT_INJECT_MODE)
         ),
         "top_most": _flag(store, TOP_MOST_SETTINGS_KEY, DEFAULT_TOP_MOST),
         "antivirus_disable_driver": _flag(

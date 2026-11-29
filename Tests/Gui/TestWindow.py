@@ -3052,6 +3052,22 @@ class GuiTests(unittest.TestCase):
             settings_data.KILL_MODE_TERMINATE,
         )
 
+    def test_advanced_inject_mode_defaults_to_remote_thread_and_persists(self):
+        settings_page = self.window.pages["settings"]
+        self.assertEqual(
+            settings_page.inject_mode_box.currentIndex(),
+            settings_data.INJECT_MODES.index(settings_data.DEFAULT_INJECT_MODE),
+        )
+        settings_page.inject_mode_box.setCurrentIndex(1)
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertEqual(
+            store.value(
+                settings_data.INJECT_MODE_SETTINGS_KEY,
+                settings_data.DEFAULT_INJECT_MODE,
+            ),
+            settings_data.INJECT_MODES[1],
+        )
+
     def test_student_page_choose_path_saves_executable(self):
         page = self.window.pages["studentproc"]
         chosen = "C:/Program Files/TopDomain/StudentMain.exe"
