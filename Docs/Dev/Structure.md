@@ -226,7 +226,7 @@ NeoJiYuTrainer/
 - 导航常量位于 `Gui/Window/Data.py`，`Gui/Menu/Service.py` 注册一级入口、页面路由与返回按钮；`Gui/Menu/Sidebar.py` 处理侧边栏绘制、宽度动画与顶部工具按钮排列。侧边栏只有一级入口，组内页面由 `TabbedPage` 用 `Pivot` 承载。
 - `Gui/Widgets/Common.py` 提供 `FluentCard`、`FluentDialog`、`FluentComboBox`、浮出层圆角的覆盖函数，页面与卡片的标题行（`page_heading`、`card_heading`、`hint_row`）与标题旁的解释按钮（`info_button`），连接参数与任务栏；`Gui/Widgets/Page.py` 提供页面基类、文件树和日志表格；`Gui/Theme.py` 集中保存视觉数值。
 - `Gui/Workers/Tasks.py` 定义后台线程与结果信号，`Gui/Workers/Service.py` 管理排队、取消和线程收尾。失败信号携带异常消息与堆栈，由 GUI 主线程恢复界面状态。
-- 只有 `Gui/Data.py` 的 `ConnectionState` 属于跨页面共用数据；设备备注的数据约定与业务在 `Features/Names/Data.py`、`Service.py`，`Features/Names/Gui/Data.py` 的 `DeviceAliasStore` 只做 Qt 信号适配；日志实体在 `Features/Logs/Data.py`，带线程通知与持久化的 `LogStore` 位于 `Features/Logs/Gui/Data.py`；设置键与存储入口在 `Features/Settings/Data.py`、`Service.py`，页面在 `Features/Settings/Gui/Page.py`。
+- 只有 `Gui/Data.py` 的 `ConnectionState` 属于跨页面共用数据；设备备注的数据约定与业务在 `Features/Names/Data.py`、`Service.py`，`Features/Names/Gui/Data.py` 的 `DeviceAliasStore` 只做 Qt 信号适配；日志实体在 `Features/Logs/Data.py`，带线程通知与持久化的 `LogStore` 位于 `Features/Logs/Gui/Data.py`；设置键与存储在 `Features/Settings/Data.py`、`Service.py`，原生设置层在 `Features/Settings/Native.py`（保存时把同一份值写进 `JiYuTrainer.ini` 的 `JTSettings` 段，供 `JiYuTrainer/` 里照搬的 C++ 读取，并调用 `JiyuClassroomRefreshSettings` 让课堂助手重读），页面在 `Features/Settings/Gui/Page.py`。
 - `settings.json` 中的 `core`、`gui` 分组是既有持久化格式，不随源代码目录划分改变。通用 JSONC 与分组存储分别由 `Shared/Config.py`、`Shared/Settings.py` 提供。
 
 ### 打包与测试

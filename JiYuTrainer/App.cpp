@@ -70,6 +70,9 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 		return 1;
 	case WM_APP + 14:
 		return (g_hostWorker && g_hostWorker->Running()) ? 1 : 0;
+	case WM_APP + 15:
+		if (g_hostWorker) g_hostWorker->ReloadSettings();
+		return 1;
 	default:
 		return DefWindowProcW(hWnd, msg, wParam, lParam);
 	}

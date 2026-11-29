@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from NeoJiYuTrainer.Features.Settings import Data as settings_data
 from NeoJiYuTrainer.Features.Settings import Service as settings_service
@@ -21,6 +22,7 @@ class AdvancedOptionsTests(unittest.TestCase):
 
     def test_defaults_match_the_upstream_config_window(self):
         options = settings_service.advanced_options(self.data_dir)
+
         self.assertEqual(
             options,
             {
@@ -107,6 +109,18 @@ class AdvancedOptionsTests(unittest.TestCase):
             sorted(settings_data.KILL_MODE_LABELS),
         )
         self.assertEqual(len(set(settings_data.KILL_MODE_LABELS.values())), 3)
+
+    def test_saved_option_is_mirrored_to_the_native_layer(self):
+        with mock.patch.object(
+            settings_service.native_settings, "mirror", return_value=True
+        ) as mirror:
+            result = settings_service.save_advanced_option(
+                settings_data.DISABLE_DRIVER_SETTINGS_KEY, True, self.data_dir
+            )
+        self.assertTrue(result["ok"], result["message"])
+        mirror.assert_called_once_with(
+            settings_data.DISABLE_DRIVER_SETTINGS_KEY, True, self.data_dir
+        )
 
 
 if __name__ == "__main__":

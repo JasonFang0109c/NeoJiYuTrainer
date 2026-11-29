@@ -49,3 +49,7 @@ public:
 	// 上游用这个开关决定是否装自保护；本项目由用户显式选择，恒为 true。
 	virtual bool GetSelfProtect() { return true; }
 };
+
+// 与上游同名同签名：照搬过来的代码直接引用这两个全局对象。
+extern JTApp * currentApp;
+extern LoggerInternal * currentLogger;

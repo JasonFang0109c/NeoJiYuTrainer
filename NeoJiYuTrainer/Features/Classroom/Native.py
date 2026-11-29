@@ -24,6 +24,7 @@ __all__ = [
     "locate",
     "missing_message",
     "password",
+    "refresh_settings",
     "repair_windows",
     "rerun",
     "running",
@@ -67,6 +68,7 @@ def _declare(library) -> None:
         "JiyuClassroomUnloadVirus",
         "JiyuClassroomUnloadNetFilter",
         "JiyuClassroomClose",
+        "JiyuClassroomRefreshSettings",
     ):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = ctypes.c_int
@@ -257,6 +259,14 @@ def password(force: bool = False) -> str:
     if not library.JiyuClassroomPassword(1 if force else 0, buffer, PASSWORD_LENGTH):
         return ""
     return buffer.value
+
+
+def refresh_settings() -> bool:
+    """让原生课堂助手重新读 JiYuTrainer.ini 里的配置。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomRefreshSettings())
 
 
 def close() -> None:

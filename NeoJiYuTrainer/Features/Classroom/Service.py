@@ -24,6 +24,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
+from NeoJiYuTrainer.Features.Settings import Native as native_settings
 from NeoJiYuTrainer.Features.Settings.Service import advanced_options, portable_settings
 from NeoJiYuTrainer.Features.Student.Service import find_student_processes
 from NeoJiYuTrainer.Shared.Resources import resource_path
@@ -107,6 +108,9 @@ def save_option(key, value, data_dir=None):
     store = portable_settings(data_dir)
     store.set_value(key, value)
     store.sync()
+    # 同一份值再写进 JiYuTrainer.ini：照搬过来的 C++ 只认 INI。
+    if native_settings.mirror(key, value, data_dir):
+        native_settings.refresh_classroom(data_dir)
     return {
         "ok": store.status() == STATUS_NO_ERROR,
         "message": store.message,

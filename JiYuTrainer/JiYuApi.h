@@ -58,6 +58,21 @@ __declspec(dllexport) int JiyuClassroomTopmost(int enable);
 __declspec(dllexport) int JiyuClassroomStudentPath(const wchar_t* fullPath);
 __declspec(dllexport) int JiyuClassroomUnloadVirus(void);
 __declspec(dllexport) int JiyuClassroomUnloadNetFilter(void);
+// 重新读取 JiYuTrainer.ini 里的课堂助手配置（上游 InitSettings）。
+__declspec(dllexport) int JiyuClassroomRefreshSettings(void);
+
+// 配置读写：对应上游 SettingHlp，全部落在 JiYuTrainer.ini 的 JTSettings 段。
+__declspec(dllexport) int JiyuSettingGetInt(const wchar_t* name, int defaultValue);
+__declspec(dllexport) int JiyuSettingSetInt(const wchar_t* name, int value);
+__declspec(dllexport) int JiyuSettingGetBool(const wchar_t* name, int defaultValue);
+__declspec(dllexport) int JiyuSettingSetBool(const wchar_t* name, int value);
+__declspec(dllexport) int JiyuSettingGetStr(const wchar_t* name, wchar_t* buffer, int capacity);
+__declspec(dllexport) int JiyuSettingSetStr(const wchar_t* name, const wchar_t* value);
+__declspec(dllexport) int JiyuSettingHas(const wchar_t* name);
+
+// 对应上游 SysHlp::HotKeyCtlToKeyCode：把整数快捷键拆成修饰键与虚拟键。
+__declspec(dllexport) int JiyuHotkeyToKeyCode(int code, unsigned int* modifiers, unsigned int* key);
+
 // force 为 0 时读 UninstallPasswd，为 1 时按上游 Knock1 重新解密。
 __declspec(dllexport) int JiyuClassroomPassword(int force, wchar_t* buffer, int capacity);
 __declspec(dllexport) void JiyuClassroomClose(void);

@@ -341,6 +341,20 @@ class ClassroomServiceTests(OfflineCase):
         self.assertTrue(second.forced)
         self.assertEqual(classroom.force_stop_guard(None), {"boomed": 0, "stopped": 0})
 
+    def test_saved_option_is_mirrored_and_refreshed(self):
+        with (
+            mock.patch.object(
+                classroom.native_settings, "mirror", return_value=True
+            ) as mirror,
+            mock.patch.object(
+                classroom.native_settings, "refresh_classroom"
+            ) as refresh,
+        ):
+            result = classroom.save_option(SETTINGS_INTERVAL, 5, self.data_dir)
+        self.assertTrue(result["ok"], result["message"])
+        mirror.assert_called_once_with(SETTINGS_INTERVAL, 5, self.data_dir)
+        refresh.assert_called_once_with(self.data_dir)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from NeoJiYuTrainer.Features.Settings import Native as native_settings
 from NeoJiYuTrainer.Features.Settings.Data import (
     ANTIVIRUS_DRIVER_SETTINGS_KEY,
     AUTO_FORCE_KILL_SETTINGS_KEY,
@@ -97,6 +98,11 @@ def advanced_options(data_dir=None):
     }
 
 
+def mirror_to_ini(key, value, data_dir=None):
+    """把一项配置同步进原生层用的 JiYuTrainer.ini，失败不打扰界面。"""
+    return native_settings.mirror(key, value, data_dir)
+
+
 def save_advanced_option(key, value, data_dir=None):
     """写入一项高级配置并立即落盘。
 
@@ -106,4 +112,5 @@ def save_advanced_option(key, value, data_dir=None):
     store = portable_settings(data_dir)
     store.set_value(key, value)
     store.sync()
+    mirror_to_ini(key, value, data_dir)
     return {"ok": store.status() == 0, "message": store.message}

@@ -106,6 +106,7 @@ public:
 	bool ResolveWindows() { return RunCk(); }
 	void ApplyFakeFull(bool fk) { FakeFull(fk); }
 	void ApplyTopmost(bool fk) { ManualTop(fk); }
+	void ReloadSettings() { InitSettings(); }
 
 private:
 
