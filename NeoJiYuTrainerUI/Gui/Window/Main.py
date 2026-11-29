@@ -22,6 +22,7 @@ from qfluentwidgets import (
 )
 
 from NeoJiYuTrainer.Features.Settings.Data import (
+    ANTIVIRUS_DRIVER_SETTINGS_KEY,
     AUTO_FORCE_KILL_SETTINGS_KEY,
     CLOSE_BEHAVIOR_QUIT,
     CLOSE_BEHAVIOR_TRAY,
@@ -46,6 +47,7 @@ from NeoJiYuTrainer.Features.Settings.Service import (
 )
 from NeoJiYuTrainer.Features.Uninstall.Service import install_root, run_uninstall
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir, portable_log_path
+from NeoJiYuTrainer.System.Windows import AntiVirus as antivirus
 from NeoJiYuTrainer.System.Windows import Relaunch
 from NeoJiYuTrainer.System.Windows.DriverLoader import DriverSession
 from NeoJiYuTrainerUI.Features.About.Gui.Page import AboutPage
@@ -105,6 +107,7 @@ _ADVANCED_KEYS = {
     "inject_master_helper": INJECT_MASTER_HELPER_SETTINGS_KEY,
     "inject_proc_helper": INJECT_PROC_HELPER_SETTINGS_KEY,
     "top_most": TOP_MOST_SETTINGS_KEY,
+    "antivirus_disable_driver": ANTIVIRUS_DRIVER_SETTINGS_KEY,
 }
 
 
@@ -371,6 +374,21 @@ class MainWindow(FluentWindow):
             self.logs.error("驱动", "操作失败", str(error))
             self._notify("驱动操作失败", str(error))
 
+    def _antivirus_products(self):
+        """返回命中的安全软件；对应项关掉时返回空表，不做进程枚举。"""
+        if not self.advanced.get("antivirus_disable_driver", True):
+            return []
+        return antivirus.detect()
+
+    def _report_antivirus(self, products):
+        """把探测到的安全软件写进日志、设置页状态与通知。"""
+        text = antivirus.summary(products)
+        self.logs.warning("驱动", "检测到杀毒软件，跳过内核驱动", text)
+        self.pages["settings"].set_driver_status(
+            "检测到 %s，已跳过驱动。" % products[0], False
+        )
+        self._notify("驱动", "检测到 %s，本次运行不加载内核驱动。" % text, "警告")
+
     def _start_self_protect(self):
         """按高级配置在建好界面后安装驱动并保护本进程。
 
@@ -379,6 +397,12 @@ class MainWindow(FluentWindow):
         """
         if self.advanced["disable_driver"] or not self.advanced["self_protect"]:
             self.logs.info("驱动", "高级配置已关闭驱动或自保护，跳过启动自保护")
+            return
+        products = self._antivirus_products()
+        if products:
+            # 装了安全软件时驱动加载容易被拦或直接把驱动当可疑样本处理，
+            # 这一侧只提示原因，其余功能仍按用户态运行。
+            self._report_antivirus(products)
             return
         if self._driver_session is not None:
             return
@@ -425,18 +449,28 @@ class MainWindow(FluentWindow):
         if key == "top_most":
             self.setWindowFlag(Qt.WindowStaysOnTopHint, bool(value))
             self.show()
-        if key in ("disable_driver", "self_protect"):
+        if key in ("disable_driver", "self_protect", "antivirus_disable_driver"):
             self._apply_advanced_driver()
+
+    def _stop_driver(self):
+        """关掉已加载的驱动自保护；没有会话时什么也不做。"""
+        if self._driver_session is None:
+            return
+        with contextlib.suppress(OSError):
+            self._driver_session.unprotect(os.getpid())
+        self._driver_session.close()
+        self._driver_session = None
 
     def _apply_advanced_driver(self):
         """按高级配置启用或停用驱动自保护，无需重启程序。"""
         if self.advanced["disable_driver"] or not self.advanced["self_protect"]:
-            if self._driver_session is not None:
-                with contextlib.suppress(OSError):
-                    self._driver_session.unprotect(os.getpid())
-                self._driver_session.close()
-                self._driver_session = None
+            self._stop_driver()
             self.pages["settings"].set_driver_status("已按高级配置停用驱动。", False)
+            return
+        products = self._antivirus_products()
+        if products:
+            self._stop_driver()
+            self._report_antivirus(products)
             return
         self._start_self_protect()
 

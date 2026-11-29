@@ -201,7 +201,7 @@ NeoJiYuTrainer/
 | `Features/Uninstall/` | 卸载服务：删除桌面与开始菜单快捷方式、可选删除用户数据，并在退出后清理安装目录；由设置页和 `app uninstall` 共用。 |
 | `Packets/` | `Constants.py` 保存报文数组和命令表，`Codec.py` 负责构造、编码与分片；`BlueScreen.py` 临时托管蓝屏脚本；不负责界面。 |
 | `System/Net/` | 目标解析、本机地址、UDP 发送、ICMP/ARP 探测与送达结果；结果数据在 `Data.py`。`Scanner.py` 用 `SendARP` 做局域网主机扫描，取回 IP 与 MAC，与 `Reachability.py` 的单点探测互不影响。 |
-| `System/Windows/` | Windows 命令、进程枚举与结束、端口表、提权助手、热键解析与可选内核驱动接口。进程与端口直接走 `kernel32` 与 `iphlpapi`，不依赖 `tasklist` / `netstat` 的文本输出。`Guard.py` 负责课堂防护 DLL 的注入、策略与远程命令共享内存，扩展位承载自动强杀与心跳开关，心跳共享内存供界面判断是否与学生端失联；`DriverLoader.py` 只封装 `sc.exe` 与 IOCTL，不在导入时加载驱动；`NetFilter.py` 停止并删除极域安装的 `TDNetFilter` 服务；`Relaunch.py` 用 `-r1`/`-r2`/`-r3` 重新拉起主程序，让新进程知道是怎么重新起来的；`Hotkey.py` 只做文本解析，不创建窗口或消息循环。 |
+| `System/Windows/` | Windows 命令、进程枚举与结束、端口表、提权助手、热键解析与可选内核驱动接口。进程与端口直接走 `kernel32` 与 `iphlpapi`，不依赖 `tasklist` / `netstat` 的文本输出。`Guard.py` 负责课堂防护 DLL 的注入、策略与远程命令共享内存，扩展位承载自动强杀与心跳开关，心跳共享内存供界面判断是否与学生端失联；`DriverLoader.py` 只封装 `sc.exe` 与 IOCTL，不在导入时加载驱动；`NetFilter.py` 停止并删除极域安装的 `TDNetFilter` 服务；`Relaunch.py` 用 `-r1`/`-r2`/`-r3` 重新拉起主程序，让新进程知道是怎么重新起来的；`Hotkey.py` 只做文本解析，不创建窗口或消息循环；`AntiVirus.py` 按进程名识别常见安全软件，命中时由界面决定本次运行不加载驱动（对应上游的 `CheckAntiVirusSoftware`），它本身不结束任何进程。 |
 | `Shared/` | JSONC、设置存储、数据路径、构建信息、版本与日志基础；不依赖界面功能。 |
 | `Resources/` | 仅放静态资源。图标源为 `Icons/App.svg`；`Native/` 放课堂防护的 x86/x64 DLL、可选内核驱动 `Driver/JiYuGuardDriver.sys` 与上游许可证。运行时通过 `Shared/Resources.py` 的 `resource_path()` 统一定位源码与解包目录，Qt 图标由界面项目的 `Resources.py` 适配。 |
 | `NeoJiYuTrainerHooks/` | 独立原生项目：Hook DLL、窗口处理、输入拦截、远程命令与广播窗口菜单。由 `Build.bat` 单独构建，产物由 `Pack/` 收集进 `Resources/Native/`；Python 侧只通过 `Guard.py` 的注入与共享内存协议交互。`disasm-lib`、`mhook` 是第三方裸源码，原样保留。 |

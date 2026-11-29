@@ -310,6 +310,7 @@ cmd 在 EXE 所在目录可直接写 `NeoJiYuTrainer-<显示版本>.exe ...`；P
 | 同时注入 MasterHelper | `core/app/inject_master_helper` | 课堂防护除学生端外也向 `MasterHelper.exe` 注入同一个 DLL |
 | 同时注入 ProcHelper64 | `core/app/inject_proc_helper` | 同上，目标是 `ProcHelper64.exe` |
 | 主窗口置顶 | `gui/window/top_most` | 主窗口始终压在最前；对应上游的“本窗口置顶”，与“允许广播窗口置顶”是两个独立设置 |
+| 检测到杀毒软件时不加载驱动 | `core/app/antivirus_disable_driver` | 对应上游的 `CheckAntiVirusSoftware`：启动时按进程名识别 360、火绒、腾讯电脑管家、金山毒霸、Defender 等，命中就跳过内核驱动并写警告日志，默认开启；关掉后不管装了什么安全软件都照常加载驱动 |
 
 “结束学生端方式”是三选一：“TerminateProcess（用户态，最温和）”只用用户态结束接口；“NtTerminateProcess（原生调用，推荐）”在用户态被拒时改走 `ntdll` 原生调用；“KernelMode（内核驱动强杀）”直接交给可选内核驱动。默认是原生调用，任一方式失败时才会继续往下退。
 

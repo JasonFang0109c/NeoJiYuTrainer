@@ -70,6 +70,10 @@ DEFAULT_DISABLE_DRIVER = False
 
 DISABLE_DRIVER_SETTINGS_KEY = "core/app/disable_driver"
 
+ANTIVIRUS_DRIVER_SETTINGS_KEY = "core/app/antivirus_disable_driver"
+
+DEFAULT_ANTIVIRUS_DISABLE_DRIVER = True
+
 SELF_PROTECT_SETTINGS_KEY = "core/app/self_protect"
 
 DEFAULT_SELF_PROTECT = True
