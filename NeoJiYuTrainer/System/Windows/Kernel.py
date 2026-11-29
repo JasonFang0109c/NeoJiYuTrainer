@@ -2,7 +2,7 @@
 
 对应上游 ``NeoJiYuTrainerHost/DriverLoader.cpp`` 与 ``KernelUtils.cpp``：
 这两份源码原样搬到了仓库的 ``NeoJiYuTrainerHost/`` 目录，编成 DLL 后由这里调用，
-所以载入驱动、自保护、内核强杀、内核关机与重启的行为与上游一致。
+所以载入驱动、自保护与内核强杀的行为与上游一致。
 
 DLL 缺失时 :func:`available` 返回 False，调用方退回纯 Python 的
 :mod:`NeoJiYuTrainer.System.Windows.DriverLoader`。
@@ -38,8 +38,6 @@ def _declare(library: ctypes.WinDLL) -> None:
         "JiyuDriverReady",
         "JiyuDriverSelfProtect",
         "JiyuDriverUnloadSelfProtect",
-        "JiyuKernelShutdown",
-        "JiyuKernelReboot",
     ):
         function = getattr(library, name)
         function.restype = ctypes.c_int
@@ -139,16 +137,6 @@ def kill_status(pid: int) -> int:
     status = ctypes.c_long(0)
     _require().JiyuKernelKill(ctypes.c_ulong(int(pid)), ctypes.byref(status))
     return int(status.value)
-
-
-def shutdown() -> bool:
-    """内核关机。"""
-    return bool(_require().JiyuKernelShutdown())
-
-
-def reboot() -> bool:
-    """内核重启。"""
-    return bool(_require().JiyuKernelReboot())
 
 
 def close() -> None:

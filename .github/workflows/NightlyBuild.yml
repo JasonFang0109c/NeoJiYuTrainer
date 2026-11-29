@@ -7,6 +7,7 @@ on:
     branches:
       - main
     paths:
+      - "NeoJiYuTrainer/**"
       - "NeoJiYuTrainerHost/**"
       - "NeoJiYuTrainerUI/**"
       - "Pack/**"
@@ -28,8 +29,9 @@ jobs:
     uses: ./.github/workflows/Build.yml
     with:
       channel: nightly
-      # 预发布只放正常版本，调试版本没有发布渠道，不必编译。
-      variants: release
+      # 正常版本与调试版本一起发：两者代码相同，只有日志等级不同，
+      # 报问题时可以直接让人下调试版本，不用再单独找构建产物。
+      variants: both
 
   release:
     name: Publish Nightly Build
@@ -60,14 +62,17 @@ jobs:
           BUILD_COMMIT: ${{ needs.build.outputs.build_commit }}
         run: |
           set -euo pipefail
-          # 预发布只放正常版本：调试版本仍在本次 Actions 运行的产物里，
-          # 需要时从运行页面下载，不再和正式产物混在同一个发布里。
+          # 两个变体都要发布：正常版本给日常使用，调试版本给排查问题。
           exe_path="dist/NeoJiYuTrainer-${DISPLAY}.exe"
-          if [[ ! -f "${exe_path}" ]]; then
-            echo "::error::未找到发布资产：${exe_path}"
-            exit 1
-          fi
+          debug_path="dist/NeoJiYuTrainer_Debug-${DISPLAY}.exe"
+          for path in "${exe_path}" "${debug_path}"; do
+            if [[ ! -f "${path}" ]]; then
+              echo "::error::未找到发布资产：${path}"
+              exit 1
+            fi
+          done
           exe_sha256="$(sha256sum "${exe_path}" | awk '{print $1}')"
+          debug_sha256="$(sha256sum "${debug_path}" | awk '{print $1}')"
           built_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           short_sha="${BUILD_COMMIT::7}"
           commit_list="$(git log -1 --pretty=format:"- [\`%h\`](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s" "${BUILD_COMMIT}")"
@@ -81,11 +86,13 @@ jobs:
 
           ## Assets
 
-          - \`NeoJiYuTrainer-${DISPLAY}.exe\`（正常版本；调试版本只在本次 Actions 运行的产物里）
+          - \`NeoJiYuTrainer-${DISPLAY}.exe\`（正常版本）
+          - \`NeoJiYuTrainer_Debug-${DISPLAY}.exe\`（调试版本，从 DEBUG 起记录日志）
 
           ## SHA256
 
           - EXE: \`${exe_sha256}\`
+          - EXE (Debug): \`${debug_sha256}\`
 
           ## Commits
 
@@ -149,21 +156,24 @@ jobs:
           make_latest: false
           files: |
             dist/NeoJiYuTrainer-${{ needs.build.outputs.display }}.exe
+            dist/NeoJiYuTrainer_Debug-${{ needs.build.outputs.display }}.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # 资产名带提交哈希，每次构建都是新名字；一旦有旧运行留下的资产或并发
       # 运行补传，发布页会同时出现多个提交、多个版本的 EXE。这里只保留本次
-      # 构建的那一个文件，其余一律删除，保证发布页始终只有一个指向最新产物的资产。
+      # 构建的正常版本与调试版本各一个，其余一律删除。
       - name: Prune unexpected nightly assets
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EXPECTED: NeoJiYuTrainer-${{ needs.build.outputs.display }}.exe
+          DISPLAY: ${{ needs.build.outputs.display }}
         run: |
           set -euo pipefail
+          expect_normal="NeoJiYuTrainer-${DISPLAY}.exe"
+          expect_debug="NeoJiYuTrainer_Debug-${DISPLAY}.exe"
           for asset in $(gh release view nightly --json assets --jq '.assets[].name'); do
-            if [[ "${asset}" != "${EXPECTED}" ]]; then
+            if [[ "${asset}" != "${expect_normal}" && "${asset}" != "${expect_debug}" ]]; then
               gh release delete-asset nightly "${asset}" --yes
               echo "已删除多余资产：${asset}"
             fi

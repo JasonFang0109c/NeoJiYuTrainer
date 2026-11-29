@@ -233,7 +233,7 @@ class SettingsPage(Page):
         card_heading(
             hotkey_card,
             "快捷键",
-            "留空表示禁用，格式如 Ctrl+Alt+H，保存后立即生效。",
+            "留空表示禁用，格式如 Ctrl+Alt+D，保存后立即生效。",
             hotkey_card,
         )
         self.fake_full_hotkey_edit = LineEdit(hotkey_card)

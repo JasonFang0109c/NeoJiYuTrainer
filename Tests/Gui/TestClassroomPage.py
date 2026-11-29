@@ -14,9 +14,11 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 
 from NeoJiYuTrainer.Features.Classroom.Data import (
+    SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
+    SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
@@ -205,8 +207,26 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertTrue(self.guard_page.guard_stop_button.isEnabled())
         self.guard_page.set_guard_state(False)
         self.assertIn("未启用", self.guard_page.guard_status.text())
+
+    def test_hide_control_window_switch_round_trips(self):
+        self.guard_page.set_options({"hide_control_window": True})
+        self.assertTrue(self.guard_page.hide_control_switch.isChecked())
+        self.emitted.clear()
+        self.guard_page.hide_control_switch.setChecked(False)
+        self.assertIn((SETTINGS_HIDE_CONTROL_WINDOW, False), self.emitted)
+        self.guard_page.set_options({"hide_control_window": False})
+        self.assertFalse(self.guard_page.hide_control_switch.isChecked())
         self.assertTrue(self.guard_page.guard_start_button.isEnabled())
         self.assertFalse(self.guard_page.guard_stop_button.isEnabled())
+
+    def test_allow_run_switch_round_trips(self):
+        self.guard_page.set_options({"allow_run_operations": True})
+        self.assertTrue(self.guard_page.allow_run_switch.isChecked())
+        self.emitted.clear()
+        self.guard_page.allow_run_switch.setChecked(False)
+        self.assertIn((SETTINGS_ALLOW_RUN, False), self.emitted)
+        self.guard_page.set_options({"allow_run_operations": False})
+        self.assertFalse(self.guard_page.allow_run_switch.isChecked())
 
     def test_busy_disables_action_buttons(self):
         self.views.set_busy(True)

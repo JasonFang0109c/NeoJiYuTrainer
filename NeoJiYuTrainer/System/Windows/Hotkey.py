@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 from dataclasses import dataclass
 
 MOD_ALT = 0x0001
@@ -43,6 +44,25 @@ class ParsedHotkey:
     virtual_key: int
 
 
+# 上游 HotKeyCtlToKeyCode 认的是 Win32 热键控件的打包编码：高字节存
+# HOTKEYF_* 修饰位，低字节存虚拟键码。
+HOTKEYF_SHIFT = 0x01
+HOTKEYF_CONTROL = 0x02
+HOTKEYF_ALT = 0x04
+
+
+def pack_code(modifiers: int, virtual_key: int) -> int:
+    """把 ``MOD_*`` 修饰键与虚拟键码打包成上游认的 16 位编码。"""
+    bits = 0
+    if modifiers & MOD_SHIFT:
+        bits |= HOTKEYF_SHIFT
+    if modifiers & MOD_CONTROL:
+        bits |= HOTKEYF_CONTROL
+    if modifiers & MOD_ALT:
+        bits |= HOTKEYF_ALT
+    return (bits << 8) | (int(virtual_key) & 0xFF)
+
+
 def parse_hotkey(text: str) -> ParsedHotkey | None:
     """把 ``Ctrl+Alt+H`` 解析为 Win32 修饰键与虚拟键。
 
@@ -67,3 +87,82 @@ def parse_hotkey(text: str) -> ParsedHotkey | None:
     if modifiers == 0 or key_name not in _VK_NAMES:
         return None
     return ParsedHotkey(modifiers, _VK_NAMES[key_name])
+
+
+# 宿主层：热键编码与注册都交给 NeoJiYuTrainerHost，与上游同一套实现。
+_HOST_NAMES = {8: "NeoJiYuTrainerHostX64.dll", 4: "NeoJiYuTrainerHostX86.dll"}
+_HOST_LIBRARY = None
+_HOST_FAILED = False
+
+
+def _host_library():
+    global _HOST_LIBRARY, _HOST_FAILED
+    if _HOST_LIBRARY is not None or _HOST_FAILED:
+        return _HOST_LIBRARY
+    name = _HOST_NAMES.get(ctypes.sizeof(ctypes.c_void_p))
+    if name is None:
+        _HOST_FAILED = True
+        return None
+    from NeoJiYuTrainer.Shared.Resources import resource_path
+
+    try:
+        library = ctypes.WinDLL(str(resource_path("Native", name)))
+    except OSError:
+        _HOST_FAILED = True
+        return None
+    library.JiyuHotkeyToKeyCode.argtypes = [
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_uint),
+        ctypes.POINTER(ctypes.c_uint),
+    ]
+    library.JiyuHotkeyToKeyCode.restype = ctypes.c_int
+    library.JiyuHotkeyRegister.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
+    library.JiyuHotkeyRegister.restype = ctypes.c_int
+    library.JiyuHotkeyUnregister.argtypes = [ctypes.c_int]
+    library.JiyuHotkeyUnregister.restype = ctypes.c_int
+    library.JiyuHotkeyTake.argtypes = []
+    library.JiyuHotkeyTake.restype = ctypes.c_int
+    _HOST_LIBRARY = library
+    return library
+
+
+def host_available() -> bool:
+    """宿主 DLL 是否可用。"""
+    return _host_library() is not None
+
+
+def host_decode(code: int) -> tuple[int, int] | None:
+    """按上游 HotKeyCtlToKeyCode 解码打包值，返回（修饰键, 虚拟键）。"""
+    library = _host_library()
+    if library is None:
+        return None
+    modifiers = ctypes.c_uint()
+    key = ctypes.c_uint()
+    if not library.JiyuHotkeyToKeyCode(
+        int(code), ctypes.byref(modifiers), ctypes.byref(key)
+    ):
+        return None
+    return int(modifiers.value), int(key.value)
+
+
+def host_register(hotkey_id: int, modifiers: int, key: int) -> bool:
+    """在宿主的消息窗口上注册全局热键。"""
+    library = _host_library()
+    if library is None:
+        return False
+    return bool(library.JiyuHotkeyRegister(int(hotkey_id), int(modifiers), int(key)))
+
+
+def host_unregister(hotkey_id: int) -> None:
+    """注销宿主上的热键。"""
+    library = _host_library()
+    if library is not None:
+        library.JiyuHotkeyUnregister(int(hotkey_id))
+
+
+def host_take() -> int:
+    """取走并清空宿主记录的热键位掩码。"""
+    library = _host_library()
+    if library is None:
+        return 0
+    return int(library.JiyuHotkeyTake())

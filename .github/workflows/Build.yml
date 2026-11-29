@@ -15,7 +15,7 @@ on:
         required: false
         default: ""
       variants:
-        description: 构建哪些变体（release、debug、both）；nightly 只构建正常版本
+        description: 构建哪些变体（release、debug、both）；默认两个都构建
         type: string
         required: false
         default: both
@@ -73,7 +73,7 @@ jobs:
             git cat-file -e "$before^{commit}" 2>$null
             if ($LASTEXITCODE -eq 0) { $range = @("$before..$env:GITHUB_SHA") }
           }
-          $patterns = '^(NeoJiYuTrainerHost/|NeoJiYuTrainerUI/|Pack/|Scripts/|requirements\.txt|\.github/workflows/)'
+          $patterns = '^(NeoJiYuTrainer/|NeoJiYuTrainerHost/|NeoJiYuTrainerUI/|Pack/|Scripts/|requirements\.txt|\.github/workflows/)'
           $selected = ""
           foreach ($sha in (git log --format=%H @range)) {
             $changed = git show --pretty=format: --name-only $sha
@@ -146,7 +146,7 @@ jobs:
           VARIANTS: ${{ inputs.variants }}
         run: |
           # both 同时产出正常版本与 _Debug 版本，两者只差日志等级；
-          # nightly 只传 release，调试版本没有发布渠道，编译它只是白费时间。
+          # nightly 与正式版都传 both，发布页两个资产一起给。
           powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean `
             -Variant "$env:VARIANTS" -Version "${{ steps.version.outputs.base }}" `
             -Commit "${{ steps.version.outputs.commit }}"

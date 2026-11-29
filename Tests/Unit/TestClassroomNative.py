@@ -102,14 +102,12 @@ class NativeTests(unittest.TestCase):
             [("JiyuClassroomFakeFull", 1), ("JiyuClassroomTopmost", 0)],
         )
 
-    def test_kill_rerun_and_repair_return_booleans(self):
+    def test_kill_and_rerun_return_booleans(self):
         self.assertTrue(Native.kill())
         self.assertTrue(Native.rerun())
-        self.assertTrue(Native.repair_windows())
         self.library.action_result = 0
         self.assertFalse(Native.kill())
         self.assertFalse(Native.rerun())
-        self.assertFalse(Native.repair_windows())
 
     def test_unload_helpers_forward(self):
         self.assertTrue(Native.unload_virus())
@@ -117,6 +115,26 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(
             [call[0] for call in self.library.calls],
             ["JiyuClassroomUnloadVirus", "JiyuClassroomUnloadNetFilter"],
+        )
+
+    def test_repair_and_count_use_the_native_loop(self):
+        self.assertEqual(Native.repair_windows(), 1)
+        self.assertEqual(Native.take_window_count(), 1)
+        self.assertEqual(
+            [call[0] for call in self.library.calls],
+            ["JiyuClassroomRepairWindows", "JiyuClassroomTakeWindowCount"],
+        )
+
+    def test_repair_reports_missing_host(self):
+        self.library.action_result = -1
+        self.assertEqual(Native.repair_windows(), -1)
+
+    def test_set_interval_clamps_negative_values(self):
+        self.assertTrue(Native.set_interval(4000))
+        Native.set_interval(-5)
+        self.assertEqual(
+            self.library.calls,
+            [("JiyuClassroomSetInterval", 4000), ("JiyuClassroomSetInterval", 0)],
         )
 
     def test_password_copies_the_buffer(self):

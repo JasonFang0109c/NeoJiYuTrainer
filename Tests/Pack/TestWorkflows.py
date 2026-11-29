@@ -26,6 +26,7 @@ class NightlyWorkflowTests(unittest.TestCase):
     def test_workflow_skips_docs_only_changes(self):
         self.assertIn("paths:", self.workflow)
         for pattern in (
+            '"NeoJiYuTrainer/**"',
             '"NeoJiYuTrainerHost/**"',
             '"Pack/**"',
             '"Scripts/**"',
@@ -48,7 +49,7 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertIn("runs-on: windows-latest", self.build)
         self.assertIn("Pack\\Build.ps1 -Clean", self.build)
         # 构建哪些变体由 variants 输入决定：both 产出正常版本与 _Debug 版本，
-        # nightly 只传 release，因此只编译正常版本。
+        # nightly 与正式版都传 both，发布页两个资产一起给。
         self.assertIn("variants:", self.build)
         self.assertIn("default: both", self.build)
         self.assertIn('-Variant "$env:VARIANTS"', self.build)
@@ -108,10 +109,14 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
     def test_workflow_notes_keep_assets_line_plain(self):
-        # 资产行只列正常版本，调试版本的说明括在括号里，不再单独占一行。
+        # 正常版本与调试版本各占一行，各自带一句用途说明。
         self.assertIn(
-            "- \\`NeoJiYuTrainer-${DISPLAY}.exe\\`（正常版本；"
-            "调试版本只在本次 Actions 运行的产物里）",
+            "- \\`NeoJiYuTrainer-${DISPLAY}.exe\\`（正常版本）",
+            self.workflow,
+        )
+        self.assertIn(
+            "- \\`NeoJiYuTrainer_Debug-${DISPLAY}.exe\\`"
+            "（调试版本，从 DEBUG 起记录日志）",
             self.workflow,
         )
         self.assertNotIn("- \\`NeoJiYuTrainer.exe\\`", self.workflow)
@@ -189,16 +194,15 @@ class NightlyWorkflowTests(unittest.TestCase):
             self.workflow,
         )
         files_block = self.workflow.split("files: |", 1)[1]
-        self.assertNotIn("NeoJiYuTrainer_Debug", files_block)
-        self.assertNotIn("NeoJiYuTrainer_Debug-", self.workflow)
+        self.assertIn("NeoJiYuTrainer_Debug", files_block)
         self.assertNotIn("dist/NeoJiYuTrainer.exe", files_block)
         self.assertIn("EXE:", self.workflow)
         self.assertIn("${exe_sha256}", self.workflow)
-        self.assertNotIn("${debug_sha256}", self.workflow)
+        self.assertIn("${debug_sha256}", self.workflow)
         self.assertNotIn("CLI:", self.workflow)
         self.assertNotIn("cli_sha256", self.workflow)
-        # nightly 只让共享构建编译正常版本。
-        self.assertIn("variants: release", self.workflow)
+        # nightly 让共享构建同时编译两个变体。
+        self.assertIn("variants: both", self.workflow)
 
     def test_workflow_reuses_same_day_release_and_deletes_on_new_day(self):
         # 同一天只在原预发布上更新资产与说明，跨天才删除重建：
@@ -227,7 +231,7 @@ class NightlyWorkflowTests(unittest.TestCase):
         # 发布后统一清理，只保留本次构建的那一个文件。
         self.assertIn("name: Prune unexpected nightly assets", self.workflow)
         self.assertIn(
-            "EXPECTED: NeoJiYuTrainer-${{ needs.build.outputs.display }}.exe",
+            'expect_debug="NeoJiYuTrainer_Debug-${DISPLAY}.exe"',
             self.workflow,
         )
         self.assertIn(
@@ -235,7 +239,10 @@ class NightlyWorkflowTests(unittest.TestCase):
             self.workflow,
         )
         self.assertIn("gh release delete-asset nightly", self.workflow)
-        self.assertIn('if [[ "${asset}" != "${EXPECTED}" ]]; then', self.workflow)
+        self.assertIn(
+            'if [[ "${asset}" != "${expect_normal}" && "${asset}" != "${expect_debug}" ]]; then',
+            self.workflow,
+        )
         self.assertGreater(
             self.workflow.index("Prune unexpected nightly assets"),
             self.workflow.index("Publish Nightly Build pre-release"),

@@ -20,7 +20,7 @@ HOTKEY_SHOW_HIDE_SETTINGS_KEY = "gui/hotkey/show_hide"
 
 HOTKEY_FAKE_FULL_SETTINGS_KEY = "gui/hotkey/fake_full"
 
-DEFAULT_HOTKEY_SHOW_HIDE = "Ctrl+Alt+H"
+DEFAULT_HOTKEY_SHOW_HIDE = "Ctrl+Alt+D"
 
 DEFAULT_HOTKEY_FAKE_FULL = "Ctrl+Alt+F"
 

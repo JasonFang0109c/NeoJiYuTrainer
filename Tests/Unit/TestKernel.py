@@ -4,8 +4,6 @@ import ctypes
 import unittest
 from unittest.mock import patch
 
-from NeoJiYuTrainer.Features.Kernel import Cli as kernel_cli
-from NeoJiYuTrainer.Start.Parser import build_group_parser
 from NeoJiYuTrainer.System.Windows import DriverLoader as driver
 from NeoJiYuTrainer.System.Windows import Kernel as kernel
 
@@ -106,13 +104,11 @@ class ExportTests(unittest.TestCase):
         status = kernel.kill_status(7)
         self.assertEqual(status, 0)
 
-    def test_shutdown_reboot_and_close(self):
-        self.assertTrue(kernel.shutdown())
-        self.assertTrue(kernel.reboot())
+    def test_close_releases_the_handle(self):
         kernel.close()
         self.assertEqual(
             [name for name, _ in self.library.calls],
-            ["JiyuKernelShutdown", "JiyuKernelReboot", "JiyuDriverClose"],
+            ["JiyuDriverClose"],
         )
 
 
@@ -136,42 +132,3 @@ class DriverDelegationTests(unittest.TestCase):
             self.assertTrue(driver.kernel_kill(123, 9))
         fake.open.assert_called_once_with()
         fake.kill.assert_called_once_with(123, 9)
-
-    def test_kernel_shutdown_without_native_layer(self):
-        with patch.object(kernel, "available", return_value=False):
-            self.assertFalse(driver.kernel_shutdown())
-            self.assertFalse(driver.kernel_reboot())
-
-    def test_kernel_shutdown_uses_the_dll(self):
-        with (
-            patch.object(kernel, "available", return_value=True),
-            patch.object(kernel, "shutdown", return_value=True) as shutdown,
-            patch.object(kernel, "reboot", return_value=True) as reboot,
-        ):
-            self.assertTrue(driver.kernel_shutdown())
-            self.assertTrue(driver.kernel_reboot())
-        shutdown.assert_called_once_with()
-        reboot.assert_called_once_with()
-
-
-class CommandLineTests(unittest.TestCase):
-    def test_parser_exposes_both_commands(self):
-        parser = build_group_parser()
-        shutdown = parser.parse_args(["app", "shutdown"])
-        reboot = parser.parse_args(["app", "reboot"])
-        self.assertEqual(shutdown.command, "shutdown")
-        self.assertEqual(reboot.command, "reboot")
-
-    def test_shutdown_reports_failure(self):
-        with patch.object(driver, "kernel_shutdown", return_value=False):
-            self.assertEqual(kernel_cli.run_shutdown_command(None), 1)
-
-    def test_shutdown_reports_success(self):
-        with patch.object(driver, "kernel_shutdown", return_value=True):
-            self.assertEqual(kernel_cli.run_shutdown_command(None), 0)
-
-    def test_reboot_reports_result(self):
-        with patch.object(driver, "kernel_reboot", return_value=True):
-            self.assertEqual(kernel_cli.run_reboot_command(None), 0)
-        with patch.object(driver, "kernel_reboot", return_value=False):
-            self.assertEqual(kernel_cli.run_reboot_command(None), 1)

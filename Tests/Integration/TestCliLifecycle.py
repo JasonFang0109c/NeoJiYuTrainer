@@ -85,7 +85,7 @@ class CliLifecycleTests(unittest.TestCase):
         self.assertIsNone(self.log._handle)
 
     def test_parameter_error_is_logged_and_closes_handle(self):
-        for arguments in (["app"], ["app", "missing", "--help"]):
+        for arguments in (["remote"], ["remote", "missing", "--help"]):
             with self.subTest(arguments=arguments):
                 with self.assertRaises(SystemExit) as caught:
                     cli.main(arguments)
@@ -98,7 +98,9 @@ class CliLifecycleTests(unittest.TestCase):
 
     def test_success_returns_dispatch_status_and_closes_handle(self):
         self.dispatch.return_value = 7
-        self.assertEqual(cli.main(["app", "shutdown"]), 7)
+        self.assertEqual(
+            cli.main(["remote", "message", "-ip", "127.0.0.1", "-msg", "hi"]), 7
+        )
         self.assertIsNone(self.log._handle)
         self.assertIsNone(self.log.path)
         self.log.error("命令结束后的模块日志", "测试")
@@ -109,7 +111,7 @@ class CliLifecycleTests(unittest.TestCase):
     def test_dispatch_exception_closes_handle(self):
         self.dispatch.side_effect = RuntimeError("handler failed")
         with self.assertRaisesRegex(RuntimeError, "handler failed"):
-            cli.main(["app", "shutdown"])
+            cli.main(["remote", "message", "-ip", "127.0.0.1", "-msg", "hi"])
         self.assertTrue(self.log_path.exists())
         self.assertIsNone(self.log._handle)
 
@@ -123,7 +125,6 @@ class CliDispatchTests(unittest.TestCase):
             )
             for module, name in (
                 ("shell_cli", "run_shell"),
-                ("kernel_cli", "run_shutdown_command"),
                 ("student_cli", "run_student_command"),
                 ("files_cli", "run_file_transfer"),
                 ("send_cli", "run_send"),
@@ -142,7 +143,6 @@ class CliDispatchTests(unittest.TestCase):
             ),
             (["remote", "shell"], "run_shell", "options"),
             (["classroom", "student", "--list"], "run_student_command", "options"),
-            (["app", "shutdown"], "run_shutdown_command", "options"),
         )
         for arguments, name, argument in cases:
             if arguments[0] == "remote":

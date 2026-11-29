@@ -4,8 +4,7 @@
 // 设备名 \Device\JiyuGuard、符号链接 \??\JiyuGuard 与 5 个 IOCTL 功能码由用户态
 // 与已签名产物依赖，保持与旧实现完全一致。
 //
-// 另外照上游 NeoJiYuTrainerDriver 补齐了 0x89F–0x989E 一组兼容功能码，
-// 以及 CTL_SHUTDOWN(0x90A) / CTL_REBOOT(0x90B) 的内核关机与内核重启（见 IoCtl.h）。
+// 另外照上游 NeoJiYuTrainerDriver 补齐了 0x89F–0x989E 一组兼容功能码。
 #include "Driver.h"
 #include "IoStructs.h"
 #include "Monitor.h"
@@ -14,39 +13,6 @@
 
 // CTL_INITPARAM 记录的宿主机信息。本项目只支持 Win10/11，
 // IsWinXP 仅记录不使用（上游用它切 XP 的 ShadowSSDT Hook，这里没有该路径）。
-// 上游 Driver.c:31、:327-351：NtShutdownSystem 通过 MmGetSystemRoutineAddress 取地址。
-// RtlAdjustPrivilege 一并取，用来在调用前打开 SeShutdownPrivilege，
-// 否则内核里代用户态调用会因缺权限返回 STATUS_PRIVILEGE_NOT_HELD。
-#define JIYU_SE_SHUTDOWN_PRIVILEGE 0x00000013u
-
-static JIYU_NT_SHUTDOWN_SYSTEM g_JiyuGuardShutdownRoutine = NULL;
-static JIYU_RTL_ADJUST_PRIVILEGE g_JiyuGuardAdjustPrivilege = NULL;
-
-static VOID
-JiyuGuardResolveShutdown(VOID)
-{
-    UNICODE_STRING name;
-
-    RtlInitUnicodeString(&name, L"NtShutdownSystem");
-    g_JiyuGuardShutdownRoutine =
-        (JIYU_NT_SHUTDOWN_SYSTEM)MmGetSystemRoutineAddress(&name);
-    RtlInitUnicodeString(&name, L"RtlAdjustPrivilege");
-    g_JiyuGuardAdjustPrivilege =
-        (JIYU_RTL_ADJUST_PRIVILEGE)MmGetSystemRoutineAddress(&name);
-}
-
-NTSTATUS
-JiyuGuardShutdownSystem(_In_ SHUTDOWN_ACTION Action)
-{
-    if (g_JiyuGuardShutdownRoutine == NULL) {
-        return STATUS_NOT_SUPPORTED;
-    }
-    if (g_JiyuGuardAdjustPrivilege != NULL) {
-        BOOLEAN previous = FALSE;
-        g_JiyuGuardAdjustPrivilege(JIYU_SE_SHUTDOWN_PRIVILEGE, TRUE, FALSE, &previous);
-    }
-    return g_JiyuGuardShutdownRoutine(Action);
-}
 
 static BOOLEAN g_JiyuGuardIsWin7 = FALSE;
 static BOOLEAN g_JiyuGuardIsWinXp = FALSE;
@@ -562,14 +528,6 @@ JiyuGuardDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp)
         status = STATUS_SUCCESS;
         break;
 
-    case CTL_SHUTDOWN:
-        status = JiyuGuardShutdownSystem(ShutdownPowerOff);
-        break;
-
-    case CTL_REBOOT:
-        status = JiyuGuardShutdownSystem(ShutdownReboot);
-        break;
-
     default:
         status = STATUS_INVALID_DEVICE_REQUEST;
         break;
@@ -625,7 +583,6 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 
     // 解析未导出例程：拿不到只记录，强杀自动走 ZwTerminateProcess 回退。
     JiyuGuardResolveUnexported();
-    JiyuGuardResolveShutdown();
 
     RtlInitUnicodeString(&device_name, JIYU_GUARD_DEVICE_NAME);
     status = IoCreateDevice(

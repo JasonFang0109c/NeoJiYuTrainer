@@ -5,16 +5,17 @@ import unittest
 from unittest import mock
 from unittest.mock import patch
 
-import NeoJiYuTrainer.Features.Classroom.Passwords as passwords
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.Features.Classroom.Windows as windows
 import NeoJiYuTrainer.Features.Settings.Data as settings_data
 import NeoJiYuTrainer.Features.Settings.Service as settings_service
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_INTERVAL,
+    SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
+    SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INTERVAL,
 )
 from Tests.Fixtures.Offline import OfflineCase
@@ -61,7 +62,29 @@ class ClassroomServiceTests(OfflineCase):
                 "include_fullscreen": True,
                 "hide_black_screen": True,
                 "guard_flags": classroom.DEFAULT_GUARD_FLAGS,
+                "hide_control_window": True,
+                "allow_run_operations": False,
             },
+        )
+
+    def test_hide_control_window_extends_the_policy(self):
+        self.assertTrue(
+            classroom.guard_extend(self.data_dir)
+            & classroom.guard.GUARD_EXT_DO_NOT_SHOW_WINDOW
+        )
+        classroom.save_option(SETTINGS_HIDE_CONTROL_WINDOW, False, self.data_dir)
+        self.assertFalse(
+            classroom.guard_extend(self.data_dir)
+            & classroom.guard.GUARD_EXT_DO_NOT_SHOW_WINDOW
+        )
+
+    def test_allow_run_extends_the_policy(self):
+        self.assertFalse(
+            classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_ALLOW_RUN
+        )
+        classroom.save_option(SETTINGS_ALLOW_RUN, True, self.data_dir)
+        self.assertTrue(
+            classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_ALLOW_RUN
         )
 
     def test_save_and_reload_options(self):
@@ -165,41 +188,55 @@ class ClassroomServiceTests(OfflineCase):
         classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
         with (
             patch.object(classroom, "_session_for", return_value=None),
-            patch.object(classroom, "repair") as repair,
+            patch.object(classroom.Native, "take_window_count") as take,
         ):
             self.assertEqual(
                 classroom.auto_tick(self.data_dir), {"repaired": 0, "enabled": True}
             )
-        repair.assert_not_called()
+        take.assert_not_called()
 
-    def test_auto_tick_repairs_when_injected(self):
+    def test_auto_tick_reports_the_native_counter(self):
         classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
         with (
             patch.object(classroom, "_session_for", return_value=object()),
-            patch.object(
-                classroom, "repair", return_value={"repaired": 2, "windows": []}
-            ),
+            patch.object(classroom.Native, "take_window_count", return_value=2),
+            patch.object(classroom, "collect", return_value=[_window()]),
         ):
-            self.assertEqual(
-                classroom.auto_tick(self.data_dir),
-                {"repaired": 2, "windows": [], "enabled": True},
-            )
+            result = classroom.auto_tick(self.data_dir)
+        self.assertEqual(result["repaired"], 2)
+        self.assertTrue(result["enabled"])
+        self.assertEqual(len(result["windows"]), 1)
 
-    def test_repair_uses_the_injected_session(self):
+    def test_repair_uses_the_native_loop(self):
         session = mock.Mock()
         session.pid = 17600
         classroom.set_window_session(session)
         self.addCleanup(classroom.set_window_session, None)
         with (
             patch.object(classroom, "student_pid", return_value=17600),
-            patch.object(windows, "dll_repair", return_value=2) as repair,
+            patch.object(classroom.Native, "repair_windows", return_value=3) as repair,
+            patch.object(windows, "dll_repair") as fallback,
             patch.object(windows, "dll_snapshot", return_value=[_window()]) as snapshot,
         ):
             result = classroom.repair(self.data_dir)
         repair.assert_called_once()
-        self.assertEqual(repair.call_args.args[0], session)
-        self.assertEqual(repair.call_args.args[2:], (False, True, True))
+        fallback.assert_not_called()
         snapshot.assert_called_once()
+        self.assertEqual(result["repaired"], 3)
+
+    def test_repair_falls_back_to_the_dll(self):
+        session = mock.Mock()
+        session.pid = 17600
+        classroom.set_window_session(session)
+        self.addCleanup(classroom.set_window_session, None)
+        with (
+            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(classroom.Native, "repair_windows", return_value=-1),
+            patch.object(windows, "dll_repair", return_value=2) as fallback,
+            patch.object(windows, "dll_snapshot", return_value=[_window()]),
+        ):
+            result = classroom.repair(self.data_dir)
+        fallback.assert_called_once()
         self.assertEqual(result["repaired"], 2)
 
     def test_collect_is_empty_without_session(self):
@@ -247,27 +284,29 @@ class ClassroomServiceTests(OfflineCase):
         ):
             classroom.set_topmost(True, self.data_dir)
 
-    def test_read_password_prefers_the_native_layer(self):
+    def test_read_password_uses_the_native_layer(self):
         with (
             patch.object(classroom.Native, "available", return_value=True),
             patch.object(classroom.Native, "password", return_value="native-pass"),
-            patch.object(passwords, "read_password") as read,
         ):
             self.assertEqual(
                 classroom.read_password(),
                 {"password": "native-pass", "source": "native", "error": ""},
             )
-        read.assert_not_called()
 
-    def test_read_password_passthrough(self):
+    def test_read_password_reports_missing_dll(self):
         with (
             patch.object(classroom.Native, "available", return_value=False),
-            patch.object(
-                passwords, "read_password", return_value={"password": "x"}
-            ) as read,
+            patch.object(classroom.Native, "missing_message", return_value="缺少组件"),
         ):
-            self.assertEqual(classroom.read_password(), {"password": "x"})
-        read.assert_called_once()
+            self.assertEqual(
+                classroom.read_password(),
+                {"password": "", "source": "native", "error": "缺少组件"},
+            )
+
+    def test_uninstall_net_filter_reports_without_host(self):
+        with patch.object(classroom.Native, "available", return_value=False):
+            self.assertIn("没有找到", classroom.uninstall_net_filter())
 
     def test_start_guard_requires_student(self):
         with (

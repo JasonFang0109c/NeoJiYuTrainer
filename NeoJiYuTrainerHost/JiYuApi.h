@@ -34,10 +34,6 @@ __declspec(dllexport) int JiyuDriverUnloadSelfProtect(void);
 // 对应 KForceKill：从内核结束进程，status 收 NTSTATUS。
 __declspec(dllexport) int JiyuKernelKill(unsigned long pid, long* status);
 
-// 对应 KFShutdown / KFReboot。
-__declspec(dllexport) int JiyuKernelShutdown(void);
-__declspec(dllexport) int JiyuKernelReboot(void);
-
 // 关闭设备句柄，等价上游 XCloseDriverHandle。
 __declspec(dllexport) void JiyuDriverClose(void);
 
@@ -52,8 +48,14 @@ __declspec(dllexport) int JiyuClassroomRunning(void);
 __declspec(dllexport) long JiyuClassroomStudentPid(void);
 __declspec(dllexport) int JiyuClassroomKill(void);
 __declspec(dllexport) int JiyuClassroomRerun(void);
-__declspec(dllexport) int JiyuClassroomRepairWindows(void);
 __declspec(dllexport) int JiyuClassroomFakeFull(int enable);
+__declspec(dllexport) int JiyuHotkeyToKeyCode(int code, unsigned int* modifiers, unsigned int* key);
+__declspec(dllexport) int JiyuHotkeyRegister(int id, unsigned int modifiers, unsigned int key);
+__declspec(dllexport) int JiyuHotkeyUnregister(int id);
+__declspec(dllexport) int JiyuHotkeyTake(void);
+__declspec(dllexport) int JiyuClassroomRepairWindows(void);
+__declspec(dllexport) int JiyuClassroomSetInterval(int ms);
+__declspec(dllexport) int JiyuClassroomTakeWindowCount(void);
 __declspec(dllexport) int JiyuClassroomTopmost(int enable);
 __declspec(dllexport) int JiyuClassroomStudentPath(const wchar_t* fullPath);
 __declspec(dllexport) int JiyuClassroomUnloadVirus(void);

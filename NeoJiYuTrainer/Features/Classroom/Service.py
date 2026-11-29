@@ -7,20 +7,23 @@
 """
 
 from NeoJiYuTrainer.Features.Classroom import Native
-from NeoJiYuTrainer.Features.Classroom import Passwords as passwords
 from NeoJiYuTrainer.Features.Classroom import Windows as windows
 from NeoJiYuTrainer.Features.Classroom.Data import (
+    DEFAULT_ALLOW_RUN,
     DEFAULT_ALLOW_TOP,
     DEFAULT_AUTO_REPAIR,
     DEFAULT_GUARD_FLAGS,
     DEFAULT_HIDE_BLACK_SCREEN,
+    DEFAULT_HIDE_CONTROL_WINDOW,
     DEFAULT_INCLUDE_FULLSCREEN,
     DEFAULT_INTERVAL,
     INTERVAL_RANGE,
+    SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_BLACK_SCREEN,
+    SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
@@ -95,6 +98,13 @@ def load_options(data_dir=None):
         "guard_flags": _as_flags(
             store.value(SETTINGS_GUARD_FLAGS, DEFAULT_GUARD_FLAGS)
         ),
+        "hide_control_window": _as_bool(
+            store.value(SETTINGS_HIDE_CONTROL_WINDOW, DEFAULT_HIDE_CONTROL_WINDOW),
+            DEFAULT_HIDE_CONTROL_WINDOW,
+        ),
+        "allow_run_operations": _as_bool(
+            store.value(SETTINGS_ALLOW_RUN, DEFAULT_ALLOW_RUN), DEFAULT_ALLOW_RUN
+        ),
     }
 
 
@@ -107,10 +117,23 @@ def save_option(key, value, data_dir=None):
     store = portable_settings(data_dir)
     store.set_value(key, value)
     store.sync()
+    if key in (SETTINGS_INTERVAL, SETTINGS_AUTO_REPAIR):
+        sync_repair_interval(data_dir)
     return {
         "ok": store.status() == STATUS_NO_ERROR,
         "message": store.message,
     }
+
+
+def sync_repair_interval(data_dir=None):
+    """把「自动看护间隔」下推给宿主的 CKInterval 定时器。
+
+    上游在 ``InitSettings`` 里读 ``CKInterval`` 后 ``SetTimer``；这里配置
+    只存 ``settings.json``，所以由界面在保存或启用防护时告诉宿主。
+    """
+    options = load_options(data_dir)
+    milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
+    return Native.set_interval(milliseconds)
 
 
 def student_pid(processes=None):
@@ -218,13 +241,15 @@ def repair(data_dir=None, options=None, session=None):
     options = options if options is not None else load_options(data_dir)
     pid = student_pid()
     active = _require_session(pid, session)
-    repaired = windows.dll_repair(
-        active,
-        pid,
-        options["allow_top"],
-        options["hide_black_screen"],
-        options["include_fullscreen"],
-    )
+    repaired = Native.repair_windows()
+    if repaired < 0:
+        repaired = windows.dll_repair(
+            active,
+            pid,
+            options["allow_top"],
+            options["hide_black_screen"],
+            options["include_fullscreen"],
+        )
     return {
         "repaired": repaired,
         "windows": collect(pid, options, active),
@@ -243,7 +268,20 @@ def auto_tick(data_dir=None):
         return {"repaired": 0, "enabled": False}
     if _session_for(student_pid()) is None:
         return {"repaired": 0, "enabled": True}
-    result = repair(options=options)
+    # 重扫由宿主按 CKInterval 自己跑，这里只把累计数取走给界面。
+    repaired = Native.take_window_count()
+    if repaired:
+        return {
+            "repaired": repaired,
+            "windows": collect(options=options),
+            "student_pid": student_pid(),
+            "enabled": True,
+        }
+    result = {
+        "repaired": 0,
+        "windows": collect(options=options),
+        "student_pid": student_pid(),
+    }
     result["enabled"] = True
     return result
 
@@ -297,28 +335,32 @@ def set_topmost(enabled, data_dir=None):
 def uninstall_net_filter() -> str:
     """停止并删除极域安装的 TDNetFilter 网络过滤驱动。
 
-    先走 ``NeoJiYuTrainerHostX64.dll`` 里照搬自上游的
-    ``TrainerWorkerInternal::UnLoadNetFilterDriver``，失败再回到本进程的
-    服务控制实现，两者删的是同一个服务。
+    走 ``NeoJiYuTrainerHostX64.dll`` 里照搬自上游的
+    ``TrainerWorkerInternal::UnLoadNetFilterDriver``；宿主没起来时返回提示，
+    不再保留本进程的服务控制实现。
     """
     if Native.available() and Native.unload_net_filter():
         return "已卸载网络过滤驱动"
-    from NeoJiYuTrainer.System.Windows.NetFilter import uninstall
-
-    return uninstall()
+    return "没有找到可卸载的网络过滤驱动，或课堂防护尚未启用"
 
 
 def read_password():
-    """读取极域解锁密码。
+    """读取极域解锁密码，完全走上游的 ``ReadTopDomanPassword``。
 
-    先让原生层按上游 ``ReadTopDomanPassword`` 读一遍；原生层不可用或读不到时
-    再走本进程的 ``passwords.read_password``，两条路径解的是同一批注册表值。
+    Returns:
+        dict: ``password`` 明文（读不到为空串）、``source`` 固定 ``native``、
+        ``error`` 失败原因。
     """
-    if Native.available():
-        text = Native.password(False)
-        if text:
-            return {"password": text, "source": "native", "error": ""}
-    return passwords.read_password()
+    if not Native.available():
+        return {
+            "password": "",
+            "source": "native",
+            "error": Native.missing_message(),
+        }
+    text = Native.password(False)
+    if text:
+        return {"password": text, "source": "native", "error": ""}
+    return {"password": "", "source": "native", "error": "没有读到解锁密码"}
 
 
 def _guard_dll(pid):
@@ -353,17 +395,23 @@ def _helper_pids(names):
 
 
 def guard_extend(data_dir=None):
-    """把高级配置里的两个钩子开关折算成策略扩展位。
+    """把设置里与钩子策略相关的开关折算成策略扩展位。
 
-    ``forceDisableWatchDog`` 与 ``autoForceKill`` 在这里没有独立开关：前者由
-    “禁用看门狗”决定，后者由“自动强杀”决定，与上游同名设置一一对应。
+    ``forceDisableWatchDog`` 与 ``autoForceKill`` 在高级配置里，前者由“禁用看
+    门狗”决定、后者由“自动强杀”决定，与上游同名设置一一对应；“隐藏防护状态
+    窗口”属于课堂防护自己的选项，对应上游 ``DoNotShowVirusWindow``。
     """
-    options = advanced_options(data_dir)
+    advanced = advanced_options(data_dir)
     extend = 0
-    if options.get("auto_force_kill"):
+    if advanced.get("auto_force_kill"):
         extend |= guard.GUARD_EXT_AUTO_FORCE_KILL
-    if options.get("disable_watchdog"):
+    if advanced.get("disable_watchdog"):
         extend |= guard.GUARD_EXT_DISABLE_WATCHDOG
+    options = load_options(data_dir)
+    if options.get("hide_control_window", DEFAULT_HIDE_CONTROL_WINDOW):
+        extend |= guard.GUARD_EXT_DO_NOT_SHOW_WINDOW
+    if options.get("allow_run_operations", DEFAULT_ALLOW_RUN):
+        extend |= guard.GUARD_EXT_ALLOW_RUN
     return extend
 
 

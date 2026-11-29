@@ -26,10 +26,12 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_INCLUDE_FULLSCREEN,
     GUARD_ITEMS,
     INTERVAL_RANGE,
+    SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_BLACK_SCREEN,
+    SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
@@ -435,6 +437,22 @@ class ClassroomGuardPage(ClassroomPane):
             self._guard_switches.append((flag, switch))
             self._option_row(card, label, switch)
 
+        self.hide_control_switch = SwitchButton(card)
+        self.hide_control_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(
+                SETTINGS_HIDE_CONTROL_WINDOW, bool(checked)
+            )
+        )
+        self._option_row(card, "隐藏防护状态窗口", self.hide_control_switch)
+        self.allow_run_switch = SwitchButton(card)
+        self.allow_run_switch.setToolTip(
+            "对应上游的 AllowAllRunOp：打开后教师发起的程序与命令直接放行，不再逐条确认。"
+        )
+        self.allow_run_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(SETTINGS_ALLOW_RUN, bool(checked))
+        )
+        self._option_row(card, "允许教师运行程序", self.allow_run_switch)
+
         card.body.addWidget(CaptionLabel("启停防护", card))
         primary = QHBoxLayout()
         primary.setSpacing(8)
@@ -525,6 +543,12 @@ class ClassroomGuardPage(ClassroomPane):
             flags = int(options.get("guard_flags") or 0)
             for flag, switch in self._guard_switches:
                 switch.setChecked(bool(flags & flag))
+            self.hide_control_switch.setChecked(
+                bool(options.get("hide_control_window", True))
+            )
+            self.allow_run_switch.setChecked(
+                bool(options.get("allow_run_operations", False))
+            )
         finally:
             self._suspend_options = False
 
