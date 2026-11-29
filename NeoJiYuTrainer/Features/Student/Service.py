@@ -27,6 +27,14 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+from NeoJiYuTrainer.Features.Settings.Data import (
+    DEFAULT_KILL_MODE,
+    KILL_MODE_KERNEL,
+    KILL_MODE_NT,
+    KILL_MODE_SETTINGS_KEY,
+    KILL_MODE_TERMINATE,
+    normalize_kill_mode,
+)
 from NeoJiYuTrainer.Features.Settings.Service import portable_settings
 from NeoJiYuTrainer.Features.Student.Data import (
     FORCED_TIMEOUT,
@@ -215,6 +223,62 @@ def _wait_gone(pid, timeout, creation=None):
         time.sleep(POLL_INTERVAL)
 
 
+def kill_mode():
+    """读取「结束学生端方式」设置，读不到时用默认的原生调用。
+
+    Returns:
+        str: ``TerminateProcess``、``NtTerminateProcess`` 或 ``KernelMode``。
+    """
+    with suppress(OSError, ValueError):
+        return normalize_kill_mode(
+            portable_settings().value(KILL_MODE_SETTINGS_KEY, DEFAULT_KILL_MODE)
+        )
+    return DEFAULT_KILL_MODE
+
+
+def _kernel_outcome(pid, creation, report, fallback=None):
+    """按「内核驱动强杀」结束进程并回读结果。
+
+    Args:
+        pid: 目标进程号。
+        creation: 进程创建时间，用于识别进程号被复用。
+        report: 可选的进度回调。
+        fallback: 驱动未安装时要退回去的结果；``None`` 表示这是用户选择的
+            唯一方式，此时进程已经不在就按成功处理。
+
+    Returns:
+        dict: 与 ``terminate_process`` 同结构的结果，内核路径额外带
+        ``kernel`` 标记。
+    """
+    if report:
+        report("PID %d 改由内核驱动强制结束…" % pid)
+    requested = kernel_kill(pid)
+    gone = not is_process_alive(pid, creation)
+    if not requested and fallback is not None:
+        # 驱动没装或没启动：保持原来用户态的失败结果，让上层继续走提权。
+        return fallback
+    if not requested and gone:
+        return {
+            "pid": pid,
+            "code": 0,
+            "output": "进程已自行退出",
+            "success": True,
+            "forced": True,
+            "gone": True,
+        }
+    return {
+        "pid": pid,
+        "code": 0 if gone else 1,
+        "output": "已通过内核驱动强制结束"
+        if gone
+        else "内核驱动已请求结束，但进程仍在运行",
+        "success": gone,
+        "forced": True,
+        "gone": gone,
+        "kernel": True,
+    }
+
+
 def _terminate(entry, report=None):
     """结束单个学生端进程：先请它自己退出，再强制结束。
 
@@ -242,31 +306,24 @@ def _terminate(entry, report=None):
         }
     if report:
         report("PID %d 未响应关闭请求，正在强制结束…" % pid)
+    # 结束方式由设置页的「结束学生端方式」决定，与 JiYuTrainer 的三选一对应：
+    # 温和的 TerminateProcess、原生 NtTerminateProcess、内核驱动强杀。
+    # 后两种在失败时按阶梯继续往下走，保证结果尽力而为。
+    mode = kill_mode()
+    if mode == KILL_MODE_KERNEL:
+        outcome = _kernel_outcome(pid, creation, report)
+        outcome["pid"] = pid
+        return outcome
     outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
-    if not outcome.get("success"):
-        # 与 JiYuTrainer 的 KillProcess 一致：普通用户态接口失败后先走 NT
-        # 原生终止（SeDebugPrivilege + 全权限重试），仍失败才交给可选驱动。
+    if not outcome.get("success") and mode == KILL_MODE_NT:
+        # NT 原生终止会先提 SeDebugPrivilege 再用全权限重开进程。
         nt_outcome = nt_terminate_process(pid, creation, 1, FORCED_TIMEOUT)
         if nt_outcome.get("success"):
             outcome = nt_outcome
-    if not outcome.get("success"):
+    if not outcome.get("success") and mode != KILL_MODE_TERMINATE:
         # 用户态两条路径都被拒绝时，若可选内核驱动已加载，再走一次内核强杀。
         # 驱动缺失时保持原来的失败/提权路径。
-        if report:
-            report("PID %d 用户态结束失败，尝试内核驱动强杀…" % pid)
-        if kernel_kill(pid):
-            gone = not is_process_alive(pid, creation)
-            outcome = {
-                "pid": pid,
-                "code": 0 if gone else 1,
-                "output": "已通过内核驱动强制结束"
-                if gone
-                else "内核驱动已请求结束，但进程仍在运行",
-                "success": gone,
-                "forced": True,
-                "gone": gone,
-                "kernel": True,
-            }
+        outcome = _kernel_outcome(pid, creation, report, fallback=outcome)
     outcome["pid"] = pid
     return outcome
 
@@ -321,6 +378,27 @@ def _respawned(known_pids):
             }
         )
     return extra
+
+
+def kill_before_exit() -> bool:
+    """退出前按当前设置结束本机学生端，不再询问，只写日志。
+
+    对应上游“杀死极域退出”分支：直接复用正常结束流程（含提权与内核强杀），
+    但如果连提权都失败也不阻塞退出，返回 False 交给调用方记录。
+
+    Returns:
+        bool: 所有发现的进程都已结束时为 True。
+    """
+    found = find_student_processes()
+    if not found:
+        return True
+    try:
+        outcomes = stop_student_processes(
+            [item["pid"] for item in found], guardian=False
+        )
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return all(item.get("success") for item in outcomes)
 
 
 def stop_student_processes(pids=None, report=None, guardian=True):

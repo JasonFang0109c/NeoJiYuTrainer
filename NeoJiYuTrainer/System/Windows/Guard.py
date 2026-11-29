@@ -24,6 +24,7 @@ MEM_RESERVE = 0x2000
 MEM_RELEASE = 0x8000
 PAGE_READWRITE = 0x04
 FILE_MAP_WRITE = 0x0002
+FILE_MAP_READ = 0x0004
 WAIT_TIMEOUT = 0x00000102
 TH32CS_SNAPMODULE = 0x00000008
 TH32CS_SNAPMODULE32 = 0x00000010
@@ -45,6 +46,24 @@ GUARD_ALL = (
     | GUARD_BLOCK_TERMINATE
     | GUARD_BLOCK_REMOTE
 )
+
+# 策略扩展位：``Policy.h`` 里 ``reserved`` 字段按位约定，桌面端每次刷新都会写。
+# 与 DLL 端一一对应，改动必须两边同步，否则开关静默失效。
+GUARD_EXT_FORCE_KILL = 1 << 0
+GUARD_EXT_DO_NOT_SHOW_WINDOW = 1 << 1
+GUARD_EXT_DISABLE_WATCHDOG = 1 << 2
+GUARD_EXT_AUTO_FORCE_KILL = 1 << 3
+
+# 心跳共享内存：DLL 每 ``HEARTBEAT_INTERVAL_MS`` 毫秒把计数器加一，
+# 桌面端只读打开，用来判断注入进去的钩子是否还在运行。
+HEARTBEAT_MAGIC = 0x3148474A
+HEARTBEAT_VERSION = 1
+HEARTBEAT_SIZE = 16
+HEARTBEAT_INTERVAL_MS = 6666
+HEARTBEAT_OK = 0
+HEARTBEAT_LOST = 1
+# ``reserved`` 在结构里的偏移，用于写入失联标记。
+HEARTBEAT_RESERVED_OFFSET = 12
 
 REMOTE_MAGIC = 0x3152474A
 REMOTE_VERSION = 1
@@ -121,9 +140,21 @@ def policy_name(pid):
     return "Local\\JiyuGuardPolicy_%d" % int(pid)
 
 
-def pack_policy(flags):
-    """把策略位打包成 DLL 读取的 16 字节结构。"""
-    return struct.pack("<IIII", POLICY_MAGIC, POLICY_VERSION, int(flags), 0)
+def heartbeat_name(pid):
+    """按目标进程号生成心跳共享内存名。"""
+    return "Local\\JiyuGuardHeartbeat_%d" % int(pid)
+
+
+def pack_policy(flags, extend=0):
+    """把策略位与扩展位打包成 DLL 读取的 16 字节结构。
+
+    Args:
+        flags: ``GUARD_*`` 五个防护位。
+        extend: ``GUARD_EXT_*`` 扩展位，落在结构里的 ``reserved`` 字段。
+    """
+    return struct.pack(
+        "<IIII", POLICY_MAGIC, POLICY_VERSION, int(flags), int(extend) & 0xFFFFFFFF
+    )
 
 
 def unpack_policy(data):
@@ -174,9 +205,9 @@ class PolicyChannel:
             kernel32.CloseHandle(self.handle)
             raise ctypes.WinError(error)
 
-    def update(self, flags):
-        """写入新的策略位。"""
-        ctypes.memmove(self.view, pack_policy(flags), POLICY_SIZE)
+    def update(self, flags, extend=0):
+        """写入新的策略位与扩展位。"""
+        ctypes.memmove(self.view, pack_policy(flags, extend), POLICY_SIZE)
 
     def close(self):
         """释放视图与句柄；重复调用无副作用。"""
@@ -523,6 +554,84 @@ class RemoteProcess:
         return bool(self._thread(address, module))
 
 
+class HeartbeatChannel:
+    """只读打开 DLL 创建的心跳共享内存，用来判断钩子是否还活着。"""
+
+    def __init__(self, pid):
+        if not supported():
+            raise RuntimeError("课堂防护只支持 Windows")
+        self.name = heartbeat_name(pid)
+        self.handle = None
+        self.view = None
+        kernel32 = _kernel32()
+        kernel32.OpenFileMappingW.restype = wintypes.HANDLE
+        kernel32.OpenFileMappingW.argtypes = (
+            wintypes.DWORD,
+            wintypes.BOOL,
+            wintypes.LPCWSTR,
+        )
+        kernel32.UnmapViewOfFile.argtypes = (wintypes.LPVOID,)
+        kernel32.UnmapViewOfFile.restype = wintypes.BOOL
+        kernel32.MapViewOfFile.restype = wintypes.LPVOID
+        kernel32.MapViewOfFile.argtypes = (
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_size_t,
+        )
+        # 需要写权限：除了读计数，还要把“已判定失联”写进 reserved。
+        handle = kernel32.OpenFileMappingW(FILE_MAP_ALL_ACCESS, False, self.name)
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        view = kernel32.MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, HEARTBEAT_SIZE)
+        if not view:
+            error = ctypes.get_last_error()
+            kernel32.CloseHandle(handle)
+            raise ctypes.WinError(error)
+        self.handle = handle
+        self.view = view
+
+    def read(self):
+        """返回 ``(counter, reserved)``；结构无效时返回 ``None``。
+
+        魔数或版本不符说明共享内存不是本程序创建的，按不可用处理，避免把
+        别的进程留在同一名字上的内存当成心跳。
+        """
+        if not self.view:
+            return None
+        magic, version, counter, reserved = struct.unpack(
+            "<IIiI", ctypes.string_at(self.view, HEARTBEAT_SIZE)
+        )
+        if magic != HEARTBEAT_MAGIC or version != HEARTBEAT_VERSION:
+            return None
+        return int(counter), int(reserved)
+
+    def mark_lost(self, lost=True):
+        """把 ``reserved`` 写成 ``HEARTBEAT_LOST``（或改回正常）。
+
+        DLL 在下一次心跳里看到这个标记，就按 ``forceKill`` / ``autoForceKill``
+        扩展位决定是否自杀退出，对应上游“与主程序失联”的那条路径。
+        """
+        if not self.view:
+            return False
+        value = HEARTBEAT_LOST if lost else HEARTBEAT_OK
+        ctypes.memmove(
+            int(self.view) + HEARTBEAT_RESERVED_OFFSET, struct.pack("<I", value), 4
+        )
+        return True
+
+    def close(self):
+        """释放视图与句柄；重复调用无副作用。"""
+        kernel32 = _kernel32()
+        if self.view:
+            kernel32.UnmapViewOfFile(self.view)
+            self.view = None
+        if self.handle:
+            kernel32.CloseHandle(self.handle)
+            self.handle = None
+
+
 class GuardSession:
     """一次课堂防护注入的生命周期：策略共享内存 + DLL 加载/卸载。"""
 
@@ -533,12 +642,18 @@ class GuardSession:
         self.remote = None
         self.process = None
         self.module = 0
+        self.heartbeat = None
 
-    def start(self, flags):
-        """创建策略、注入 DLL 并安装钩子；任一步失败都回滚。"""
+    def start(self, flags, extend=0):
+        """创建策略、注入 DLL 并安装钩子；任一步失败都回滚。
+
+        Args:
+            flags: ``GUARD_*`` 五个防护位。
+            extend: ``GUARD_EXT_*`` 扩展位，写入策略结构的 ``reserved``。
+        """
         self.channel = PolicyChannel(self.pid)
         try:
-            self.channel.update(flags)
+            self.channel.update(flags, extend)
             if int(flags) & GUARD_BLOCK_REMOTE:
                 self.remote = RemoteCommandChannel(self.pid)
             self.process = RemoteProcess(self.pid)
@@ -548,19 +663,37 @@ class GuardSession:
             )
             if not result:
                 raise RuntimeError("课堂防护 DLL 安装钩子失败")
+            # 心跳由 DLL 在安装时创建；拿不到只说明这个版本没有心跳，
+            # 不影响防护本身，界面上的“心跳”一栏显示为未知。
+            with contextlib.suppress(OSError, RuntimeError):
+                self.heartbeat = HeartbeatChannel(self.pid)
         except Exception:
             self.stop()
             raise
         return self
 
-    def update(self, flags):
-        """更新策略位并让 DLL 立即重读。"""
+    def update(self, flags, extend=0):
+        """更新策略位与扩展位，并让 DLL 立即重读。"""
         if self.channel is None or not self.module:
             raise RuntimeError("课堂防护尚未启用")
         if int(flags) & GUARD_BLOCK_REMOTE and self.remote is None:
             self.remote = RemoteCommandChannel(self.pid)
-        self.channel.update(flags)
+        self.channel.update(flags, extend)
         self.process.call_export(self.module, self.dll_path, "JiyuGuardRefresh")
+
+    def heartbeat_state(self):
+        """读一次心跳；DLL 没建心跳或结构不符时返回 ``None``。"""
+        if self.heartbeat is None:
+            return None
+        return self.heartbeat.read()
+
+    def boom(self):
+        """让注入的 DLL 走失联自杀路径（模拟与桌面端失去联系）。"""
+        if self.process is None or not self.module:
+            return False
+        return bool(
+            self.process.call_export(self.module, self.dll_path, "JiyuGuardBoom")
+        )
 
     def poll_remote(self):
         """返回待确认的远程命令列表。"""
@@ -581,6 +714,9 @@ class GuardSession:
 
     def stop(self):
         """卸载钩子、释放 DLL 与共享内存；可重复调用。"""
+        if self.heartbeat is not None:
+            self.heartbeat.close()
+            self.heartbeat = None
         if self.remote is not None:
             with contextlib.suppress(Exception):
                 self.remote.deny_all()

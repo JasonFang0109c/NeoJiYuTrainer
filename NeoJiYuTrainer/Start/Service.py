@@ -4,6 +4,14 @@ import sys
 
 from NeoJiYuTrainer.Start.Console import _show_cli_console
 
+# 上游用 -r1/-r2/-r3 区分“是怎么重新起来的”，界面据此弹一次说明。
+# 这三个参数只给图形界面用：出现时始终走 GUI，不进命令行解析。
+STARTUP_NOTICE_ARGUMENTS = {
+    "-r1": "crash",
+    "-r2": "lost",
+    "-r3": "restart",
+}
+
 
 def main(argv=None):
     """按是否带参数分发到命令行或图形界面入口。
@@ -15,9 +23,19 @@ def main(argv=None):
         int: 对应入口返回的退出码。
     """
     arguments = list(sys.argv[1:] if argv is None else argv)
+    notice = None
+    for argument in arguments:
+        if argument in STARTUP_NOTICE_ARGUMENTS:
+            notice = STARTUP_NOTICE_ARGUMENTS[argument]
+            arguments = [item for item in arguments if item != argument]
+            break
+    if notice is not None and not arguments:
+        from NeoJiYuTrainer.Start.Gui import main as run_gui
+
+        return run_gui(notice=notice)
     if arguments:
-        # 两个提权助手都在后台执行，挂控制台没有意义还会闪窗。
-        if arguments[0] not in ("--firewall-helper", "--student-helper"):
+        # 提权助手在后台执行，挂控制台没有意义还会闪窗。
+        if arguments[0] != "--student-helper":
             _show_cli_console()
         from NeoJiYuTrainer.Start.Cli import main as run_cli
 

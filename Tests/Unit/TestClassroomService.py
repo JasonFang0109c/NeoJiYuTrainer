@@ -191,8 +191,9 @@ class ClassroomServiceTests(OfflineCase):
                 self.flags = None
                 self.stopped = False
 
-            def start(self, flags):
+            def start(self, flags, extend=0):
                 self.flags = flags
+                self.extend = extend
 
             def stop(self):
                 self.stopped = True

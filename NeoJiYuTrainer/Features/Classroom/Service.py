@@ -21,11 +21,12 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
-from NeoJiYuTrainer.Features.Settings.Service import portable_settings
+from NeoJiYuTrainer.Features.Settings.Service import advanced_options, portable_settings
 from NeoJiYuTrainer.Features.Student.Service import find_student_processes
 from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
 from NeoJiYuTrainer.System.Windows import Guard as guard
+from NeoJiYuTrainer.System.Windows import Process as process
 
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 
@@ -236,15 +237,73 @@ def _guard_dll(pid):
     return path
 
 
+# 上游会把同一个钩子 DLL 也注入这两个进程：MasterHelper 是极域的教师端助手，
+# ProcHelper64 是它的 64 位辅助进程，两者都会转发关机、结束进程一类的命令。
+MASTER_HELPER_NAME = "MasterHelper.exe"
+PROC_HELPER_NAME = "ProcHelper64.exe"
+
+
+def _helper_pids(names):
+    """按映像名找注入目标；读不到进程列表时返回空列表，不影响学生端。"""
+    try:
+        rows = process.list_processes()
+    except OSError:
+        return []
+    wanted = {name.casefold() for name in names}
+    seen = []
+    for row in rows:
+        if str(row.get("name") or "").casefold() in wanted:
+            pid = int(row["pid"])
+            if pid > 0 and pid not in seen:
+                seen.append(pid)
+    return seen
+
+
+def guard_extend(data_dir=None):
+    """把高级配置里的两个钩子开关折算成策略扩展位。
+
+    ``forceDisableWatchDog`` 与 ``autoForceKill`` 在这里没有独立开关：前者由
+    “禁用看门狗”决定，后者由“自动强杀”决定，与上游同名设置一一对应。
+    """
+    options = advanced_options(data_dir)
+    extend = 0
+    if options.get("auto_force_kill"):
+        extend |= guard.GUARD_EXT_AUTO_FORCE_KILL
+    if options.get("disable_watchdog"):
+        extend |= guard.GUARD_EXT_DISABLE_WATCHDOG
+    return extend
+
+
+def _inject_targets(data_dir=None):
+    """列出本轮要注入的进程号：学生端在前，可选的助手进程在后。"""
+    targets = []
+    pid = student_pid()
+    if pid:
+        targets.append((pid, "学生端"))
+    options = advanced_options(data_dir)
+    names = []
+    if options.get("inject_master_helper"):
+        names.append(MASTER_HELPER_NAME)
+    if options.get("inject_proc_helper"):
+        names.append(PROC_HELPER_NAME)
+    if names:
+        for helper_pid in _helper_pids(names):
+            if helper_pid not in [item[0] for item in targets]:
+                targets.append((helper_pid, "助手进程"))
+    return targets
+
+
 def start_guard(flags, data_dir=None):
-    """向学生端进程注入课堂防护 DLL 并安装钩子。
+    """向学生端（以及可选的助手进程）注入课堂防护 DLL。
 
     Args:
         flags: ``GUARD_ITEMS`` 中各项按位或出的防护位。
-        data_dir: 兼容统一服务签名，本函数不读设置。
+        data_dir: 数据目录；用来读高级配置里的注入开关与看门狗设置。
 
     Returns:
-        dict: ``pid``、``flags`` 与会话对象 ``session``（供停止时使用）。
+        dict: ``pid`` 学生端进程号、``flags`` 防护位、``extend`` 扩展位、
+        ``session`` 学生端会话（供停止时使用）与 ``sessions`` 全部会话。
+        助手进程注入失败只降级为不注入，不影响学生端那条会话。
     """
     if not guard.supported():
         raise RuntimeError("当前系统不支持课堂防护")
@@ -252,12 +311,39 @@ def start_guard(flags, data_dir=None):
     if not pid:
         raise RuntimeError("学生端未运行，无法启用课堂防护")
     masked = int(flags) & guard.GUARD_ALL
+    extend = guard_extend(data_dir)
     session = guard.GuardSession(pid, str(_guard_dll(pid)))
-    session.start(masked)
-    return {"pid": pid, "flags": masked, "session": session}
+    session.start(masked, extend)
+    sessions = [session]
+    skipped = []
+    for target_pid, label in _inject_targets(data_dir):
+        if target_pid == pid:
+            continue
+        try:
+            extra = guard.GuardSession(target_pid, str(_guard_dll(target_pid)))
+            extra.start(masked, extend)
+        except Exception:
+            skipped.append("%s（进程 %d）" % (label, target_pid))
+            continue
+        sessions.append(extra)
+    return {
+        "pid": pid,
+        "flags": masked,
+        "extend": extend,
+        "session": session,
+        "sessions": sessions,
+        "skipped": skipped,
+    }
 
 
 def stop_guard(session):
-    """卸载课堂防护并释放目标进程中的 DLL。"""
-    if session is not None:
-        session.stop()
+    """卸载课堂防护并释放目标进程中的 DLL。
+
+    ``session`` 可以是单个会话，也可以是 ``start_guard`` 返回的会话列表。
+    """
+    if session is None:
+        return
+    sessions = session if isinstance(session, (list, tuple)) else [session]
+    for item in sessions:
+        if item is not None:
+            item.stop()

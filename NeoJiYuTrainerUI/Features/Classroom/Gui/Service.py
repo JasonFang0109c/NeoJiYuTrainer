@@ -4,6 +4,7 @@
 工作类；自动看护即使页面隐藏也按设置继续运行。
 """
 
+import time
 from functools import partial
 
 from PySide6.QtCore import QTimer
@@ -23,6 +24,9 @@ from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 CATEGORY = "课堂助手"
 # 页面可见时每 2 秒刷新一次窗口列表，与启停学生端页的节奏一致。
 POLL_INTERVAL = 2000
+# 心跳检查节奏与判定阈值：DLL 每 6666 毫秒加一，连续三个周期没有变化即失联。
+HEARTBEAT_CHECK_MS = 3000
+HEARTBEAT_STALE_SECONDS = guard.HEARTBEAT_INTERVAL_MS * 3 // 1000
 
 
 def _repair_task(data_dir, report=None):
@@ -63,6 +67,7 @@ class ClassroomService:
         self._fake_full = False
         self._topmost = False
         self._guard = None
+        self._guard_sessions = []
         self._remote_timer = QTimer(window)
         self._remote_timer.setInterval(250)
         self._remote_timer.timeout.connect(self._poll_remote)
@@ -74,6 +79,13 @@ class ClassroomService:
         self._care_timer = QTimer(window)
         self._care_timer.timeout.connect(self._auto_tick)
         self._apply_care_timer()
+        # 心跳看护：DLL 每 6666 毫秒把计数加一；连续几个周期不动就按失联处理，
+        # 对应上游“与病毒失去联系”的那条路径。
+        self._heartbeat_last = None
+        self._heartbeat_seen = time.monotonic()
+        self._heartbeat_timer = QTimer(window)
+        self._heartbeat_timer.setInterval(HEARTBEAT_CHECK_MS)
+        self._heartbeat_timer.timeout.connect(self._check_heartbeat)
 
     # ---- 装配 -------------------------------------------------------------
 
@@ -111,13 +123,18 @@ class ClassroomService:
         self._poll_timer.stop()
         self._care_timer.stop()
         self._remote_timer.stop()
-        if self._guard is not None:
+        self._heartbeat_timer.stop()
+        if self._guard_sessions or self._guard is not None:
+            sessions = self._guard_sessions or [self._guard]
             try:
-                self._guard.deny_remote_all()
-                classroom.stop_guard(self._guard)
+                for item in sessions:
+                    if item is not None:
+                        item.deny_remote_all()
+                classroom.stop_guard(sessions)
             except Exception as error:
                 self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
             self._guard = None
+            self._guard_sessions = []
         # 关闭时等待查询/动作线程结束，避免 QThread 在运行中被析构导致进程退出。
         for name in ("_probe", "_action"):
             worker = getattr(self, name)
@@ -283,7 +300,9 @@ class ClassroomService:
             return
         if self._guard is not None:
             try:
-                self._guard.update(int(flags))
+                self._guard.update(
+                    int(flags), classroom.guard_extend(self.window.data_dir)
+                )
             except Exception as error:
                 self.window.logs.error(CATEGORY, "更新课堂防护失败", str(error))
                 self.window._notify("课堂助手", "更新课堂防护失败", "错误")
@@ -316,13 +335,19 @@ class ClassroomService:
         if self._quit or self.page is None:
             # 窗口在注入期间关闭时信号仍会到达，必须在这里卸掉已注入的 DLL。
             try:
-                classroom.stop_guard(result.get("session"))
+                classroom.stop_guard(result.get("sessions") or result.get("session"))
             except Exception as error:
                 self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
             return
         self._guard = result.get("session")
+        self._guard_sessions = list(result.get("sessions") or [self._guard])
         self.page.set_busy(False)
         self.page.set_guard_state(True, result.get("flags", 0), result.get("pid", 0))
+        skipped = result.get("skipped") or []
+        if skipped:
+            self.window.logs.warning(
+                CATEGORY, "助手进程注入失败，已跳过", "；".join(skipped)
+            )
         self._sync_remote_timer(int(result.get("flags", 0)))
         self.window.logs.info(
             CATEGORY,
@@ -342,12 +367,75 @@ class ClassroomService:
         self.window._notify("课堂助手", message, "错误")
 
     def _sync_remote_timer(self, flags):
-        """按当前策略位启停远程命令轮询。"""
+        """按当前策略位启停远程命令轮询，同时决定心跳看护是否开启。"""
         if self._guard is not None and int(flags) & guard.GUARD_BLOCK_REMOTE:
             self._remote_timer.start()
         else:
             self._remote_timer.stop()
             self._remote_allow_all = False
+        self._sync_heartbeat_timer()
+
+    def _sync_heartbeat_timer(self):
+        """策略有防护位时开始看护心跳，否则停掉。"""
+        if self._quit or self._guard is None:
+            self._heartbeat_timer.stop()
+            return
+        try:
+            state = self._guard.heartbeat_state()
+        except Exception:
+            state = None
+        if state is None:
+            self._heartbeat_timer.stop()
+            return
+        self._heartbeat_last = state[0]
+        self._heartbeat_seen = time.monotonic()
+        self._heartbeat_timer.start()
+
+    def _check_heartbeat(self):
+        """检查 DLL 心跳；连续几个周期不动就按失联处理。"""
+        if self._quit or self._guard is None:
+            self._heartbeat_timer.stop()
+            return
+        try:
+            state = self._guard.heartbeat_state()
+        except Exception as error:
+            self.window.logs.warning(CATEGORY, "读取心跳失败", str(error))
+            self._heartbeat_timer.stop()
+            return
+        if state is None:
+            # 没有心跳区说明这个 DLL 版本不带看门狗，停掉检查即可。
+            self._heartbeat_timer.stop()
+            return
+        counter = state[0]
+        if counter != self._heartbeat_last:
+            self._heartbeat_last = counter
+            self._heartbeat_seen = time.monotonic()
+            return
+        if time.monotonic() - self._heartbeat_seen < HEARTBEAT_STALE_SECONDS:
+            return
+        self._handle_heartbeat_lost()
+
+    def _handle_heartbeat_lost(self):
+        """心跳停了：结束学生端并按上游行为带 ``-r2`` 重启主程序。"""
+        self._heartbeat_timer.stop()
+        self._heartbeat_last = None
+        self.window.logs.warning(
+            CATEGORY,
+            "与学生端失去联系",
+            "心跳已停止 %d 秒，按上游行为结束学生端并重启主程序"
+            % HEARTBEAT_STALE_SECONDS,
+        )
+        try:
+            self.window._student_service.kill_before_exit()
+        except Exception as error:
+            self.window.logs.error(CATEGORY, "失联后结束学生端失败", str(error))
+        self.restart_requested()
+
+    def restart_requested(self):
+        """请求主程序带 ``-r2`` 重启；由窗口转交给启动器。"""
+        handler = getattr(self.window, "restart_after_guard_lost", None)
+        if handler is not None:
+            handler()
 
     def _poll_remote(self):
         """轮询学生端待确认的远程命令，一次只弹一个对话框。"""
@@ -394,16 +482,36 @@ class ClassroomService:
         finally:
             self._remote_dialog_open = False
 
+    def detach_guard(self):
+        """只卸掉注入的课堂防护，保留学生端进程（退出前的“分离极域”）。"""
+        sessions = self._guard_sessions or ([self._guard] if self._guard else [])
+        if not sessions:
+            return False
+        try:
+            classroom.stop_guard(sessions)
+        except Exception as error:
+            self.window.logs.warning(CATEGORY, "分离极域失败", str(error))
+            return False
+        self._guard = None
+        self._guard_sessions = []
+        self._remote_timer.stop()
+        self._heartbeat_timer.stop()
+        if self.page is not None:
+            self.page.set_guard_state(False)
+        return True
+
     def stop_guard(self):
         """停止课堂防护并卸载 DLL。"""
         if self._guard is None:
             return
-        session = self._guard
+        session = self._guard_sessions or ([self._guard] if self._guard else [])
         self._guard = None
+        self._guard_sessions = []
         self._remote_timer.stop()
         self._remote_allow_all = False
         try:
-            session.deny_remote_all()
+            for item in session:
+                item.deny_remote_all()
             classroom.stop_guard(session)
         except Exception as error:
             self.window.logs.error(CATEGORY, "停止课堂防护失败", str(error))
@@ -501,7 +609,9 @@ class ClassroomService:
             self._apply_care_timer()
         if key == SETTINGS_GUARD_FLAGS and self._guard is not None:
             try:
-                self._guard.update(int(value))
+                self._guard.update(
+                    int(value), classroom.guard_extend(self.window.data_dir)
+                )
                 self.page.set_guard_state(True, int(value))
                 self._sync_remote_timer(int(value))
             except Exception as error:

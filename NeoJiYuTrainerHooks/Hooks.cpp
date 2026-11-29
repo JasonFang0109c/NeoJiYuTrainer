@@ -975,6 +975,577 @@ ConfirmDecision ShowCommandConfirm(const std::wstring& path,
 }
 
 // ---------------------------------------------------------------------------
+// 状态窗口与看门狗心跳
+// ---------------------------------------------------------------------------
+//
+// 行为对齐上游 JiYuTrainerHooks.cpp：
+//   MainWndProc（1753-1902 行）的三色指示灯、6666 ms 看门狗、2600 ms 自动滑出
+//   屏幕、WM_LBUTTONDOWN 拉回窗口、WM_TIMER 里 wcd 计数到 32768 归零；
+//   VSendMessageBack（571-603 行）里的心跳与 forceKill 分支、VBoom（561-570）。
+//
+// 差异：
+//   1. 上游用 FindWindow(L"JiYu Trainer Main Window") + WM_COPYDATA 通知主程序，
+//      本项目主程序走自己的共享内存约定，所以心跳计数直接写共享内存，由 Python
+//      侧轮询判断 DLL 是否还活着。标题也换成 NeoJiYuTrainer Guard Window，避免
+//      与上游同类窗口互相找到。
+//   2. 没有 .rc 资源，三色位图 IDB_BITMAP_RED/GREEN/GRRY 换成三个 STATIC 文字灯
+//      （● 运行 / ● 锁定 / ● 全屏），WM_CTLCOLORSTATIC 换文字色与底色表达灰/绿/红。
+//   3. 上游 VBoom 会先 ShellExecute 主程序 -r2 再自杀；这里拿不到主程序路径
+//      （GetModuleFileNameW(nullptr) 返回的是 StudentMain.exe），拉起主程序交给
+//      Python 侧，DLL 只负责 JiyuGuardBoom 自身退出。
+//
+// 远程指令 wchide：现有 Remote.h 通道只用于逐条命令的允许/拒绝（CreateProcess
+// 钩子写 PENDING，桌面端回 ALLOW/DENY），没有可承载"隐藏状态窗口"这类控制消息
+// 的语义，因此这里不接该指令，只保留 2600 ms 定时器自动滑出屏幕。
+
+const wchar_t kGuardClass[] = L"JiyuGuardStatusWindow";
+// 标题与上游 "JiYu Trainer Virus Window" 区分，避免两个实现互相 FindWindow。
+const wchar_t kGuardTitle[] = L"NeoJiYuTrainer Guard Window";
+const int kGuardTimerWatchDog = 10011;
+const int kGuardTimerAutoHide = 10012;
+const int kGuardTimerLightDelay = 10013;
+const int kGuardStatusRunning = 3001;
+const int kGuardStatusLock = 3002;
+const int kGuardStatusFakeFull = 3003;
+const int kGuardButtonHide = 3004;
+const int kGuardStatusHint = 3005;
+const UINT kGuardMessageDestroy = WM_APP + 51;
+
+enum GuardLightState {
+    kGuardLightGrey = 0,
+    kGuardLightGreen = 1,
+    kGuardLightRed = 2,
+};
+
+struct GuardLight {
+    int control;
+    const wchar_t* label;
+    volatile LONG state;
+};
+
+GuardLight g_guard_lights[3] = {
+    {kGuardStatusRunning, L"运行", kGuardLightGrey},
+    {kGuardStatusLock, L"锁定", kGuardLightGrey},
+    {kGuardStatusFakeFull, L"全屏", kGuardLightGrey},
+};
+
+const COLORREF kGuardTextColors[3] = {RGB(110, 110, 110), RGB(0, 128, 0),
+                                      RGB(190, 0, 0)};
+const COLORREF kGuardBackColors[3] = {RGB(242, 242, 242), RGB(226, 246, 226),
+                                      RGB(252, 228, 228)};
+
+// 策略结构 reserved 字段的位（见 Policy.h 的 JiyuGuardReservedFlags）。
+volatile LONG g_policy_reserved = 0;
+
+bool HasReservedFlag(unsigned int bit) {
+    return (static_cast<unsigned int>(
+                InterlockedCompareExchange(&g_policy_reserved, 0, 0)) &
+            bit) != 0;
+}
+
+HWND g_guard_hwnd = nullptr;
+HANDLE g_guard_thread = nullptr;
+DWORD g_guard_thread_id = 0;
+volatile LONG g_guard_stop = 0;
+volatile LONG g_guard_wd_count = 0;
+bool g_guard_class_registered = false;
+HBRUSH g_guard_brushes[3] = {nullptr, nullptr, nullptr};
+
+HANDLE g_heartbeat_mapping = nullptr;
+JiyuGuardHeartbeatHeader* g_heartbeat = nullptr;
+// 状态窗口的 DPI 缩放百分比（96 = 100%），WM_CREATE 时按窗口所在显示器取。
+UINT g_guard_dpi_percent = 100;
+HFONT g_guard_font = nullptr;
+
+int ScaleGuard(int value) {
+    return MulDiv(value, static_cast<int>(g_guard_dpi_percent), 100);
+}
+
+// 状态窗口用自己的字体（微软雅黑 UI），随 DPI 缩放；确认框仍用 SetControlFont。
+void SetGuardFont(HWND control) {
+    if (control == nullptr) {
+        return;
+    }
+    if (g_guard_font == nullptr) {
+        SetControlFont(control);
+        return;
+    }
+    SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_guard_font), TRUE);
+}
+
+// GetDpiForWindow 只有 Win10 1607+ 才有，动态取，取不到就按 96 DPI 处理。
+UINT QueryWindowDpi(HWND window) {
+    using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+    static GetDpiForWindowFn get_dpi = nullptr;
+    static bool resolved = false;
+    if (!resolved) {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        if (user32 != nullptr) {
+            get_dpi = reinterpret_cast<GetDpiForWindowFn>(
+                reinterpret_cast<void*>(GetProcAddress(user32, "GetDpiForWindow")));
+        }
+        resolved = true;
+    }
+    if (get_dpi == nullptr || window == nullptr) {
+        return 96;
+    }
+    UINT dpi = get_dpi(window);
+    return dpi == 0 ? 96 : dpi;
+}
+
+// 让状态窗口自己按显示器 DPI 缩放，避免宿主进程（StudentMain.exe）是 DPI 无关
+// 时被系统位图拉伸而糊掉。只影响本线程创建的窗口，不改宿主进程的整体设置。
+void EnableThreadDpiAwareness() {
+    using SetThreadDpiAwarenessContextFn = HANDLE(WINAPI*)(HANDLE);
+    static SetThreadDpiAwarenessContextFn set_context = nullptr;
+    static bool resolved = false;
+    if (!resolved) {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        if (user32 != nullptr) {
+            set_context = reinterpret_cast<SetThreadDpiAwarenessContextFn>(
+                reinterpret_cast<void*>(
+                    GetProcAddress(user32, "SetThreadDpiAwarenessContext")));
+        }
+        resolved = true;
+    }
+    if (set_context == nullptr) {
+        return;
+    }
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
+    set_context(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)));
+}
+
+void BuildGuardFont() {
+    if (g_guard_font != nullptr) {
+        DeleteObject(g_guard_font);
+        g_guard_font = nullptr;
+    }
+    g_guard_font = CreateFontW(
+        -ScaleGuard(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+}
+
+// DPI 变化后只挪现存控件，不重建，避免闪烁与焦点丢失。
+void RepositionGuardControls(HWND window, int width) {
+    const int margin = ScaleGuard(18);
+    for (int index = 0; index < 3; ++index) {
+        HWND control = GetDlgItem(window, g_guard_lights[index].control);
+        if (control == nullptr) {
+            continue;
+        }
+        MoveWindow(control, margin, ScaleGuard(14) + index * ScaleGuard(30),
+                   ScaleGuard(150), ScaleGuard(24), TRUE);
+        SetGuardFont(control);
+    }
+    HWND hint = GetDlgItem(window, kGuardStatusHint);
+    if (hint != nullptr) {
+        MoveWindow(hint, margin, ScaleGuard(108), ScaleGuard(220),
+                   ScaleGuard(20), TRUE);
+        SetGuardFont(hint);
+    }
+    HWND hide = GetDlgItem(window, kGuardButtonHide);
+    if (hide != nullptr) {
+        MoveWindow(hide, width - ScaleGuard(100), ScaleGuard(106),
+                   ScaleGuard(82), ScaleGuard(28), TRUE);
+        SetGuardFont(hide);
+    }
+}
+
+bool EnsureHeartbeat() {
+    if (g_heartbeat != nullptr) {
+        return true;
+    }
+    wchar_t name[64] = {};
+    swprintf_s(name, L"Local\\JiyuGuardHeartbeat_%lu", GetCurrentProcessId());
+    g_heartbeat_mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
+    if (g_heartbeat_mapping == nullptr) {
+        g_heartbeat_mapping = CreateFileMappingW(
+            INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+            sizeof(JiyuGuardHeartbeatHeader), name);
+    }
+    if (g_heartbeat_mapping == nullptr) {
+        return false;
+    }
+    auto* view = static_cast<unsigned char*>(
+        MapViewOfFile(g_heartbeat_mapping, FILE_MAP_ALL_ACCESS, 0, 0,
+                      sizeof(JiyuGuardHeartbeatHeader)));
+    if (view == nullptr) {
+        CloseHandle(g_heartbeat_mapping);
+        g_heartbeat_mapping = nullptr;
+        return false;
+    }
+    g_heartbeat = reinterpret_cast<JiyuGuardHeartbeatHeader*>(view);
+    // 首次建区时把 magic/version 写好，counter 置 1（0 专表示心跳已停止），
+    // reserved 置 0（正常）。已存在的区（重复 Install）不动 counter。
+    if (g_heartbeat->magic != JIYU_GUARD_HEARTBEAT_MAGIC ||
+        g_heartbeat->version != JIYU_GUARD_HEARTBEAT_VERSION) {
+        g_heartbeat->magic = JIYU_GUARD_HEARTBEAT_MAGIC;
+        g_heartbeat->version = JIYU_GUARD_HEARTBEAT_VERSION;
+        InterlockedExchange(&g_heartbeat->counter, 1);
+        InterlockedExchange(&g_guard_wd_count, 1);
+        g_heartbeat->reserved = JIYU_GUARD_HEARTBEAT_OK;
+    }
+    return true;
+}
+
+void CloseHeartbeat() {
+    // 卸载时 counter 归 0，Python 侧看到 0 就知道心跳已停。
+    if (g_heartbeat != nullptr) {
+        InterlockedExchange(&g_heartbeat->counter, 0);
+        UnmapViewOfFile(g_heartbeat);
+        g_heartbeat = nullptr;
+    }
+    if (g_heartbeat_mapping != nullptr) {
+        CloseHandle(g_heartbeat_mapping);
+        g_heartbeat_mapping = nullptr;
+    }
+}
+
+void WriteHeartbeat(unsigned int counter) {
+    if (!EnsureHeartbeat()) {
+        return;
+    }
+    InterlockedExchange(&g_heartbeat->counter, static_cast<LONG>(counter));
+}
+
+// Python 在心跳区 reserved 写 1 表示已判定失联；0 表示正常。
+bool HeartbeatMarkedLost() {
+    if (g_heartbeat == nullptr) {
+        return false;
+    }
+    return g_heartbeat->reserved == JIYU_GUARD_HEARTBEAT_LOST;
+}
+
+void SetGuardLight(int index, int state) {
+    if (index < 0 || index >= 3) {
+        return;
+    }
+    InterlockedExchange(&g_guard_lights[index].state, state);
+    if (g_guard_hwnd == nullptr) {
+        return;
+    }
+    HWND control = GetDlgItem(g_guard_hwnd, g_guard_lights[index].control);
+    if (control == nullptr) {
+        return;
+    }
+    wchar_t text[48] = {};
+    swprintf_s(text, L"● %s", g_guard_lights[index].label);
+    SetWindowTextW(control, text);
+    InvalidateRect(control, nullptr, TRUE);
+}
+
+// 等价上游 VBoom（561-570 行）：先拆状态窗口，再 PostQuitMessage + ExitProcess。
+//
+// 这里刻意不拉起主程序：GetModuleFileNameW(nullptr) 拿到的是被注入进程
+// （StudentMain.exe）的路径，不是主程序路径，猜出来只会拉起错的目标。拉起主程序
+// 加 -r2 由 Python 侧在判定失联时完成，DLL 只提供"被要求自杀"的能力。
+void BoomProcess() {
+    if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd)) {
+        if (GetCurrentThreadId() == g_guard_thread_id) {
+            DestroyWindow(g_guard_hwnd);
+        } else {
+            // DestroyWindow 只能由窗口所属线程调用，投递消息让它自己拆。
+            PostMessageW(g_guard_hwnd, kGuardMessageDestroy, 0, 0);
+            for (int wait = 0; wait < 100 && IsWindow(g_guard_hwnd); ++wait) {
+                Sleep(10);
+            }
+        }
+    }
+    PostQuitMessage(0);
+    ExitProcess(0);
+}
+
+void SlideGuardWindowOut(HWND window) {
+    RECT rc = {};
+    GetWindowRect(window, &rc);
+    SetWindowPos(window, 0, rc.left, -(rc.bottom - rc.top - 8), 0, 0,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+}
+
+void LayoutGuardControls(HWND window, int width) {
+    const int margin = ScaleGuard(18);
+    const int light_height = ScaleGuard(24);
+    const int light_gap = ScaleGuard(30);
+    for (int index = 0; index < 3; ++index) {
+        HWND control = CreateWindowExW(
+            0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT, margin,
+            ScaleGuard(14) + index * light_gap, ScaleGuard(150), light_height,
+            window,
+            reinterpret_cast<HMENU>(
+                static_cast<INT_PTR>(g_guard_lights[index].control)),
+            g_module, nullptr);
+        if (control != nullptr) {
+            SetGuardFont(control);
+        }
+        SetGuardLight(index, kGuardLightGrey);
+    }
+    HWND hint = CreateWindowExW(
+        0, L"STATIC", L"点击任意位置可拉回窗口", WS_CHILD | WS_VISIBLE | SS_LEFT,
+        margin, ScaleGuard(108), ScaleGuard(220), ScaleGuard(20), window,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardStatusHint)),
+        g_module, nullptr);
+    HWND hide = CreateWindowExW(
+        0, L"BUTTON", L"隐藏", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        width - ScaleGuard(100), ScaleGuard(106), ScaleGuard(82),
+        ScaleGuard(28), window,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardButtonHide)), g_module,
+        nullptr);
+    if (hint != nullptr) {
+        SetGuardFont(hint);
+    }
+    if (hide != nullptr) {
+        SetGuardFont(hide);
+    }
+}
+
+LRESULT CALLBACK GuardWindowProc(HWND window, UINT message, WPARAM wparam,
+                                 LPARAM lparam) {
+    switch (message) {
+    case WM_CREATE: {
+        g_guard_hwnd = window;
+        SetWindowTextW(window, kGuardTitle);
+        // 按窗口所在显示器的 DPI 缩放控件与字号，保证高 DPI 下不糊、不挤。
+        g_guard_dpi_percent = static_cast<UINT>(MulDiv(
+            100, static_cast<int>(QueryWindowDpi(window)), 96));
+        BuildGuardFont();
+        for (int index = 0; index < 3; ++index) {
+            if (g_guard_brushes[index] == nullptr) {
+                g_guard_brushes[index] =
+                    CreateSolidBrush(kGuardBackColors[index]);
+            }
+        }
+        RECT rc = {};
+        GetClientRect(window, &rc);
+        LayoutGuardControls(window, rc.right > 0 ? rc.right : ScaleGuard(360));
+        SetTimer(window, kGuardTimerWatchDog, 6666, nullptr);
+        SetTimer(window, kGuardTimerAutoHide, 2600, nullptr);
+        return 0;
+    }
+    case WM_DPICHANGED: {
+        // 拖到另一块不同缩放的显示器：重算比例、换字号、挪控件。
+        g_guard_dpi_percent = static_cast<UINT>(
+            MulDiv(100, static_cast<int>(HIWORD(wparam)), 96));
+        if (g_guard_dpi_percent < 50) {
+            g_guard_dpi_percent = 50;
+        }
+        if (g_guard_dpi_percent > 500) {
+            g_guard_dpi_percent = 500;
+        }
+        BuildGuardFont();
+        RECT rc = {};
+        GetClientRect(window, &rc);
+        RepositionGuardControls(window, rc.right > 0 ? rc.right : ScaleGuard(360));
+        return 0;
+    }
+    case WM_CTLCOLORSTATIC: {
+        HWND control = reinterpret_cast<HWND>(lparam);
+        if (control == nullptr) {
+            break;
+        }
+        const int id = GetDlgCtrlID(control);
+        for (int index = 0; index < 3; ++index) {
+            if (g_guard_lights[index].control != id) {
+                continue;
+            }
+            const int state = static_cast<int>(
+                InterlockedCompareExchange(&g_guard_lights[index].state, 0, 0));
+            const int safe_state = (state >= 0 && state <= 2) ? state : 0;
+            HDC dc = reinterpret_cast<HDC>(wparam);
+            SetTextColor(dc, kGuardTextColors[safe_state]);
+            SetBkColor(dc, kGuardBackColors[safe_state]);
+            if (g_guard_brushes[safe_state] == nullptr) {
+                g_guard_brushes[safe_state] =
+                    CreateSolidBrush(kGuardBackColors[safe_state]);
+            }
+            return reinterpret_cast<LRESULT>(g_guard_brushes[safe_state]);
+        }
+        break;
+    }
+    case WM_COMMAND: {
+        if (LOWORD(wparam) == kGuardButtonHide) {
+            SlideGuardWindowOut(window);
+            return 0;
+        }
+        break;
+    }
+    case WM_SYSCOMMAND: {
+        // 状态窗口不接受关闭按钮，只有 JiyuGuardBoom 能拆掉它。
+        if ((wparam & 0xFFF0) == SC_CLOSE) {
+            return 0;
+        }
+        break;
+    }
+    case WM_LBUTTONDOWN: {
+        RECT rc = {};
+        GetWindowRect(window, &rc);
+        if (rc.top < 0) {
+            SetWindowPos(window, 0, rc.left, 0, 0, 0,
+                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+        } else {
+            ReleaseCapture();
+            SendMessageW(window, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        }
+        return 0;
+    }
+    case WM_TIMER: {
+        if (wparam == kGuardTimerAutoHide) {
+            // 只跑一次：滑出屏幕顶部，然后按策略决定是否直接隐藏 / 关看门狗。
+            KillTimer(window, kGuardTimerAutoHide);
+            SlideGuardWindowOut(window);
+            if (HasReservedFlag(JIYU_GUARD_RESERVED_NO_VIRUS_WINDOW)) {
+                ShowWindow(window, SW_HIDE);
+            }
+            if (HasReservedFlag(JIYU_GUARD_RESERVED_DISABLE_WATCHDOG)) {
+                KillTimer(window, kGuardTimerWatchDog);
+            }
+            return 0;
+        }
+        if (wparam == kGuardTimerWatchDog) {
+            // 对齐上游：wdCount 到 32768 归零，再写心跳并闪运行灯。
+            LONG count = InterlockedIncrement(&g_guard_wd_count);
+            if (count > 32768) {
+                InterlockedExchange(&g_guard_wd_count, 0);
+                count = 0;
+            }
+            WriteHeartbeat(static_cast<unsigned int>(count));
+            if (g_heartbeat == nullptr) {
+                // 心跳通道建不起来时按红灯提示，不再闪绿。
+                SetGuardLight(0, kGuardLightRed);
+            } else {
+                SetGuardLight(0, kGuardLightGreen);
+                SetTimer(window, kGuardTimerLightDelay, 1000, nullptr);
+            }
+            const bool locked =
+                InterlockedCompareExchange(&g_locked, 0, 0) != 0;
+            const bool fake_full = g_fake_desktop != nullptr;
+            SetGuardLight(1, locked ? (fake_full ? kGuardLightGreen
+                                                 : kGuardLightRed)
+                                    : kGuardLightGrey);
+            SetGuardLight(2, fake_full ? kGuardLightGreen : kGuardLightGrey);
+            // 失联自检：Python 判定主程序失联后把心跳区 reserved 写成 1，
+            // forceKill 位有效时本地自杀。拉起主程序 -r2 由 Python 完成。
+            if (HeartbeatMarkedLost() &&
+                HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL)) {
+                BoomProcess();
+            }
+            return 0;
+        }
+        if (wparam == kGuardTimerLightDelay) {
+            // 绿灯闪一下回落灰色，等下一次看门狗心跳。
+            KillTimer(window, kGuardTimerLightDelay);
+            if (g_heartbeat != nullptr) {
+                SetGuardLight(0, kGuardLightGrey);
+            }
+            return 0;
+        }
+        break;
+    }
+    case kGuardMessageDestroy:
+        DestroyWindow(window);
+        return 0;
+    case WM_DESTROY:
+        KillTimer(window, kGuardTimerWatchDog);
+        KillTimer(window, kGuardTimerAutoHide);
+        KillTimer(window, kGuardTimerLightDelay);
+        for (int index = 0; index < 3; ++index) {
+            if (g_guard_brushes[index] != nullptr) {
+                DeleteObject(g_guard_brushes[index]);
+                g_guard_brushes[index] = nullptr;
+            }
+        }
+        g_guard_hwnd = nullptr;
+        PostQuitMessage(0);
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+bool RegisterGuardClass() {
+    if (g_guard_class_registered) {
+        return true;
+    }
+    WNDCLASSEXW window_class = {};
+    window_class.cbSize = sizeof(window_class);
+    window_class.lpfnWndProc = GuardWindowProc;
+    window_class.hInstance = g_module;
+    window_class.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    window_class.lpszClassName = kGuardClass;
+    if (RegisterClassExW(&window_class) == 0 &&
+        GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        return false;
+    }
+    g_guard_class_registered = true;
+    return true;
+}
+
+DWORD WINAPI GuardWindowThread(LPVOID parameter) {
+    (void)parameter;
+    // 只把本线程标成 Per-Monitor V2 感知：窗口按真实像素布局，不被系统位图拉伸，
+    // 也不影响宿主进程 StudentMain.exe 自己的 DPI 设置。
+    EnableThreadDpiAwareness();
+    if (!RegisterGuardClass()) {
+        return 0;
+    }
+    const int width = 360;
+    const int height = 156;
+    const int x = (ScreenWidth() - width) / 2;
+    // WS_EX_NOACTIVATE：点它不抢焦点、不影响被监视的课堂窗口；
+    // WS_EX_TOOLWINDOW：不出现在任务栏与 Alt+Tab 列表。
+    HWND window = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kGuardClass,
+        kGuardTitle, WS_POPUP | WS_CAPTION | WS_SYSMENU, x, 24, width, height,
+        nullptr, nullptr, g_module, nullptr);
+    if (window == nullptr) {
+        return 0;
+    }
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+
+    MSG message = {};
+    while (InterlockedCompareExchange(&g_guard_stop, 0, 0) == 0 &&
+           GetMessageW(&message, nullptr, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return 0;
+}
+
+bool StartGuardWindow() {
+    if (g_guard_thread != nullptr) {
+        return true;
+    }
+    InterlockedExchange(&g_guard_stop, 0);
+    g_guard_thread = CreateThread(nullptr, 0, GuardWindowThread, nullptr, 0,
+                                  &g_guard_thread_id);
+    if (g_guard_thread == nullptr) {
+        g_guard_thread_id = 0;
+        return false;
+    }
+    return true;
+}
+
+void StopGuardWindow() {
+    if (g_guard_thread == nullptr) {
+        return;
+    }
+    InterlockedExchange(&g_guard_stop, 1);
+    if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd)) {
+        PostMessageW(g_guard_hwnd, kGuardMessageDestroy, 0, 0);
+    }
+    if (g_guard_thread_id != 0) {
+        PostThreadMessageW(g_guard_thread_id, WM_QUIT, 0, 0);
+    }
+    WaitForSingleObject(g_guard_thread, 3000);
+    CloseHandle(g_guard_thread);
+    g_guard_thread = nullptr;
+    g_guard_thread_id = 0;
+    g_guard_hwnd = nullptr;
+}
+
+// ---------------------------------------------------------------------------
 // 远程命令共享内存通道（保留给无人值守/无会话场景）
 // ---------------------------------------------------------------------------
 
@@ -991,6 +1562,8 @@ void ReadPolicy() {
         if (policy->magic == JIYU_GUARD_POLICY_MAGIC &&
             policy->version == JIYU_GUARD_POLICY_VERSION) {
             InterlockedExchange(&g_flags, static_cast<LONG>(policy->flags));
+            InterlockedExchange(&g_policy_reserved,
+                                static_cast<LONG>(policy->reserved));
         }
         UnmapViewOfFile(policy);
     }
@@ -2208,7 +2781,9 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall() {
     EnsureRemoteChannel();
     g_fake_desktop = CreateFakeDesktop();
     OpenProtectedDeviceHandles();
+    EnsureHeartbeat();
     StartConfirmThread();
+    StartGuardWindow();
     g_scan_stop = 0;
     g_scan_thread = CreateThread(nullptr, 0, WindowScanThread, nullptr, 0, nullptr);
     g_installed = HookAll();
@@ -2219,10 +2794,12 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall() {
             CloseHandle(g_scan_thread);
             g_scan_thread = nullptr;
         }
+        StopGuardWindow();
         StopConfirmThread();
         UnhookAll();
         CloseProtectedDeviceHandles();
         CloseRemoteChannel();
+        CloseHeartbeat();
         if (g_fake_desktop != nullptr) {
             DestroyWindow(g_fake_desktop);
             g_fake_desktop = nullptr;
@@ -2242,11 +2819,13 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall() {
         CloseHandle(g_scan_thread);
         g_scan_thread = nullptr;
     }
+    StopGuardWindow();
     StopConfirmThread();
     StopGuardMenu();
     UnhookAll();
     CloseProtectedDeviceHandles();
     CloseRemoteChannel();
+    CloseHeartbeat();
     if (g_fake_desktop != nullptr) {
         DestroyWindow(g_fake_desktop);
         g_fake_desktop = nullptr;
@@ -2278,6 +2857,28 @@ extern "C" __declspec(dllexport) unsigned int JiyuGuardGetPolicy() {
 
 extern "C" __declspec(dllexport) unsigned int JiyuGuardHookMask() {
     return static_cast<unsigned int>(g_hooked & 0xFFFFFFFFull);
+}
+
+// 看门狗心跳当前计数：Python 轮询这个值是否变化，也供自测夹具直接读取。
+extern "C" __declspec(dllexport) unsigned int JiyuGuardHeartbeat() {
+    if (!EnsureHeartbeat()) {
+        return static_cast<unsigned int>(
+            InterlockedCompareExchange(&g_guard_wd_count, 0, 0));
+    }
+    return g_heartbeat->counter;
+}
+
+// 被要求自杀时等价上游 VBoom：先拆状态窗口再 ExitProcess。
+// 拉起主程序 -r2 由 Python 侧负责，见 BoomProcess 的注释。
+// 返回 1 表示已发起自杀（函数不会返回），返回 0 表示 forceKill /
+// autoForceKill 两个扩展位都没打开，因此按未启用处理、不动宿主进程。
+extern "C" __declspec(dllexport) int JiyuGuardBoom() {
+    if (!HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL) &&
+        !HasReservedFlag(JIYU_GUARD_RESERVED_AUTO_FORCE_KILL)) {
+        return 0;
+    }
+    BoomProcess();
+    return 1;
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {

@@ -66,6 +66,56 @@ SWITCH_TRUE_VALUES = ("true", "1", "yes", "on")
 
 SWITCH_FALSE_VALUES = ("false", "0", "no", "off")
 
+DEFAULT_DISABLE_DRIVER = False
+
+DISABLE_DRIVER_SETTINGS_KEY = "core/app/disable_driver"
+
+SELF_PROTECT_SETTINGS_KEY = "core/app/self_protect"
+
+DEFAULT_SELF_PROTECT = True
+
+AUTO_FORCE_KILL_SETTINGS_KEY = "core/app/auto_force_kill"
+
+DEFAULT_AUTO_FORCE_KILL = False
+
+SHOW_TRAY_ICON_SETTINGS_KEY = "core/app/show_tray_icon"
+
+DEFAULT_SHOW_TRAY_ICON = True
+
+DISABLE_WATCHDOG_SETTINGS_KEY = "core/app/disable_watchdog"
+
+DEFAULT_DISABLE_WATCHDOG = False
+
+INJECT_MASTER_HELPER_SETTINGS_KEY = "core/app/inject_master_helper"
+
+DEFAULT_INJECT_MASTER_HELPER = False
+
+INJECT_PROC_HELPER_SETTINGS_KEY = "core/app/inject_proc_helper"
+
+DEFAULT_INJECT_PROC_HELPER = False
+
+KILL_MODE_SETTINGS_KEY = "core/app/kill_mode"
+
+KILL_MODE_TERMINATE = "TerminateProcess"
+
+KILL_MODE_NT = "NtTerminateProcess"
+
+KILL_MODE_KERNEL = "KernelMode"
+
+KILL_MODES = (KILL_MODE_TERMINATE, KILL_MODE_NT, KILL_MODE_KERNEL)
+
+KILL_MODE_LABELS = {
+    KILL_MODE_TERMINATE: "TerminateProcess（用户态，最温和）",
+    KILL_MODE_NT: "NtTerminateProcess（原生调用，推荐）",
+    KILL_MODE_KERNEL: "KernelMode（内核驱动强杀）",
+}
+
+DEFAULT_KILL_MODE = KILL_MODE_NT
+
+TOP_MOST_SETTINGS_KEY = "gui/window/top_most"
+
+DEFAULT_TOP_MOST = False
+
 CLOSE_BEHAVIOR_TRAY = "tray"
 
 CLOSE_BEHAVIOR_QUIT = "quit"
@@ -113,6 +163,22 @@ def normalize_switch(value, default):
     if text in SWITCH_FALSE_VALUES:
         return False
     return default
+
+
+def normalize_kill_mode(value):
+    """把设置值转换为受支持的结束进程方式。
+
+    Args:
+        value: 从 ``settings.json`` 读出的方式标识或显示名。
+
+    Returns:
+        str: ``KILL_MODES`` 中的标识，无法识别时退回默认的原生调用。
+    """
+    text = str(value or "").strip()
+    for mode in KILL_MODES:
+        if text == mode or text.casefold() == KILL_MODE_LABELS[mode].casefold():
+            return mode
+    return DEFAULT_KILL_MODE
 
 
 def normalize_theme_accent(value):

@@ -14,10 +14,12 @@ class FakeChannel:
     def __init__(self, pid):
         self.pid = pid
         self.flags = []
+        self.extends = []
         self.closed = False
 
-    def update(self, flags):
+    def update(self, flags, extend=0):
         self.flags.append(int(flags))
+        self.extends.append(int(extend))
 
     def close(self):
         self.closed = True

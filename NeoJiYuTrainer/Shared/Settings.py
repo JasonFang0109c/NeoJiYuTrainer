@@ -36,6 +36,30 @@ SETTINGS_COMMENTS = {
     "core/classroom/guard_flags": (
         "课堂防护位：1 阻止屏幕监视、2 阻止远程控制、4 禁止关闭窗口、8 禁止结束进程",
     ),
+    "core/app/disable_driver": (
+        "高级配置：true 时本次运行不加载内核驱动，内核强杀与自保护都失效",
+    ),
+    "core/app/self_protect": (
+        "高级配置：true 时启动后让驱动保护本程序进程，防止被极域结束",
+    ),
+    "core/app/auto_force_kill": (
+        "高级配置：true 时课堂防护一旦发现被关闭就立即结束学生端",
+    ),
+    "core/app/show_tray_icon": ("高级配置：false 时不创建系统托盘图标",),
+    "core/app/disable_watchdog": (
+        "高级配置：true 时关掉课堂防护心跳，主程序不再因失联重启自己",
+    ),
+    "core/app/inject_master_helper": (
+        "高级配置：true 时课堂防护同时注入极域教师端辅助进程 MasterHelper.exe",
+    ),
+    "core/app/inject_proc_helper": (
+        "高级配置：true 时课堂防护同时注入 ProcHelper64.exe",
+    ),
+    "core/app/kill_mode": (
+        "结束学生端方式：TerminateProcess 温和、NtTerminateProcess 原生调用、"
+        "KernelMode 内核强杀",
+    ),
+    "gui/window/top_most": ("主窗口是否保持置顶",),
     "gui/notice/accepted": ("使用须知是否已经确认过：true 之后再次启动不再弹出",),
     "gui/window/close_behavior": ("关闭窗口行为：tray 保留在系统托盘，quit 直接退出",),
     "gui/window/first_close_prompt_shown": (

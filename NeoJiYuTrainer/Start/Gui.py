@@ -58,6 +58,20 @@ USAGE_NOTICE_TEXT = (
 # 首次启动需要用户逐字输入的确认语句，内容与提示文字完全一致才算读过。
 USAGE_NOTICE_CONFIRM_PHRASE = "我已阅读并同意上述声明"
 
+# 对应上游 -r1/-r2/-r3 三种“重新起来”的方式，启动后弹一次说明。
+STARTUP_NOTICE_TEXTS = {
+    "crash": (
+        "启动提示",
+        "刚才软件进程意外退出，已经重新启动。\n"
+        "如果反复出现，请查看运行日志与崩溃报告。",
+    ),
+    "lost": (
+        "启动提示",
+        "刚才意外与学生端失去联系，已重新启动软件主进程。\n课堂防护需要重新启用。",
+    ),
+    "restart": ("启动提示", "软件已重新启动。"),
+}
+
 
 def single_instance_key():
     """生成当前用户的单实例标识，避免多用户会话互相阻塞。"""
@@ -207,6 +221,18 @@ def configure_application(application):
     setThemeColor(QColor("#0067c0"), save=False)
 
 
+def startup_notice(kind):
+    """按 ``-r1``/``-r2``/``-r3`` 返回要显示的启动提示文案。
+
+    Args:
+        kind: ``crash``、``lost`` 或 ``restart``，来自入口层的参数映射。
+
+    Returns:
+        tuple[str, str] | None: ``(标题, 正文)``；未知取值返回 None。
+    """
+    return STARTUP_NOTICE_TEXTS.get(kind)
+
+
 def usage_notice_accepted(settings=None):
     """读取存储目录里的记录，判断使用须知是否已经确认过。
 
@@ -302,8 +328,12 @@ def confirm_usage_notice(settings=None, parent=None):
     return accepted
 
 
-def main():
+def main(notice=None):
     """启动图形界面，返回进程退出码。
+
+    Args:
+        notice: 入口层识别出的启动提示（``crash``/``lost``/``restart``），
+            在主窗口显示后弹一次；None 表示正常启动。
 
     Returns:
         int: 进程退出码。
@@ -333,7 +363,7 @@ def main():
     # 关闭清理完成后再退出事件循环：从托盘退出时窗口是隐藏的，
     # 仅靠 Qt 的“最后一个窗口关闭”规则不足以让 exec() 返回。
     window.quitRequested.connect(application.quit)
-    install_exception_logging(window.logs)
+    install_exception_logging(window.logs, relaunch=window.restart_after_crash)
     report = Crash.pending_report(data_directory)
     if report is not None:
         window._notify(
@@ -353,6 +383,11 @@ def main():
         "主窗口已显示，进入事件循环",
         "单实例标识：%s；Python：%s" % (instance.key, sys.version.split()[0]),
     )
+    if notice is not None:
+        text = startup_notice(notice)
+        if text is not None:
+            window._notify(text[0], text[1], "警告" if notice != "restart" else "信息")
+            window.logs.info("应用", "启动提示", text[1].replace("\n", " "))
     result = application.exec()
     window.logs.info("应用", "事件循环已结束", "退出码：%s" % result)
     window.quit_application()
@@ -369,14 +404,25 @@ def main():
     return result
 
 
-def install_exception_logging(store):
-    """把未捕获异常写入运行日志，保留原始异常钩子行为。"""
+def install_exception_logging(store, relaunch=None):
+    """把未捕获异常写入运行日志，保留原始异常钩子行为。
+
+    Args:
+        store: 运行日志存储。
+        relaunch: 可选的“意外退出后重新拉起”回调，对应上游 ``-r1``；None 表示
+            只记录不重启。
+
+    Returns:
+        callable: 被替换下来的原始异常钩子。
+    """
     previous_hook = sys.excepthook
 
     def handle_exception(exception_type, exception, tb):
         try:
             details = "".join(traceback.format_exception(exception_type, exception, tb))
             store.error("应用", "未捕获异常：%s" % exception, details)
+            if relaunch is not None:
+                relaunch()
         finally:
             previous_hook(exception_type, exception, tb)
 
