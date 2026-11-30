@@ -725,6 +725,13 @@ const int kConfirmButtonAllow = 1001;
 const int kConfirmButtonDeny = 1002;
 const int kConfirmButtonAllowAll = 1003;
 const int kConfirmCheckSession = 1004;
+const int kConfirmCheckBandAll = 1005;
+const UINT_PTR kConfirmTimerCountdown = 2001;
+
+// 对话框里勾选“拒绝极域继续运行任何程序”后置位；策略位里的 BandAllRunOp
+// 来自 Python，两者任一为真都静默拒绝。
+volatile LONG g_band_all_run_override = 0;
+int g_confirm_seconds = 30;
 
 CRITICAL_SECTION g_confirm_lock;
 bool g_confirm_lock_ready = false;
@@ -761,7 +768,8 @@ void UnlockKeyboardWithLibTDMaster() {
     }
 }
 
-void SetControlFont(HWND control) {    SendMessageW(control, WM_SETFONT,
+void SetControlFont(HWND control) {
+    SendMessageW(control, WM_SETFONT,
                  reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
 }
 
@@ -780,6 +788,10 @@ void FinalizeConfirm(ConfirmDecision decision) {
     }
     g_confirm_finalized = true;
     ConfirmRequest* request = g_confirm_current;
+    if (g_confirm_hwnd != nullptr &&
+        IsDlgButtonChecked(g_confirm_hwnd, kConfirmCheckBandAll) == BST_CHECKED) {
+        InterlockedExchange(&g_band_all_run_override, 1);
+    }
     if (decision != kConfirmDeny) {
         if (IsDlgButtonChecked(g_confirm_hwnd, kConfirmCheckSession) == BST_CHECKED) {
             InterlockedExchange(&g_allow_all_session, 1);
@@ -817,27 +829,32 @@ void LayoutConfirmControls(HWND window) {
                                    reinterpret_cast<HMENU>(
                                        static_cast<INT_PTR>(kConfirmCheckSession)),
                                    g_module, nullptr);
+    HWND band_all = CreateWindowExW(
+        0, L"BUTTON", L"拒绝极域继续运行任何程序", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+        margin, 176, 360, 24, window,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kConfirmCheckBandAll)),
+        g_module, nullptr);
     HWND allow = CreateWindowExW(0, L"BUTTON", L"允许本次",
                                  WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                 292, 190, 90, 32, window,
+                                 292, 216, 90, 32, window,
                                  reinterpret_cast<HMENU>(
                                      static_cast<INT_PTR>(kConfirmButtonAllow)),
                                  g_module, nullptr);
     HWND deny = CreateWindowExW(0, L"BUTTON", L"拒绝",
                                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                392, 190, 90, 32, window,
+                                392, 216, 90, 32, window,
                                 reinterpret_cast<HMENU>(
                                     static_cast<INT_PTR>(kConfirmButtonDeny)),
                                 g_module, nullptr);
     HWND allow_all = CreateWindowExW(0, L"BUTTON", L"允许全部运行",
                                      WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                     492, 190, 100, 32, window,
+                                     492, 216, 100, 32, window,
                                      reinterpret_cast<HMENU>(
                                          static_cast<INT_PTR>(kConfirmButtonAllowAll)),
                                      g_module, nullptr);
 
-    for (HWND control : {hint, param_hint, path, params, session, allow, deny,
-                         allow_all}) {
+    for (HWND control : {hint, param_hint, path, params, session, band_all, allow,
+                         deny, allow_all}) {
         SetControlFont(control);
     }
     if (g_confirm_current != nullptr) {
@@ -852,7 +869,24 @@ LRESULT CALLBACK ConfirmWindowProc(HWND window, UINT message, WPARAM wparam,
     case WM_CREATE:
         g_confirm_hwnd = window;
         LayoutConfirmControls(window);
+        g_confirm_seconds = 30;
+        SetTimer(window, kConfirmTimerCountdown, 1000, nullptr);
+        SetWindowTextW(GetDlgItem(window, kConfirmButtonDeny), L"拒绝 (30)");
         return 0;
+    case WM_TIMER:
+        if (wparam == kConfirmTimerCountdown) {
+            if (g_confirm_seconds > 0) {
+                --g_confirm_seconds;
+                wchar_t text[24] = {};
+                swprintf_s(text, L"拒绝 (%d)", g_confirm_seconds);
+                SetWindowTextW(GetDlgItem(window, kConfirmButtonDeny), text);
+            }
+            if (g_confirm_seconds <= 0) {
+                FinalizeConfirm(kConfirmDeny);
+            }
+            return 0;
+        }
+        break;
     case WM_COMMAND:
         switch (LOWORD(wparam)) {
         case kConfirmButtonAllow:
@@ -872,6 +906,7 @@ LRESULT CALLBACK ConfirmWindowProc(HWND window, UINT message, WPARAM wparam,
         FinalizeConfirm(kConfirmDeny);
         return 0;
     case WM_DESTROY:
+        KillTimer(window, kConfirmTimerCountdown);
         g_confirm_hwnd = nullptr;
         PostQuitMessage(0);
         return 0;
@@ -960,7 +995,7 @@ DWORD WINAPI ConfirmThreadProc(LPVOID parameter) {
         }
 
         const int width = 626;
-        const int height = 280;
+        const int height = 300;
         const int x = (ScreenWidth() - width) / 2;
         const int y = (ScreenHeight() - height) / 2;
         HWND window = CreateWindowExW(
@@ -1886,10 +1921,9 @@ bool EvaluateProcessStart(LPCWSTR application, LPCWSTR command_line) {
     const std::wstring lower = ToLowerString(exe);
     const std::wstring params = command_line != nullptr ? command_line : L"";
 
-    // tdchalk.exe 是极域的课堂画笔工具，任何模式下都直接拒绝。
-    if (ContainsText(lower, L"tdchalk.exe")) {
-        return false;
-    }
+    // 上游顺序：AllowAllRunOp 直接放行，shutdown.exe 单独询问，常见输入法/
+    // 资源管理器/白名单放行，tdchalk.exe 硬拒绝，BandAllRunOp 静默拒绝，
+    // 其余才弹确认框。
     if (SessionAllowsAll()) {
         return true;
     }
@@ -1898,6 +1932,13 @@ bool EvaluateProcessStart(LPCWSTR application, LPCWSTR command_line) {
     }
     if (IsBenignProcess(lower) || IsWhitelisted(exe)) {
         return true;
+    }
+    if (ContainsText(lower, L"tdchalk.exe")) {
+        return false;
+    }
+    if (HasReservedFlag(JIYU_GUARD_RESERVED_BAND_ALL_RUN) ||
+        InterlockedCompareExchange(&g_band_all_run_override, 0, 0) != 0) {
+        return false;
     }
     return ConfirmOrRemote(exe.empty() ? L"(unknown)" : exe, params);
 }

@@ -64,6 +64,7 @@ class ClassroomServiceTests(OfflineCase):
                 "guard_flags": classroom.DEFAULT_GUARD_FLAGS,
                 "hide_control_window": True,
                 "allow_run_operations": False,
+                "band_all_run_operations": True,
             },
         )
 

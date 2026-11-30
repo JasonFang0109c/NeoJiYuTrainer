@@ -86,6 +86,8 @@ GUARD_EXT_DISABLE_WATCHDOG = 1 << 2
 GUARD_EXT_AUTO_FORCE_KILL = 1 << 3
 # 对应上游 AllowAllRunOp：置位后教师发起的程序与命令不再逐条询问。
 GUARD_EXT_ALLOW_RUN = 1 << 4
+# 对应上游 BandAllRunOp：除白名单外静默拒绝教师启动的程序。
+GUARD_EXT_BAND_ALL_RUN = 1 << 5
 
 # 心跳共享内存：DLL 每 ``HEARTBEAT_INTERVAL_MS`` 毫秒把计数器加一，
 # 桌面端只读打开，用来判断注入进去的钩子是否还在运行。

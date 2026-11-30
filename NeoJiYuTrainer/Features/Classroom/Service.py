@@ -12,6 +12,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_ALLOW_RUN,
     DEFAULT_ALLOW_TOP,
     DEFAULT_AUTO_REPAIR,
+    DEFAULT_BAND_ALL_RUN,
     DEFAULT_GUARD_FLAGS,
     DEFAULT_HIDE_BLACK_SCREEN,
     DEFAULT_HIDE_CONTROL_WINDOW,
@@ -21,6 +22,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
+    SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_BLACK_SCREEN,
     SETTINGS_HIDE_CONTROL_WINDOW,
@@ -104,6 +106,10 @@ def load_options(data_dir=None):
         ),
         "allow_run_operations": _as_bool(
             store.value(SETTINGS_ALLOW_RUN, DEFAULT_ALLOW_RUN), DEFAULT_ALLOW_RUN
+        ),
+        "band_all_run_operations": _as_bool(
+            store.value(SETTINGS_BAND_ALL_RUN, DEFAULT_BAND_ALL_RUN),
+            DEFAULT_BAND_ALL_RUN,
         ),
     }
 
@@ -462,6 +468,8 @@ def guard_extend(data_dir=None):
         extend |= guard.GUARD_EXT_DO_NOT_SHOW_WINDOW
     if options.get("allow_run_operations", DEFAULT_ALLOW_RUN):
         extend |= guard.GUARD_EXT_ALLOW_RUN
+    if options.get("band_all_run_operations", DEFAULT_BAND_ALL_RUN):
+        extend |= guard.GUARD_EXT_BAND_ALL_RUN
     return extend
 
 

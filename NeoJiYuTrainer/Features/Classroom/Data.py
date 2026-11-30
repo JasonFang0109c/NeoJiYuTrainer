@@ -28,6 +28,8 @@ SETTINGS_GUARD_FLAGS = "core/classroom/guard_flags"
 SETTINGS_HIDE_CONTROL_WINDOW = "core/classroom/hide_control_window"
 # 对应上游 AllowAllRunOp：打开后不再逐条确认教师发起的程序与命令。
 SETTINGS_ALLOW_RUN = "core/classroom/allow_run_operations"
+# 对应上游 BandAllRunOp：打开后除白名单外静默拒绝教师发起的程序。
+SETTINGS_BAND_ALL_RUN = "core/classroom/band_all_run_operations"
 
 DEFAULT_AUTO_REPAIR = True
 # 上游默认 3100 毫秒查一次窗口，这里取整成 3 秒。
@@ -40,6 +42,8 @@ DEFAULT_HIDE_BLACK_SCREEN = True
 DEFAULT_HIDE_CONTROL_WINDOW = True
 # 上游 AllowAllRunOp 默认 FALSE，也就是默认逐条询问。
 DEFAULT_ALLOW_RUN = False
+# 上游 Hook 侧 BandAllRunOp 默认 TRUE：不弹框，直接拒绝教师启动的程序。
+DEFAULT_BAND_ALL_RUN = True
 # 课堂防护位与 NeoJiYuTrainerHooks/Policy.h 的 JIYU_GUARD_* 一一对应。
 # 默认值与上游「程序配置」一致：允许屏幕监视，阻止远程控制，禁止关闭窗口
 # 与结束进程；监控远程命令默认不开，需要逐条询问时自己勾。
@@ -62,6 +66,7 @@ OPTION_NAMES = {
     SETTINGS_GUARD_FLAGS: "guard_flags",
     SETTINGS_HIDE_CONTROL_WINDOW: "hide_control_window",
     SETTINGS_ALLOW_RUN: "allow_run_operations",
+    SETTINGS_BAND_ALL_RUN: "band_all_run_operations",
 }
 
 # 极域把卸载密码放在 Uninstall\e-Learning Class V6.0 之外的另一个键。
