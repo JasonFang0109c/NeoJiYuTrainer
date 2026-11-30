@@ -38,7 +38,8 @@ void MsgCenterSendHWNDS(HWND fromHWnd)
 	{
 		HWND hWnd = (*testiterator);
 		WCHAR str[65];
-		swprintf_s(str, L"hw:%d", (LONG)hWnd);
+		// x64 的 HWND 超过 32 位，必须按指针宽度发，否则注入端会拿到截断值。
+		swprintf_s(str, L"hw:%p", (void*)hWnd);
 		MsgCenterSendToVirus(str, fromHWnd);
 	}
 	jiyuWnds.clear();

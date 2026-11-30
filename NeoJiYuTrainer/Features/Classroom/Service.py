@@ -119,20 +119,55 @@ def save_option(key, value, data_dir=None):
     store.sync()
     if key in (SETTINGS_INTERVAL, SETTINGS_AUTO_REPAIR):
         sync_repair_interval(data_dir)
+    else:
+        write_host_ini(data_dir)
+        Native.reload_settings()
     return {
         "ok": store.status() == STATUS_NO_ERROR,
         "message": store.message,
     }
 
 
+def write_host_ini(data_dir=None):
+    """把宿主与注入端要读的课堂助手设置写成上游格式的 INI。
+
+    上游 TrainerWorker 与 Hook DLL 都读 ``JiYuTrainer.ini`` 的 ``[JTSettings]``；
+    本项目界面设置存在 ``settings.json``，所以在启动宿主或保存设置时把相关
+    键同步一份到 ``Data/NeoJiYuTrainer.ini``，避免宿主继续用默认值。
+    """
+    options = load_options(data_dir)
+    store = portable_settings(data_dir)
+    path = store.path.with_name("NeoJiYuTrainer.ini")
+    interval = int(options["interval"]) * 1000 if options["auto_repair"] else 0
+    values = (
+        ("AutoIncludeFullWindow", options["include_fullscreen"]),
+        ("AllowGbTop", options["allow_top"]),
+        ("CKInterval", interval),
+    )
+    lines = ["[JTSettings]"]
+    for name, value in values:
+        if isinstance(value, bool):
+            text = "TRUE" if value else "FALSE"
+        else:
+            text = str(int(value))
+        lines.append("%s=%s" % (name, text))
+    try:
+        path.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
+    except OSError:
+        return False
+    return True
+
+
 def sync_repair_interval(data_dir=None):
     """把「自动看护间隔」下推给宿主的 CKInterval 定时器。
 
-    上游在 ``InitSettings`` 里读 ``CKInterval`` 后 ``SetTimer``；这里配置
-    只存 ``settings.json``，所以由界面在保存或启用防护时告诉宿主。
+    上游在 ``InitSettings`` 里读 ``CKInterval`` 后 ``SetTimer``；这里同时写
+    宿主的 INI，再让它重读，保证窗口规则与界面开关一致。
     """
+    write_host_ini(data_dir)
     options = load_options(data_dir)
     milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
+    Native.reload_settings()
     return Native.set_interval(milliseconds)
 
 
@@ -293,6 +328,9 @@ def auto_tick(data_dir=None):
 def toggle_fake_full(enabled, data_dir=None):
     """开关假全屏。
 
+    上游只在极域已经锁屏/锁键时才允许进入假全屏；宿主没有启动时退回
+    注入端直接铺满，保留没有宿主时的可用性。
+
     Args:
         enabled: True 把广播窗口铺满并置顶，False 还原成居中窗口。
 
@@ -302,14 +340,19 @@ def toggle_fake_full(enabled, data_dir=None):
     options = load_options(data_dir)
     pid = student_pid()
     active = _require_session(pid)
-    windows.dll_set_fake_full(
-        active,
-        pid,
-        enabled,
-        options["allow_top"],
-        options["hide_black_screen"],
-        options["include_fullscreen"],
-    )
+    if Native.available() and Native.running():
+        actual = Native.fake_full(enabled)
+        if enabled and not actual:
+            raise RuntimeError("极域尚未锁屏/锁键，按上游规则不能开启假全屏")
+    else:
+        windows.dll_set_fake_full(
+            active,
+            pid,
+            enabled,
+            options["allow_top"],
+            options["hide_black_screen"],
+            options["include_fullscreen"],
+        )
     return {
         "enabled": bool(enabled),
         "windows": collect(pid, options, active),
@@ -322,14 +365,17 @@ def set_topmost(enabled, data_dir=None):
     options = load_options(data_dir)
     pid = student_pid()
     active = _require_session(pid)
-    windows.dll_set_topmost(
-        active,
-        pid,
-        enabled,
-        options["allow_top"],
-        options["hide_black_screen"],
-        options["include_fullscreen"],
-    )
+    if Native.available() and Native.running():
+        Native.topmost(enabled)
+    else:
+        windows.dll_set_topmost(
+            active,
+            pid,
+            enabled,
+            options["allow_top"],
+            options["hide_black_screen"],
+            options["include_fullscreen"],
+        )
     return {
         "topmost": bool(enabled),
         "windows": collect(pid, options, active),

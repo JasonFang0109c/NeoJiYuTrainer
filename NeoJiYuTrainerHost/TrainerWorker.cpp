@@ -140,9 +140,10 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
 				if (_Callback) _Callback->OnBeforeSendStartConf();
 				UpdateState();
 
-				//HS 
-				FAST_STR_BINDER(str, L"hs:%ld", 32, (ULONG_PTR)hWndMain);
-				SendMessageToVirus(str);
+				//HS
+				WCHAR hs[64];
+				swprintf_s(hs, L"hs:%p", (void*)hWndMain);
+				SendMessageToVirus(hs);
 			}
 			else if (arr[1] == L"immck") {
 				currentLogger->LogInfo(L"Receive  immck message ");
@@ -968,6 +969,18 @@ bool TrainerWorkerInternal::UnLoadJiYuProtectDriver()
 	return false;
 }
 
+bool TrainerWorkerInternal::SetFakeFull(bool fk)
+{
+	// 上游 SwitchFakeFull 只允许在极域锁屏/锁键时进入假全屏；这里改成
+	// 幂等的“设置”语义，界面重复点同一个状态不会来回翻转。
+	if (fk == _FakeFull) return _FakeFull;
+	if (fk && !_StudentMainRunningLock) return false;
+	_FakeFull = fk;
+	SendMessageToVirus(fk ? L"hk:fkfull:true" : L"hk:fkfull:false");
+	FakeFull(fk);
+	return _FakeFull;
+}
+
 bool TrainerWorkerInternal::SwitchFakeFull()
 {
 	if (_FakeFull) { 
@@ -1135,7 +1148,7 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
 }
 bool TrainerWorkerInternal::CheckWindowTextIsGb(const wchar_t* text) {
 	return StringHlp::StrContainsW(text, L"广播", nullptr) || StringHlp::StrContainsW(text, L"演示", nullptr)
-		|| StringHlp::StrContainsW(text, L"共享", nullptr)
+		|| StringHlp::StrContainsW(text, L"共享", nullptr) || StringHlp::StrContainsW(text, L"共享屏幕", nullptr)
 		|| StringHlp::StrEqualW(text, L"屏幕演播室窗口");
 }
 

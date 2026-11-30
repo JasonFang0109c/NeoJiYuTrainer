@@ -1,6 +1,8 @@
 // 无界面宿主：实现上游 App.cpp 里与内核驱动相关的这部分。
 #include "App.h"
 
+#include <shellapi.h>
+
 #include "DriverLoader.h"
 #include "TrainerWorker.h"
 
@@ -24,6 +26,21 @@ public:
 	void OnUpdateStudentMainInfo(bool running, LPCWSTR fullPath, DWORD pid, bool byuser) override
 	{
 		InterlockedExchange(&g_hostPid, (LONG)pid);
+	}
+	void OnAllowGbTop() override
+	{
+		// 上游 MainWindow::OnAllowGbTop 无询问，直接把 AllowGbTop 置真并保存。
+		if (g_hostWorker != nullptr) {
+			g_hostWorker->SetAllowGbTop(true);
+		}
+		if (currentApp != nullptr && currentApp->GetSettings() != nullptr) {
+			currentApp->GetSettings()->SetSettingBool(L"AllowGbTop", true);
+		}
+	}
+	void OnShowHelp() override
+	{
+		ShellExecuteW(nullptr, L"open", L"https://github.com/imengyu/JiYuTrainer",
+		              nullptr, nullptr, SW_SHOWNORMAL);
 	}
 	HWND GetMainHWND() override { return g_hostWindow; }
 };
@@ -129,8 +146,7 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 	case WM_APP + 16:
 		return g_hostWorker ? g_hostWorker->TakeWindowCount() : 0;
 	case WM_APP + 7:
-		if (g_hostWorker) g_hostWorker->ApplyFakeFull(wParam != 0);
-		return 1;
+		return (g_hostWorker && g_hostWorker->SetFakeFull(wParam != 0)) ? 1 : 0;
 	case WM_APP + 8:
 		if (g_hostWorker) g_hostWorker->ApplyTopmost(wParam != 0);
 		return 1;
@@ -166,6 +182,9 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 		return 1;
 	case WM_APP + 19:
 		if (g_hostWorker) g_hostWorker->DetachInjectedStudent();
+		return 1;
+	case WM_APP + 20:
+		if (g_hostWorker) g_hostWorker->ReloadSettings();
 		return 1;
 	case WM_COPYDATA: {
 		// 上游注入端用 WM_COPYDATA 发 hkb:succ、hkb:jyk、hkb:gbmfull 等文本，

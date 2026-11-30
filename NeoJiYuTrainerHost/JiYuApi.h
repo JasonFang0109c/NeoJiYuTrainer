@@ -49,6 +49,8 @@ __declspec(dllexport) int JiyuClassroomAttach(unsigned long pid);
 __declspec(dllexport) void JiyuClassroomDetach(void);
 // 把主程序路径与 INI 路径发给注入端，对应上游 hk:path / hk:inipath。
 __declspec(dllexport) int JiyuClassroomAnnounce(void);
+// 重新读取 Data/NeoJiYuTrainer.ini 里的课堂助手设置。
+__declspec(dllexport) int JiyuClassroomReloadSettings(void);
 __declspec(dllexport) int JiyuClassroomStop(void);
 __declspec(dllexport) int JiyuClassroomRunning(void);
 __declspec(dllexport) long JiyuClassroomStudentPid(void);

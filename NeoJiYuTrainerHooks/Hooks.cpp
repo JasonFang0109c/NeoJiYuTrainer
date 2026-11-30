@@ -89,12 +89,13 @@ bool SendHostMessage(const wchar_t* text) {
 void HandleHostMessage(const std::wstring& text) {
     if (text.rfind(L"hs:", 0) == 0) {
         g_host_hwnd = reinterpret_cast<HWND>(
-            static_cast<LONG_PTR>(_wtol(text.c_str() + 3)));
+            static_cast<LONG_PTR>(wcstoull(text.c_str() + 3, nullptr, 16)));
         return;
     }
     if (text.rfind(L"hw:", 0) == 0 || text.rfind(L"hwf:", 0) == 0) {
         const wchar_t* value = text.c_str() + (text[2] == L':' ? 3 : 4);
-        HWND window = reinterpret_cast<HWND>(static_cast<LONG_PTR>(_wtol(value)));
+        HWND window = reinterpret_cast<HWND>(
+            static_cast<LONG_PTR>(wcstoull(value, nullptr, 16)));
         if (IsWindow(window)) {
             AddTrackedWindow(window);
             AddCanSizeWindow(window);
@@ -3072,8 +3073,29 @@ extern "C" __declspec(dllexport) int JiyuGuardBoom() {
     return 1;
 }
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
-    (void)reserved;
+// 窗口子类化与菜单共用：发上游 hkb: 文本、读锁定状态、绕过自家钩子。
+bool GuardSendHostMessage(const wchar_t* text) {
+    return SendHostMessage(text);
+}
+
+bool GuardIsLocked() {
+    return InterlockedCompareExchange(&g_locked, 0, 0) != 0;
+}
+
+BOOL GuardTrueSetWindowPos(HWND hwnd, HWND insert_after, int x, int y, int cx,
+                           int cy, UINT flags) {
+    return TrueSetWindowPos ? TrueSetWindowPos(hwnd, insert_after, x, y, cx, cy,
+                                               flags)
+                            : SetWindowPos(hwnd, insert_after, x, y, cx, cy,
+                                           flags);
+}
+
+BOOL GuardTrueMoveWindow(HWND hwnd, int x, int y, int cx, int cy, BOOL repaint) {
+    return TrueMoveWindow ? TrueMoveWindow(hwnd, x, y, cx, cy, repaint)
+                          : MoveWindow(hwnd, x, y, cx, cy, repaint);
+}
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {    (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
         g_current_pid = GetCurrentProcessId();

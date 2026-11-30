@@ -28,6 +28,7 @@ __all__ = [
     "locate",
     "missing_message",
     "password",
+    "reload_settings",
     "rerun",
     "running",
     "set_hooker_path",
@@ -64,6 +65,7 @@ def _declare(library) -> None:
         "JiyuClassroomStart",
         "JiyuClassroomAttach",
         "JiyuClassroomAnnounce",
+        "JiyuClassroomReloadSettings",
         "JiyuClassroomStop",
         "JiyuClassroomRunning",
         "JiyuClassroomKill",
@@ -210,6 +212,14 @@ def announce() -> bool:
     if library is None:
         return False
     return bool(library.JiyuClassroomAnnounce())
+
+
+def reload_settings() -> bool:
+    """让宿主重新读取 Data/NeoJiYuTrainer.ini 的课堂助手设置。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomReloadSettings())
 
 
 def stop() -> bool:

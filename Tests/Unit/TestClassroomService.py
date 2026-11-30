@@ -382,12 +382,17 @@ class ClassroomServiceTests(OfflineCase):
         self.assertTrue(second.forced)
         self.assertEqual(classroom.force_stop_guard(None), {"boomed": 0, "stopped": 0})
 
-    def test_saved_option_only_writes_json(self):
+    def test_saved_option_writes_json_and_host_ini(self):
         result = classroom.save_option(SETTINGS_INTERVAL, 5, self.data_dir)
         self.assertTrue(result["ok"], result["message"])
         store = settings_service.portable_settings(self.data_dir)
         self.assertEqual(store.value(SETTINGS_INTERVAL), 5)
-        self.assertFalse((pathlib.Path(self.data_dir) / "NeoJiYuTrainer.ini").exists())
+        ini = pathlib.Path(self.data_dir) / "NeoJiYuTrainer.ini"
+        self.assertTrue(ini.exists())
+        text = ini.read_text(encoding="ascii")
+        self.assertIn("[JTSettings]", text)
+        self.assertIn("CKInterval=5000", text)
+        self.assertIn("AutoIncludeFullWindow=TRUE", text)
 
 
 if __name__ == "__main__":

@@ -355,6 +355,7 @@ class ClassroomService:
         """
         if not classroom.Native.available():
             return False
+        classroom.write_host_ini(self.window.data_dir)
         name = "GuardX86.dll" if ctypes.sizeof(ctypes.c_void_p) == 4 else "GuardX64.dll"
         hooker = resource_path("Native", name)
         if init_only:

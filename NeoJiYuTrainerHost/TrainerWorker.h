@@ -104,6 +104,7 @@ public:
 	// 本项目新增的访问器：上游由界面直接调用下面这几个私有实现，
 	// 主程序换成 Python 后需要一个公开入口，实现本身没有改动。
 	void ApplyFakeFull(bool fk) { FakeFull(fk); }
+	bool SetFakeFull(bool fk);
 	void ApplyTopmost(bool fk) { ManualTop(fk); }
 	// 对应上游 TIMER_CK 触发的那次 RunCk，界面点“立即修复”也走这里。
 	bool ResolveWindows() { return RunCk(); }
@@ -113,6 +114,10 @@ public:
 	// 宿主的 RunResetPid 就不会再注入一次；PID 变化时仍按上游自动补注入。
 	void AttachInjectedStudent(DWORD pid);
 	void DetachInjectedStudent();
+	// 注入端菜单发 hkb:algbtop 时调用，对应上游 OnAllowGbTop。
+	void SetAllowGbTop(bool allow) { setAllowGbTop = allow; }
+	// Python 保存课堂助手设置后重读 INI，对应上游 hk:reset 的 InitSettings。
+	void ReloadSettings() { InitSettings(); }
 
 private:
 

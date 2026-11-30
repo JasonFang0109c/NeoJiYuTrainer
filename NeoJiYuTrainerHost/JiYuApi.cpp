@@ -125,6 +125,14 @@ int JiyuClassroomAnnounce(void)
 	return (int)JiyuTrainerHostCall(WM_APP + 17, 0, 0);
 }
 
+int JiyuClassroomReloadSettings(void)
+{
+	if (!JiyuTrainerHostReady()) {
+		return 0;
+	}
+	return (int)JiyuTrainerHostCall(WM_APP + 20, 0, 0);
+}
+
 int JiyuClassroomStop(void)
 {
 	JiyuTrainerHostCall(WM_APP + 3, 0, 0);
