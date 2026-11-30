@@ -544,6 +544,15 @@ std::wstring ModuleDirectory() {
 }
 
 std::wstring WhitelistPath() {
+    // 上游把白名单放在主程序 EXE 同目录；注入端自己的模块目录在 PyInstaller
+    // 单文件里是临时解包目录，退出即删，所以优先用 hk:path 给的主程序目录。
+    if (!g_main_exe_path.empty()) {
+        const size_t slash = g_main_exe_path.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+            return g_main_exe_path.substr(0, slash) +
+                   L"\\JiYuKillerOpWhiteList.txt";
+        }
+    }
     return ModuleDirectory() + L"\\JiYuKillerOpWhiteList.txt";
 }
 
@@ -1420,6 +1429,18 @@ void GuardLog(const wchar_t* text) {
                  reinterpret_cast<LPARAM>(line.c_str()));
 }
 
+// 源码运行时主程序路径是 python.exe，直接 ShellExecute -r2/-r3 只会拉起
+// 一个空解释器；这种场景不自动重启，交给用户手动处理。
+bool CanRestartMain() {
+    if (g_main_exe_path.empty()) {
+        return false;
+    }
+    const wchar_t* name = wcsrchr(g_main_exe_path.c_str(), L'\\');
+    name = name != nullptr ? name + 1 : g_main_exe_path.c_str();
+    return _wcsicmp(name, L"python.exe") != 0 &&
+           _wcsicmp(name, L"pythonw.exe") != 0;
+}
+
 // 上游 VSendMessageBack 的失联分支：主程序窗口不见了才处理。
 // forceKill 位打开时直接 ShellExecute -r2 后自杀；否则弹三选一，
 // “不理会”真正取消（上游把它误判成重启，这里按文案修正）。
@@ -1429,7 +1450,7 @@ void HandleHostLost() {
     }
     GuardLog(L"与主程序失去联系");
     if (HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL)) {
-        if (!g_main_exe_path.empty()) {
+        if (CanRestartMain()) {
             ShellExecuteW(g_guard_hwnd, L"open", g_main_exe_path.c_str(), L"-r2",
                           nullptr, SW_NORMAL);
         }
@@ -1444,9 +1465,11 @@ void HandleHostLost() {
         L"NeoJiYuTrainer 防护警告",
         MB_YESNOCANCEL | MB_ICONERROR | MB_TOPMOST);
     if (choice == IDYES) {
-        if (!g_main_exe_path.empty()) {
+        if (CanRestartMain()) {
             ShellExecuteW(g_guard_hwnd, L"open", g_main_exe_path.c_str(), L"-r3",
                           nullptr, SW_NORMAL);
+        } else {
+            GuardLog(L"主程序是源码运行，未自动重启");
         }
         InterlockedExchange(&g_disconnect_handled, 0);
     } else if (choice == IDNO) {
