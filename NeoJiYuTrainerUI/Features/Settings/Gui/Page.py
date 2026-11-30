@@ -271,7 +271,7 @@ class SettingsPage(Page):
         driver_card.setObjectName("settingsDriverCard")
         card_heading(
             driver_card,
-            "内核驱动（可选）",
+            "本软件驱动（可选）",
             "驱动可能不适用于较新的系统，出现蓝屏等故障时勾选「禁用内核驱动」。",
             driver_card,
         )
@@ -368,7 +368,7 @@ class SettingsPage(Page):
             "显示系统托盘图标",
             "关掉后托盘里不显示图标，仍可用快捷键唤出窗口",
         ),
-        ("top_most", "主窗口置顶", "主窗口始终压在最前面，不会被其他窗口盖住"),
+        ("top_most", "本窗口置顶", "主窗口始终压在最前面，不会被其他窗口盖住"),
     )
 
     DEBUG_SWITCHES = (
@@ -384,12 +384,12 @@ class SettingsPage(Page):
         ),
         (
             "disable_watchdog",
-            "关闭防护心跳",
+            "禁用看门狗",
             "不再定时发心跳，失联时不会自动结束学生端",
         ),
         (
             "auto_guard",
-            "启动时自动启用防护",
+            "启动时自动启用控制器",
             "程序一起来就接管学生端，与上游默认勾选的启用控制器一致",
         ),
     )
@@ -435,7 +435,7 @@ class SettingsPage(Page):
         card.setObjectName("settingsAdvancedCard")
         card_heading(
             card,
-            "高级配置",
+            "软件高级配置",
             "改动立即保存，下次操作时生效。",
             card,
         )
@@ -448,7 +448,7 @@ class SettingsPage(Page):
         card.setObjectName("settingsDebugCard")
         card_heading(
             card,
-            "调试配置",
+            "调试",
             "只影响结束学生端与注入 DLL 的细节，不确定时保持默认。",
             card,
         )

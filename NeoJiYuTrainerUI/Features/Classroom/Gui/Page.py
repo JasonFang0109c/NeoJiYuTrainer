@@ -27,6 +27,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_INCLUDE_FULLSCREEN,
     GUARD_ITEMS,
     INTERVAL_RANGE,
+    INVERTED_GUARD_FLAGS,
     SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
@@ -269,7 +270,7 @@ class ClassroomWindowPage(ClassroomPane):
         self.interval_box.valueChanged.connect(
             lambda value: self._emit_option(SETTINGS_INTERVAL, value)
         )
-        self._option_row(card, "检查间隔", self.interval_box)
+        self._option_row(card, "自动看护间隔", self.interval_box)
 
         self.allow_top_switch = SwitchButton(card)
         self.allow_top_switch.setChecked(DEFAULT_ALLOW_TOP)
@@ -278,7 +279,7 @@ class ClassroomWindowPage(ClassroomPane):
         )
         self._option_row(
             card,
-            "允许广播窗口保持置顶",
+            "允许屏幕广播窗口置顶",
             self.allow_top_switch,
         )
 
@@ -298,7 +299,7 @@ class ClassroomWindowPage(ClassroomPane):
         self.hide_black_switch.checkedChanged.connect(
             lambda checked: self._emit_option(SETTINGS_HIDE_BLACK_SCREEN, checked)
         )
-        self._option_row(card, "隐藏黑屏窗口", self.hide_black_switch)
+        self._option_row(card, "隐藏黑屏安静窗口", self.hide_black_switch)
         return card
 
     # ---- 状态刷新 ---------------------------------------------------------
@@ -462,7 +463,7 @@ class ClassroomGuardPage(ClassroomPane):
         self.band_all_run_switch.checkedChanged.connect(
             lambda checked: self._emit_option(SETTINGS_BAND_ALL_RUN, bool(checked))
         )
-        self._option_row(card, "拒绝教师运行任何程序", self.band_all_run_switch)
+        self._option_row(card, "禁止极域运行进程", self.band_all_run_switch)
 
         card.body.addWidget(CaptionLabel("启停防护", card))
         primary = QHBoxLayout()
@@ -521,10 +522,18 @@ class ClassroomGuardPage(ClassroomPane):
         return card
 
     def _guard_flags(self):
-        """把五个开关合成一个防护位掩码。"""
+        """把五个开关合成一个防护位掩码。
+
+        上游“允许教师监视/控制”两个开关是允许语义，勾选表示去掉防护位；
+        其余三个是禁止语义，勾选表示加上防护位。
+        """
         flags = 0
         for flag, switch in self._guard_switches:
-            if switch.isChecked():
+            checked = switch.isChecked()
+            if flag in INVERTED_GUARD_FLAGS:
+                if not checked:
+                    flags |= flag
+            elif checked:
                 flags |= flag
         return flags
 
@@ -553,7 +562,10 @@ class ClassroomGuardPage(ClassroomPane):
         try:
             flags = int(options.get("guard_flags") or 0)
             for flag, switch in self._guard_switches:
-                switch.setChecked(bool(flags & flag))
+                if flag in INVERTED_GUARD_FLAGS:
+                    switch.setChecked(not bool(flags & flag))
+                else:
+                    switch.setChecked(bool(flags & flag))
             self.hide_control_switch.setChecked(
                 bool(options.get("hide_control_window", True))
             )
@@ -583,7 +595,7 @@ class ClassroomGuardPage(ClassroomPane):
 class ClassroomPasswordPage(ClassroomPane):
     """解锁密码：读取并复制极域卸载/解锁密码。"""
 
-    TITLE = "解锁密码"
+    TITLE = "破解极域的密码"
 
     def __init__(self, parent=None):
         super().__init__("classroompassword", parent)

@@ -102,7 +102,7 @@ class ClassroomPageTests(unittest.TestCase):
         )
         self.assertEqual(
             [page.TITLE for page in self.views.pages],
-            ["课堂窗口", "课堂防护", "解锁密码"],
+            ["课堂窗口", "课堂防护", "破解极域的密码"],
         )
 
     def test_set_options_fills_controls_without_saving(self):
@@ -198,7 +198,7 @@ class ClassroomPageTests(unittest.TestCase):
         self.guard_page.guard_start_button.click()
         self.assertEqual(requests, [5])
         self.emitted.clear()
-        self.guard_page._guard_switches[1][1].setChecked(True)
+        self.guard_page._guard_switches[1][1].setChecked(False)
         self.assertIn((SETTINGS_GUARD_FLAGS, 7), self.emitted)
         self.guard_page.set_guard_state(True, 5, 17600)
         self.assertIn("已启用 2 项", self.guard_page.guard_status.text())
