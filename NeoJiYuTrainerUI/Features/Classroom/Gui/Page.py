@@ -1,4 +1,4 @@
-"""课堂助手的三个标签页：课堂窗口、课堂防护与解锁密码。"""
+"""课堂助手的三个标签页：课堂窗口、课堂防护与破解密码。"""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -68,7 +68,7 @@ class ClassroomPane(Page):
         windows: 当前展示的课堂窗口记录，只有课堂窗口页会用到。
         fake_full_enabled: 假全屏当前是否开启。
         topmost_enabled: 广播窗口是否被本页置顶。
-        password: 最近一次读取到的解锁密码，空串表示没读到。
+        password: 最近一次读取到的破解密码，空串表示没读到。
     """
 
     refreshRequested = Signal()
@@ -418,7 +418,7 @@ class ClassroomGuardPage(ClassroomPane):
         header.addWidget(
             info_button(
                 "启用后向学生端加载 guard DLL，可拦截监视、控制、关闭窗口和结束进程；"
-                "“监控远程命令”会在教师发起命令时逐条询问是否允许。"
+                "“监控极域运行进程”会在教师发起命令时逐条询问是否允许。"
                 "不加载驱动，退出课堂助手或点“停止防护”即可卸载。",
                 card,
             )
@@ -608,7 +608,7 @@ class ClassroomPasswordPage(ClassroomPane):
         card = SectionCard(parent)
         row = QHBoxLayout()
         row.setSpacing(12)
-        row.addWidget(BodyLabel("解锁密码", card))
+        row.addWidget(BodyLabel("破解极域的密码", card))
         self.password_label = BodyLabel("未读取", card)
         setFont(self.password_label, 16)
         row.addWidget(self.password_label)
@@ -619,7 +619,7 @@ class ClassroomPasswordPage(ClassroomPane):
         row.addWidget(self.read_password_button)
         self.copy_password_button = tool_button(
             FIF.COPY,
-            "复制解锁密码",
+            "复制破解密码",
             card,
             self._request_password_copy,
         )
@@ -634,7 +634,7 @@ class ClassroomPasswordPage(ClassroomPane):
         card.body.addWidget(self.password_detail)
         self.force_knock_switch = CheckBox("强制按 Knock1 解密", card)
         self.force_knock_switch.setToolTip(
-            "对应上游解锁密码页的“强制 Knock 解密”：跳过 UninstallPasswd 明文，"
+            "对应上游破解密码页的“强制 Knock 解密”：跳过 UninstallPasswd 明文，"
             "直接解密注册表里的 Knock1。旧版或明文异常时使用。"
         )
         card.body.addWidget(self.force_knock_switch)
