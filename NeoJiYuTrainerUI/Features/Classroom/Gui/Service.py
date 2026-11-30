@@ -431,6 +431,11 @@ class ClassroomService:
         if self._quit or self._guard is None:
             self._heartbeat_timer.stop()
             return
+        # 上游的失联处理在 DLL 侧（找不到主窗口才弹框/重启）；这里的
+        # 心跳只用于界面诊断，关闭看门狗时不再轮询，避免误报。
+        if classroom.advanced_options(self.window.data_dir).get("disable_watchdog"):
+            self._heartbeat_timer.stop()
+            return
         try:
             state = self._guard.heartbeat_state()
         except Exception:
@@ -467,19 +472,19 @@ class ClassroomService:
         self._handle_heartbeat_lost()
 
     def _handle_heartbeat_lost(self):
-        """心跳停了：结束学生端并按上游行为带 ``-r2`` 重启主程序。"""
+        """心跳停了：只记录诊断信息。
+
+        上游由注入端在找不到主窗口时弹框并重启/结束学生端；方向相反，
+        这里不能替它结束学生端，否则会抢在 DLL 的处理之前把目标杀掉。
+        """
         self._heartbeat_timer.stop()
         self._heartbeat_last = None
         self.window.logs.warning(
             CATEGORY,
-            "与学生端失去联系",
-            "心跳已停止 %d 秒，结束学生端并重启主程序" % HEARTBEAT_STALE_SECONDS,
+            "注入端心跳停止",
+            "连续 %d 秒没有收到心跳；失联处理由注入端按上游流程执行"
+            % HEARTBEAT_STALE_SECONDS,
         )
-        try:
-            self.window._student_service.kill_before_exit()
-        except Exception as error:
-            self.window.logs.error(CATEGORY, "失联后结束学生端失败", str(error))
-        self.restart_requested()
 
     def restart_requested(self):
         """请求主程序带 ``-r2`` 重启；由窗口转交给启动器。"""

@@ -5,6 +5,8 @@
 // 这里只保留 Win10+ 可用的用户态钩子，不加载驱动、不改系统设置。
 #include <windows.h>
 
+#include <shellapi.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -50,6 +52,8 @@ HWND g_host_hwnd = nullptr;
 std::wstring g_main_exe_path;
 std::wstring g_host_ini_path;
 volatile LONG g_allow_fake_full = 0;
+volatile LONG g_host_seen = 0;
+volatile LONG g_disconnect_handled = 0;
 extern HWND g_guard_hwnd;
 
 extern "C" __declspec(dllexport) void JiyuGuardUninstall();
@@ -59,6 +63,7 @@ void LoadWhitelist();
 void AddTrackedWindow(HWND window);
 void AddCanSizeWindow(HWND window);
 void UnlockKeyboardWithLibTDMaster();
+void GuardLog(const wchar_t* text);
 
 HWND FindHostWindow() {
     if (g_host_hwnd != nullptr && IsWindow(g_host_hwnd)) {
@@ -83,6 +88,8 @@ bool SendHostMessage(const wchar_t* text) {
     SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(g_guard_hwnd),
                         reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG | SMTO_NORMAL,
                         500, nullptr);
+    InterlockedExchange(&g_host_seen, 1);
+    InterlockedExchange(&g_disconnect_handled, 0);
     return true;
 }
 
@@ -90,6 +97,7 @@ void HandleHostMessage(const std::wstring& text) {
     if (text.rfind(L"hs:", 0) == 0) {
         g_host_hwnd = reinterpret_cast<HWND>(
             static_cast<LONG_PTR>(wcstoull(text.c_str() + 3, nullptr, 16)));
+        InterlockedExchange(&g_host_seen, 1);
         return;
     }
     if (text.rfind(L"hw:", 0) == 0 || text.rfind(L"hwf:", 0) == 0) {
@@ -800,6 +808,7 @@ void FinalizeConfirm(ConfirmDecision decision) {
             AddWhitelist(request->path);
         }
     }
+    GuardLog(decision == kConfirmDeny ? L"远程命令已拒绝" : L"远程命令已允许");
     CompleteConfirmRequest(request, decision);
     if (g_confirm_hwnd != nullptr) {
         DestroyWindow(g_confirm_hwnd);
@@ -1169,6 +1178,8 @@ const int kGuardStatusLock = 3002;
 const int kGuardStatusFakeFull = 3003;
 const int kGuardButtonHide = 3004;
 const int kGuardStatusHint = 3005;
+const int kGuardStatusLog = 3006;
+const int kGuardButtonKill = 3007;
 const UINT kGuardMessageDestroy = WM_APP + 51;
 
 enum GuardLightState {
@@ -1306,9 +1317,21 @@ void RepositionGuardControls(HWND window, int width) {
     }
     HWND hide = GetDlgItem(window, kGuardButtonHide);
     if (hide != nullptr) {
-        MoveWindow(hide, width - ScaleGuard(100), ScaleGuard(106),
+        MoveWindow(hide, width - ScaleGuard(100), ScaleGuard(204),
                    ScaleGuard(82), ScaleGuard(28), TRUE);
         SetGuardFont(hide);
+    }
+    HWND kill = GetDlgItem(window, kGuardButtonKill);
+    if (kill != nullptr) {
+        MoveWindow(kill, width - ScaleGuard(190), ScaleGuard(204),
+                   ScaleGuard(82), ScaleGuard(28), TRUE);
+        SetGuardFont(kill);
+    }
+    HWND log = GetDlgItem(window, kGuardStatusLog);
+    if (log != nullptr) {
+        MoveWindow(log, margin, ScaleGuard(126), width - ScaleGuard(36),
+                   ScaleGuard(70), TRUE);
+        SetGuardFont(log);
     }
 }
 
@@ -1375,6 +1398,58 @@ bool HeartbeatMarkedLost() {
         return false;
     }
     return g_heartbeat->reserved == JIYU_GUARD_HEARTBEAT_LOST;
+}
+
+// 状态窗里的注入端日志：上游 IDD_MSGCT 的列表，这里用只读多行 EDIT 代替。
+void GuardLog(const wchar_t* text) {
+    if (g_guard_hwnd == nullptr || text == nullptr) {
+        return;
+    }
+    HWND log = GetDlgItem(g_guard_hwnd, kGuardStatusLog);
+    if (log == nullptr) {
+        return;
+    }
+    const int length = GetWindowTextLengthW(log);
+    SendMessageW(log, EM_SETSEL, static_cast<WPARAM>(length),
+                 static_cast<LPARAM>(length));
+    std::wstring line(text);
+    line += L"\r\n";
+    SendMessageW(log, EM_REPLACESEL, FALSE,
+                 reinterpret_cast<LPARAM>(line.c_str()));
+}
+
+// 上游 VSendMessageBack 的失联分支：主程序窗口不见了才处理。
+// forceKill 位打开时直接 ShellExecute -r2 后自杀；否则弹三选一，
+// “不理会”真正取消（上游把它误判成重启，这里按文案修正）。
+void HandleHostLost() {
+    if (InterlockedCompareExchange(&g_disconnect_handled, 1, 0) != 0) {
+        return;
+    }
+    GuardLog(L"与主程序失去联系");
+    if (HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL)) {
+        if (!g_main_exe_path.empty()) {
+            ShellExecuteW(g_guard_hwnd, L"open", g_main_exe_path.c_str(), L"-r2",
+                          nullptr, SW_NORMAL);
+        }
+        ExitProcess(0);
+    }
+    const int choice = MessageBoxW(
+        g_guard_hwnd,
+        L"与主程序失去联系。\n\n"
+        L"是：重启主程序\n"
+        L"否：结束学生端进程\n"
+        L"取消：暂不处理",
+        L"NeoJiYuTrainer 防护警告",
+        MB_YESNOCANCEL | MB_ICONERROR | MB_TOPMOST);
+    if (choice == IDYES) {
+        if (!g_main_exe_path.empty()) {
+            ShellExecuteW(g_guard_hwnd, L"open", g_main_exe_path.c_str(), L"-r3",
+                          nullptr, SW_NORMAL);
+        }
+        InterlockedExchange(&g_disconnect_handled, 0);
+    } else if (choice == IDNO) {
+        ExitProcess(0);
+    }
 }
 
 void SetGuardLight(int index, int state) {
@@ -1447,15 +1522,34 @@ void LayoutGuardControls(HWND window, int width) {
         g_module, nullptr);
     HWND hide = CreateWindowExW(
         0, L"BUTTON", L"隐藏", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        width - ScaleGuard(100), ScaleGuard(106), ScaleGuard(82),
+        width - ScaleGuard(100), ScaleGuard(204), ScaleGuard(82),
         ScaleGuard(28), window,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardButtonHide)), g_module,
+        nullptr);
+    HWND kill = CreateWindowExW(
+        0, L"BUTTON", L"备用杀死", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        width - ScaleGuard(190), ScaleGuard(204), ScaleGuard(82),
+        ScaleGuard(28), window,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardButtonKill)), g_module,
+        nullptr);
+    HWND log = CreateWindowExW(
+        0, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE |
+            ES_READONLY | ES_AUTOVSCROLL,
+        margin, ScaleGuard(126), width - ScaleGuard(36), ScaleGuard(70), window,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardStatusLog)), g_module,
         nullptr);
     if (hint != nullptr) {
         SetGuardFont(hint);
     }
     if (hide != nullptr) {
         SetGuardFont(hide);
+    }
+    if (kill != nullptr) {
+        SetGuardFont(kill);
+    }
+    if (log != nullptr) {
+        SetGuardFont(log);
     }
 }
 
@@ -1527,6 +1621,13 @@ LRESULT CALLBACK GuardWindowProc(HWND window, UINT message, WPARAM wparam,
             SlideGuardWindowOut(window);
             return 0;
         }
+        if (LOWORD(wparam) == kGuardButtonKill) {
+            if (MessageBoxW(window, L"确定结束学生端进程吗？", L"NeoJiYuTrainer - 提示",
+                            MB_YESNO | MB_ICONEXCLAMATION | MB_TOPMOST) == IDYES) {
+                ExitProcess(0);
+            }
+            return 0;
+        }
         break;
     }
     case WM_SYSCOMMAND: {
@@ -1582,6 +1683,13 @@ LRESULT CALLBACK GuardWindowProc(HWND window, UINT message, WPARAM wparam,
                 count = 0;
             }
             WriteHeartbeat(static_cast<unsigned int>(count));
+            wchar_t wcd[32] = {};
+            swprintf_s(wcd, L"wcd:%ld", count);
+            SendHostMessage(wcd);
+            if (InterlockedCompareExchange(&g_host_seen, 0, 0) != 0 &&
+                FindHostWindow() == nullptr) {
+                HandleHostLost();
+            }
             if (g_heartbeat == nullptr) {
                 // 心跳通道建不起来时按红灯提示，不再闪绿。
                 SetGuardLight(0, kGuardLightRed);
@@ -1665,7 +1773,7 @@ DWORD WINAPI GuardWindowThread(LPVOID parameter) {
         return 0;
     }
     const int width = 360;
-    const int height = 156;
+    const int height = 240;
     const int x = (ScreenWidth() - width) / 2;
     // WS_EX_NOACTIVATE：点它不抢焦点、不影响被监视的课堂窗口；
     // WS_EX_TOOLWINDOW：不出现在任务栏与 Alt+Tab 列表。
@@ -3039,12 +3147,14 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall() {
     }
     // 右键菜单与防护同生命周期：guard 已注入学生端时才能安全子类化窗口。
     StartGuardMenu();
+    GuardLog(L"防护已安装");
     SendHostMessage(L"hkb:succ");
     return TRUE;
 }
 
 extern "C" __declspec(dllexport) void JiyuGuardUninstall() {
     g_installed = false;
+    GuardLog(L"防护已卸载");
     SendHostMessage(L"hkb:quit");
     if (g_scan_thread != nullptr) {
         InterlockedExchange(&g_scan_stop, 1);
