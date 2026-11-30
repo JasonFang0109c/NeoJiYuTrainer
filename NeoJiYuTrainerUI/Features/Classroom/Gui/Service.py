@@ -642,16 +642,29 @@ class ClassroomService:
             self.page.set_guard_state(False)
 
     def uninstall_net_filter(self):
-        """卸载极域网络过滤驱动（TDNetFilter）。"""
+        """卸载极域网络过滤驱动（TDNetFilter），上游会先做风险确认。"""
+        if not self.window._confirm(
+            "解除网络控制",
+            "会停止并删除极域安装的 TDNetFilter 网络过滤驱动，可能影响极域的"
+            "网络管控。该操作需要管理员权限，失败时宿主会给出具体原因。\n"
+            "确定继续吗？",
+            "解除网络控制",
+        ):
+            return
         self.page.set_busy(True)
         try:
-            message = classroom.uninstall_net_filter()
+            result = classroom.uninstall_net_filter()
         except Exception as error:
             self._action_failed(str(error), "")
             return
         self.page.set_busy(False)
-        self.window.logs.info(CATEGORY, "卸载网络过滤驱动", message)
-        self.window._notify("课堂助手", message, "成功")
+        message = result.get("message") or "操作完成"
+        if result.get("ok"):
+            self.window.logs.info(CATEGORY, "卸载网络过滤驱动", message)
+            self.window._notify("课堂助手", message, "成功")
+        else:
+            self.window.logs.warning(CATEGORY, "卸载网络过滤驱动失败", message)
+            self.window._notify("课堂助手", message, "警告")
 
     # ---- 密码 -------------------------------------------------------------
 
@@ -662,8 +675,11 @@ class ClassroomService:
         if self.page is None:
             return
         self.page.set_busy(True)
+        force = bool(self.page.force_knock_switch.isChecked())
         worker = ProbeWorker(
-            classroom.read_password, logs=self.window.logs, category=CATEGORY
+            partial(classroom.read_password, force),
+            logs=self.window.logs,
+            category=CATEGORY,
         )
         worker.completed.connect(self._password_done)
         worker.failed.connect(self._password_failed)

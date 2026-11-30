@@ -388,35 +388,58 @@ def set_topmost(enabled, data_dir=None):
     }
 
 
-def uninstall_net_filter() -> str:
+def uninstall_net_filter():
     """停止并删除极域安装的 TDNetFilter 网络过滤驱动。
 
     走 ``NeoJiYuTrainerHostX64.dll`` 里照搬自上游的
     ``TrainerWorkerInternal::UnLoadNetFilterDriver``；宿主没起来时返回提示，
     不再保留本进程的服务控制实现。
-    """
-    if Native.available() and Native.unload_net_filter():
-        return "已卸载网络过滤驱动"
-    return "没有找到可卸载的网络过滤驱动，或课堂防护尚未启用"
-
-
-def read_password():
-    """读取极域解锁密码，完全走上游的 ``ReadTopDomanPassword``。
 
     Returns:
-        dict: ``password`` 明文（读不到为空串）、``source`` 固定 ``native``、
-        ``error`` 失败原因。
+        dict: ``ok`` 是否成功，``message`` 给界面显示的说明。
+    """
+    if not Native.available():
+        return {
+            "ok": False,
+            "message": Native.missing_message() or "课堂助手原生组件不可用",
+        }
+    if Native.unload_net_filter():
+        return {"ok": True, "message": "已停止并删除 TDNetFilter 服务"}
+    return {
+        "ok": False,
+        "message": "没有找到可卸载的 TDNetFilter，或当前权限不足；详情见宿主提示",
+    }
+
+
+def read_password(force=False):
+    """读取极域解锁密码，完全走上游的 ``ReadTopDomanPassword``。
+
+    Args:
+        force: 为真时跳过明文，直接按 Knock1 解密，对应上游界面的
+            “强制 Knock 解密”。
+
+    Returns:
+        dict: ``password`` 明文（读不到为空串）、``source`` 为 ``plain``
+        或 ``knock``、``error`` 失败原因。
     """
     if not Native.available():
         return {
             "password": "",
-            "source": "native",
+            "source": "knock" if force else "plain",
             "error": Native.missing_message(),
         }
-    text = Native.password(False)
+    text = Native.password(bool(force))
     if text:
-        return {"password": text, "source": "native", "error": ""}
-    return {"password": "", "source": "native", "error": "没有读到解锁密码"}
+        return {
+            "password": text,
+            "source": "knock" if force else "plain",
+            "error": "",
+        }
+    return {
+        "password": "",
+        "source": "knock" if force else "plain",
+        "error": "没有读到解锁密码",
+    }
 
 
 def _guard_dll(pid):

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
+    CheckBox,
     PrimaryPushButton,
     PushButton,
     SmoothScrollArea,
@@ -619,6 +620,12 @@ class ClassroomPasswordPage(ClassroomPane):
         )
         self.password_detail.setWordWrap(True)
         card.body.addWidget(self.password_detail)
+        self.force_knock_switch = CheckBox("强制按 Knock1 解密", card)
+        self.force_knock_switch.setToolTip(
+            "对应上游解锁密码页的“强制 Knock 解密”：跳过 UninstallPasswd 明文，"
+            "直接解密注册表里的 Knock1。旧版或明文异常时使用。"
+        )
+        card.body.addWidget(self.force_knock_switch)
         return card
 
     def set_password(self, result):

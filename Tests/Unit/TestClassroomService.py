@@ -292,7 +292,7 @@ class ClassroomServiceTests(OfflineCase):
         ):
             self.assertEqual(
                 classroom.read_password(),
-                {"password": "native-pass", "source": "native", "error": ""},
+                {"password": "native-pass", "source": "plain", "error": ""},
             )
 
     def test_read_password_reports_missing_dll(self):
@@ -302,12 +302,14 @@ class ClassroomServiceTests(OfflineCase):
         ):
             self.assertEqual(
                 classroom.read_password(),
-                {"password": "", "source": "native", "error": "缺少组件"},
+                {"password": "", "source": "plain", "error": "缺少组件"},
             )
 
     def test_uninstall_net_filter_reports_without_host(self):
         with patch.object(classroom.Native, "available", return_value=False):
-            self.assertIn("没有找到", classroom.uninstall_net_filter())
+            result = classroom.uninstall_net_filter()
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["message"])
 
     def test_start_guard_requires_student(self):
         with (

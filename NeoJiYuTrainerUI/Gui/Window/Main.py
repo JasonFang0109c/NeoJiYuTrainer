@@ -3,7 +3,9 @@
 import contextlib
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -665,6 +667,7 @@ class MainWindow(FluentWindow):
         self.pages["settings"].closeBehaviorRequested.connect(self.set_close_behavior)
         self.pages["settings"].logLevelRequested.connect(self.set_log_level)
         self.pages["settings"].clearDataRequested.connect(self.clear_data)
+        self.pages["settings"].uninstallRequested.connect(self.uninstall_app)
         self.pages["settings"].hotkeyRequested.connect(self._set_hotkey)
         self.pages["settings"].driverRequested.connect(self._driver_action)
         self.pages["settings"].advancedRequested.connect(self._change_advanced_option)
@@ -1016,6 +1019,60 @@ class MainWindow(FluentWindow):
             % self.data_dir,
         )
         self._notify("数据已清除", "已删除 Data 文件夹并恢复默认设置", "成功")
+
+    @Slot()
+    def uninstall_app(self):
+        """内置卸载：停掉防护与驱动服务，退出后删除 EXE，保留 Data。
+
+        上游卸载会连日志与 INI 一起删；本仓库把 ``Output/Data`` 视为用户
+        数据，不在这里删除，确认框里明确说明。
+        """
+        if self.thread is not None:
+            self._notify("无法卸载", "请等待当前任务结束后再试", "警告")
+            return
+        if not self._confirm(
+            "卸载 NeoJiYuTrainer",
+            "将停止课堂防护与 JiyuGuard 驱动服务，并在本程序退出后删除 EXE。\n"
+            "Data 文件夹里的设备备注、设置与运行日志会保留；需要清理请另点“清除数据”。",
+            "卸载软件",
+        ):
+            return
+        self.logs.info("设置", "开始卸载软件")
+        if self._classroom_service.guard_active:
+            with contextlib.suppress(Exception):
+                self._classroom_service.stop_guard()
+        if self._driver_session is not None:
+            with contextlib.suppress(Exception):
+                self._driver_session.unprotect(os.getpid())
+                self._driver_session.close()
+                self._driver_session.uninstall()
+            self._driver_session = None
+        exe = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else None
+        if exe is not None and exe.exists():
+            script = Path(tempfile.gettempdir()) / "NeoJiYuTrainer-uninstall.bat"
+            lines = [
+                "@echo off",
+                "ping -n 3 127.0.0.1 >nul",
+                'del /f /q "%s"' % exe,
+                'del /f /q "%%~f0"',
+            ]
+            try:
+                script.write_text("\r\n".join(lines) + "\r\n", encoding="mbcs")
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+                    subprocess, "DETACHED_PROCESS", 0x8
+                )
+                subprocess.Popen(
+                    ["cmd.exe", "/c", str(script)],
+                    creationflags=flags,
+                    close_fds=True,
+                )
+                self.logs.info("设置", "已安排退出后删除 EXE", str(exe))
+            except OSError as error:
+                self.logs.warning("设置", "安排删除 EXE 失败", str(error))
+        else:
+            self.logs.info("设置", "源码运行，不删除解释器")
+        self._quit_requested = True
+        self.close()
 
     def _aliases_changed(self):
         """设备备注变化后记录数量，页面通过信号自行刷新。"""
