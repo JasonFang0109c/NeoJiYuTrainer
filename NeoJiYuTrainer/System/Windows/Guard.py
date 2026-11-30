@@ -750,6 +750,10 @@ class RemoteProcess:
         return bool(self._thread(address, module))
 
 
+class InvalidGuardTarget(RuntimeError):
+    """目标进程不是极域学生端，DLL 自检拒绝安装。"""
+
+
 class HeartbeatChannel:
     """只读打开 DLL 创建的心跳共享内存，用来判断钩子是否还活着。"""
 
@@ -858,7 +862,13 @@ class GuardSession:
             result = self.process.call_export(
                 self.module, self.dll_path, "JiyuGuardInstall"
             )
-            if not result:
+            # 线程出口码是 32 位无符号数；DLL 用 -2 表示宿主不是
+            # StudentMain.exe 或同目录缺少 LibTDMaster.dll。
+            if result != 1:
+                if result == 0xFFFFFFFE:
+                    raise InvalidGuardTarget(
+                        "目标进程不是极域学生端（缺少 LibTDMaster.dll）"
+                    )
                 raise RuntimeError("课堂防护 DLL 安装钩子失败")
             # 心跳由 DLL 在安装时创建；拿不到只说明这个版本没有心跳，
             # 不影响防护本身，界面上的“心跳”一栏显示为未知。

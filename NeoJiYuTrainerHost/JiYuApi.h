@@ -40,9 +40,15 @@ __declspec(dllexport) void JiyuDriverClose(void);
 // 指定注入学生端用的 Hook DLL，必须是完整路径。
 __declspec(dllexport) void JiyuTrainerSetHookerPath(const wchar_t* dllPath);
 
-// 课堂助手：对应上游 TrainerWorkerInternal。Start 会初始化并开始两秒一次的探测，
-// 期间自动定位学生端并注入 Hook DLL。
+// 课堂助手：对应上游 TrainerWorkerInternal。Init 只建宿主并初始化，
+// Start 才开始两秒一次的探测与注入；Python 用自己的注入方式时先 Init，
+// 注入成功后 Attach 登记 PID，再 Start，避免宿主重复注入。
+__declspec(dllexport) int JiyuClassroomInit(const wchar_t* dataDir, const wchar_t* hooker);
 __declspec(dllexport) int JiyuClassroomStart(void);
+__declspec(dllexport) int JiyuClassroomAttach(unsigned long pid);
+__declspec(dllexport) void JiyuClassroomDetach(void);
+// 把主程序路径与 INI 路径发给注入端，对应上游 hk:path / hk:inipath。
+__declspec(dllexport) int JiyuClassroomAnnounce(void);
 __declspec(dllexport) int JiyuClassroomStop(void);
 __declspec(dllexport) int JiyuClassroomRunning(void);
 __declspec(dllexport) long JiyuClassroomStudentPid(void);

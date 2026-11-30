@@ -109,6 +109,10 @@ public:
 	bool ResolveWindows() { return RunCk(); }
 	int TakeWindowCount();
 	void SetCheckInterval(int ms);
+	// Python 用自己的三种注入方式装好 Hook DLL 后，把 PID 登记给宿主，
+	// 宿主的 RunResetPid 就不会再注入一次；PID 变化时仍按上游自动补注入。
+	void AttachInjectedStudent(DWORD pid);
+	void DetachInjectedStudent();
 
 private:
 

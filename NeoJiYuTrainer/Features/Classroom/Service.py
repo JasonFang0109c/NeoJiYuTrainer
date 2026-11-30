@@ -136,16 +136,20 @@ def sync_repair_interval(data_dir=None):
     return Native.set_interval(milliseconds)
 
 
+# DLL 自检拒绝过的 PID：不是 StudentMain.exe 或同目录没有 LibTDMaster.dll。
+# 记住后不再作为学生端目标，对应上游 hkb:wtf 的 PID 拉黑。
+_invalid_targets = set()
+_window_session = None
+
+
 def student_pid(processes=None):
     """返回学生端进程号；优先采用同目录带 ``LibTDMaster.dll`` 的真身。"""
     rows = find_student_processes() if processes is None else processes
+    rows = [row for row in rows if int(row.get("pid", 0)) not in _invalid_targets]
     if not rows:
         return 0
     genuine = [row for row in rows if row.get("genuine")]
     return int((genuine or rows)[0]["pid"])
-
-
-_window_session = None
 
 
 def set_window_session(session):
@@ -456,7 +460,14 @@ def start_guard(flags, data_dir=None):
     extend = guard_extend(data_dir)
     mode = advanced_options(data_dir).get("inject_mode")
     session = guard.GuardSession(pid, str(_guard_dll(pid)), mode)
-    session.start(masked, extend)
+    try:
+        session.start(masked, extend)
+    except guard.InvalidGuardTarget as error:
+        _invalid_targets.add(pid)
+        raise RuntimeError(
+            "进程 %d 不是极域学生端（StudentMain.exe 同目录缺少 LibTDMaster.dll），已拉黑"
+            % pid
+        ) from error
     sessions = [session]
     skipped = []
     for target_pid, label in _inject_targets(data_dir):

@@ -178,11 +178,18 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
 				if (_StudentMainFileLocatedByProcess)
 					_StudentMainFileLocated = false;
 				_StudentMainPid = 0;
+				_StudentMainControlled = false;
 
 				currentLogger->Log(L"插入了奇怪的 StudentMain.exe");
 
 				UpdateState();
 				UpdateStudentMainInfo(false);
+			}
+			else if (arr[1] == L"quit") {
+				// 注入端已卸载：清掉受控状态，避免 Kill 继续发 ss2:0。
+				_StudentMainControlled = false;
+				_VirusInstalled = false;
+				UpdateState();
 			}
 		}
 		else if (arr[0] == L"wcd")
@@ -383,6 +390,24 @@ void TrainerWorkerInternal::SetCheckInterval(int ms)
 		if (ms > 0)
 			SetTimer(hWndMain, TIMER_CK, (UINT)ms, TimerProc);
 	}
+}
+void TrainerWorkerInternal::AttachInjectedStudent(DWORD pid)
+{
+	if (pid <= 4) return;
+	_StudentMainPid = pid;
+	_StudentMainControlled = true;
+	_VirusInstalled = true;
+	// 下一次两秒探测让注入端重新上报锁定状态，和上游注入成功后的节奏一致。
+	_NextLoopGetCkStat = true;
+	UpdateState();
+	UpdateStudentMainInfo(false);
+}
+void TrainerWorkerInternal::DetachInjectedStudent()
+{
+	_StudentMainControlled = false;
+	_VirusInstalled = false;
+	_NextLoopGetCkStat = false;
+	UpdateState();
 }
 void TrainerWorkerInternal::RunResetPid()
 {

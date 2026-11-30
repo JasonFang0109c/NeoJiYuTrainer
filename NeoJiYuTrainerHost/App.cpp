@@ -7,7 +7,11 @@
 #include <vector>
 
 // 课堂助手需要窗口所属线程有消息循环，否则 SetTimer 的两个定时器不会触发。
-// 上游主窗口由 App.cpp 创建，这里在独立线程上建一个 message-only 窗口代替。
+// 上游主窗口由 App.cpp 创建；这里在独立线程上建一个不可见的顶层窗口代替。
+// 必须是顶层窗口而不是 message-only：上游协议用 FindWindow 按标题找到对方，
+// 注入端也要能反过来找到宿主，message-only 窗口不参与 FindWindow 查找。
+static const wchar_t kHostWindowTitle[] = L"NeoJiYuTrainer Main Window";
+static const wchar_t kGuardWindowTitle[] = L"NeoJiYuTrainer Guard Window";
 static HWND g_hostWindow = nullptr;
 static HANDLE g_hostReady = nullptr;
 static TrainerWorkerInternal* g_hostWorker = nullptr;
@@ -150,6 +154,32 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 		return 1;
 	case WM_APP + 14:
 		return (g_hostWorker && g_hostWorker->Running()) ? 1 : 0;
+	case WM_APP + 17:
+		// 注入完成后由 Python 调用：把主程序路径与 INI 路径告诉注入端，
+		// 对应上游 RunOperation(TrainerWorkerOp1) 的 hk:path / hk:inipath。
+		if (g_hostWorker) g_hostWorker->RunOperation(TrainerWorkerOp1);
+		return 1;
+	case WM_APP + 18:
+		// Python 已经用自己的注入方式装好 Hook DLL，这里只登记 PID，
+		// 避免宿主的两秒探测再注入一次。
+		if (g_hostWorker) g_hostWorker->AttachInjectedStudent((DWORD)wParam);
+		return 1;
+	case WM_APP + 19:
+		if (g_hostWorker) g_hostWorker->DetachInjectedStudent();
+		return 1;
+	case WM_COPYDATA: {
+		// 上游注入端用 WM_COPYDATA 发 hkb:succ、hkb:jyk、hkb:gbmfull 等文本，
+		// 这里恢复这条通道；共享内存仍然保留给策略与窗口快照。
+		PCOPYDATASTRUCT data = (PCOPYDATASTRUCT)lParam;
+		if (data != nullptr && data->lpData != nullptr &&
+		    data->cbData >= sizeof(WCHAR) && g_hostWorker != nullptr) {
+			std::wstring text((LPCWSTR)data->lpData, data->cbData / sizeof(WCHAR));
+			const size_t end = text.find(L'\0');
+			if (end != std::wstring::npos) text.resize(end);
+			g_hostWorker->HandleMessageFromVirus(text.c_str());
+		}
+		return TRUE;
+	}
 	default:
 		return DefWindowProcW(hWnd, msg, wParam, lParam);
 	}
@@ -164,8 +194,8 @@ static DWORD WINAPI JiyuHostThread(LPVOID)
 	wc.lpszClassName = L"NeoJiYuTrainerHostWindow";
 	RegisterClassExW(&wc);
 
-	g_hostWindow = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0,
-		HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+	g_hostWindow = CreateWindowExW(0, wc.lpszClassName, kHostWindowTitle, WS_OVERLAPPED,
+		0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
 
 	g_hostWorker = new TrainerWorkerInternal();
 	g_hostWorker->SetUpdateInfoCallback(&g_hostCallback);

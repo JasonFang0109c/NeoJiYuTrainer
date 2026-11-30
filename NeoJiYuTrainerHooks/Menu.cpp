@@ -247,6 +247,15 @@ DWORD WINAPI MenuThread(LPVOID) {
 
 }  // namespace
 
+void AddGuardMenuWindow(HWND hwnd) {
+    if (!g_menu_lock_ready) {
+        return;
+    }
+    EnterCriticalSection(&g_menu_lock);
+    AddWindow(hwnd);
+    LeaveCriticalSection(&g_menu_lock);
+}
+
 void StartGuardMenu() {
     if (g_menu_thread != nullptr) {
         return;

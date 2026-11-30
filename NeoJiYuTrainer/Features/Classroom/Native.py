@@ -17,9 +17,13 @@ from pathlib import Path
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
 __all__ = [
+    "announce",
+    "attach",
     "available",
     "close",
+    "detach",
     "fake_full",
+    "host_init",
     "kill",
     "locate",
     "missing_message",
@@ -58,6 +62,8 @@ def _declare(library) -> None:
 
     for name in (
         "JiyuClassroomStart",
+        "JiyuClassroomAttach",
+        "JiyuClassroomAnnounce",
         "JiyuClassroomStop",
         "JiyuClassroomRunning",
         "JiyuClassroomKill",
@@ -68,6 +74,13 @@ def _declare(library) -> None:
     ):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = ctypes.c_int
+
+    library.JiyuClassroomInit.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    library.JiyuClassroomInit.restype = ctypes.c_int
+    library.JiyuClassroomAttach.argtypes = [ctypes.c_ulong]
+    library.JiyuClassroomAttach.restype = ctypes.c_int
+    library.JiyuClassroomDetach.argtypes = []
+    library.JiyuClassroomDetach.restype = None
 
     library.JiyuClassroomStudentPid.argtypes = []
     library.JiyuClassroomStudentPid.restype = ctypes.c_long
@@ -157,6 +170,46 @@ def start(data_dir=None, hooker=None) -> bool:
     if hooker:
         library.JiyuTrainerSetHookerPath(str(Path(hooker)))
     return bool(library.JiyuClassroomStart())
+
+
+def host_init(data_dir=None, hooker=None) -> bool:
+    """只建宿主并初始化，不启动两秒探测。
+
+    Python 用自己的注入方式装好 Hook DLL 后，再调用 :func:`attach` 与
+    :func:`start`；这样宿主不会在注入完成前抢先注入一次。
+    """
+    library = _load()
+    if library is None:
+        return False
+    return bool(
+        library.JiyuClassroomInit(
+            str(Path(data_dir)) if data_dir else None,
+            str(Path(hooker)) if hooker else None,
+        )
+    )
+
+
+def attach(pid: int) -> bool:
+    """把已经注入的 PID 登记给宿主，避免宿主重复注入。"""
+    library = _load()
+    if library is None or int(pid) <= 0:
+        return False
+    return bool(library.JiyuClassroomAttach(int(pid)))
+
+
+def detach() -> None:
+    """清除宿主登记的受控状态。"""
+    library = _load()
+    if library is not None:
+        library.JiyuClassroomDetach()
+
+
+def announce() -> bool:
+    """把主程序路径与 INI 路径发给注入端，对应上游 hk:path/hk:inipath。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomAnnounce())
 
 
 def stop() -> bool:

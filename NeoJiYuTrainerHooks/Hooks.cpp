@@ -42,6 +42,108 @@ bool g_installed = false;
 HMODULE g_module = nullptr;
 DWORD g_current_pid = 0;
 
+// 上游协议：宿主的窗口标题是 "NeoJiYuTrainer Main Window"，注入端的状态窗口
+// 标题是 "NeoJiYuTrainer Guard Window"，双方用 FindWindow + WM_COPYDATA 互发
+// hk:/hkb:/hs:/hw: 文本。共享内存继续承担策略与窗口快照，消息通道只补回
+// 上游那几条控制指令，避免两条链路各说各话。
+HWND g_host_hwnd = nullptr;
+std::wstring g_main_exe_path;
+std::wstring g_host_ini_path;
+volatile LONG g_allow_fake_full = 0;
+extern HWND g_guard_hwnd;
+
+extern "C" __declspec(dllexport) void JiyuGuardUninstall();
+
+void ReadPolicy();
+void LoadWhitelist();
+void AddTrackedWindow(HWND window);
+void AddCanSizeWindow(HWND window);
+void UnlockKeyboardWithLibTDMaster();
+
+HWND FindHostWindow() {
+    if (g_host_hwnd != nullptr && IsWindow(g_host_hwnd)) {
+        return g_host_hwnd;
+    }
+    g_host_hwnd = FindWindowW(nullptr, L"NeoJiYuTrainer Main Window");
+    return g_host_hwnd;
+}
+
+bool SendHostMessage(const wchar_t* text) {
+    if (text == nullptr) {
+        return false;
+    }
+    HWND host = FindHostWindow();
+    if (host == nullptr) {
+        return false;
+    }
+    COPYDATASTRUCT data = {};
+    data.dwData = 0;
+    data.cbData = static_cast<DWORD>(sizeof(wchar_t) * (wcslen(text) + 1));
+    data.lpData = const_cast<wchar_t*>(text);
+    SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(g_guard_hwnd),
+                        reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG | SMTO_NORMAL,
+                        500, nullptr);
+    return true;
+}
+
+void HandleHostMessage(const std::wstring& text) {
+    if (text.rfind(L"hs:", 0) == 0) {
+        g_host_hwnd = reinterpret_cast<HWND>(
+            static_cast<LONG_PTR>(_wtol(text.c_str() + 3)));
+        return;
+    }
+    if (text.rfind(L"hw:", 0) == 0 || text.rfind(L"hwf:", 0) == 0) {
+        const wchar_t* value = text.c_str() + (text[2] == L':' ? 3 : 4);
+        HWND window = reinterpret_cast<HWND>(static_cast<LONG_PTR>(_wtol(value)));
+        if (IsWindow(window)) {
+            AddTrackedWindow(window);
+            AddCanSizeWindow(window);
+            AddGuardMenuWindow(window);
+        }
+        return;
+    }
+    if (text.rfind(L"ss2", 0) == 0) {
+        // 上游 Kill 的受控分支：让注入端在进程内自杀，绕过外部保护。
+        ExitProcess(0);
+    }
+    if (text == L"ss:0") {
+        ExitProcess(0);
+    }
+    if (text.rfind(L"hk:", 0) != 0) {
+        return;
+    }
+    const std::wstring command = text.substr(3);
+    if (command.rfind(L"path:", 0) == 0) {
+        g_main_exe_path = command.substr(5);
+        return;
+    }
+    if (command.rfind(L"inipath:", 0) == 0) {
+        g_host_ini_path = command.substr(8);
+        ReadPolicy();
+        LoadWhitelist();
+        return;
+    }
+    if (command == L"reset") {
+        ReadPolicy();
+        LoadWhitelist();
+        SendHostMessage(L"hkb:succ");
+        return;
+    }
+    if (command == L"ckstat") {
+        UnlockKeyboardWithLibTDMaster();
+        return;
+    }
+    if (command == L"ckend") {
+        JiyuGuardUninstall();
+        return;
+    }
+    if (command.rfind(L"fkfull:", 0) == 0) {
+        const bool enabled = command.substr(7) == L"true";
+        InterlockedExchange(&g_jiyu_fake_full, enabled ? 1 : 0);
+        InterlockedExchange(&g_allow_fake_full, enabled ? 1 : 0);
+    }
+}
+
 int g_screen_width = 0;
 int g_screen_height = 0;
 
@@ -636,8 +738,29 @@ HWND g_confirm_hwnd = nullptr;
 bool g_confirm_finalized = false;
 bool g_confirm_class_registered = false;
 
-void SetControlFont(HWND control) {
-    SendMessageW(control, WM_SETFONT,
+// 上游 VUnHookKeyBoard：极域锁键时已经装好的输入钩子不会因为本 DLL 的
+// 新钩子而消失，这里直接调 LibTDMaster 自己的解锁导出，失败再退回 DoneHook。
+void UnlockKeyboardWithLibTDMaster() {
+    HMODULE td_master = GetModuleHandleW(L"LibTDMaster.dll");
+    if (td_master == nullptr) {
+        return;
+    }
+    using DoneHookFn = HHOOK (*)();
+    using UnlockLocalInputFn = HMODULE (*)();
+    auto unlock = reinterpret_cast<UnlockLocalInputFn>(
+        GetProcAddress(td_master, "UnLockLocalInput"));
+    if (unlock != nullptr) {
+        unlock();
+        return;
+    }
+    auto done = reinterpret_cast<DoneHookFn>(
+        GetProcAddress(td_master, "DoneHook"));
+    if (done != nullptr) {
+        done();
+    }
+}
+
+void SetControlFont(HWND control) {    SendMessageW(control, WM_SETFONT,
                  reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
 }
 
@@ -1389,9 +1512,22 @@ LRESULT CALLBACK GuardWindowProc(HWND window, UINT message, WPARAM wparam,
         }
         return 0;
     }
+    case WM_COPYDATA: {
+        PCOPYDATASTRUCT data = reinterpret_cast<PCOPYDATASTRUCT>(lparam);
+        if (data != nullptr && data->lpData != nullptr &&
+            data->cbData >= sizeof(wchar_t)) {
+            std::wstring text(reinterpret_cast<const wchar_t*>(data->lpData),
+                              data->cbData / sizeof(wchar_t));
+            const size_t end = text.find(L'\0');
+            if (end != std::wstring::npos) {
+                text.resize(end);
+            }
+            HandleHostMessage(text);
+        }
+        return TRUE;
+    }
     case WM_TIMER: {
-        if (wparam == kGuardTimerAutoHide) {
-            // 只跑一次：滑出屏幕顶部，然后按策略决定是否直接隐藏 / 关看门狗。
+        if (wparam == kGuardTimerAutoHide) {            // 只跑一次：滑出屏幕顶部，然后按策略决定是否直接隐藏 / 关看门狗。
             KillTimer(window, kGuardTimerAutoHide);
             SlideGuardWindowOut(window);
             if (HasReservedFlag(JIYU_GUARD_RESERVED_NO_VIRUS_WINDOW)) {
@@ -1419,7 +1555,8 @@ LRESULT CALLBACK GuardWindowProc(HWND window, UINT message, WPARAM wparam,
             }
             const bool locked =
                 InterlockedCompareExchange(&g_locked, 0, 0) != 0;
-            const bool fake_full = g_fake_desktop != nullptr;
+            const bool fake_full =
+                InterlockedCompareExchange(&g_jiyu_fake_full, 0, 0) != 0;
             SetGuardLight(1, locked ? (fake_full ? kGuardLightGreen
                                                  : kGuardLightRed)
                                     : kGuardLightGrey);
@@ -2793,11 +2930,38 @@ extern "C" __declspec(dllexport) const char* JiyuGuardVersion() {
     return "1.3.0";
 }
 
+// 上游 DllMain 的自检：宿主必须是 StudentMain.exe，且同目录有
+// LibTDMaster.dll，否则回 hkb:wtf 并把 PID 拉黑。本项目改成在 Install 时检查，
+// 返回 -2 让 Python 记下这个 PID，下一次不再选它；消息通道可用时同时通知宿主。
+bool IsExpectedStudentTarget() {
+    wchar_t path[MAX_PATH] = {};
+    if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0) {
+        return false;
+    }
+    wchar_t* name = wcsrchr(path, L'\\');
+    if (name == nullptr || _wcsicmp(name + 1, L"StudentMain.exe") != 0) {
+        return false;
+    }
+    name[1] = L'\0';
+    if (wcslen(path) + 16 >= MAX_PATH) {
+        return false;
+    }
+    wcscat_s(path, L"LibTDMaster.dll");
+    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
 extern "C" __declspec(dllexport) BOOL JiyuGuardInstall() {
     if (g_installed) {
         ReadPolicy();
         LoadWhitelist();
+        SendHostMessage(L"hkb:succ");
         return TRUE;
+    }
+    if (!IsExpectedStudentTarget()) {
+        const std::wstring reject =
+            L"hkb:wtf:" + std::to_wstring(GetCurrentProcessId());
+        SendHostMessage(reject.c_str());
+        return -2;
     }
     g_current_pid = GetCurrentProcessId();
     EnsureLocks();
@@ -2833,11 +2997,13 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall() {
     }
     // 右键菜单与防护同生命周期：guard 已注入学生端时才能安全子类化窗口。
     StartGuardMenu();
+    SendHostMessage(L"hkb:succ");
     return TRUE;
 }
 
 extern "C" __declspec(dllexport) void JiyuGuardUninstall() {
     g_installed = false;
+    SendHostMessage(L"hkb:quit");
     if (g_scan_thread != nullptr) {
         InterlockedExchange(&g_scan_stop, 1);
         WaitForSingleObject(g_scan_thread, 2000);

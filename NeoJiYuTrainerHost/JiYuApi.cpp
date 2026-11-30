@@ -79,6 +79,20 @@ void JiyuTrainerSetHookerPath(const wchar_t* dllPath)
 	JiyuTrainerApplyHookerPath(dllPath);
 }
 
+int JiyuClassroomInit(const wchar_t* dataDir, const wchar_t* hooker)
+{
+	JiyuTrainerCreateHost();
+	if (dataDir != nullptr) {
+		JiyuTrainerSetDataDir(dataDir);
+	}
+	if (hooker != nullptr) {
+		JiyuTrainerApplyHookerPath(hooker);
+	}
+	JiyuTrainerStartClassroom();
+	JiyuTrainerHostCall(WM_APP + 1, 0, 0);
+	return JiyuTrainerHostReady() ? 1 : 0;
+}
+
 int JiyuClassroomStart(void)
 {
 	JiyuTrainerCreateHost();
@@ -86,6 +100,29 @@ int JiyuClassroomStart(void)
 	JiyuTrainerHostCall(WM_APP + 1, 0, 0);
 	JiyuTrainerHostCall(WM_APP + 2, 0, 0);
 	return JiyuClassroomRunning();
+}
+
+int JiyuClassroomAttach(unsigned long pid)
+{
+	if (!JiyuTrainerHostReady()) {
+		return 0;
+	}
+	return (int)JiyuTrainerHostCall(WM_APP + 18, (WPARAM)pid, 0);
+}
+
+void JiyuClassroomDetach(void)
+{
+	if (JiyuTrainerHostReady()) {
+		JiyuTrainerHostCall(WM_APP + 19, 0, 0);
+	}
+}
+
+int JiyuClassroomAnnounce(void)
+{
+	if (!JiyuTrainerHostReady()) {
+		return 0;
+	}
+	return (int)JiyuTrainerHostCall(WM_APP + 17, 0, 0);
 }
 
 int JiyuClassroomStop(void)
@@ -174,6 +211,13 @@ int JiyuClassroomUnloadVirus(void)
 
 int JiyuClassroomUnloadNetFilter(void)
 {
+	// 上游在主程序启动时就建好 TrainerWorker，这里按需补建宿主线程，
+	// 不启动定时器；这样没开课堂防护也能执行“解除网络控制”。
+	if (!JiyuTrainerHostReady()) {
+		JiyuTrainerCreateHost();
+		JiyuTrainerStartClassroom();
+		JiyuTrainerHostCall(WM_APP + 1, 0, 0);
+	}
 	return JiyuTrainerHostCall(WM_APP + 12, 0, 0) ? 1 : 0;
 }
 
@@ -183,6 +227,12 @@ int JiyuClassroomPassword(int force, wchar_t* buffer, int capacity)
 		return 0;
 	}
 	buffer[0] = L'\0';
+	// 与“解除网络控制”相同：只建宿主并初始化，不启动看护定时器。
+	if (!JiyuTrainerHostReady()) {
+		JiyuTrainerCreateHost();
+		JiyuTrainerStartClassroom();
+		JiyuTrainerHostCall(WM_APP + 1, 0, 0);
+	}
 	if (!JiyuTrainerHostCall(WM_APP + 9, force != 0 ? 1 : 0, 0)) {
 		return 0;
 	}

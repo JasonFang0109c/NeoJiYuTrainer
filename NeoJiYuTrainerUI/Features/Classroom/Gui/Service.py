@@ -327,6 +327,10 @@ class ClassroomService:
             return
         if self._action is not None:
             return
+        # 上游主窗口在启动时就 Init 了 TrainerWorker；这里在注入前先把宿主
+        # 建起来，让 DLL 安装后能通过 hkb:succ 找到宿主。两秒探测等注入成功
+        # 并 Attach 之后再开，避免宿主抢先注入。
+        self._start_classroom_host(init_only=True)
         self.page.set_busy(True)
         worker = TaskWorker(
             _guard_start_task,
@@ -343,18 +347,21 @@ class ClassroomService:
         self._action = worker
         worker.start()
 
-    def _start_classroom_host(self):
+    def _start_classroom_host(self, init_only=False):
         """启动原生主程序宿主并把 CKInterval 下推过去。
 
         上游主窗口在启动时就 ``Init/Start`` 了 ``TrainerWorker``；这里改成
-        跟随「启用防护」启动，避免没开防护时也去注入 DLL。
+        跟随「启用防护」启动。``init_only`` 只建宿主，不开始两秒探测。
         """
         if not classroom.Native.available():
-            return
+            return False
         name = "GuardX86.dll" if ctypes.sizeof(ctypes.c_void_p) == 4 else "GuardX64.dll"
         hooker = resource_path("Native", name)
+        if init_only:
+            return classroom.Native.host_init(self.window.data_dir, hooker=hooker)
         classroom.Native.start(self.window.data_dir, hooker=hooker)
         classroom.sync_repair_interval(self.window.data_dir)
+        return True
 
     def _stop_classroom_host(self):
         """停掉原生宿主；它只负责上游那套窗口重扫与解锁密码。"""
@@ -375,6 +382,13 @@ class ClassroomService:
         self._guard = result.get("session")
         self._guard_sessions = list(result.get("sessions") or [self._guard])
         classroom.set_window_session(self._guard)
+        # 把 Python 已注入的 PID 登记给宿主，再开启两秒探测；否则宿主会在
+        # 下一个探测周期用 LoadLibrary 再注入一次。announce 对应上游
+        # hk:path / hk:inipath，让 DLL 拿到主程序路径与 INI。
+        pid = int(result.get("pid") or 0)
+        if pid:
+            classroom.Native.attach(pid)
+        classroom.Native.announce()
         self.page.set_busy(False)
         self.page.set_guard_state(True, result.get("flags", 0), result.get("pid", 0))
         skipped = result.get("skipped") or []
@@ -382,8 +396,8 @@ class ClassroomService:
             self.window.logs.warning(
                 CATEGORY, "助手进程注入失败，已跳过", "；".join(skipped)
             )
-        self._sync_remote_timer(int(result.get("flags", 0)))
         self._start_classroom_host()
+        self._sync_remote_timer(int(result.get("flags", 0)))
         self.window.logs.info(
             CATEGORY,
             "已启用课堂防护",
@@ -396,6 +410,7 @@ class ClassroomService:
         if self._quit or self.page is None:
             return
         self.page.set_busy(False)
+        self._stop_classroom_host()
         self.window.logs.error(
             CATEGORY, "启用课堂防护失败", "%s\n%s" % (message, details)
         )
@@ -530,6 +545,8 @@ class ClassroomService:
         self._guard_sessions = []
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
+        classroom.Native.detach()
+        self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
         return True
@@ -554,6 +571,7 @@ class ClassroomService:
         else:
             self.window.logs.info(CATEGORY, "已停止课堂防护", "")
             self.window._notify("课堂助手", "课堂防护已停止", "成功")
+        classroom.Native.detach()
         self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
@@ -612,6 +630,8 @@ class ClassroomService:
             % (result.get("boomed", 0), result.get("stopped", 0)),
         )
         self.window._notify("课堂助手", "注入端已强制卸载", "成功")
+        classroom.Native.detach()
+        self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
 
