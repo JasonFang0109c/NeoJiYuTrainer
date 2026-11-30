@@ -14,6 +14,7 @@ from NeoJiYuTrainer.Features.Student.Service import (
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_cli_log_path
 from NeoJiYuTrainer.Start.Parser import build_group_parser
+from NeoJiYuTrainer.System.Windows import Privileges
 
 
 def start_logging():
@@ -84,6 +85,15 @@ def main(argv=None):
         parse_error = error
     try:
         start_logging()
+        # 与 GUI 启动一致：尝试启用上游的调试/关机/加载驱动特权，失败只记日志。
+        privileges = Privileges.enable_startup_privileges()
+        failed = [name for name, enabled in privileges.items() if not enabled]
+        if failed:
+            cli_log.LOG.info(
+                "启动特权未全部启用",
+                "命令行",
+                "未启用：%s（普通权限启动属正常）" % "、".join(failed),
+            )
         command_context = (
             "分组：%s；子命令：%s" % (options.group, options.command)
             if parse_error is None

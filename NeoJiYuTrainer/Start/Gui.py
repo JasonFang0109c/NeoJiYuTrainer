@@ -33,6 +33,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
 from NeoJiYuTrainer.Features.Settings.Service import portable_settings
 from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_data_dir
+from NeoJiYuTrainer.System.Windows import Privileges
 from NeoJiYuTrainerUI.Gui.Resources import app_icon
 from NeoJiYuTrainerUI.Gui.Splash import create_splash
 from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentDialog, center_dialog
@@ -328,12 +329,14 @@ def confirm_usage_notice(settings=None, parent=None):
     return accepted
 
 
-def main(notice=None):
+def main(notice=None, skip_single_instance=False):
     """启动图形界面，返回进程退出码。
 
     Args:
         notice: 入口层识别出的启动提示（``crash``/``lost``/``restart``），
             在主窗口显示后弹一次；None 表示正常启动。
+        skip_single_instance: 对应上游 ``-r1``：崩溃后重新拉起时跳过单实例，
+            避免旧实例还没退干净就把新实例挡掉。
 
     Returns:
         int: 进程退出码。
@@ -342,24 +345,42 @@ def main(notice=None):
     migrate_legacy_logs(data_directory)
     # 崩溃钩子要尽早装：界面搭建期间的异常同样需要留下报告。
     Crash.install(data_directory)
+    # 上游进入主循环前先尝试启用调试/关机/加载驱动三项特权；普通权限
+    # 启动失败属于正常情况，只写日志，不阻止启动。
+    startup_privileges = Privileges.enable_startup_privileges()
     QApplication.setApplicationName(APP_NAME)
     QApplication.setOrganizationName("NeoJiYuTrainer")
     application = QApplication(sys.argv)
     configure_application(application)
-    instance = SingleInstance(parent=application)
-    if not instance.acquire():
-        # 已有实例在跑属于正常退出；服务端起不来要留下失败退出码。
-        return 0 if instance.existing else 1
+    instance = None
+    if not skip_single_instance:
+        instance = SingleInstance(parent=application)
+        if not instance.acquire():
+            # 已有实例在跑属于正常退出；服务端起不来要留下失败退出码。
+            return 0 if instance.existing else 1
     # 单实例判定之后再询问：已被唤醒的第二次启动不该再弹一次声明。
     settings = portable_settings(data_directory)
     if not usage_notice_accepted(settings) and not confirm_usage_notice(settings):
-        instance.close()
+        if instance is not None:
+            instance.close()
         return 0
     window = MainWindow()
     window.single_instance = instance
     # 单实例服务在主窗口之前创建，这里补上日志通道，唤醒记录才会进入运行日志。
-    instance.logs = window.logs
-    instance.activationRequested.connect(window.show_from_tray)
+    if instance is not None:
+        instance.logs = window.logs
+        instance.activationRequested.connect(window.show_from_tray)
+    failed_privileges = [
+        name for name, enabled in startup_privileges.items() if not enabled
+    ]
+    if failed_privileges:
+        window.logs.info(
+            "应用",
+            "启动特权未全部启用",
+            "未启用：%s（普通权限启动属正常）" % "、".join(failed_privileges),
+        )
+    else:
+        window.logs.debug("应用", "启动特权已启用", "调试/关机/加载驱动")
     # 关闭清理完成后再退出事件循环：从托盘退出时窗口是隐藏的，
     # 仅靠 Qt 的“最后一个窗口关闭”规则不足以让 exec() 返回。
     window.quitRequested.connect(application.quit)
@@ -400,7 +421,8 @@ def main(notice=None):
     if isinstance(application, REAL_APPLICATION):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         application.processEvents()
-    instance.close()
+    if instance is not None:
+        instance.close()
     return result
 
 
