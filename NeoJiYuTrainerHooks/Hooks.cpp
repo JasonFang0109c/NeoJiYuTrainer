@@ -1925,9 +1925,8 @@ void CloseRemoteChannel() {
 }
 
 bool RequestRemoteCommand(LPCWSTR application, LPCWSTR command_line) {
-    if (!HasFlag(JIYU_GUARD_BLOCK_REMOTE)) {
-        return true;
-    }
+    // 上游没有“监控总开关”：CreateProcess/WinExec 钩子始终生效，确认框
+    // 起不来时才落到共享内存兜底。这里不再检查 JIYU_GUARD_BLOCK_REMOTE。
     if (!EnsureRemoteChannel()) {
         SetLastError(ERROR_ACCESS_DENIED);
         return false;
@@ -2540,20 +2539,25 @@ BOOL WINAPI HookDeviceIoControl(HANDLE device, DWORD code, LPVOID input,
 // ---------------------------------------------------------------------------
 
 BOOL WINAPI HookExitWindowsEx(UINT flags, DWORD reason) {
-    if (!g_installed || !HasFlag(JIYU_GUARD_BLOCK_REMOTE)) {
+    if (!g_installed) {
         return TrueExitWindowsEx ? TrueExitWindowsEx(flags, reason) : FALSE;
     }
+    // 上游 hkExitWindowsEx：不看 BandAll/AllowAll，关机、重启、注销都直接
+    // 弹一次是/否确认。
     const wchar_t* action = L"注销您的计算机";
     if ((flags & EWX_POWEROFF) == EWX_POWEROFF) {
         action = L"关闭您的计算机";
     } else if ((flags & EWX_REBOOT) == EWX_REBOOT) {
         action = L"重启您的计算机";
     }
-    if (!ConfirmOrRemote(L"ExitWindowsEx", action)) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
+    wchar_t text[96] = {};
+    swprintf_s(text, L"极域电子教室试图%s，是否允许极域继续操作？", action);
+    if (MessageBoxW(nullptr, text, L"JiYu Killer 防护警告",
+                    MB_ICONEXCLAMATION | MB_YESNO | MB_TOPMOST) == IDYES) {
+        return TrueExitWindowsEx ? TrueExitWindowsEx(flags, reason) : FALSE;
     }
-    return TrueExitWindowsEx ? TrueExitWindowsEx(flags, reason) : FALSE;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
 }
 
 BOOL WINAPI HookCreateProcessW(
@@ -2562,7 +2566,7 @@ BOOL WINAPI HookCreateProcessW(
     LPSECURITY_ATTRIBUTES thread_attributes, BOOL inherit_handles,
     DWORD creation_flags, LPVOID environment, LPCWSTR current_directory,
     LPSTARTUPINFOW startup_info, LPPROCESS_INFORMATION process_information) {
-    if (g_installed && HasFlag(JIYU_GUARD_BLOCK_REMOTE) &&
+    if (g_installed &&
         !EvaluateProcessStart(application, command_line)) {
         // 上游约定：拒绝启动时返回 TRUE，避免极域重试弹框。
         return TRUE;
@@ -2581,7 +2585,7 @@ BOOL WINAPI HookCreateProcessA(
     LPSECURITY_ATTRIBUTES thread_attributes, BOOL inherit_handles,
     DWORD creation_flags, LPVOID environment, LPCSTR current_directory,
     LPSTARTUPINFOA startup_info, LPPROCESS_INFORMATION process_information) {
-    if (g_installed && HasFlag(JIYU_GUARD_BLOCK_REMOTE)) {
+    if (g_installed) {
         const std::wstring wide_application = AnsiToWideString(application);
         const std::wstring wide_command = AnsiToWideString(command_line);
         if (!EvaluateProcessStart(wide_application.empty() ? nullptr
@@ -2600,7 +2604,7 @@ BOOL WINAPI HookCreateProcessA(
 }
 
 UINT WINAPI HookWinExec(LPCSTR command_line, UINT show_command) {
-    if (g_installed && HasFlag(JIYU_GUARD_BLOCK_REMOTE)) {
+    if (g_installed) {
         const std::wstring wide = AnsiToWideString(command_line);
         if (!EvaluateProcessStart(nullptr, wide.c_str())) {
             return 32;

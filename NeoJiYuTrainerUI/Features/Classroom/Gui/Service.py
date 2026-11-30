@@ -417,9 +417,16 @@ class ClassroomService:
         )
         self.window._notify("课堂助手", message, "错误")
 
-    def _sync_remote_timer(self, flags):
-        """按当前策略位启停远程命令轮询，同时决定心跳看护是否开启。"""
-        if self._guard is not None and int(flags) & guard.GUARD_BLOCK_REMOTE:
+    def _sync_remote_timer(self, flags=0):
+        """按当前策略启停远程命令轮询，同时决定心跳看护是否开启。
+
+        上游没有独立“监控”位：只要 AllowAllRunOp 没开，CreateProcess 钩子
+        就会评估 BandAllRunOp 或弹确认框，确认框起不来时才落到共享内存。
+        """
+        monitor = self._guard is not None and not bool(
+            self.options.get("allow_run_operations", False)
+        )
+        if monitor:
             self._remote_timer.start()
         else:
             self._remote_timer.stop()

@@ -418,7 +418,8 @@ class ClassroomGuardPage(ClassroomPane):
         header.addWidget(
             info_button(
                 "启用后向学生端加载 guard DLL，可拦截监视、控制、关闭窗口和结束进程；"
-                "“监控极域运行进程”会在教师发起命令时逐条询问是否允许。"
+                "“监控极域运行进程”开启时，教师启动程序会按“禁止极域运行进程”"
+                "静默拒绝或弹确认框。"
                 "不加载驱动，退出课堂助手或点“停止防护”即可卸载。",
                 card,
             )
@@ -447,18 +448,19 @@ class ClassroomGuardPage(ClassroomPane):
             )
         )
         self._option_row(card, "隐藏防护状态窗口", self.hide_control_switch)
-        self.allow_run_switch = SwitchButton(card)
-        self.allow_run_switch.setToolTip(
-            "对应上游的 AllowAllRunOp：打开后教师发起的程序与命令直接放行，不再逐条确认。"
+        self.monitor_run_switch = SwitchButton(card)
+        self.monitor_run_switch.setToolTip(
+            "对应上游的“监控极域运行进程”：勾选时 CreateProcess 钩子始终评估 "
+            "BandAllRunOp 或弹确认框；取消勾选等于 AllowAllRunOp，教师程序全部放行。"
         )
-        self.allow_run_switch.checkedChanged.connect(
-            lambda checked: self._emit_option(SETTINGS_ALLOW_RUN, bool(checked))
+        self.monitor_run_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(SETTINGS_ALLOW_RUN, not bool(checked))
         )
-        self._option_row(card, "允许教师运行程序", self.allow_run_switch)
+        self._option_row(card, "监控极域运行进程", self.monitor_run_switch)
         self.band_all_run_switch = SwitchButton(card)
         self.band_all_run_switch.setToolTip(
-            "对应上游的 BandAllRunOp：打开后除白名单外，教师发起的程序一律静默拒绝，"
-            "不弹确认框。与上面的“允许教师运行程序”互斥，后保存的优先。"
+            "对应上游的 BandAllRunOp：打开后除白名单与常见输入法/资源管理器外，"
+            "教师程序静默拒绝，不弹确认框；关闭后改为逐条弹窗确认。"
         )
         self.band_all_run_switch.checkedChanged.connect(
             lambda checked: self._emit_option(SETTINGS_BAND_ALL_RUN, bool(checked))
@@ -569,8 +571,8 @@ class ClassroomGuardPage(ClassroomPane):
             self.hide_control_switch.setChecked(
                 bool(options.get("hide_control_window", True))
             )
-            self.allow_run_switch.setChecked(
-                bool(options.get("allow_run_operations", False))
+            self.monitor_run_switch.setChecked(
+                not bool(options.get("allow_run_operations", False))
             )
             self.band_all_run_switch.setChecked(
                 bool(options.get("band_all_run_operations", True))

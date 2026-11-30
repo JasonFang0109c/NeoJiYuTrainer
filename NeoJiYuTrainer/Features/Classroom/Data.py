@@ -46,14 +46,15 @@ DEFAULT_ALLOW_RUN = False
 DEFAULT_BAND_ALL_RUN = True
 # 课堂防护位与 NeoJiYuTrainerHooks/Policy.h 的 JIYU_GUARD_* 一一对应。
 # 默认值与上游「程序配置」一致：允许屏幕监视，阻止远程控制，禁止关闭窗口
-# 与结束进程；监控远程命令默认不开，需要逐条询问时自己勾。
+# 与结束进程。远程命令没有独立防护位：CreateProcess 钩子始终生效，
+# 由 allow_run_operations（AllowAllRunOp）与 band_all_run_operations
+# （BandAllRunOp）决定放行、静默拒绝还是弹确认框。
 DEFAULT_GUARD_FLAGS = 2 | 4 | 8
 GUARD_ITEMS = (
     (1, "允许教师监视你的电脑"),
     (2, "允许教师控制你的电脑"),
     (4, "禁止极域关闭窗口"),
     (8, "禁止极域结束进程"),
-    (16, "监控极域运行进程"),
 )
 # 这两项在上游是“允许”语义，勾选表示去掉对应的防护位；界面换算时反转。
 INVERTED_GUARD_FLAGS = frozenset({1, 2})
