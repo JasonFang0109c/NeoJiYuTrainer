@@ -486,8 +486,16 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT message, WPARAM wparam,
         if (wparam == VK_ESCAPE) {
             const bool fake_full =
                 InterlockedCompareExchange(&g_jiyu_fake_full, 0, 0) != 0;
-            if (fake_full && item->fullscreen) {
-                HandleCommand(item, hwnd, kMenuFull);
+            // 假全屏可能由宿主或页面按钮开启，不一定经过这个菜单；按全局
+            // 状态判断，ESC 时补发取消消息，不能只看 item->fullscreen。
+            if (fake_full) {
+                item->fullscreen = false;
+                SendHostCommand(L"hkb:gbmnofull");
+                SendHostCommand(L"hkb:gbuntop");
+                if (FindWindowW(nullptr, L"NeoJiYuTrainer Main Window") ==
+                    nullptr) {
+                    ApplyFullscreenLocal(item, false);
+                }
             }
         }
         break;

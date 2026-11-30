@@ -1,4 +1,4 @@
-"""课堂助手的三个标签页：课堂窗口、课堂防护与解锁密码。"""
+"""课堂助手的三个标签页：课堂窗口、课堂防护与破解密码。"""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -27,6 +27,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_INCLUDE_FULLSCREEN,
     GUARD_ITEMS,
     INTERVAL_RANGE,
+    INVERTED_GUARD_FLAGS,
     SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
@@ -67,7 +68,7 @@ class ClassroomPane(Page):
         windows: 当前展示的课堂窗口记录，只有课堂窗口页会用到。
         fake_full_enabled: 假全屏当前是否开启。
         topmost_enabled: 广播窗口是否被本页置顶。
-        password: 最近一次读取到的解锁密码，空串表示没读到。
+        password: 最近一次读取到的破解密码，空串表示没读到。
     """
 
     refreshRequested = Signal()
@@ -269,7 +270,7 @@ class ClassroomWindowPage(ClassroomPane):
         self.interval_box.valueChanged.connect(
             lambda value: self._emit_option(SETTINGS_INTERVAL, value)
         )
-        self._option_row(card, "检查间隔", self.interval_box)
+        self._option_row(card, "自动看护间隔", self.interval_box)
 
         self.allow_top_switch = SwitchButton(card)
         self.allow_top_switch.setChecked(DEFAULT_ALLOW_TOP)
@@ -278,7 +279,7 @@ class ClassroomWindowPage(ClassroomPane):
         )
         self._option_row(
             card,
-            "允许广播窗口保持置顶",
+            "允许屏幕广播窗口置顶",
             self.allow_top_switch,
         )
 
@@ -298,7 +299,7 @@ class ClassroomWindowPage(ClassroomPane):
         self.hide_black_switch.checkedChanged.connect(
             lambda checked: self._emit_option(SETTINGS_HIDE_BLACK_SCREEN, checked)
         )
-        self._option_row(card, "隐藏黑屏窗口", self.hide_black_switch)
+        self._option_row(card, "隐藏黑屏安静窗口", self.hide_black_switch)
         return card
 
     # ---- 状态刷新 ---------------------------------------------------------
@@ -417,7 +418,8 @@ class ClassroomGuardPage(ClassroomPane):
         header.addWidget(
             info_button(
                 "启用后向学生端加载 guard DLL，可拦截监视、控制、关闭窗口和结束进程；"
-                "“监控远程命令”会在教师发起命令时逐条询问是否允许。"
+                "“监控极域运行进程”开启时，教师启动程序会按“禁止极域运行进程”"
+                "静默拒绝或弹确认框。"
                 "不加载驱动，退出课堂助手或点“停止防护”即可卸载。",
                 card,
             )
@@ -446,23 +448,24 @@ class ClassroomGuardPage(ClassroomPane):
             )
         )
         self._option_row(card, "隐藏防护状态窗口", self.hide_control_switch)
-        self.allow_run_switch = SwitchButton(card)
-        self.allow_run_switch.setToolTip(
-            "对应上游的 AllowAllRunOp：打开后教师发起的程序与命令直接放行，不再逐条确认。"
+        self.monitor_run_switch = SwitchButton(card)
+        self.monitor_run_switch.setToolTip(
+            "对应上游的“监控极域运行进程”：勾选时 CreateProcess 钩子始终评估 "
+            "BandAllRunOp 或弹确认框；取消勾选等于 AllowAllRunOp，教师程序全部放行。"
         )
-        self.allow_run_switch.checkedChanged.connect(
-            lambda checked: self._emit_option(SETTINGS_ALLOW_RUN, bool(checked))
+        self.monitor_run_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(SETTINGS_ALLOW_RUN, not bool(checked))
         )
-        self._option_row(card, "允许教师运行程序", self.allow_run_switch)
+        self._option_row(card, "监控极域运行进程", self.monitor_run_switch)
         self.band_all_run_switch = SwitchButton(card)
         self.band_all_run_switch.setToolTip(
-            "对应上游的 BandAllRunOp：打开后除白名单外，教师发起的程序一律静默拒绝，"
-            "不弹确认框。与上面的“允许教师运行程序”互斥，后保存的优先。"
+            "对应上游的 BandAllRunOp：打开后除白名单与常见输入法/资源管理器外，"
+            "教师程序静默拒绝，不弹确认框；关闭后改为逐条弹窗确认。"
         )
         self.band_all_run_switch.checkedChanged.connect(
             lambda checked: self._emit_option(SETTINGS_BAND_ALL_RUN, bool(checked))
         )
-        self._option_row(card, "拒绝教师运行任何程序", self.band_all_run_switch)
+        self._option_row(card, "禁止极域运行进程", self.band_all_run_switch)
 
         card.body.addWidget(CaptionLabel("启停防护", card))
         primary = QHBoxLayout()
@@ -521,10 +524,18 @@ class ClassroomGuardPage(ClassroomPane):
         return card
 
     def _guard_flags(self):
-        """把五个开关合成一个防护位掩码。"""
+        """把五个开关合成一个防护位掩码。
+
+        上游“允许教师监视/控制”两个开关是允许语义，勾选表示去掉防护位；
+        其余三个是禁止语义，勾选表示加上防护位。
+        """
         flags = 0
         for flag, switch in self._guard_switches:
-            if switch.isChecked():
+            checked = switch.isChecked()
+            if flag in INVERTED_GUARD_FLAGS:
+                if not checked:
+                    flags |= flag
+            elif checked:
                 flags |= flag
         return flags
 
@@ -553,12 +564,15 @@ class ClassroomGuardPage(ClassroomPane):
         try:
             flags = int(options.get("guard_flags") or 0)
             for flag, switch in self._guard_switches:
-                switch.setChecked(bool(flags & flag))
+                if flag in INVERTED_GUARD_FLAGS:
+                    switch.setChecked(not bool(flags & flag))
+                else:
+                    switch.setChecked(bool(flags & flag))
             self.hide_control_switch.setChecked(
                 bool(options.get("hide_control_window", True))
             )
-            self.allow_run_switch.setChecked(
-                bool(options.get("allow_run_operations", False))
+            self.monitor_run_switch.setChecked(
+                not bool(options.get("allow_run_operations", False))
             )
             self.band_all_run_switch.setChecked(
                 bool(options.get("band_all_run_operations", True))
@@ -583,7 +597,7 @@ class ClassroomGuardPage(ClassroomPane):
 class ClassroomPasswordPage(ClassroomPane):
     """解锁密码：读取并复制极域卸载/解锁密码。"""
 
-    TITLE = "解锁密码"
+    TITLE = "破解极域的密码"
 
     def __init__(self, parent=None):
         super().__init__("classroompassword", parent)
@@ -596,7 +610,7 @@ class ClassroomPasswordPage(ClassroomPane):
         card = SectionCard(parent)
         row = QHBoxLayout()
         row.setSpacing(12)
-        row.addWidget(BodyLabel("解锁密码", card))
+        row.addWidget(BodyLabel("破解极域的密码", card))
         self.password_label = BodyLabel("未读取", card)
         setFont(self.password_label, 16)
         row.addWidget(self.password_label)
@@ -607,7 +621,7 @@ class ClassroomPasswordPage(ClassroomPane):
         row.addWidget(self.read_password_button)
         self.copy_password_button = tool_button(
             FIF.COPY,
-            "复制解锁密码",
+            "复制破解密码",
             card,
             self._request_password_copy,
         )
@@ -622,7 +636,7 @@ class ClassroomPasswordPage(ClassroomPane):
         card.body.addWidget(self.password_detail)
         self.force_knock_switch = CheckBox("强制按 Knock1 解密", card)
         self.force_knock_switch.setToolTip(
-            "对应上游解锁密码页的“强制 Knock 解密”：跳过 UninstallPasswd 明文，"
+            "对应上游破解密码页的“强制 Knock 解密”：跳过 UninstallPasswd 明文，"
             "直接解密注册表里的 Knock1。旧版或明文异常时使用。"
         )
         card.body.addWidget(self.force_knock_switch)
@@ -675,6 +689,15 @@ class ClassroomViews:
         self.guard = guard
         self.password = password
         self.pages = (window, guard, password)
+
+    @property
+    def force_knock(self):
+        """密码页的“强制按 Knock1 解密”是否勾选。
+
+        服务层拿到的是 ClassroomViews，不是 PasswordPage 本身；把访问器
+        收在这里，避免再直接点到不存在的属性。
+        """
+        return bool(self.password.force_knock_switch.isChecked())
 
     def set_options(self, options):
         """把已保存的设置填进两个页面，不触发保存。"""

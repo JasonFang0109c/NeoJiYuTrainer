@@ -72,8 +72,8 @@
     <td width="33%" valign="top" style="padding: 16px 16px 32px;">
       <h3 style="margin: 0 0 10px 0;">🛡️ 课堂助手与终端</h3>
       <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
-        <li><b>课堂助手</b>：广播窗口化、假全屏、右键菜单与解锁密码</li>
-        <li><b>课堂防护</b>：阻止屏幕监视、远程控制、关闭窗口、结束进程，逐条确认远程命令，可爆破或强制卸载已经注入的防护 DLL，并可在用户态失败后调用可选内核驱动强杀学生端</li>
+        <li><b>课堂助手</b>：广播窗口化、假全屏、右键菜单与破解密码</li>
+        <li><b>课堂防护</b>：允许或禁止教师监视、控制，禁止极域关闭窗口与结束进程，监控极域运行进程，可按 BandAllRunOp 静默拒绝教师程序；注入端带日志、备用杀死与失联三选一，可爆破或强制卸载已经注入的防护 DLL，并可在用户态失败后调用可选内核驱动强杀学生端</li>
         <li><b>目标地址</b>：IPv4、末段与 <code>/24</code></li>
       </ul>
     </td>
@@ -194,7 +194,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
 
 ### 项目来源
 
-- [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）<br>本项目的上游与主要功能参考：课堂助手的窗口识别与修复规则、假全屏尺寸、解锁密码读取与 Knock1 解密算法；课堂防护的进程内 Hook 思路、远程命令确认流程、内核驱动自保护与强杀思路，以及 Mhook/disasm-lib 第三方源码。驱动按本项目接口重新实现为可选组件。原项目的自动更新没有引入；崩溃改成把未捕获异常写进本地日志并在下次启动提示（见 `NeoJiYuTrainer/Shared/Crash.py`），不外发任何报错信息。
+- [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）<br>本项目的上游与主要功能参考：课堂助手的窗口识别与修复规则、假全屏尺寸、破解密码与 Knock1 解密算法；课堂防护的进程内 Hook 思路、远程命令确认流程、内核驱动自保护与强杀思路，以及 Mhook/disasm-lib 第三方源码。驱动按本项目接口重新实现为可选组件。原项目的自动更新没有引入；崩溃改成把未捕获异常写进本地日志并在下次启动提示（见 `NeoJiYuTrainer/Shared/Crash.py`），不外发任何报错信息。
 
 ### 第三方仓库
 

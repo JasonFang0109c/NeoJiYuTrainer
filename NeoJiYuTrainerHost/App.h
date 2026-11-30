@@ -28,7 +28,16 @@ public:
 	LPCWSTR GetCurrentDir() override { return fullDir.c_str(); }
 
 	Logger* GetLogger() override { return appLogger; }
-	SettingHlp* GetSettings() override { return appSetting; }
+	SettingHlp* GetSettings() override
+	{
+		// 密码/解除网络控制可能在课堂助手还没 Init 过时就按需建宿主；
+		// 这时 appSetting 还是空的，Init() 里的 InitSettings 会解引用空指针。
+		// 这里按宿主自己的 INI 路径懒建一份，保证任何入口拿到非空设置对象。
+		if (appSetting == nullptr) {
+			appSetting = new SettingHlpInternal(partIni.c_str());
+		}
+		return appSetting;
+	}
 
 	// 课堂助手宿主：消息窗口的线程与上游 TrainerWorkerInternal 实例。
 	void StartHostWorker();

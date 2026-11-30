@@ -69,13 +69,8 @@ GUARD_ANTI_MONITOR = 1 << 0
 GUARD_ANTI_CONTROL = 1 << 1
 GUARD_BLOCK_CLOSE = 1 << 2
 GUARD_BLOCK_TERMINATE = 1 << 3
-GUARD_BLOCK_REMOTE = 1 << 4
 GUARD_ALL = (
-    GUARD_ANTI_MONITOR
-    | GUARD_ANTI_CONTROL
-    | GUARD_BLOCK_CLOSE
-    | GUARD_BLOCK_TERMINATE
-    | GUARD_BLOCK_REMOTE
+    GUARD_ANTI_MONITOR | GUARD_ANTI_CONTROL | GUARD_BLOCK_CLOSE | GUARD_BLOCK_TERMINATE
 )
 
 # 策略扩展位：``Policy.h`` 里 ``reserved`` 字段按位约定，桌面端每次刷新都会写。
@@ -851,13 +846,15 @@ class GuardSession:
         """创建策略、注入 DLL 并安装钩子；任一步失败都回滚。
 
         Args:
-            flags: ``GUARD_*`` 五个防护位。
+            flags: ``GUARD_*`` 四个防护位。
             extend: ``GUARD_EXT_*`` 扩展位，写入策略结构的 ``reserved``。
         """
         self.channel = PolicyChannel(self.pid)
         try:
             self.channel.update(flags, extend)
-            if int(flags) & GUARD_BLOCK_REMOTE:
+            # 上游没有“监控总开关”，CreateProcess 钩子始终生效；确认框
+            # 起不来时走共享内存兜底，所以这里总是准备一份备用通道。
+            with contextlib.suppress(OSError, RuntimeError):
                 self.remote = RemoteCommandChannel(self.pid)
             self.process = RemoteProcess(self.pid, self.inject_mode)
             self.module = self.process.load_library(self.dll_path)
@@ -885,8 +882,9 @@ class GuardSession:
         """更新策略位与扩展位，并让 DLL 立即重读。"""
         if self.channel is None or not self.module:
             raise RuntimeError("课堂防护尚未启用")
-        if int(flags) & GUARD_BLOCK_REMOTE and self.remote is None:
-            self.remote = RemoteCommandChannel(self.pid)
+        if self.remote is None:
+            with contextlib.suppress(OSError, RuntimeError):
+                self.remote = RemoteCommandChannel(self.pid)
         self.channel.update(flags, extend)
         self.process.call_export(self.module, self.dll_path, "JiyuGuardRefresh")
 

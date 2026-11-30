@@ -775,7 +775,7 @@ class GuiTests(unittest.TestCase):
         hub = self.window.pages["classroomhub"]
         self.assertEqual(
             [item.text() for item in hub.pivot.items.values()],
-            ["启停学生端", "课堂窗口", "课堂防护", "解锁密码"],
+            ["启停学生端", "课堂窗口", "课堂防护", "破解极域的密码"],
         )
         remote = self.window.pages["remote"]
         self.assertEqual(
@@ -3512,6 +3512,22 @@ class UsageNoticeTests(unittest.TestCase):
             patch.object(startup, "MainWindow") as window_class,
         ):
             startup.main()
+        window_class.return_value.show.assert_called_once_with()
+
+    def test_startup_crash_relaunch_skips_single_instance(self):
+        with (
+            patch.object(startup, "QApplication") as application_class,
+            patch.object(startup, "configure_application"),
+            patch.object(startup, "SingleInstance") as instance_class,
+            patch.object(startup, "usage_notice_accepted", return_value=True),
+            patch.object(startup, "install_exception_logging"),
+            patch.object(startup, "Crash"),
+            patch.object(startup, "MainWindow") as window_class,
+            patch.object(startup, "create_splash", return_value=None),
+        ):
+            application_class.return_value.exec.return_value = 0
+            self.assertEqual(startup.main(notice="crash", skip_single_instance=True), 0)
+        instance_class.assert_not_called()
         window_class.return_value.show.assert_called_once_with()
 
     def test_startup_shows_splash_before_event_loop(self):

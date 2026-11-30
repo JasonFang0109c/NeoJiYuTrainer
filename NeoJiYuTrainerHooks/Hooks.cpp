@@ -372,12 +372,14 @@ void SetLockState(HWND window, bool locked) {
             if (IsBroadcastTitle(GetWindowTitle(window))) {
                 InterlockedExchange(&g_is_gb_founded, 1);
             }
+            SendHostMessage(L"hkb:jyk:1");
         }
     } else {
         if (InterlockedCompareExchange(&g_locked, 0, 1) == 1) {
             if (IsBroadcastTitle(GetWindowTitle(window))) {
                 InterlockedExchange(&g_is_gb_founded, 0);
             }
+            SendHostMessage(L"hkb:jyk:0");
         }
     }
 }
@@ -542,6 +544,15 @@ std::wstring ModuleDirectory() {
 }
 
 std::wstring WhitelistPath() {
+    // 上游把白名单放在主程序 EXE 同目录；注入端自己的模块目录在 PyInstaller
+    // 单文件里是临时解包目录，退出即删，所以优先用 hk:path 给的主程序目录。
+    if (!g_main_exe_path.empty()) {
+        const size_t slash = g_main_exe_path.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+            return g_main_exe_path.substr(0, slash) +
+                   L"\\JiYuKillerOpWhiteList.txt";
+        }
+    }
     return ModuleDirectory() + L"\\JiYuKillerOpWhiteList.txt";
 }
 
@@ -1418,6 +1429,18 @@ void GuardLog(const wchar_t* text) {
                  reinterpret_cast<LPARAM>(line.c_str()));
 }
 
+// 源码运行时主程序路径是 python.exe，直接 ShellExecute -r2/-r3 只会拉起
+// 一个空解释器；这种场景不自动重启，交给用户手动处理。
+bool CanRestartMain() {
+    if (g_main_exe_path.empty()) {
+        return false;
+    }
+    const wchar_t* name = wcsrchr(g_main_exe_path.c_str(), L'\\');
+    name = name != nullptr ? name + 1 : g_main_exe_path.c_str();
+    return _wcsicmp(name, L"python.exe") != 0 &&
+           _wcsicmp(name, L"pythonw.exe") != 0;
+}
+
 // 上游 VSendMessageBack 的失联分支：主程序窗口不见了才处理。
 // forceKill 位打开时直接 ShellExecute -r2 后自杀；否则弹三选一，
 // “不理会”真正取消（上游把它误判成重启，这里按文案修正）。
@@ -1427,7 +1450,7 @@ void HandleHostLost() {
     }
     GuardLog(L"与主程序失去联系");
     if (HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL)) {
-        if (!g_main_exe_path.empty()) {
+        if (CanRestartMain()) {
             ShellExecuteW(g_guard_hwnd, L"open", g_main_exe_path.c_str(), L"-r2",
                           nullptr, SW_NORMAL);
         }
@@ -1442,9 +1465,11 @@ void HandleHostLost() {
         L"NeoJiYuTrainer 防护警告",
         MB_YESNOCANCEL | MB_ICONERROR | MB_TOPMOST);
     if (choice == IDYES) {
-        if (!g_main_exe_path.empty()) {
+        if (CanRestartMain()) {
             ShellExecuteW(g_guard_hwnd, L"open", g_main_exe_path.c_str(), L"-r3",
                           nullptr, SW_NORMAL);
+        } else {
+            GuardLog(L"主程序是源码运行，未自动重启");
         }
         InterlockedExchange(&g_disconnect_handled, 0);
     } else if (choice == IDNO) {
@@ -1900,9 +1925,8 @@ void CloseRemoteChannel() {
 }
 
 bool RequestRemoteCommand(LPCWSTR application, LPCWSTR command_line) {
-    if (!HasFlag(JIYU_GUARD_BLOCK_REMOTE)) {
-        return true;
-    }
+    // 上游没有“监控总开关”：CreateProcess/WinExec 钩子始终生效，确认框
+    // 起不来时才落到共享内存兜底。这里不再检查 JIYU_GUARD_BLOCK_REMOTE。
     if (!EnsureRemoteChannel()) {
         SetLastError(ERROR_ACCESS_DENIED);
         return false;
@@ -2374,6 +2398,8 @@ BOOL WINAPI HookShowWindow(HWND window, int command) {
             // 与上游窗口子类的 WM_SHOWWINDOW(FALSE) 一致：隐藏窗口下次允许改尺寸。
             AddCanSizeWindow(window);
         }
+        // 上游 ShowWindow 钩子在显示/隐藏时通知桌面立即 RunCk。
+        SendHostMessage(L"hkb:immck");
     }
     return TrueShowWindow ? TrueShowWindow(window, command) : FALSE;
 }
@@ -2513,20 +2539,25 @@ BOOL WINAPI HookDeviceIoControl(HANDLE device, DWORD code, LPVOID input,
 // ---------------------------------------------------------------------------
 
 BOOL WINAPI HookExitWindowsEx(UINT flags, DWORD reason) {
-    if (!g_installed || !HasFlag(JIYU_GUARD_BLOCK_REMOTE)) {
+    if (!g_installed) {
         return TrueExitWindowsEx ? TrueExitWindowsEx(flags, reason) : FALSE;
     }
+    // 上游 hkExitWindowsEx：不看 BandAll/AllowAll，关机、重启、注销都直接
+    // 弹一次是/否确认。
     const wchar_t* action = L"注销您的计算机";
     if ((flags & EWX_POWEROFF) == EWX_POWEROFF) {
         action = L"关闭您的计算机";
     } else if ((flags & EWX_REBOOT) == EWX_REBOOT) {
         action = L"重启您的计算机";
     }
-    if (!ConfirmOrRemote(L"ExitWindowsEx", action)) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
+    wchar_t text[96] = {};
+    swprintf_s(text, L"极域电子教室试图%s，是否允许极域继续操作？", action);
+    if (MessageBoxW(nullptr, text, L"JiYu Killer 防护警告",
+                    MB_ICONEXCLAMATION | MB_YESNO | MB_TOPMOST) == IDYES) {
+        return TrueExitWindowsEx ? TrueExitWindowsEx(flags, reason) : FALSE;
     }
-    return TrueExitWindowsEx ? TrueExitWindowsEx(flags, reason) : FALSE;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
 }
 
 BOOL WINAPI HookCreateProcessW(
@@ -2535,7 +2566,7 @@ BOOL WINAPI HookCreateProcessW(
     LPSECURITY_ATTRIBUTES thread_attributes, BOOL inherit_handles,
     DWORD creation_flags, LPVOID environment, LPCWSTR current_directory,
     LPSTARTUPINFOW startup_info, LPPROCESS_INFORMATION process_information) {
-    if (g_installed && HasFlag(JIYU_GUARD_BLOCK_REMOTE) &&
+    if (g_installed &&
         !EvaluateProcessStart(application, command_line)) {
         // 上游约定：拒绝启动时返回 TRUE，避免极域重试弹框。
         return TRUE;
@@ -2554,7 +2585,7 @@ BOOL WINAPI HookCreateProcessA(
     LPSECURITY_ATTRIBUTES thread_attributes, BOOL inherit_handles,
     DWORD creation_flags, LPVOID environment, LPCSTR current_directory,
     LPSTARTUPINFOA startup_info, LPPROCESS_INFORMATION process_information) {
-    if (g_installed && HasFlag(JIYU_GUARD_BLOCK_REMOTE)) {
+    if (g_installed) {
         const std::wstring wide_application = AnsiToWideString(application);
         const std::wstring wide_command = AnsiToWideString(command_line);
         if (!EvaluateProcessStart(wide_application.empty() ? nullptr
@@ -2573,7 +2604,7 @@ BOOL WINAPI HookCreateProcessA(
 }
 
 UINT WINAPI HookWinExec(LPCSTR command_line, UINT show_command) {
-    if (g_installed && HasFlag(JIYU_GUARD_BLOCK_REMOTE)) {
+    if (g_installed) {
         const std::wstring wide = AnsiToWideString(command_line);
         if (!EvaluateProcessStart(nullptr, wide.c_str())) {
             return 32;

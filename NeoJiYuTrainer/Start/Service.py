@@ -32,7 +32,8 @@ def main(argv=None):
     if notice is not None and not arguments:
         from NeoJiYuTrainer.Start.Gui import main as run_gui
 
-        return run_gui(notice=notice)
+        # 上游 -r1 是崩溃后重新拉起，旧实例可能还没退干净，跳过单实例判定。
+        return run_gui(notice=notice, skip_single_instance=notice == "crash")
     if arguments:
         # 提权助手在后台执行，挂控制台没有意义还会闪窗。
         if arguments[0] != "--student-helper":

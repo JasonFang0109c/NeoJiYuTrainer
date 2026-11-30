@@ -102,7 +102,7 @@ class ClassroomPageTests(unittest.TestCase):
         )
         self.assertEqual(
             [page.TITLE for page in self.views.pages],
-            ["课堂窗口", "课堂防护", "解锁密码"],
+            ["课堂窗口", "课堂防护", "破解极域的密码"],
         )
 
     def test_set_options_fills_controls_without_saving(self):
@@ -198,7 +198,7 @@ class ClassroomPageTests(unittest.TestCase):
         self.guard_page.guard_start_button.click()
         self.assertEqual(requests, [5])
         self.emitted.clear()
-        self.guard_page._guard_switches[1][1].setChecked(True)
+        self.guard_page._guard_switches[1][1].setChecked(False)
         self.assertIn((SETTINGS_GUARD_FLAGS, 7), self.emitted)
         self.guard_page.set_guard_state(True, 5, 17600)
         self.assertIn("已启用 2 项", self.guard_page.guard_status.text())
@@ -219,14 +219,14 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertTrue(self.guard_page.guard_start_button.isEnabled())
         self.assertFalse(self.guard_page.guard_stop_button.isEnabled())
 
-    def test_allow_run_switch_round_trips(self):
+    def test_monitor_run_switch_round_trips(self):
         self.guard_page.set_options({"allow_run_operations": True})
-        self.assertTrue(self.guard_page.allow_run_switch.isChecked())
+        self.assertFalse(self.guard_page.monitor_run_switch.isChecked())
         self.emitted.clear()
-        self.guard_page.allow_run_switch.setChecked(False)
+        self.guard_page.monitor_run_switch.setChecked(True)
         self.assertIn((SETTINGS_ALLOW_RUN, False), self.emitted)
         self.guard_page.set_options({"allow_run_operations": False})
-        self.assertFalse(self.guard_page.allow_run_switch.isChecked())
+        self.assertTrue(self.guard_page.monitor_run_switch.isChecked())
 
     def test_busy_disables_action_buttons(self):
         self.views.set_busy(True)
@@ -273,6 +273,11 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertIn("解除网络控制", self.guard_page.netfilter_button.text())
         self.guard_page.netfilter_button.click()
         self.assertEqual(requests, [True])
+
+    def test_views_expose_force_knock_switch(self):
+        self.assertFalse(self.views.force_knock)
+        self.password_page.force_knock_switch.setChecked(True)
+        self.assertTrue(self.views.force_knock)
 
     def test_guard_force_buttons_follow_guard_state(self):
         # 爆破与强制卸载只在防护启用时可点，任务期间与服务复位后都要跟着变。
