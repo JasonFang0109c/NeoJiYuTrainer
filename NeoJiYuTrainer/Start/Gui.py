@@ -402,7 +402,11 @@ def main(notice=None, skip_single_instance=False):
     window.logs.info(
         "应用",
         "主窗口已显示，进入事件循环",
-        "单实例标识：%s；Python：%s" % (instance.key, sys.version.split()[0]),
+        "单实例标识：%s；Python：%s"
+        % (
+            instance.key if instance is not None else "未启用（-r1）",
+            sys.version.split()[0],
+        ),
     )
     if notice is not None:
         text = startup_notice(notice)

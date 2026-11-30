@@ -274,6 +274,11 @@ class ClassroomPageTests(unittest.TestCase):
         self.guard_page.netfilter_button.click()
         self.assertEqual(requests, [True])
 
+    def test_views_expose_force_knock_switch(self):
+        self.assertFalse(self.views.force_knock)
+        self.password_page.force_knock_switch.setChecked(True)
+        self.assertTrue(self.views.force_knock)
+
     def test_guard_force_buttons_follow_guard_state(self):
         # 爆破与强制卸载只在防护启用时可点，任务期间与服务复位后都要跟着变。
         booms = []

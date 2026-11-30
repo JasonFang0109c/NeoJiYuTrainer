@@ -47,6 +47,28 @@ class ScheduleRelaunchTests(unittest.TestCase):
         ):
             self.assertFalse(relaunch.schedule_relaunch(directory="C:/tmp"))
 
+    def test_crash_relaunch_is_throttled(self):
+        with (
+            patch.object(relaunch, "_crash_guard_recent", return_value=True),
+            patch.object(relaunch.subprocess, "Popen") as popen,
+        ):
+            self.assertFalse(
+                relaunch.schedule_relaunch(relaunch.NOTICE_CRASH, directory="C:/tmp")
+            )
+        popen.assert_not_called()
+
+    def test_lost_relaunch_ignores_crash_guard(self):
+        with (
+            patch.object(relaunch, "_crash_guard_recent", return_value=True),
+            patch.object(relaunch.subprocess, "Popen") as popen,
+            patch.object(relaunch, "_mark_crash_relaunch") as mark,
+        ):
+            self.assertTrue(
+                relaunch.schedule_relaunch(relaunch.NOTICE_LOST, directory="C:/tmp")
+            )
+        popen.assert_called_once()
+        mark.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

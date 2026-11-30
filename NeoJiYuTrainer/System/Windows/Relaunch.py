@@ -6,14 +6,40 @@
 ``-m NeoJiYuTrainer`` 走统一入口。
 """
 
+import contextlib
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 # 新进程的启动方式，取值与 ``NeoJiYuTrainer/Start/Service.py`` 的键一致。
 NOTICE_CRASH = "-r1"
 NOTICE_LOST = "-r2"
 NOTICE_RESTART = "-r3"
+
+# 崩溃重启的节流窗口：启动阶段再崩一次时不再无限拉起新实例。
+CRASH_GUARD_SECONDS = 10.0
+
+
+def _crash_guard_path():
+    """崩溃重启节流文件；放在临时目录，不写用户数据目录。"""
+    return Path(tempfile.gettempdir()) / "NeoJiYuTrainer-crash-relaunch.guard"
+
+
+def _crash_guard_recent():
+    """最近是否已经因为崩溃重启过一次。"""
+    try:
+        elapsed = time.time() - _crash_guard_path().stat().st_mtime
+    except OSError:
+        return False
+    return elapsed < CRASH_GUARD_SECONDS
+
+
+def _mark_crash_relaunch():
+    """记录本次崩溃重启的时间；写不进去也继续启动。"""
+    with contextlib.suppress(OSError):
+        _crash_guard_path().write_text(str(time.time()), encoding="ascii")
 
 
 def command_line(notice=None):
@@ -45,6 +71,10 @@ def schedule_relaunch(notice=None, directory=None):
     Returns:
         bool: 是否成功拉起。
     """
+    # 崩溃重启在 10 秒内只允许一次：启动阶段再次崩溃时，旧逻辑会不断
+    # 拉起新实例，表现为任务栏里堆满窗口与重复通知。
+    if notice == NOTICE_CRASH and _crash_guard_recent():
+        return False
     arguments = command_line(notice)
     working = directory
     if working is None and not getattr(sys, "frozen", False):
@@ -60,4 +90,6 @@ def schedule_relaunch(notice=None, directory=None):
         )
     except OSError:
         return False
+    if notice == NOTICE_CRASH:
+        _mark_crash_relaunch()
     return True

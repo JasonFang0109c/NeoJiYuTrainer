@@ -675,7 +675,7 @@ class ClassroomService:
         if self.page is None:
             return
         self.page.set_busy(True)
-        force = bool(self.page.force_knock_switch.isChecked())
+        force = self.page.force_knock
         worker = ProbeWorker(
             partial(classroom.read_password, force),
             logs=self.window.logs,

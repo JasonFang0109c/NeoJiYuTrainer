@@ -688,6 +688,15 @@ class ClassroomViews:
         self.password = password
         self.pages = (window, guard, password)
 
+    @property
+    def force_knock(self):
+        """密码页的“强制按 Knock1 解密”是否勾选。
+
+        服务层拿到的是 ClassroomViews，不是 PasswordPage 本身；把访问器
+        收在这里，避免再直接点到不存在的属性。
+        """
+        return bool(self.password.force_knock_switch.isChecked())
+
     def set_options(self, options):
         """把已保存的设置填进两个页面，不触发保存。"""
         self.window.set_options(options)
