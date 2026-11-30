@@ -372,12 +372,14 @@ void SetLockState(HWND window, bool locked) {
             if (IsBroadcastTitle(GetWindowTitle(window))) {
                 InterlockedExchange(&g_is_gb_founded, 1);
             }
+            SendHostMessage(L"hkb:jyk:1");
         }
     } else {
         if (InterlockedCompareExchange(&g_locked, 0, 1) == 1) {
             if (IsBroadcastTitle(GetWindowTitle(window))) {
                 InterlockedExchange(&g_is_gb_founded, 0);
             }
+            SendHostMessage(L"hkb:jyk:0");
         }
     }
 }
@@ -2374,6 +2376,8 @@ BOOL WINAPI HookShowWindow(HWND window, int command) {
             // 与上游窗口子类的 WM_SHOWWINDOW(FALSE) 一致：隐藏窗口下次允许改尺寸。
             AddCanSizeWindow(window);
         }
+        // 上游 ShowWindow 钩子在显示/隐藏时通知桌面立即 RunCk。
+        SendHostMessage(L"hkb:immck");
     }
     return TrueShowWindow ? TrueShowWindow(window, command) : FALSE;
 }
