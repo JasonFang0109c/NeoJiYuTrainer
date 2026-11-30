@@ -9,6 +9,7 @@
 #include "UnExp.h"
 
 JIYU_PSP_TERMINATE_THREAD g_JiyuGuardTerminateThread = NULL;
+JIYU_PSP_EXIT_THREAD g_JiyuGuardExitThread = NULL;
 JIYU_PS_SUSPEND_PROCESS g_JiyuGuardSuspendProcess = NULL;
 JIYU_PS_SUSPEND_PROCESS g_JiyuGuardResumeProcess = NULL;
 JIYU_PS_NEXT_PROCESS_THREAD g_JiyuGuardNextProcessThread = NULL;
@@ -140,6 +141,41 @@ JiyuGuardResolveTerminateThread(VOID)
     return 0;
 }
 
+// 在 PspTerminateThreadByPointer 体内找 call PspExitThread 后紧跟 int 3 的特征。
+// 上游用固定偏移；这里沿用映像范围与目标首字节校验，避免补丁改变序言后误跳。
+static ULONG_PTR
+JiyuGuardResolveExitThread(_In_ PUCHAR Start)
+{
+    ULONG offset;
+
+    if (Start == NULL) {
+        return 0;
+    }
+    for (offset = 1; offset + 5 < 0x60; ++offset) {
+        LONG relative;
+        ULONG_PTR target;
+
+        if (!MmIsAddressValid(Start + offset + 5)) {
+            break;
+        }
+        if (Start[offset] != 0xE8 || Start[offset + 5] != 0xCC) {
+            continue;
+        }
+        RtlCopyMemory(&relative, Start + offset + 1, sizeof(relative));
+        target = (ULONG_PTR)(Start + offset + 5) + (ULONG_PTR)(LONG_PTR)relative;
+        if (target == (ULONG_PTR)Start ||
+            !JiyuGuardIsKernelAddress(target) ||
+            !MmIsAddressValid((PVOID)target)) {
+            continue;
+        }
+        if (*(PUCHAR)target == 0xCC || *(PUCHAR)target == 0x00) {
+            continue;
+        }
+        return target;
+    }
+    return 0;
+}
+
 VOID
 JiyuGuardResolveUnexported(VOID)
 {
@@ -154,6 +190,13 @@ JiyuGuardResolveUnexported(VOID)
         ULONG_PTR address = JiyuGuardResolveTerminateThread();
         if (address != 0) {
             g_JiyuGuardTerminateThread = (JIYU_PSP_TERMINATE_THREAD)address;
+        }
+    }
+    if (g_JiyuGuardExitThread == NULL && g_JiyuGuardTerminateThread != NULL) {
+        ULONG_PTR address =
+            JiyuGuardResolveExitThread((PUCHAR)g_JiyuGuardTerminateThread);
+        if (address != 0) {
+            g_JiyuGuardExitThread = (JIYU_PSP_EXIT_THREAD)address;
         }
     }
 
@@ -176,6 +219,64 @@ JiyuGuardResolveUnexported(VOID)
              g_JiyuGuardSuspendProcess,
              g_JiyuGuardResumeProcess,
              g_JiyuGuardNextProcessThread);
+}
+
+// 这版 WDK 的 ntifs.h 没有带出 APC 的公开声明，按内核真实 ABI 自行声明；
+// 只在这里使用，参数用 PVOID 承载函数指针，避免依赖未定义的类型名。
+NTKERNELAPI VOID KeInitializeApc(
+    _In_ PKAPC Apc,
+    _In_ PVOID Thread,
+    _In_ ULONG Environment,
+    _In_ PVOID KernelRoutine,
+    _In_opt_ PVOID RundownRoutine,
+    _In_opt_ PVOID NormalRoutine,
+    _In_ KPROCESSOR_MODE ApcMode,
+    _In_opt_ PVOID NormalContext);
+
+NTKERNELAPI BOOLEAN KeInsertQueueApc(
+    _In_ PKAPC Apc,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2,
+    _In_ ULONG Increment);
+
+// 上游 KxTerminateThreadApc：把 PspExitThread 包进内核 APC，让线程自己退出。
+// KAPC 由内核在分发期间持有，这里不在回调里释放，避免释放后仍被引用；
+// 每次强杀每线程最多留一个 KAPC，量很小。
+VOID
+JiyuGuardExitThreadApc(
+    _In_ PKAPC Apc,
+    _Inout_ PVOID *NormalRoutine,
+    _Inout_ PVOID *NormalContext,
+    _Inout_ PVOID *SystemArgument1,
+    _Inout_ PVOID *SystemArgument2)
+{
+    UNREFERENCED_PARAMETER(Apc);
+    UNREFERENCED_PARAMETER(NormalRoutine);
+    UNREFERENCED_PARAMETER(NormalContext);
+    UNREFERENCED_PARAMETER(SystemArgument1);
+    UNREFERENCED_PARAMETER(SystemArgument2);
+    if (g_JiyuGuardExitThread != NULL) {
+        g_JiyuGuardExitThread(STATUS_SUCCESS);
+    }
+}
+
+static NTSTATUS
+JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG ExitCode)
+{
+    if (g_JiyuGuardExitThread != NULL) {
+        PKAPC apc = (PKAPC)ExAllocatePoolWithTag(NonPagedPool, sizeof(KAPC),
+                                                 JIYU_GUARD_POOL_TAG);
+        if (apc != NULL) {
+            KeInitializeApc(apc, Thread, 0,
+                            (PVOID)JiyuGuardExitThreadApc, NULL, NULL, KernelMode,
+                            NULL);
+            if (KeInsertQueueApc(apc, apc, NULL, 2)) {
+                return STATUS_SUCCESS;
+            }
+            ExFreePoolWithTag(apc, JIYU_GUARD_POOL_TAG);
+        }
+    }
+    return g_JiyuGuardTerminateThread(Thread, (NTSTATUS)ExitCode, TRUE);
 }
 
 // 逐个线程调用未导出的 PspTerminateThreadByPointer。
@@ -213,7 +314,7 @@ JiyuGuardTerminateProcessThreads(
         thread = g_JiyuGuardNextProcessThread(Process, NULL);
         for (index = 0; thread != NULL && index < 0x1000; ++index) {
             next = g_JiyuGuardNextProcessThread(Process, thread);
-            if (NT_SUCCESS(g_JiyuGuardTerminateThread(thread, (NTSTATUS)ExitCode, TRUE))) {
+            if (NT_SUCCESS(JiyuGuardTerminateOneThread(thread, ExitCode))) {
                 ++count;
             }
             ObDereferenceObject(thread);
@@ -226,7 +327,7 @@ JiyuGuardTerminateProcessThreads(
                 continue;
             }
             if (IoThreadToProcess(thread) == Process) {
-                if (NT_SUCCESS(g_JiyuGuardTerminateThread(thread, (NTSTATUS)ExitCode, TRUE))) {
+                if (NT_SUCCESS(JiyuGuardTerminateOneThread(thread, ExitCode))) {
                     ++count;
                 }
             }

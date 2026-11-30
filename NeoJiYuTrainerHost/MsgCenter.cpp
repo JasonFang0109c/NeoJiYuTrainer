@@ -4,9 +4,11 @@
 
 std::list<HWND> jiyuWnds;
 
-void MsgCenterSendToVirus(LPCWSTR buff, HWND form) 
+void MsgCenterSendToVirus(LPCWSTR buff, HWND form)
 {
-	HWND receiveWindow = FindWindow(NULL, L"JiYu Trainer Virus Window");
+	// 标题与 Guard DLL 状态窗口的 kGuardTitle 保持一致；上游叫
+	// "JiYu Trainer Virus Window"，本项目改过名字，两边必须用同一个。
+	HWND receiveWindow = FindWindow(NULL, L"NeoJiYuTrainer Guard Window");
 	if (receiveWindow) {
 		COPYDATASTRUCT copyData = { 0 };
 		copyData.lpData = (PVOID)buff;
@@ -36,7 +38,8 @@ void MsgCenterSendHWNDS(HWND fromHWnd)
 	{
 		HWND hWnd = (*testiterator);
 		WCHAR str[65];
-		swprintf_s(str, L"hw:%d", (LONG)hWnd);
+		// x64 的 HWND 超过 32 位，必须按指针宽度发，否则注入端会拿到截断值。
+		swprintf_s(str, L"hw:%p", (void*)hWnd);
 		MsgCenterSendToVirus(str, fromHWnd);
 	}
 	jiyuWnds.clear();

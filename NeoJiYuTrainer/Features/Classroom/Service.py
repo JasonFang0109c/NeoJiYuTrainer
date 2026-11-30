@@ -12,6 +12,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_ALLOW_RUN,
     DEFAULT_ALLOW_TOP,
     DEFAULT_AUTO_REPAIR,
+    DEFAULT_BAND_ALL_RUN,
     DEFAULT_GUARD_FLAGS,
     DEFAULT_HIDE_BLACK_SCREEN,
     DEFAULT_HIDE_CONTROL_WINDOW,
@@ -21,6 +22,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
+    SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_BLACK_SCREEN,
     SETTINGS_HIDE_CONTROL_WINDOW,
@@ -105,6 +107,10 @@ def load_options(data_dir=None):
         "allow_run_operations": _as_bool(
             store.value(SETTINGS_ALLOW_RUN, DEFAULT_ALLOW_RUN), DEFAULT_ALLOW_RUN
         ),
+        "band_all_run_operations": _as_bool(
+            store.value(SETTINGS_BAND_ALL_RUN, DEFAULT_BAND_ALL_RUN),
+            DEFAULT_BAND_ALL_RUN,
+        ),
     }
 
 
@@ -119,33 +125,72 @@ def save_option(key, value, data_dir=None):
     store.sync()
     if key in (SETTINGS_INTERVAL, SETTINGS_AUTO_REPAIR):
         sync_repair_interval(data_dir)
+    else:
+        write_host_ini(data_dir)
+        Native.reload_settings()
     return {
         "ok": store.status() == STATUS_NO_ERROR,
         "message": store.message,
     }
 
 
+def write_host_ini(data_dir=None):
+    """把宿主与注入端要读的课堂助手设置写成上游格式的 INI。
+
+    上游 TrainerWorker 与 Hook DLL 都读 ``JiYuTrainer.ini`` 的 ``[JTSettings]``；
+    本项目界面设置存在 ``settings.json``，所以在启动宿主或保存设置时把相关
+    键同步一份到 ``Data/NeoJiYuTrainer.ini``，避免宿主继续用默认值。
+    """
+    options = load_options(data_dir)
+    store = portable_settings(data_dir)
+    path = store.path.with_name("NeoJiYuTrainer.ini")
+    interval = int(options["interval"]) * 1000 if options["auto_repair"] else 0
+    values = (
+        ("AutoIncludeFullWindow", options["include_fullscreen"]),
+        ("AllowGbTop", options["allow_top"]),
+        ("CKInterval", interval),
+    )
+    lines = ["[JTSettings]"]
+    for name, value in values:
+        if isinstance(value, bool):
+            text = "TRUE" if value else "FALSE"
+        else:
+            text = str(int(value))
+        lines.append("%s=%s" % (name, text))
+    try:
+        path.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
+    except OSError:
+        return False
+    return True
+
+
 def sync_repair_interval(data_dir=None):
     """把「自动看护间隔」下推给宿主的 CKInterval 定时器。
 
-    上游在 ``InitSettings`` 里读 ``CKInterval`` 后 ``SetTimer``；这里配置
-    只存 ``settings.json``，所以由界面在保存或启用防护时告诉宿主。
+    上游在 ``InitSettings`` 里读 ``CKInterval`` 后 ``SetTimer``；这里同时写
+    宿主的 INI，再让它重读，保证窗口规则与界面开关一致。
     """
+    write_host_ini(data_dir)
     options = load_options(data_dir)
     milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
+    Native.reload_settings()
     return Native.set_interval(milliseconds)
+
+
+# DLL 自检拒绝过的 PID：不是 StudentMain.exe 或同目录没有 LibTDMaster.dll。
+# 记住后不再作为学生端目标，对应上游 hkb:wtf 的 PID 拉黑。
+_invalid_targets = set()
+_window_session = None
 
 
 def student_pid(processes=None):
     """返回学生端进程号；优先采用同目录带 ``LibTDMaster.dll`` 的真身。"""
     rows = find_student_processes() if processes is None else processes
+    rows = [row for row in rows if int(row.get("pid", 0)) not in _invalid_targets]
     if not rows:
         return 0
     genuine = [row for row in rows if row.get("genuine")]
     return int((genuine or rows)[0]["pid"])
-
-
-_window_session = None
 
 
 def set_window_session(session):
@@ -289,6 +334,9 @@ def auto_tick(data_dir=None):
 def toggle_fake_full(enabled, data_dir=None):
     """开关假全屏。
 
+    上游只在极域已经锁屏/锁键时才允许进入假全屏；宿主没有启动时退回
+    注入端直接铺满，保留没有宿主时的可用性。
+
     Args:
         enabled: True 把广播窗口铺满并置顶，False 还原成居中窗口。
 
@@ -298,14 +346,19 @@ def toggle_fake_full(enabled, data_dir=None):
     options = load_options(data_dir)
     pid = student_pid()
     active = _require_session(pid)
-    windows.dll_set_fake_full(
-        active,
-        pid,
-        enabled,
-        options["allow_top"],
-        options["hide_black_screen"],
-        options["include_fullscreen"],
-    )
+    if Native.available() and Native.running():
+        actual = Native.fake_full(enabled)
+        if enabled and not actual:
+            raise RuntimeError("极域尚未锁屏/锁键，按上游规则不能开启假全屏")
+    else:
+        windows.dll_set_fake_full(
+            active,
+            pid,
+            enabled,
+            options["allow_top"],
+            options["hide_black_screen"],
+            options["include_fullscreen"],
+        )
     return {
         "enabled": bool(enabled),
         "windows": collect(pid, options, active),
@@ -318,49 +371,75 @@ def set_topmost(enabled, data_dir=None):
     options = load_options(data_dir)
     pid = student_pid()
     active = _require_session(pid)
-    windows.dll_set_topmost(
-        active,
-        pid,
-        enabled,
-        options["allow_top"],
-        options["hide_black_screen"],
-        options["include_fullscreen"],
-    )
+    if Native.available() and Native.running():
+        Native.topmost(enabled)
+    else:
+        windows.dll_set_topmost(
+            active,
+            pid,
+            enabled,
+            options["allow_top"],
+            options["hide_black_screen"],
+            options["include_fullscreen"],
+        )
     return {
         "topmost": bool(enabled),
         "windows": collect(pid, options, active),
     }
 
 
-def uninstall_net_filter() -> str:
+def uninstall_net_filter():
     """停止并删除极域安装的 TDNetFilter 网络过滤驱动。
 
     走 ``NeoJiYuTrainerHostX64.dll`` 里照搬自上游的
     ``TrainerWorkerInternal::UnLoadNetFilterDriver``；宿主没起来时返回提示，
     不再保留本进程的服务控制实现。
-    """
-    if Native.available() and Native.unload_net_filter():
-        return "已卸载网络过滤驱动"
-    return "没有找到可卸载的网络过滤驱动，或课堂防护尚未启用"
-
-
-def read_password():
-    """读取极域解锁密码，完全走上游的 ``ReadTopDomanPassword``。
 
     Returns:
-        dict: ``password`` 明文（读不到为空串）、``source`` 固定 ``native``、
-        ``error`` 失败原因。
+        dict: ``ok`` 是否成功，``message`` 给界面显示的说明。
+    """
+    if not Native.available():
+        return {
+            "ok": False,
+            "message": Native.missing_message() or "课堂助手原生组件不可用",
+        }
+    if Native.unload_net_filter():
+        return {"ok": True, "message": "已停止并删除 TDNetFilter 服务"}
+    return {
+        "ok": False,
+        "message": "没有找到可卸载的 TDNetFilter，或当前权限不足；详情见宿主提示",
+    }
+
+
+def read_password(force=False):
+    """读取极域解锁密码，完全走上游的 ``ReadTopDomanPassword``。
+
+    Args:
+        force: 为真时跳过明文，直接按 Knock1 解密，对应上游界面的
+            “强制 Knock 解密”。
+
+    Returns:
+        dict: ``password`` 明文（读不到为空串）、``source`` 为 ``plain``
+        或 ``knock``、``error`` 失败原因。
     """
     if not Native.available():
         return {
             "password": "",
-            "source": "native",
+            "source": "knock" if force else "plain",
             "error": Native.missing_message(),
         }
-    text = Native.password(False)
+    text = Native.password(bool(force))
     if text:
-        return {"password": text, "source": "native", "error": ""}
-    return {"password": "", "source": "native", "error": "没有读到解锁密码"}
+        return {
+            "password": text,
+            "source": "knock" if force else "plain",
+            "error": "",
+        }
+    return {
+        "password": "",
+        "source": "knock" if force else "plain",
+        "error": "没有读到解锁密码",
+    }
 
 
 def _guard_dll(pid):
@@ -412,6 +491,8 @@ def guard_extend(data_dir=None):
         extend |= guard.GUARD_EXT_DO_NOT_SHOW_WINDOW
     if options.get("allow_run_operations", DEFAULT_ALLOW_RUN):
         extend |= guard.GUARD_EXT_ALLOW_RUN
+    if options.get("band_all_run_operations", DEFAULT_BAND_ALL_RUN):
+        extend |= guard.GUARD_EXT_BAND_ALL_RUN
     return extend
 
 
@@ -456,7 +537,14 @@ def start_guard(flags, data_dir=None):
     extend = guard_extend(data_dir)
     mode = advanced_options(data_dir).get("inject_mode")
     session = guard.GuardSession(pid, str(_guard_dll(pid)), mode)
-    session.start(masked, extend)
+    try:
+        session.start(masked, extend)
+    except guard.InvalidGuardTarget as error:
+        _invalid_targets.add(pid)
+        raise RuntimeError(
+            "进程 %d 不是极域学生端（StudentMain.exe 同目录缺少 LibTDMaster.dll），已拉黑"
+            % pid
+        ) from error
     sessions = [session]
     skipped = []
     for target_pid, label in _inject_targets(data_dir):

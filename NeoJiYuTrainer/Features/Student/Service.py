@@ -279,6 +279,27 @@ def _kernel_outcome(pid, creation, report, fallback=None):
     }
 
 
+def _native_kill_entry(entry):
+    """优先走宿主里照搬上游的 Kill：受控时发 ss2:0，否则 NtTerminateProcess。
+
+    只有宿主已经在跑、锁定的 PID 与目标一致、并且进程确实消失时才认为成功；
+    否则返回 False，让调用方继续走本项目的三档回退。
+    """
+    from NeoJiYuTrainer.Features.Classroom import Native
+
+    pid = int(entry["pid"])
+    if not (Native.available() and Native.running()):
+        return False
+    if int(Native.locate()) != pid:
+        return False
+    try:
+        if not Native.kill():
+            return False
+    except OSError:
+        return False
+    return _wait_gone(pid, 2.0, entry.get("creation"))
+
+
 def _terminate(entry, report=None):
     """结束单个学生端进程：先请它自己退出，再强制结束。
 
@@ -294,6 +315,17 @@ def _terminate(entry, report=None):
     """
     pid = entry["pid"]
     creation = entry.get("creation")
+    # 课堂防护已启用时优先走宿主的上游结束链：受控状态发 ss2:0 让注入端
+    # 自行 ExitProcess，否则 NtTerminateProcess，再失败才落到本项目回退。
+    if _native_kill_entry(entry):
+        return {
+            "pid": pid,
+            "code": 0,
+            "output": "原生宿主已结束学生端",
+            "success": True,
+            "forced": True,
+            "gone": True,
+        }
     close_main_windows(pid)
     if _wait_gone(pid, GRACEFUL_TIMEOUT, creation):
         return {

@@ -82,6 +82,7 @@ class SettingsPage(Page):
     closeBehaviorRequested = Signal(str)
     logLevelRequested = Signal(str)
     clearDataRequested = Signal()
+    uninstallRequested = Signal()
     hotkeyRequested = Signal(str, str)
     driverRequested = Signal(str, int)
     advancedRequested = Signal(str, object)
@@ -318,6 +319,12 @@ class SettingsPage(Page):
         )
         data_row = QHBoxLayout()
         data_row.addStretch()
+        self.uninstall_button = PushButton("卸载软件", data_card)
+        self.uninstall_button.setIcon(FIF.REMOVE)
+        self.uninstall_button.clicked.connect(
+            lambda checked=False: self.uninstallRequested.emit()
+        )
+        data_row.addWidget(self.uninstall_button, 0, Qt.AlignVCenter)
         self.clear_data_button = PushButton("清除数据", data_card)
         self.clear_data_button.setIcon(FIF.DELETE)
         self.clear_data_button.clicked.connect(

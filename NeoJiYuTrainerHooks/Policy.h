@@ -23,6 +23,8 @@ enum JiyuGuardReservedFlags {
     JIYU_GUARD_RESERVED_AUTO_FORCE_KILL = 1u << 3,
     // 对应上游 AllowAllRunOp：置位后教师发起的进程与命令不再逐条询问。
     JIYU_GUARD_RESERVED_ALLOW_RUN = 1u << 4,
+    // 对应上游 BandAllRunOp：置位后除白名单外静默拒绝教师启动的程序。
+    JIYU_GUARD_RESERVED_BAND_ALL_RUN = 1u << 5,
 };
 
 #pragma pack(push, 1)

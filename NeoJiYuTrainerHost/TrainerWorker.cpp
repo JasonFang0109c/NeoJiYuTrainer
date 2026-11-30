@@ -140,9 +140,10 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
 				if (_Callback) _Callback->OnBeforeSendStartConf();
 				UpdateState();
 
-				//HS 
-				FAST_STR_BINDER(str, L"hs:%ld", 32, (ULONG_PTR)hWndMain);
-				SendMessageToVirus(str);
+				//HS
+				WCHAR hs[64];
+				swprintf_s(hs, L"hs:%p", (void*)hWndMain);
+				SendMessageToVirus(hs);
 			}
 			else if (arr[1] == L"immck") {
 				currentLogger->LogInfo(L"Receive  immck message ");
@@ -178,11 +179,18 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
 				if (_StudentMainFileLocatedByProcess)
 					_StudentMainFileLocated = false;
 				_StudentMainPid = 0;
+				_StudentMainControlled = false;
 
 				currentLogger->Log(L"插入了奇怪的 StudentMain.exe");
 
 				UpdateState();
 				UpdateStudentMainInfo(false);
+			}
+			else if (arr[1] == L"quit") {
+				// 注入端已卸载：清掉受控状态，避免 Kill 继续发 ss2:0。
+				_StudentMainControlled = false;
+				_VirusInstalled = false;
+				UpdateState();
 			}
 		}
 		else if (arr[0] == L"wcd")
@@ -383,6 +391,24 @@ void TrainerWorkerInternal::SetCheckInterval(int ms)
 		if (ms > 0)
 			SetTimer(hWndMain, TIMER_CK, (UINT)ms, TimerProc);
 	}
+}
+void TrainerWorkerInternal::AttachInjectedStudent(DWORD pid)
+{
+	if (pid <= 4) return;
+	_StudentMainPid = pid;
+	_StudentMainControlled = true;
+	_VirusInstalled = true;
+	// 下一次两秒探测让注入端重新上报锁定状态，和上游注入成功后的节奏一致。
+	_NextLoopGetCkStat = true;
+	UpdateState();
+	UpdateStudentMainInfo(false);
+}
+void TrainerWorkerInternal::DetachInjectedStudent()
+{
+	_StudentMainControlled = false;
+	_VirusInstalled = false;
+	_NextLoopGetCkStat = false;
+	UpdateState();
 }
 void TrainerWorkerInternal::RunResetPid()
 {
@@ -943,6 +969,18 @@ bool TrainerWorkerInternal::UnLoadJiYuProtectDriver()
 	return false;
 }
 
+bool TrainerWorkerInternal::SetFakeFull(bool fk)
+{
+	// 上游 SwitchFakeFull 只允许在极域锁屏/锁键时进入假全屏；这里改成
+	// 幂等的“设置”语义，界面重复点同一个状态不会来回翻转。
+	if (fk == _FakeFull) return _FakeFull;
+	if (fk && !_StudentMainRunningLock) return false;
+	_FakeFull = fk;
+	SendMessageToVirus(fk ? L"hk:fkfull:true" : L"hk:fkfull:false");
+	FakeFull(fk);
+	return _FakeFull;
+}
+
 bool TrainerWorkerInternal::SwitchFakeFull()
 {
 	if (_FakeFull) { 
@@ -1110,7 +1148,7 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
 }
 bool TrainerWorkerInternal::CheckWindowTextIsGb(const wchar_t* text) {
 	return StringHlp::StrContainsW(text, L"广播", nullptr) || StringHlp::StrContainsW(text, L"演示", nullptr)
-		|| StringHlp::StrContainsW(text, L"共享", nullptr)
+		|| StringHlp::StrContainsW(text, L"共享", nullptr) || StringHlp::StrContainsW(text, L"共享屏幕", nullptr)
 		|| StringHlp::StrEqualW(text, L"屏幕演播室窗口");
 }
 

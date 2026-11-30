@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
+    CheckBox,
     PrimaryPushButton,
     PushButton,
     SmoothScrollArea,
@@ -29,6 +30,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
+    SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_BLACK_SCREEN,
     SETTINGS_HIDE_CONTROL_WINDOW,
@@ -452,6 +454,15 @@ class ClassroomGuardPage(ClassroomPane):
             lambda checked: self._emit_option(SETTINGS_ALLOW_RUN, bool(checked))
         )
         self._option_row(card, "允许教师运行程序", self.allow_run_switch)
+        self.band_all_run_switch = SwitchButton(card)
+        self.band_all_run_switch.setToolTip(
+            "对应上游的 BandAllRunOp：打开后除白名单外，教师发起的程序一律静默拒绝，"
+            "不弹确认框。与上面的“允许教师运行程序”互斥，后保存的优先。"
+        )
+        self.band_all_run_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(SETTINGS_BAND_ALL_RUN, bool(checked))
+        )
+        self._option_row(card, "拒绝教师运行任何程序", self.band_all_run_switch)
 
         card.body.addWidget(CaptionLabel("启停防护", card))
         primary = QHBoxLayout()
@@ -549,6 +560,9 @@ class ClassroomGuardPage(ClassroomPane):
             self.allow_run_switch.setChecked(
                 bool(options.get("allow_run_operations", False))
             )
+            self.band_all_run_switch.setChecked(
+                bool(options.get("band_all_run_operations", True))
+            )
         finally:
             self._suspend_options = False
 
@@ -606,6 +620,12 @@ class ClassroomPasswordPage(ClassroomPane):
         )
         self.password_detail.setWordWrap(True)
         card.body.addWidget(self.password_detail)
+        self.force_knock_switch = CheckBox("强制按 Knock1 解密", card)
+        self.force_knock_switch.setToolTip(
+            "对应上游解锁密码页的“强制 Knock 解密”：跳过 UninstallPasswd 明文，"
+            "直接解密注册表里的 Knock1。旧版或明文异常时使用。"
+        )
+        card.body.addWidget(self.force_knock_switch)
         return card
 
     def set_password(self, result):

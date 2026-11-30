@@ -93,8 +93,7 @@ JiyuGuardKillProcessByHandle(_In_ ULONG_PTR ProcessId)
     return status;
 }
 
-// 只按线程级强杀，不走进程句柄。对应上游的 ZeroKill 语义，
-// 但不做上游 XP 的端口 shellcode 与 memset 进程空间那套破坏性操作。
+// 只按线程级强杀，不走进程句柄；破坏性的 ZeroKill 单独走 0x903。
 static NTSTATUS
 JiyuGuardKillProcessByThreads(_In_ ULONG_PTR ProcessId)
 {
@@ -119,6 +118,54 @@ JiyuGuardKillProcessByThreads(_In_ ULONG_PTR ProcessId)
 
     status = JiyuGuardTerminateProcessThreads(process, 0, &terminated);
     ObDereferenceObject(process);
+    return status;
+}
+
+// 上游 ZeroKill：把目标进程的用户地址空间逐页写 0xCC，再按句柄/线程终止。
+// 保留上游的破坏性语义，但先用 ProbeForWrite + SEH 跳过不可写页，避免
+// 上游因未捕获异常直接蓝屏。
+static NTSTATUS
+JiyuGuardZeroKill(_In_ ULONG_PTR ProcessId)
+{
+    PEPROCESS process = NULL;
+    KAPC_STATE apc;
+    NTSTATUS status;
+    ULONG_PTR address;
+    BOOLEAN attached = FALSE;
+
+    if (ProcessId == 0 || ProcessId > (ULONG_PTR)MAXULONG) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    status = PsLookupProcessByProcessId(ULongToHandle((ULONG)ProcessId), &process);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    KeStackAttachProcess(process, &apc);
+    attached = TRUE;
+    for (address = 0; address < 0x80000000ULL; address += PAGE_SIZE) {
+        if (!MmIsAddressValid((PVOID)address)) {
+            if (address > 0x1000000ULL) {
+                break;
+            }
+            continue;
+        }
+        __try {
+            ProbeForWrite((PVOID)address, PAGE_SIZE, 1);
+            RtlFillMemory((PVOID)address, PAGE_SIZE, 0xCC);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            // 只读页、守卫页与已换出的页跳过，继续处理后面的地址。
+        }
+    }
+    if (attached) {
+        KeUnstackDetachProcess(&apc);
+    }
+    ObDereferenceObject(process);
+
+    status = JiyuGuardKillProcessByThreads(ProcessId);
+    if (!NT_SUCCESS(status)) {
+        status = JiyuGuardKillProcessByHandle(ProcessId);
+    }
     return status;
 }
 
@@ -374,9 +421,8 @@ JiyuGuardDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp)
         break;
 
     case CTL_KILL_PROCESS_SPARE_NO_EFFORT:
-        // 上游 Driver.c:236-240 调 ZeroKill（XP 时代把进程地址空间刷成 0xCC
-        // 再按句柄终止）。本项目不做那种破坏性写入，等价语义就是不走句柄、
-        // 直接逐线程强杀。
+        // 上游同名码走 ZeroKill：逐页写 0xCC 后再终止。Python 的常规
+        // 强杀走自有 0x802 KILL（线程优先），不会误触这条破坏性路径。
         if (input_length < sizeof(ULONG_PTR)) {
             status = STATUS_BUFFER_TOO_SMALL;
             break;
@@ -384,7 +430,7 @@ JiyuGuardDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp)
         {
             ULONG_PTR pid = 0;
             JiyuGuardReadPointer(buffer, &pid);
-            status = JiyuGuardKillProcessByThreads(pid);
+            status = JiyuGuardZeroKill(pid);
         }
         break;
 

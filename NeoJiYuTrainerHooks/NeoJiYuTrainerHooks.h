@@ -66,6 +66,14 @@ __declspec(dllexport) int JiyuWindowSetFakeFull(void);
 // 假全屏状态，Hooks.cpp 的窗口定位钩子按它决定是否放行极域的全屏请求。
 extern volatile LONG g_jiyu_fake_full;
 
+// 供窗口子类化与菜单使用：绕过本 DLL 自己的 SetWindowPos/MoveWindow 钩子，
+// 直接调用 user32 的原函数；GuardIsLocked 读入 Hooks.cpp 的锁定状态。
+bool GuardSendHostMessage(const wchar_t* text);
+bool GuardIsLocked();
+BOOL GuardTrueSetWindowPos(HWND hwnd, HWND insert_after, int x, int y, int cx,
+                           int cy, UINT flags);
+BOOL GuardTrueMoveWindow(HWND hwnd, int x, int y, int cx, int cy, BOOL repaint);
+
 #ifdef __cplusplus
 }
 #endif

@@ -64,6 +64,7 @@ class ClassroomServiceTests(OfflineCase):
                 "guard_flags": classroom.DEFAULT_GUARD_FLAGS,
                 "hide_control_window": True,
                 "allow_run_operations": False,
+                "band_all_run_operations": True,
             },
         )
 
@@ -291,7 +292,7 @@ class ClassroomServiceTests(OfflineCase):
         ):
             self.assertEqual(
                 classroom.read_password(),
-                {"password": "native-pass", "source": "native", "error": ""},
+                {"password": "native-pass", "source": "plain", "error": ""},
             )
 
     def test_read_password_reports_missing_dll(self):
@@ -301,12 +302,14 @@ class ClassroomServiceTests(OfflineCase):
         ):
             self.assertEqual(
                 classroom.read_password(),
-                {"password": "", "source": "native", "error": "缺少组件"},
+                {"password": "", "source": "plain", "error": "缺少组件"},
             )
 
     def test_uninstall_net_filter_reports_without_host(self):
         with patch.object(classroom.Native, "available", return_value=False):
-            self.assertIn("没有找到", classroom.uninstall_net_filter())
+            result = classroom.uninstall_net_filter()
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["message"])
 
     def test_start_guard_requires_student(self):
         with (
@@ -382,12 +385,17 @@ class ClassroomServiceTests(OfflineCase):
         self.assertTrue(second.forced)
         self.assertEqual(classroom.force_stop_guard(None), {"boomed": 0, "stopped": 0})
 
-    def test_saved_option_only_writes_json(self):
+    def test_saved_option_writes_json_and_host_ini(self):
         result = classroom.save_option(SETTINGS_INTERVAL, 5, self.data_dir)
         self.assertTrue(result["ok"], result["message"])
         store = settings_service.portable_settings(self.data_dir)
         self.assertEqual(store.value(SETTINGS_INTERVAL), 5)
-        self.assertFalse((pathlib.Path(self.data_dir) / "NeoJiYuTrainer.ini").exists())
+        ini = pathlib.Path(self.data_dir) / "NeoJiYuTrainer.ini"
+        self.assertTrue(ini.exists())
+        text = ini.read_text(encoding="ascii")
+        self.assertIn("[JTSettings]", text)
+        self.assertIn("CKInterval=5000", text)
+        self.assertIn("AutoIncludeFullWindow=TRUE", text)
 
 
 if __name__ == "__main__":

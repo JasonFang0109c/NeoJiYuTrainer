@@ -327,6 +327,10 @@ class ClassroomService:
             return
         if self._action is not None:
             return
+        # 上游主窗口在启动时就 Init 了 TrainerWorker；这里在注入前先把宿主
+        # 建起来，让 DLL 安装后能通过 hkb:succ 找到宿主。两秒探测等注入成功
+        # 并 Attach 之后再开，避免宿主抢先注入。
+        self._start_classroom_host(init_only=True)
         self.page.set_busy(True)
         worker = TaskWorker(
             _guard_start_task,
@@ -343,18 +347,22 @@ class ClassroomService:
         self._action = worker
         worker.start()
 
-    def _start_classroom_host(self):
+    def _start_classroom_host(self, init_only=False):
         """启动原生主程序宿主并把 CKInterval 下推过去。
 
         上游主窗口在启动时就 ``Init/Start`` 了 ``TrainerWorker``；这里改成
-        跟随「启用防护」启动，避免没开防护时也去注入 DLL。
+        跟随「启用防护」启动。``init_only`` 只建宿主，不开始两秒探测。
         """
         if not classroom.Native.available():
-            return
+            return False
+        classroom.write_host_ini(self.window.data_dir)
         name = "GuardX86.dll" if ctypes.sizeof(ctypes.c_void_p) == 4 else "GuardX64.dll"
         hooker = resource_path("Native", name)
+        if init_only:
+            return classroom.Native.host_init(self.window.data_dir, hooker=hooker)
         classroom.Native.start(self.window.data_dir, hooker=hooker)
         classroom.sync_repair_interval(self.window.data_dir)
+        return True
 
     def _stop_classroom_host(self):
         """停掉原生宿主；它只负责上游那套窗口重扫与解锁密码。"""
@@ -375,6 +383,13 @@ class ClassroomService:
         self._guard = result.get("session")
         self._guard_sessions = list(result.get("sessions") or [self._guard])
         classroom.set_window_session(self._guard)
+        # 把 Python 已注入的 PID 登记给宿主，再开启两秒探测；否则宿主会在
+        # 下一个探测周期用 LoadLibrary 再注入一次。announce 对应上游
+        # hk:path / hk:inipath，让 DLL 拿到主程序路径与 INI。
+        pid = int(result.get("pid") or 0)
+        if pid:
+            classroom.Native.attach(pid)
+        classroom.Native.announce()
         self.page.set_busy(False)
         self.page.set_guard_state(True, result.get("flags", 0), result.get("pid", 0))
         skipped = result.get("skipped") or []
@@ -382,8 +397,8 @@ class ClassroomService:
             self.window.logs.warning(
                 CATEGORY, "助手进程注入失败，已跳过", "；".join(skipped)
             )
-        self._sync_remote_timer(int(result.get("flags", 0)))
         self._start_classroom_host()
+        self._sync_remote_timer(int(result.get("flags", 0)))
         self.window.logs.info(
             CATEGORY,
             "已启用课堂防护",
@@ -396,6 +411,7 @@ class ClassroomService:
         if self._quit or self.page is None:
             return
         self.page.set_busy(False)
+        self._stop_classroom_host()
         self.window.logs.error(
             CATEGORY, "启用课堂防护失败", "%s\n%s" % (message, details)
         )
@@ -413,6 +429,11 @@ class ClassroomService:
     def _sync_heartbeat_timer(self):
         """策略有防护位时开始看护心跳，否则停掉。"""
         if self._quit or self._guard is None:
+            self._heartbeat_timer.stop()
+            return
+        # 上游的失联处理在 DLL 侧（找不到主窗口才弹框/重启）；这里的
+        # 心跳只用于界面诊断，关闭看门狗时不再轮询，避免误报。
+        if classroom.advanced_options(self.window.data_dir).get("disable_watchdog"):
             self._heartbeat_timer.stop()
             return
         try:
@@ -451,19 +472,19 @@ class ClassroomService:
         self._handle_heartbeat_lost()
 
     def _handle_heartbeat_lost(self):
-        """心跳停了：结束学生端并按上游行为带 ``-r2`` 重启主程序。"""
+        """心跳停了：只记录诊断信息。
+
+        上游由注入端在找不到主窗口时弹框并重启/结束学生端；方向相反，
+        这里不能替它结束学生端，否则会抢在 DLL 的处理之前把目标杀掉。
+        """
         self._heartbeat_timer.stop()
         self._heartbeat_last = None
         self.window.logs.warning(
             CATEGORY,
-            "与学生端失去联系",
-            "心跳已停止 %d 秒，结束学生端并重启主程序" % HEARTBEAT_STALE_SECONDS,
+            "注入端心跳停止",
+            "连续 %d 秒没有收到心跳；失联处理由注入端按上游流程执行"
+            % HEARTBEAT_STALE_SECONDS,
         )
-        try:
-            self.window._student_service.kill_before_exit()
-        except Exception as error:
-            self.window.logs.error(CATEGORY, "失联后结束学生端失败", str(error))
-        self.restart_requested()
 
     def restart_requested(self):
         """请求主程序带 ``-r2`` 重启；由窗口转交给启动器。"""
@@ -530,6 +551,8 @@ class ClassroomService:
         self._guard_sessions = []
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
+        classroom.Native.detach()
+        self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
         return True
@@ -554,6 +577,7 @@ class ClassroomService:
         else:
             self.window.logs.info(CATEGORY, "已停止课堂防护", "")
             self.window._notify("课堂助手", "课堂防护已停止", "成功")
+        classroom.Native.detach()
         self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
@@ -612,20 +636,35 @@ class ClassroomService:
             % (result.get("boomed", 0), result.get("stopped", 0)),
         )
         self.window._notify("课堂助手", "注入端已强制卸载", "成功")
+        classroom.Native.detach()
+        self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
 
     def uninstall_net_filter(self):
-        """卸载极域网络过滤驱动（TDNetFilter）。"""
+        """卸载极域网络过滤驱动（TDNetFilter），上游会先做风险确认。"""
+        if not self.window._confirm(
+            "解除网络控制",
+            "会停止并删除极域安装的 TDNetFilter 网络过滤驱动，可能影响极域的"
+            "网络管控。该操作需要管理员权限，失败时宿主会给出具体原因。\n"
+            "确定继续吗？",
+            "解除网络控制",
+        ):
+            return
         self.page.set_busy(True)
         try:
-            message = classroom.uninstall_net_filter()
+            result = classroom.uninstall_net_filter()
         except Exception as error:
             self._action_failed(str(error), "")
             return
         self.page.set_busy(False)
-        self.window.logs.info(CATEGORY, "卸载网络过滤驱动", message)
-        self.window._notify("课堂助手", message, "成功")
+        message = result.get("message") or "操作完成"
+        if result.get("ok"):
+            self.window.logs.info(CATEGORY, "卸载网络过滤驱动", message)
+            self.window._notify("课堂助手", message, "成功")
+        else:
+            self.window.logs.warning(CATEGORY, "卸载网络过滤驱动失败", message)
+            self.window._notify("课堂助手", message, "警告")
 
     # ---- 密码 -------------------------------------------------------------
 
@@ -636,8 +675,11 @@ class ClassroomService:
         if self.page is None:
             return
         self.page.set_busy(True)
+        force = bool(self.page.force_knock_switch.isChecked())
         worker = ProbeWorker(
-            classroom.read_password, logs=self.window.logs, category=CATEGORY
+            partial(classroom.read_password, force),
+            logs=self.window.logs,
+            category=CATEGORY,
         )
         worker.completed.connect(self._password_done)
         worker.failed.connect(self._password_failed)
