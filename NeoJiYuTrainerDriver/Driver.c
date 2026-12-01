@@ -624,6 +624,7 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
     PDEVICE_OBJECT device_object = NULL;
     UNICODE_STRING device_name;
     UNICODE_STRING symlink;
+    UNICODE_STRING sddl;
 
     UNREFERENCED_PARAMETER(RegistryPath);
 
@@ -631,16 +632,21 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
     JiyuGuardResolveUnexported();
 
     RtlInitUnicodeString(&device_name, JIYU_GUARD_DEVICE_NAME);
-    status = IoCreateDevice(
+    // 只允许 SYSTEM 与 Administrators 打开设备：本项目 IOCTL 包含强杀/
+    // ZeroKill，FILE_ANY_ACCESS 不能配合默认 DACL 暴露给普通进程。
+    RtlInitUnicodeString(&sddl, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
+    status = IoCreateDeviceSecure(
         DriverObject,
         0,
         &device_name,
         FILE_DEVICE_UNKNOWN,
         FILE_DEVICE_SECURE_OPEN,
         FALSE,
+        &sddl,
+        NULL,
         &device_object);
     if (!NT_SUCCESS(status)) {
-        DbgPrint("JiyuGuard: IoCreateDevice failed 0x%08X\n", status);
+        DbgPrint("JiyuGuard: IoCreateDeviceSecure failed 0x%08X\n", status);
         return status;
     }
 
