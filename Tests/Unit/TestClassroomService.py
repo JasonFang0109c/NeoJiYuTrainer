@@ -208,6 +208,18 @@ class ClassroomServiceTests(OfflineCase):
         self.assertTrue(result["enabled"])
         self.assertEqual(len(result["windows"]), 1)
 
+    def test_auto_tick_passes_student_pid_to_collect(self):
+        classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
+        options = classroom.load_options(self.data_dir)
+        with (
+            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(classroom, "_session_for", return_value=object()),
+            patch.object(classroom.Native, "take_window_count", return_value=0),
+            patch.object(classroom, "collect", return_value=[]) as collect,
+        ):
+            classroom.auto_tick(self.data_dir)
+        collect.assert_called_once_with(17600, options)
+
     def test_repair_uses_the_native_loop(self):
         session = mock.Mock()
         session.pid = 17600
