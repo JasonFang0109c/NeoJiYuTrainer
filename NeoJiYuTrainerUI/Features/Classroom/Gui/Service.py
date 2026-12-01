@@ -412,10 +412,16 @@ class ClassroomService:
             return
         self.page.set_busy(False)
         self._stop_classroom_host()
+        friendly = message
+        if "WinError 5" in message or "拒绝访问" in message:
+            friendly = (
+                "需要管理员权限才能向受保护的学生端注入防护；"
+                "请以管理员身份运行本程序，或先结束学生端再重试。"
+            )
         self.window.logs.error(
             CATEGORY, "启用课堂防护失败", "%s\n%s" % (message, details)
         )
-        self.window._notify("课堂助手", message, "错误")
+        self.window._notify("课堂助手", friendly, "错误")
 
     def _sync_remote_timer(self, flags=0):
         """按当前策略启停远程命令轮询，同时决定心跳看护是否开启。

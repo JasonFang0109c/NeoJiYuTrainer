@@ -1,5 +1,7 @@
 """侧边导航：一级入口、面板宽度动画与标题栏顶部按钮。"""
 
+import contextlib
+
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
@@ -125,6 +127,8 @@ class SidebarPanel(NavigationPanel):
         self._return_button_visible = False
         # 基类构造期间窗口就会开始派发尺寸事件，待办标记也要先有值。
         self._overlay_reflow_pending = False
+        self._tools_raise_pending = False
+        self._tools_settle_pending = False
         super().__init__(parent)
         self._install_tools()
         # 选中标记由可见条目绘制，避免浮动标记跨布局移动到已隐藏的子项位置。
@@ -142,6 +146,7 @@ class SidebarPanel(NavigationPanel):
         if self._tools is not None:
             self._tools.show()
             self._raise_tools()
+            self._raise_tools_later()
 
     def hideEvent(self, event):
         if self._tools is not None:
@@ -182,10 +187,13 @@ class SidebarPanel(NavigationPanel):
         self.returnButton.move(0, 0)
         menu_x = SIDEBAR_BUTTON_WIDTH if self._return_button_visible else 0
         self.menuButton.move(menu_x, 0)
+        # 只占实际按钮的宽度：首页没有返回按钮时，右半格若仍属于工具层，
+        # 会挡住标题栏的拖动/双击最大化区域。
+        tools_width = SIDEBAR_BUTTON_WIDTH * (2 if self._return_button_visible else 1)
         tools.setGeometry(
             SIDEBAR_BUTTON_INSET,
             SIDEBAR_BUTTON_TOP,
-            SIDEBAR_BUTTON_WIDTH * 2,
+            tools_width,
             SIDEBAR_BUTTON_HEIGHT,
         )
         # FluentTitleBar 左缘固定在 46。菜单占左槽时标题只预留文字间距；子页面
@@ -201,6 +209,45 @@ class SidebarPanel(NavigationPanel):
     def _raise_tools(self):
         """面板或标题栏抬到最上层之后，把按钮重新压回它们上面。"""
         self._tools.raise_()
+
+    def _raise_tools_later(self):
+        """等本轮布局/标题栏 raise 结束后再抬按钮。
+
+        FluentWindow 在 resizeEvent、showEvent 与 displayModeChanged 里都会
+        ``titleBar.raise_()``；如果只在 expand() 里同步 raise，标题栏随后会把
+        侧边栏左上角的返回/菜单按钮盖住，表现为“按钮点不动”。排到事件循环
+        下一拍再抬一次，保证按钮始终在标题栏之上。
+        """
+        if self._tools_raise_pending:
+            return
+        self._tools_raise_pending = True
+        QTimer.singleShot(0, self._raise_tools_safe)
+
+    def _raise_tools_safe(self):
+        """延迟回调里对象可能已销毁，忽略 C++ 侧已删除的 RuntimeError。"""
+        self._tools_raise_pending = False
+        if self._tools is None:
+            return
+        with contextlib.suppress(RuntimeError):
+            self._tools.raise_()
+
+    def _settle_tools_later(self):
+        """窗口尺寸变化后重新应用按钮位置与标题栏左侧留白。
+
+        FluentTitleBar 在最大化/还原与页面切换时会重新布局，若只在返回
+        按钮状态变化时写 contentsMargins，菜单按钮与标题会错位重叠。
+        """
+        if self._tools_settle_pending:
+            return
+        self._tools_settle_pending = True
+        QTimer.singleShot(0, self._settle_tools_safe)
+
+    def _settle_tools_safe(self):
+        self._tools_settle_pending = False
+        if self._tools is None:
+            return
+        with contextlib.suppress(RuntimeError):
+            self._settle_tools()
 
     def insertItem(
         self,
@@ -246,8 +293,9 @@ class SidebarPanel(NavigationPanel):
         else:
             self._detach_to_window()
         # 浮出的面板是窗口的子控件，新排进最上层后要先让按钮浮回面板之上。
-        self._raise_tools()
         self.displayModeChanged.emit(self.displayMode)
+        self._raise_tools()
+        self._raise_tools_later()
         if changed:
             self.expandedChanged.emit(True)
         if useAni:
@@ -281,8 +329,13 @@ class SidebarPanel(NavigationPanel):
 
     def eventFilter(self, obj, e):
         """窗口变宽后把浮出的面板收回布局，避免它盖在内容上。"""
-        if obj is self.window() and e.type() == QEvent.Resize:
-            self._queue_overlay_reflow(QResizeEvent(e).size().width())
+        if obj is self.window():
+            if e.type() in (QEvent.Resize, QEvent.Show):
+                # 标题栏会在同一轮 resize/show 里 raise_，按钮要晚一拍再抬。
+                self._raise_tools_later()
+                self._settle_tools_later()
+            if e.type() == QEvent.Resize:
+                self._queue_overlay_reflow(QResizeEvent(e).size().width())
         return super().eventFilter(obj, e)
 
     def _queue_overlay_reflow(self, width):
@@ -292,7 +345,15 @@ class SidebarPanel(NavigationPanel):
         if not self._needs_overlay_reflow(width):
             return
         self._overlay_reflow_pending = True
-        QTimer.singleShot(0, self._reflow_overlay)
+        QTimer.singleShot(0, self._reflow_overlay_safe)
+
+    def _reflow_overlay_safe(self):
+        """延迟回调里对象可能已销毁，忽略 RuntimeError。"""
+        self._overlay_reflow_pending = False
+        if self._tools is None:
+            return
+        with contextlib.suppress(RuntimeError):
+            self._reflow_overlay()
 
     def _needs_overlay_reflow(self, width):
         """浮出状态的展开面板遇到变宽的窗口时需要换成贴边展开。"""
@@ -308,7 +369,6 @@ class SidebarPanel(NavigationPanel):
         左侧，看上去就是最大化之后界面错乱。宽度够了就原地换成贴边展开，
         这样面板位置与宽度都不变，只是重新参与布局、把内容推到它右侧。
         """
-        self._overlay_reflow_pending = False
         if not self._needs_overlay_reflow(self.window().width()):
             return
         self.expand(useAni=False)
@@ -349,6 +409,7 @@ class SidebarPanel(NavigationPanel):
         super()._onExpandAniFinished()
         self._stopIndicatorAnimation()
         self._raise_tools()
+        self._raise_tools_later()
         self.layout().activate()
         self.scrollLayout.activate()
         self.layoutSettled.emit()

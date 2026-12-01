@@ -14,7 +14,7 @@ from NeoJiYuTrainer.Shared.Version import runtime_version
 # 与图形界面侧边栏的分组一一对应。
 GROUPS = {
     "classroom": "课堂助手",
-    "remote": "远程攻击",
+    "remote": "重放攻击",
 }
 
 # 每个分组下的子命令，同样对应图形界面的页面。
@@ -76,7 +76,7 @@ def build_group_parser():
     parser = argparse.ArgumentParser(
         prog="NeoJiYuTrainer",
         description="NeoJiYuTrainer：对抗极域电子教室的课堂工具，命令按图形界面的分组组织",
-        epilog="分组：classroom 课堂助手、remote 远程攻击。"
+        epilog="分组：classroom 课堂助手、remote 重放攻击。"
         "每条子命令对应图形界面里的一个页面，例如 remote message 对应“文本消息”。",
     )
     parser.add_argument(
@@ -96,7 +96,7 @@ def build_group_parser():
     )
     student_cli.register(classroom_commands, _base_defaults())
 
-    remote = groups.add_parser("remote", help="远程攻击")
+    remote = groups.add_parser("remote", help="重放攻击")
     remote_commands = remote.add_subparsers(
         title="子命令", dest="command", metavar="子命令", required=True
     )

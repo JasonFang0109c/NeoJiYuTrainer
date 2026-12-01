@@ -4,6 +4,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QMouseEvent, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QSizePolicy,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     CheckBox,
     Pivot,
+    SmoothScrollArea,
     SubtitleLabel,
     TableWidget,
     TreeItemDelegate,
@@ -29,6 +31,7 @@ from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     SectionCard,
     TargetControls,
     TaskFooter,
+    clear_scroll_background,
     page_heading,
 )
 
@@ -398,6 +401,8 @@ class TabbedPage(Page):
         stack: 子页面容器，索引与导航项一致。
     """
 
+    currentRouteChanged = Signal(str)
+
     def __init__(self, name, title, parent=None):
         super().__init__(name, parent)
         # 标题与导航栏各占一行，内容区不再缩在页面边距里面。
@@ -425,16 +430,31 @@ class TabbedPage(Page):
         nav_layout.addWidget(self.pivot, 0, Qt.AlignLeft)
         self.vbox.addWidget(nav_row)
         self.stack = QStackedWidget(self)
-        self.vbox.addWidget(self.stack, 1)
+        self.stack.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        # 组内页面（尤其反弹终端/局域网扫描）有固定的最小高度；窗口较矮
+        # （768p 或 150% 缩放）时如果直接放进布局，底部按钮会被窗口裁掉。
+        # Pivot 固定在顶部，内容放进可滚动区域，矮窗口也能滚到底部。
+        self.scroll = SmoothScrollArea(self)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setWidget(self.stack)
+        clear_scroll_background(self.scroll)
+        self.vbox.addWidget(self.scroll, 1)
         self.pivot.currentItemChanged.connect(self._follow_pivot)
         # 指示条按当前主题取色，切主题后重绘一次。
         qconfig.themeChanged.connect(self.pivot.update)
         self._routes = []
 
     def _follow_pivot(self, key):
-        """跟随导航项的选择切换子页面。"""
+        """跟随导航项的选择切换子页面，并通知容器页当前路由变化。"""
         if key in self._routes:
-            self.stack.setCurrentIndex(self._routes.index(key))
+            index = self._routes.index(key)
+            if self.stack.currentIndex() != index:
+                self.stack.setCurrentIndex(index)
+            self.currentRouteChanged.emit(key)
 
     def add_tab(self, widget, text, icon=None):
         """加入一个子页面并隐藏它重复的页标题行。

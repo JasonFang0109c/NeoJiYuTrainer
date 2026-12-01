@@ -38,7 +38,7 @@ class ShellPage(Page):
         self._address = ""
         page_heading(self.vbox, "反弹终端")
 
-        # 目标与端口来自远程攻击共用的连接状态，和其它页面保持一致。
+        # 目标与端口来自重放攻击共用的连接状态，和其它页面保持一致。
         self.target_card = SectionCard(self)
         self.target_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.targets = TargetControls(state, self.target_card, show_round_options=False)
@@ -227,6 +227,10 @@ class ShellPage(Page):
                 self.logs.info(
                     "反弹终端", "目标已连回", "来源：%s" % self.server.address
                 )
+                # 只在连接状态从无到有且页面可见时聚焦一次；轮询不能每 120ms
+                # 抢回焦点，否则用户无法编辑目标/端口/轮数或输入中文。
+                if self.isVisible():
+                    self.command_input.setFocus(Qt.FocusReason.OtherFocusReason)
             else:
                 self.logs.warning(
                     "反弹终端", "目标连接断开", "上一次来源：%s" % self._address
@@ -246,5 +250,3 @@ class ShellPage(Page):
         """没有连接时禁用命令输入。"""
         self.command_input.setEnabled(enabled)
         self.command_button.setEnabled(enabled)
-        if enabled:
-            self.command_input.setFocus(Qt.FocusReason.OtherFocusReason)

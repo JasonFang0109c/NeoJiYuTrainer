@@ -311,21 +311,22 @@ def auto_tick(data_dir=None):
     options = load_options(data_dir)
     if not options["auto_repair"]:
         return {"repaired": 0, "enabled": False}
-    if _session_for(student_pid()) is None:
+    pid = student_pid()
+    if _session_for(pid) is None:
         return {"repaired": 0, "enabled": True}
     # 重扫由宿主按 CKInterval 自己跑，这里只把累计数取走给界面。
     repaired = Native.take_window_count()
     if repaired:
         return {
             "repaired": repaired,
-            "windows": collect(options=options),
-            "student_pid": student_pid(),
+            "windows": collect(pid, options),
+            "student_pid": pid,
             "enabled": True,
         }
     result = {
         "repaired": 0,
-        "windows": collect(options=options),
-        "student_pid": student_pid(),
+        "windows": collect(pid, options),
+        "student_pid": pid,
     }
     result["enabled"] = True
     return result
