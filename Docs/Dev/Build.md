@@ -79,7 +79,7 @@ docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\Program Fi
 | 命令行帮助 | `python -m NeoJiYuTrainer -h` |
 | 虚拟环境启动脚本 | `powershell -ExecutionPolicy Bypass -File .\Scripts\RunGui.ps1` |
 
-`NeoJiYuTrainer/__main__.py` 保留统一入口，并交给 `NeoJiYuTrainer/Start/Service.py` 分流：无参数时调用 `NeoJiYuTrainer/Start/Gui.py`，带参数时调用 `NeoJiYuTrainer/Start/Cli.py`。运行时代码集中在 `NeoJiYuTrainerHost/`：`Features/` 按功能组织业务与 CLI/GUI 适配，`Packets/` 负责报文编解码，`System/` 负责网络和 Windows 适配，`Shared/` 保存配置、日志与版本等公共基础，`Gui/` 提供通用界面组件与装配。EXE 以普通用户权限启动，避免在终端运行 CLI 时另开提升窗口；只有防火墙操作在未提升时按需通过 UAC 启动隐藏助手。
+`NeoJiYuTrainer/__main__.py` 保留统一入口，并交给 `NeoJiYuTrainer/Start/Service.py` 分流：无参数时调用 `NeoJiYuTrainer/Start/Gui.py`，带参数时调用 `NeoJiYuTrainer/Start/Cli.py`。运行时代码集中在 `NeoJiYuTrainer/`：`Features/` 按功能组织业务与 CLI/GUI 适配，`Packets/` 负责报文编解码，`System/` 负责网络和 Windows 适配，`Shared/` 保存配置、日志与版本等公共基础。界面代码在 `NeoJiYuTrainerUI/`，`Gui/` 提供通用界面组件与装配，`Features/` 放各页面。EXE 以普通用户权限启动，避免在终端运行 CLI 时另开提升窗口；只有防火墙等操作在未提升时按需通过 UAC 启动隐藏助手。
 
 ## 构建 EXE
 
@@ -120,7 +120,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 
 ### 原生主程序层
 
-- 源码在 `NeoJiYuTrainerHost/`（对应上游 `JiYuTrainer/` 里的同名文件）：`DriverLoader.cpp`、`KernelUtils.cpp`、`TrainerWorker.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp`、`CAutoLock.cpp`、`TxtUtils.cpp` 都是从上游原样复制的；`App.cpp` 是去掉界面的宿主（额外建了一个 message-only 窗口，供课堂助手的两秒定时器使用），`JiYuApi.cpp` 只把上面这些函数导出成 C 接口。
+- 源码在 `NeoJiYuTrainerHost/`（对应上游 `JiYuTrainer/` 里的同名文件）：`DriverLoader.cpp`、`KernelUtils.cpp`、`TrainerWorker.cpp`、`Monitor.c/.h`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp`、`CAutoLock.cpp`、`TxtUtils.cpp` 都是从上游原样复制或按本项目接口收敛的；`App.cpp` 是去掉界面的宿主（建一个 0×0 的隐藏顶层窗口承载 `WM_COPYDATA`，另有一个 message-only 热键窗口），`JiYuApi.cpp` 只把上面这些函数导出成 C 接口。
 - 导出一组 C 接口：驱动相关的九个（`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuDriverLoad`、`JiyuDriverUnload`、`JiyuDriverReady`、`JiyuDriverSelfProtect`、`JiyuDriverUnloadSelfProtect`、`JiyuKernelKill`、`JiyuDriverClose`），课堂助手的 `JiyuTrainerSetHookerPath` 与 `JiyuClassroomInit/Start/Stop/Running/StudentPid/Kill/Rerun/FakeFull/Topmost/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`、`JiyuClassroomAttach/Detach/Announce/ReloadSettings`，以及窗口重扫的 `JiyuClassroomRepairWindows`、`JiyuClassroomSetInterval`、`JiyuClassroomTakeWindowCount`。
 - 窗口修复与上游一致：`TrainerWorker.cpp` 的 `Start()` 按 `CKInterval` 建 `TIMER_CK` 定时器，`TimerProc` 到点调 `RunCk()`；间隔由界面的“自动看护间隔”经 `JiyuClassroomSetInterval` 下推，0 表示停掉定时重扫。“立即修复”与 `immck` 消息也走同一个 `RunCk()`，累计修复数由 `JiyuClassroomTakeWindowCount` 取走给界面显示；注入的 Hook DLL 继续负责防回弹与右键菜单。
 - 重新编译：执行 `NeoJiYuTrainerHost/Build.ps1`，脚本会把 `NeoJiYuTrainerHost/` 与同级 `NeoJiYuTrainerDriver/` 的头文件一起拷进容器（`KernelUtils.cpp` 用相对路径引 `../NeoJiYuTrainerDriver/IoCtl.h`），产物落在 `Build/Native/NeoJiYuTrainerHost/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。
@@ -199,7 +199,7 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 
 `_is_qt_translation` 另外滤掉 `PySide6	ranslations` 下的 `.qm`：Qt 自带翻译只有显式 `QTranslator` 加载才生效，界面用的是组件库自带的中文资源。过滤按文件名比对，`_stem` 会去掉扩展名与 ABI 后缀，因此 `_avif.cp313-win_amd64.pyd` 这类带后缀的扩展模块也能命中。
 
-改动这份清单前先确认运行期确实不加载：`pyi-archive_viewer -l Output/NeoJiYuTrainer-<显示版本>.exe` 看打进包里的文件，`pyi-archive_viewer -r -b` 看 Python 模块清单。裁剪后必须启动一次打包版界面，并跑 `-h`、`app shutdown`、`classroom student --list`，确认平台插件、图标与命令行都没坏。按当前清单，两份 EXE 从 84 MB 降到 62 MB 左右。
+改动这份清单前先确认运行期确实不加载：`pyi-archive_viewer -l Output/NeoJiYuTrainer-<显示版本>.exe` 看打进包里的文件，`pyi-archive_viewer -r -b` 看 Python 模块清单。裁剪后必须启动一次打包版界面，并跑 `-h`、`remote device -h`、`classroom student --list`，确认平台插件、图标与命令行都没坏。按当前清单，两份 EXE 从 84 MB 降到 62 MB 左右。
 
 ## 运行数据
 
@@ -210,7 +210,47 @@ EXE 在其所在目录创建 `data` 子文件夹，目录内容与不可写时�
 - 第一次关闭主窗口时会询问是否最小化到 Windows 系统托盘并保存选择，之后可在“设置”页修改，也可在“设置”页底部清除整个数据目录。
 - EXE 所在目录不可写时，备注与日志保存失败并在界面提示，请改放到可写目录运行。
 
-## GitHub Actions 工作流
+## Windows 11 26H2 兼容性
+
+26H2（内部版本 26300）收紧了内核驱动与提权相关的默认策略。构建、分发与冒烟时按下面几条核对；程序不会自动改系统策略，失败时把原因写进日志与界面提示。
+
+### Windows Driver Policy
+
+- 26H2 内置 Windows Driver Policy。审核模式只记录事件，满足 250 小时累计使用与 3 次重启后自动转强制模式；强制模式下只放行 WHCP 认证签名驱动与微软允许列表里的旧驱动，自签名测试驱动会被拒绝加载。
+- 查询当前状态（管理员 PowerShell，依据 Microsoft Support《The Windows Driver Policy》）：
+
+```powershell
+$eval = (citool -lp -json | ConvertFrom-Json).Policies | Where-Object { $_.PolicyID -eq "784c4414-79f4-4c32-a6a5-f0fb42a51d0d" }
+$enforced = (citool -lp -json | ConvertFrom-Json).Policies | Where-Object { $_.PolicyID -eq "8F9CB695-5D48-48D6-A329-7202B44607E3" }
+if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($eval.IsEnforced -and $eval.IsAuthorized) { "audit" } else { "absent" }
+```
+
+- 被拦截时事件日志 `Microsoft-Windows-CodeIntegrity/Operational` 记录 3076（审核）或 3077（阻止），事件里的 Policy ID 对应上面两个 GUID。程序在驱动启动失败时会调用同一命令，把策略状态附在错误提示后。
+- 测试环境需要临时关闭强制策略时，管理员执行 `CiTool.exe --remove-policy "{8F9CB695-5D48-48D6-A329-7202B44607E3}"` 后重启；没有 2026 年 7 月及以后更新的旧系统要先关闭 Secure Boot，从 EFI 分区删除同名 `.cip` 再恢复。关闭会降低系统安全性，只在可丢弃的测试机操作。
+- 正式分发必须走 WHCP：EV 证书 + HLK 测试 + 硬件开发中心提交，由微软签名；测试签名只用于隔离环境。
+
+### Memory Integrity（HVCI）
+
+- HVCI 要求内核驱动只从不可执行池分配内存。`UnExp.c` 的 APC 已改用 `NonPagedPoolNx`，新增分配时必须继续使用 `NonPagedPoolNx` 或 `ExAllocatePool2(POOL_FLAG_NON_PAGED, ...)`。
+- 冒烟：在开启“内存完整性”的 26H2 上加载驱动并执行一次内核强杀；驱动加载失败时先看设备管理器与 CodeIntegrity 事件，确认不是池类型或签名问题。
+
+### Smart App Control 与 Administrator Protection
+
+- Smart App Control 会拦截未签名应用及 PyInstaller 释放的 DLL/PYD。开启 SAC 的系统上双击 EXE 可能没有反应，事件查看器里能看到应用控制拦截；解决方式是给 EXE 与随包 PE 全量签名，或在测试机确认 SAC 状态后再决定是否关闭（关闭后通常需要重置系统才能重新开启）。
+- Administrator Protection 用独立的管理员账户（SMAA）执行提权，标准用户与提权进程不再共享 `%TEMP%` 与用户目录。现有提权助手通过临时结果文件回传结果，在该模式下可能读写失败；遇到时把程序放到非用户目录运行，或暂时关闭 Administrator Protection 后重试。首次提权需要 Windows Hello/PIN。
+- 单实例键按当前用户名生成，SMAA 下提权与未提权实例可能互相看不见；目前不主动以管理员身份运行主程序，因此正常使用不受影响，若手动“以管理员身份运行”再启动第二个实例，可能出现双实例，退出其中一个即可。
+
+### Qt 与界面
+
+- 项目使用 PySide6 6.x 与 PySide6-Fluent-Widgets 1.11.3；26H2 尚未进入 Qt 官方 CI 矩阵，发布前在 26H2 实机冒烟：启动、切换全部页面、三种窗口材质、深浅主题、最大化/还原、多显示器与 150% 缩放。
+- 亚克力优先使用 DWM 的 `DWMSBT_TRANSIENTWINDOW`，Win10 才回退到未文档化的 `SetWindowCompositionAttribute`；DWM 调用失败时自动回落纯色，并在运行日志里记录。
+
+### 内核特征码
+
+- 未导出例程定位只验证了 19041–26100 的 `ntoskrnl` 形态；26H2 是 26300，若序言变化，`PspTerminateThreadByPointer` 解析会失败并自动回退到 `ZwTerminateProcess`。回退对调用方是透明的，只有 `DbgPrint` 里能看到解析结果；排查时用 DebugView 或 WinDbg 查看 `JiyuGuard:` 开头的输出。
+- 新增系统版本时先在虚拟机确认特征码解析成功，再更新 `UnExp.c` 的注释与测试矩阵。
+
+
 
 工作流分为三层，版本号规则见[版本规范](Versioning.md)：
 
@@ -224,14 +264,14 @@ EXE 在其所在目录创建 `data` 子文件夹，目录内容与不可写时�
 
 ### Nightly Build
 
-- 推送到 `main` 时按改动路径决定是否运行：只有 `NeoJiYuTrainerHost/`（含 `NeoJiYuTrainer/Resources/`）、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件本身发生变化才会触发，纯文档与测试改动不会重新编译 EXE。
+- 推送到 `main` 时按改动路径决定是否运行：只有 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件本身发生变化才会触发，纯文档与测试改动不会重新编译 EXE。
 - 也可在 Actions 页面选择该工作流并点击 `Run workflow` 手动运行，手动运行需选择 `main` 分支才会发布；手动运行不受路径过滤限制。
 - 工作流文件首次进入默认分支后，Actions 页面才会显示手动运行入口。
 - 在 `windows-latest` 上使用 Python 3.13 安装依赖、执行离线检查（见[验证](Contributing.md#验证)）并运行 `Pack/Build.ps1 -Clean`；构建脚本直接产出 `Output/NeoJiYuTrainer-<显示版本>.exe` 与对应的调试版本，工作流再据此准备 `dist/` 下的资产。
 - 构建成功后更新标签为 `nightly`、标题为 `Nightly Build <版本>` 的预发布版本，资产只有两个：`NeoJiYuTrainer-<显示版本>.exe` 与 `NeoJiYuTrainer_Debug-<显示版本>.exe`，显示版本是基础版本号加提交哈希（如 `0.1.0-1a8ede3`）。不再发布固定名副本，避免每次推送都在发布页额外保留两个文件（GUI 与 CLI 共用同一个 EXE，调试版只差日志等级）。
 - 发布说明包含版本号、构建时间、工作流运行记录、两个资产的 SHA256，`Commits` 章节列出本次构建对应的那条提交。
 - 路径过滤按整个推送的 `before..head` 判定，因此把文档提交与代码提交一起推送时仍会构建；`Commits` 章节据此说明本次构建实际包含哪些改动。
-- 同一天内重复构建不新建发布：先比对现有 `nightly` 预发布的标题是否含本次的日期后缀，相同就原地更新资产与说明，标签 `nightly` 与下载地址 `https://github.com/JasonFang0109c/NeoJiYuTrainerHost/releases/tag/nightly` 都保持不变。
+- 同一天内重复构建不新建发布：先比对现有 `nightly` 预发布的标题是否含本次的日期后缀，相同就原地更新资产与说明，标签 `nightly` 与下载地址 `https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly` 都保持不变。
 - 只有日期变了（例如旧的是 `-nightly.20261103`、新的是 `-nightly.20261104`）才删除旧预发布与 `nightly` 标签再重新创建，保证每天最多一次新的发布通知，不让关注者的动态被每次推送刷屏。
 - 日期取自构建版本号的 `-nightly.YYYYMMDD` 后缀，与产物里记录的日期同源；后缀按 UTC 计日，不受运行器时区与本地时区影响。
 - 资产名带提交哈希，每次构建都是新名字，`overwrite_files` 覆盖不到旧名字，因此复用当天的预发布前会先删掉全部已有资产；同一天内发布维护的历史说明由本次构建的说明整体覆盖，资产始终是两个文件。

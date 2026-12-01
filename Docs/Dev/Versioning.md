@@ -53,7 +53,7 @@ nightly 的后缀符合 SemVer 第 9 条“先行版本号”的约定：标识�
 | 位置 | 作用 |
 | --- | --- |
 | `NeoJiYuTrainer/Shared/Version.py` 的 `__version__` | 唯一权威来源，构建脚本与工作流都从这里读取 |
-| `NeoJiYuTrainerHost/__init__.py` | 重新导出 `__version__`，供运行时代码和“关于”页使用 |
+| `NeoJiYuTrainer/__init__.py` | 重新导出 `__version__`，供运行时代码和“关于”页使用 |
 | `Build/Assets/version.txt` | 构建时写入并打包进 EXE，供“关于”页与命令行显示；测试版写带提交哈希的显示版本 |
 
 `NeoJiYuTrainer/Shared/Version.py` 负责把提交哈希拼到版本号上（`display_version`）并读取打包内的显示版本（`runtime_version`），`NeoJiYuTrainer/Shared/BuildInfo.py` 转调它。
@@ -69,7 +69,7 @@ nightly 的后缀符合 SemVer 第 9 条“先行版本号”的约定：标识�
 
 - 标签名带 `v` 前缀是 Git 的通行写法，但 `v` 不属于 SemVer 版本号本身。
 - 正式版与 nightly 都提供正常运行版本与调试版本两个 EXE，两者代码相同，只有日志等级不同：正常运行版本只记录 `WARNING` 与 `ERROR`，`_Debug` 版本从 `DEBUG` 起全量记录，供排查问题使用。正式版的固定名资产保证 README 与文档中的下载链接长期有效，另附带版本号的副本；nightly 只发布带提交哈希的两个文件，不再提供固定名。该资产是同一个 EXE，同时提供 GUI 与 CLI。
-- nightly 同一天内重复构建时原地更新同一个预发布，只替换资产与说明，不产生新的发布通知；日期变了才删除旧的预发布与 `nightly` 标签再重新创建，因此历史资产与旧说明不会残留，下载地址仍固定为 `https://github.com/JasonFang0109c/NeoJiYuTrainerHost/releases/tag/nightly`。
+- nightly 同一天内重复构建时原地更新同一个预发布，只替换资产与说明，不产生新的发布通知；日期变了才删除旧的预发布与 `nightly` 标签再重新创建，因此历史资产与旧说明不会残留，下载地址仍固定为 `https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly`。
 - 发布说明中的日期使用 ISO 8601 格式（`YYYY-MM-DD`），与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的建议一致。
 - 同一个 EXE 同时提供 GUI 与 CLI，发布资产不再附带独立的命令行脚本。
 

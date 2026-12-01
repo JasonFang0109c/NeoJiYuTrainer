@@ -49,6 +49,26 @@ SETTINGS_COMMENTS = {
     "core/app/disable_watchdog": (
         "高级配置：true 时关掉课堂防护心跳，主程序不再因失联重启自己",
     ),
+    "core/app/antivirus_disable_driver": (
+        "检测到杀毒软件时是否跳过内核驱动，true 为默认的保守策略",
+    ),
+    "core/app/auto_guard": ("启动后是否每 2 秒检查一次学生端并自动启用课堂防护",),
+    "core/app/inject_mode": (
+        "病毒注入方式：remote 远程线程、nt 原生线程、apc 线程 APC",
+    ),
+    "core/classroom/allow_run_operations": (
+        "是否放行教师发起的运行操作（AllowAllRunOp）：true 时不再评估拦截策略",
+    ),
+    "core/classroom/band_all_run_operations": (
+        "是否全局静默拒绝教师运行操作（BandAllRunOp）：true 时不弹确认框、直接拒绝",
+    ),
+    "core/classroom/hide_control_window": ("是否隐藏注入端的状态窗口",),
+    "gui/hotkey/show_hide": ("快速显示/隐藏主窗口的全局热键",),
+    "gui/hotkey/fake_full": ("切换假全屏的全局热键",),
+    "gui/theme/accent": ("主题色：system 跟随系统、blue 蓝色、orange 橙色",),
+    "gui/window/navigation_expanded": (
+        "侧边栏是否保持展开：true 展开、false 收起为图标栏",
+    ),
     "core/app/inject_master_helper": (
         "高级配置：true 时课堂防护同时注入极域教师端辅助进程 MasterHelper.exe",
     ),

@@ -46,10 +46,10 @@ def add_loop(parser):
     )
     parser.add_argument(
         "-t",
-        type=int,
+        type=float,
         default=22,
         metavar="SECONDS",
-        help="两轮之间的间隔秒数，默认 22",
+        help="两轮之间的间隔秒数，默认 22，可写小数（例如 0.5）",
     )
 
 

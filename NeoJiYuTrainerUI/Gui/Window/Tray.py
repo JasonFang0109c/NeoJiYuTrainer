@@ -93,7 +93,14 @@ class TrayService:
         window = self.window
         if window.tray_icon is None:
             return False
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            window.logs.warning(
+                "系统托盘", "托盘已不可用，取消隐藏窗口", "否则窗口将没有恢复入口"
+            )
+            return False
         window.tray_icon.show()
+        # 真实桌面上 show() 之后图标可能仍在溢出区；只要系统托盘本身可用就
+        # 允许隐藏，避免把“图标被折叠”误判成“没有恢复入口”。
         window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
         window.hide()
         # 窗口不可见时页面轮询没有意义，还白白起子进程。
