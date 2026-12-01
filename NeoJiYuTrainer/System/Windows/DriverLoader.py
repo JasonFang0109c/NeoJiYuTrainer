@@ -94,6 +94,14 @@ class DriverStatus:
     callback_active: bool
 
 
+def _is_admin():
+    """判断当前进程是否具备管理员权限。"""
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError):
+        return False
+
+
 def default_driver_path() -> Path:
     """返回随程序分发的驱动文件路径。"""
     return resource_path("Native", "Driver", "JiYuGuardDriver.sys")
@@ -247,6 +255,8 @@ class DriverSession:
         if code != 0 and str(ERROR_SERVICE_ALREADY_RUNNING) not in output:
             note = driver_policy_note()
             message = "启动驱动服务失败：%s" % output.strip()
+            if not _is_admin():
+                message += "；需要管理员权限，请右键以管理员身份运行本程序后重试"
             if note:
                 message += "（%s）" % note
             runtime.error("驱动", "驱动服务启动失败", message)
@@ -374,10 +384,14 @@ def kernel_kill(pid: int, exit_code: int = 1) -> bool:
     """
     from NeoJiYuTrainer.System.Windows import Kernel as kernel
 
+    # 上游遗留层打开的是旧设备名 JKRK，只在本进程确实通过它加载过驱动时
+    # 才可用；其余情况直接走本项目的 JiyuGuard 设备，避免“DLL 存在但强杀
+    # 永远返回失败”把后续回退路径挡住。
     if kernel.available():
         try:
-            return kernel.kill(int(pid), int(exit_code))
-        except OSError:
+            if kernel.ready() and kernel.kill(int(pid), int(exit_code)):
+                return True
+        except (OSError, RuntimeError):
             pass
 
     session = DriverSession()
