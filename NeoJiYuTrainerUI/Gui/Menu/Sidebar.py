@@ -222,6 +222,20 @@ class SidebarPanel(NavigationPanel):
         with contextlib.suppress(RuntimeError):
             self._tools.raise_()
 
+    def _settle_tools_later(self):
+        """窗口尺寸变化后重新应用按钮位置与标题栏左侧留白。
+
+        FluentTitleBar 在最大化/还原与页面切换时会重新布局，若只在返回
+        按钮状态变化时写 contentsMargins，菜单按钮与标题会错位重叠。
+        """
+        QTimer.singleShot(0, self._settle_tools_safe)
+
+    def _settle_tools_safe(self):
+        if self._tools is None:
+            return
+        with contextlib.suppress(RuntimeError):
+            self._settle_tools()
+
     def insertItem(
         self,
         index,
@@ -306,6 +320,7 @@ class SidebarPanel(NavigationPanel):
             if e.type() in (QEvent.Resize, QEvent.Show):
                 # 标题栏会在同一轮 resize/show 里 raise_，按钮要晚一拍再抬。
                 self._raise_tools_later()
+                self._settle_tools_later()
             if e.type() == QEvent.Resize:
                 self._queue_overlay_reflow(QResizeEvent(e).size().width())
         return super().eventFilter(obj, e)
