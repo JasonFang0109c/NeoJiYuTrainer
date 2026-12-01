@@ -68,7 +68,7 @@ TAB_GROUPS = (
     (
         "remote",
         FIF.GLOBE,
-        "远程攻击",
+        "重放攻击",
         (
             ("scan", FIF.SEARCH, "局域网扫描"),
             ("message", FIF.MESSAGE, "文本消息"),
@@ -82,7 +82,7 @@ TAB_GROUPS = (
 
 NAVIGATION_ITEMS = (
     ("classroomhub", FIF.EDUCATION, "课堂助手"),
-    ("remote", FIF.GLOBE, "远程攻击"),
+    ("remote", FIF.GLOBE, "重放攻击"),
     ("aliases", FIF.QUICK_NOTE, "设备备注"),
 )
 

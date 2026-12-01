@@ -230,7 +230,7 @@ class GuiTests(unittest.TestCase):
         self.assertIsInstance(self.window, FluentWindow)
         self.assertEqual(self.window.windowTitle(), gui.APP_NAME)
         self.assertFalse(self.window.windowIcon().isNull())
-        # 首页、两个顶部导航容器（课堂助手与远程攻击）、设备备注、
+        # 首页、两个顶部导航容器（课堂助手与重放攻击）、设备备注、
         # 运行日志、设置与关于，共 7 个一级页面。
         self.assertEqual(self.window.stackedWidget.count(), 7)
         self.assertEqual(self.window.current_page(), "home")

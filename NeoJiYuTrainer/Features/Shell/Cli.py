@@ -14,7 +14,7 @@ from NeoJiYuTrainer.System.Net.Targets import get_ip
 def register(commands, defaults):
     """注册功能子命令并沿用统一参数默认值。
 
-    目标与 UDP 端口沿用远程攻击分组的共用参数；本机地址与监听端口由程序
+    目标与 UDP 端口沿用重放攻击分组的共用参数；本机地址与监听端口由程序
     自动选择，不再提供单独开关。
     """
     shell = commands.add_parser(
