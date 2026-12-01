@@ -65,19 +65,19 @@ def emit(level, category, message, details="", skip=2):
 
 def debug(category, message, details=""):
     """记录调试细节：目标、端口、轮次、耗时与中间结果。"""
-    emit("DEBUG", category, message, details, skip=3)
+    emit("DEBUG", category, message, details, skip=2)
 
 
 def info(category, message, details=""):
     """记录关键节点：任务开始、完成与结果。"""
-    emit("INFO", category, message, details, skip=3)
+    emit("INFO", category, message, details, skip=2)
 
 
 def warning(category, message, details=""):
     """记录可恢复的问题：目标未响应、通道不可用。"""
-    emit("WARNING", category, message, details, skip=3)
+    emit("WARNING", category, message, details, skip=2)
 
 
 def error(category, message, details=""):
     """记录失败：任务异常结束。"""
-    emit("ERROR", category, message, details, skip=3)
+    emit("ERROR", category, message, details, skip=2)
