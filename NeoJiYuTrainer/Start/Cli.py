@@ -25,6 +25,8 @@ from NeoJiYuTrainer.System.Windows import Privileges
 
 def start_logging():
     """启用命令行日志；写入阈值跟构建变体一致，文件与界面日志分开。"""
+    # 只有真正要执行命令时才碰数据目录；-h/--version 保持无副作用。
+    migrate_legacy_logs()
     cli_log.configure(portable_cli_log_path())
     log = cli_log.LOG
     # 核心模块（发送、扫描、文件、终端）通过这个出口写同一条命令行日志。
@@ -108,7 +110,6 @@ def run_from_cmd(arguments):
 
 def main(argv=None):
     """解析参数并执行 CLI 或隐藏的学生端助手。"""
-    migrate_legacy_logs()
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == [STUDENT_HELPER_ARGUMENT]:
         return run_student_helper(arguments[1:])
