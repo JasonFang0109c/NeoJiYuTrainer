@@ -1,5 +1,6 @@
 """管理员状态与按需 UAC 助手启动。"""
 
+import ctypes
 import json
 import os
 import subprocess
@@ -8,7 +9,17 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import project_root
+
+# 提权助手把结果写到 ProgramData 下的固定目录：Administrator Protection 的
+# SMAA 账户与标准用户不再共享 %TEMP%，但同一份目录 ACL 可以同时授权两边。
+ELEVATION_DIR = (
+    Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData"))
+    / "NeoJiYuTrainer"
+    / "Elevation"
+)
+_ELEVATION_DIR_READY = False
 
 
 class ElevationCancelled(RuntimeError):
@@ -27,6 +38,130 @@ def _is_admin():
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
+
+
+def _current_user_sid():
+    """返回当前进程令牌的用户 SID 文本，失败时返回空串。"""
+    from ctypes import wintypes
+
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+    class TokenUser(ctypes.Structure):
+        _fields_ = [("User", SidAndAttributes)]
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    advapi32.ConvertSidToStringSidW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.LPWSTR),
+    ]
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [wintypes.HLOCAL]
+
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(
+        kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)
+    ):
+        return ""
+    try:
+        size = wintypes.DWORD()
+        advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
+        if not size.value:
+            return ""
+        buffer = ctypes.create_string_buffer(size.value)
+        if not advapi32.GetTokenInformation(token, 1, buffer, size, ctypes.byref(size)):
+            return ""
+        sid = ctypes.cast(buffer, ctypes.POINTER(TokenUser)).contents.User.Sid
+        text = wintypes.LPWSTR()
+        if not advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+            return ""
+        try:
+            return str(text.value or "")
+        finally:
+            kernel32.LocalFree(text)
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def _apply_directory_acl(path):
+    """给提权结果目录设置 DACL：SYSTEM、Administrators 与当前用户可读写。
+
+    SMAA（Administrator Protection）用独立管理员账户执行提权，标准用户的
+    ``%TEMP%`` 对它不可见；结果目录放在 ProgramData 并显式授权两边，助手
+    写回与主程序读取都不依赖用户目录。DACL 对新建文件可继承。
+    """
+    from ctypes import wintypes
+
+    sid = _current_user_sid()
+    admins = "S-1-5-32-544"
+    sddl = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+    if sid and sid.upper() != admins:
+        sddl += "(A;OICI;FA;;;%s)" % sid
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.ULONG),
+    ]
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = (
+        wintypes.BOOL
+    )
+    advapi32.SetFileSecurityW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+    ]
+    advapi32.SetFileSecurityW.restype = wintypes.BOOL
+    descriptor = ctypes.c_void_p()
+    if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl, 1, ctypes.byref(descriptor), None
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not advapi32.SetFileSecurityW(str(path), 0x00000004, descriptor):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
+def elevation_result_dir():
+    """返回提权结果目录；无法创建时退回系统临时目录。
+
+    Returns:
+        Path | None: 可写目录；``None`` 表示调用方使用 ``tempfile`` 默认目录。
+    """
+    global _ELEVATION_DIR_READY
+    if _ELEVATION_DIR_READY:
+        return ELEVATION_DIR
+    try:
+        ELEVATION_DIR.mkdir(parents=True, exist_ok=True)
+        _apply_directory_acl(ELEVATION_DIR)
+    except OSError as error:
+        runtime.warning(
+            "提权",
+            "无法准备 ProgramData 结果目录，退回临时目录",
+            "路径：%s；原因：%s" % (ELEVATION_DIR, error),
+        )
+        return None
+    _ELEVATION_DIR_READY = True
+    return ELEVATION_DIR
 
 
 def _run_elevated_process(executable, parameters, directory=None, action="操作"):
@@ -123,7 +258,9 @@ def run_elevated_helper(
     Raises:
         RuntimeError: 助手没有留下可读的结果文件。
     """
-    handle, result_path = tempfile.mkstemp(prefix=temp_prefix, suffix=".json")
+    handle, result_path = tempfile.mkstemp(
+        prefix=temp_prefix, suffix=".json", dir=elevation_result_dir()
+    )
     os.close(handle)
     try:
         arguments = [helper_argument, *parameters, result_argument, result_path]
