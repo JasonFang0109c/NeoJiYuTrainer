@@ -508,6 +508,8 @@ class MainWindow(FluentWindow):
             self.show()
         if key in ("disable_driver", "self_protect", "antivirus_disable_driver"):
             self._apply_advanced_driver()
+        if key in ("disable_watchdog", "auto_force_kill"):
+            self._classroom_service.refresh_guard_policy()
         if key == "auto_guard":
             if value:
                 self._start_auto_guard()

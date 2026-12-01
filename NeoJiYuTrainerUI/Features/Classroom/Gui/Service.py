@@ -4,6 +4,7 @@
 工作类；自动看护即使页面隐藏也按设置继续运行。
 """
 
+import contextlib
 import ctypes
 import time
 from functools import partial
@@ -18,6 +19,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     OPTION_NAMES,
     SETTINGS_ALLOW_RUN,
     SETTINGS_AUTO_REPAIR,
+    SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INTERVAL,
@@ -195,6 +197,32 @@ class ClassroomService:
             return
         self.options = snapshot.get("options") or self.options
         self.page.set_snapshot(snapshot)
+        self._release_stale_guard(snapshot)
+
+    def _release_stale_guard(self, snapshot):
+        """学生端退出/重启后释放旧会话，否则自动看护会一直以为已启用。"""
+        if self._guard is None:
+            return
+        pid = int(snapshot.get("student_pid") or 0)
+        if snapshot.get("student_running") and pid == int(self._guard.pid):
+            return
+        self.window.logs.warning(
+            CATEGORY,
+            "课堂防护会话已失效",
+            "旧学生端 PID：%s；当前 PID：%s"
+            % (getattr(self._guard, "pid", "-"), pid or "-"),
+        )
+        with contextlib.suppress(Exception):
+            self._guard.detach()
+        self._guard = None
+        self._guard_sessions = []
+        classroom.set_window_session(None)
+        self._remote_timer.stop()
+        self._heartbeat_timer.stop()
+        if self.page is not None:
+            self.page.set_guard_state(False)
+        if self.window.advanced.get("auto_guard"):
+            self.window._start_auto_guard()
 
     def _probe_failed(self, message, details):
         """轮询失败只写日志，避免每 2 秒弹一次提示。"""
@@ -399,6 +427,7 @@ class ClassroomService:
             )
         self._start_classroom_host()
         self._sync_remote_timer(int(result.get("flags", 0)))
+        self._auto_guard_failures = 0
         self.window.logs.info(
             CATEGORY,
             "已启用课堂防护",
@@ -422,6 +451,25 @@ class ClassroomService:
             CATEGORY, "启用课堂防护失败", "%s\n%s" % (message, details)
         )
         self.window._notify("课堂助手", friendly, "错误")
+        # 自动看护在启动时只尝试一次；权限/占用导致的失败留两次退避重试，
+        # 避免用户以为 auto_guard 永远不工作。
+        if self.window.advanced.get("auto_guard") and not self._guard:
+            attempts = getattr(self, "_auto_guard_failures", 0) + 1
+            self._auto_guard_failures = attempts
+            if attempts <= 2:
+                QTimer.singleShot(5000, self.window._auto_guard_tick)
+
+    def refresh_guard_policy(self):
+        """高级配置变化后把扩展位重新下发给已注入的 DLL。"""
+        if self._guard is None:
+            return
+        flags_now = int(self.options.get("guard_flags") or 0)
+        try:
+            self._guard.update(flags_now, classroom.guard_extend(self.window.data_dir))
+            self.page.set_guard_state(True, flags_now)
+            self._sync_remote_timer(flags_now)
+        except Exception as error:
+            self.window.logs.warning(CATEGORY, "刷新课堂防护策略失败", str(error))
 
     def _sync_remote_timer(self, flags=0):
         """按当前策略启停远程命令轮询，同时决定心跳看护是否开启。
@@ -759,6 +807,7 @@ class ClassroomService:
             SETTINGS_GUARD_FLAGS,
             SETTINGS_HIDE_CONTROL_WINDOW,
             SETTINGS_ALLOW_RUN,
+            SETTINGS_BAND_ALL_RUN,
         ) and (self._guard is not None):
             try:
                 flags_now = int(self.options.get("guard_flags") or 0)
