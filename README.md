@@ -4,10 +4,10 @@
 <p></p>
 <p>
    <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer"><img alt="GitHub stars" src="https://img.shields.io/github/stars/JasonFang0109c/NeoJiYuTrainer?label=Stars&style=flat&color=orange&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00xMiAxNy4yN0wxOC4xOCAyMWwtMS42NC03LjAzTDIyIDkuMjRsLTcuMTktLjYxTDEyIDIgOS4xOSA4LjYzIDIgOS4yNGw1LjQ2IDQuNzNMNS44MiAyMXonLz48L3N2Zz4="></a>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainerHost/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/JasonFang0109c/NeoJiYuTrainer?label=Forks&style=flat&color=blue&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J001IDUuMzcydi44NzhjMCAuNDE0LjMzNi43NS43NS43NWg0LjVhLjc1Ljc1IDAgMCAwIC43NS0uNzV2LS44NzhhMi4yNSAyLjI1IDAgMSAxIDEuNSAwdi44NzhhMi4yNSAyLjI1IDAgMCAxLTIuMjUgMi4yNWgtMS41djIuMTI4YTIuMjUxIDIuMjUxIDAgMSAxLTEuNSAwVjguNWgtMS41QTIuMjUgMi4yNSAwIDAgMSAzLjUgNi4yNXYtLjg3OGEyLjI1IDIuMjUgMCAxIDEgMS41IDBaTTUgMy4yNWEuNzUuNzUgMCAxIDAtMS41IDAgLjc1Ljc1IDAgMCAwIDEuNSAwWm02Ljc1Ljc1YS43NS43NSAwIDEgMCAwLTEuNS43NS43NSAwIDAgMCAwIDEuNVptLTMgOC43NWEuNzUuNzUgMCAxIDAtMS41IDAgLjc1Ljc1IDAgMCAwIDEuNSAwWicvPjwvc3ZnPg=="></a>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainerHost/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/JasonFang0109c/NeoJiYuTrainer?label=Release&style=flat&color=green&include_prereleases&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00xIDcuNzc1VjIuNzVDMSAxLjc4NCAxLjc4NCAxIDIuNzUgMWg1LjAyNWMuNDY0IDAgLjkxLjE4NCAxLjIzOC41MTNsNi4yNSA2LjI1YTEuNzUgMS43NSAwIDAgMSAwIDIuNDc0bC01LjAyNiA1LjAyNmExLjc1IDEuNzUgMCAwIDEtMi40NzQgMGwtNi4yNS02LjI1QTEuNzUyIDEuNzUyIDAgMCAxIDEgNy43NzVabTEuNSAwYzAgLjA2Ni4wMjYuMTMuMDczLjE3N2w2LjI1IDYuMjVhLjI1LjI1IDAgMCAwIC4zNTQgMGw1LjAyNS01LjAyNWEuMjUuMjUgMCAwIDAgMC0uMzU0bC02LjI1LTYuMjVhLjI1LjI1IDAgMCAwLS4xNzctLjA3M0gyLjc1YS4yNS4yNSAwIDAgMC0uMjUuMjVaTTYgNWExIDEgMCAxIDEgMCAyIDEgMSAwIDAgMSAwLTJaJy8+PC9zdmc+"></a>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainerHost/releases/tag/nightly"><img alt="Nightly Build" src="https://img.shields.io/badge/Nightly-Build-purple?style=flat&logo=githubactions&logoColor=white"></a>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainerHost/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/JasonFang0109c/NeoJiYuTrainer?label=Issues&style=flat&color=red&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00xMiAyYTEwIDEwIDAgMSAwIDAgMjAgMTAgMTAgMCAwIDAgMC0yMHptMSAxNWgtMnYtMmgydjJ6bTAtNGgtMlY3aDJ2NnonLz48L3N2Zz4="></a>
+   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/JasonFang0109c/NeoJiYuTrainer?label=Forks&style=flat&color=blue&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J001IDUuMzcydi44NzhjMCAuNDE0LjMzNi43NS43NS43NWg0LjVhLjc1Ljc1IDAgMCAwIC43NS0uNzV2LS44NzhhMi4yNSAyLjI1IDAgMSAxIDEuNSAwdi44NzhhMi4yNSAyLjI1IDAgMCAxLTIuMjUgMi4yNWgtMS41djIuMTI4YTIuMjUxIDIuMjUxIDAgMSAxLTEuNSAwVjguNWgtMS41QTIuMjUgMi4yNSAwIDAgMSAzLjUgNi4yNXYtLjg3OGEyLjI1IDIuMjUgMCAxIDEgMS41IDBaTTUgMy4yNWEuNzUuNzUgMCAxIDAtMS41IDAgLjc1Ljc1IDAgMCAwIDEuNSAwWm02Ljc1Ljc1YS43NS43NSAwIDEgMCAwLTEuNS43NS43NSAwIDAgMCAwIDEuNVptLTMgOC43NWEuNzUuNzUgMCAxIDAtMS41IDAgLjc1Ljc1IDAgMCAwIDEuNSAwWicvPjwvc3ZnPg=="></a>
+   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/JasonFang0109c/NeoJiYuTrainer?label=Release&style=flat&color=green&include_prereleases&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00xIDcuNzc1VjIuNzVDMSAxLjc4NCAxLjc4NCAxIDIuNzUgMWg1LjAyNWMuNDY0IDAgLjkxLjE4NCAxLjIzOC41MTNsNi4yNSA2LjI1YTEuNzUgMS43NSAwIDAgMSAwIDIuNDc0bC01LjAyNiA1LjAyNmExLjc1IDEuNzUgMCAwIDEtMi40NzQgMGwtNi4yNS02LjI1QTEuNzUyIDEuNzUyIDAgMCAxIDEgNy43NzVabTEuNSAwYzAgLjA2Ni4wMjYuMTMuMDczLjE3N2w2LjI1IDYuMjVhLjI1LjI1IDAgMCAwIC4zNTQgMGw1LjAyNS01LjAyNWEuMjUuMjUgMCAwIDAgMC0uMzU0bC02LjI1LTYuMjVhLjI1LjI1IDAgMCAwLS4xNzctLjA3M0gyLjc1YS4yNS4yNSAwIDAgMC0uMjUuMjVaTTYgNWExIDEgMCAxIDEgMCAyIDEgMSAwIDAgMSAwLTJaJy8+PC9zdmc+"></a>
+   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly"><img alt="Nightly Build" src="https://img.shields.io/badge/Nightly-Build-purple?style=flat&logo=githubactions&logoColor=white"></a>
+   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/JasonFang0109c/NeoJiYuTrainer?label=Issues&style=flat&color=red&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00xMiAyYTEwIDEwIDAgMSAwIDAgMjAgMTAgMTAgMCAwIDAgMC0yMHptMSAxNWgtMnYtMmgydjJ6bTAtNGgtMlY3aDJ2NnonLz48L3N2Zz4="></a>
 </p>
 <p>专门对抗极域电子教室的课堂工具：老师全屏广播时自动改成窗口，既能自由操作，也能继续看演示；还可以阻止远程控制、自动处理“黑屏安静”</p>
 <p>同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、局域网扫描、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE</p>
@@ -111,7 +111,7 @@
 | GUI | 双击 EXE；源码 `python -m NeoJiYuTrainer` | 无参数启动，首次启动显示使用须知，确认后打开图形界面 |
 | CLI | `NeoJiYuTrainer.exe remote message -ip ...`；源码 `python -m NeoJiYuTrainer remote message -ip ...` | 带参数启动，在终端显示输出 |
 
-命令行按图形界面的分组组织，一个页面一条子命令：`classroom`（课堂助手）、`remote`（重放攻击），例如 `classroom student --start`、`remote message`。旧的扁平写法已移除，请迁移到分组子命令。
+命令行按图形界面的分组组织，一个页面一条子命令：`classroom`（课堂助手）、`remote`（重放攻击）、`names`（设备备注）、`logs`（运行日志）、`settings`（设置），例如 `classroom student --start`、`remote message`、`classroom guard --status`。`-ip` 也可以直接写设备备注名。旧的扁平写法已移除，请迁移到分组子命令。
 
 EXE 无需安装 Python；从源码运行 CLI 需要按 `requirements.txt` 安装依赖。两者共用同一套报文实现，默认通信为 UDP，目标端口 `4705`。EXE 为窗口化程序，双击不会创建控制台窗口，带参数运行时把输出写回启动它的终端、不会另开窗口；由于它不占用控制台，提示符会立即返回——需要等命令执行完再继续时用 `start /wait NeoJiYuTrainer.exe ...`。PowerShell 中若 EXE 不在 `PATH`，需写成 `.\NeoJiYuTrainer.exe ...`；cmd 可直接运行。
 
@@ -121,8 +121,8 @@ EXE 无需安装 Python；从源码运行 CLI 需要按 `requirements.txt` 安�
 
 | 通道 | 说明 | 下载 |
 | --- | --- | --- |
-| nightly | 版本号形如 `0.1.0-1a8ede3`（末尾是提交哈希），随 `main` 更新 | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainerHost/releases/tag/nightly) |
-| 正式版 | 版本号形如 `v0.1.0`，标记为 Latest；暂无发布 | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainerHost/releases/latest) |
+| nightly | 版本号形如 `0.1.0-1a8ede3`（末尾是提交哈希），随 `main` 更新 | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
+| 正式版 | 版本号形如 `v0.1.0`，标记为 Latest；暂无发布 | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) |
 
 - EXE：`NeoJiYuTrainer.exe`，同一个文件支持 GUI 与 CLI，无需安装 Python
 - CLI 不再单独发布脚本；需要从源码调试时使用 `python -m NeoJiYuTrainer ...`
@@ -174,7 +174,7 @@ docker compose up -d
 
 容器名固定为 `jiyu-native`，构建脚本按这个名字找它。镜像里没有 Python，Python 侧始终在宿主机跑；完整步骤、验证命令与改 Dockerfile 的注意事项见[EXE 构建](Docs/Dev/Build.md#原生构建容器)。
 
-原生项目一共四个，都只在这台容器里编译，产物进 `NeoJiYuTrainer/Resources/Native/`：`NeoJiYuTrainerHost/Build.ps1` 出内核驱动层 `NeoJiYuTrainerHostX64.dll`，`NeoJiYuTrainerHooks/Build.ps1` 出课堂防护与课堂窗口 DLL，`NeoJiYuTrainerNet/Build.ps1` 出 UDP 发送与 ARP 扫描用的 `NeoJiYuTrainerNetX64.dll`，`NeoJiYuTrainerDriver/Build.ps1` 出可选的内核驱动。仓库里已经带了编译好的文件，只改 Python 与界面时不用跑它们。
+原生项目一共四个，都只在这台容器里编译，产物进 `NeoJiYuTrainer/Resources/Native/`：`NeoJiYuTrainerHost/Build.ps1` 出无界面原生宿主 `NeoJiYuTrainerHostX64.dll`，`NeoJiYuTrainerHooks/Build.ps1` 出课堂防护与课堂窗口 DLL，`NeoJiYuTrainerNet/Build.ps1` 出 UDP 发送与 ARP 扫描用的 `NeoJiYuTrainerNetX64.dll`，`NeoJiYuTrainerDriver/Build.ps1` 出可选的内核驱动。仓库里已经带了编译好的文件，只改 Python 与界面时不用跑它们。
 
 构建 EXE：
 
