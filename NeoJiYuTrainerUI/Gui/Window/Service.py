@@ -177,6 +177,10 @@ class WindowService:
         raw = window.settings.value(WINDOW_GEOMETRY_SETTINGS_KEY, "")
         if not isinstance(raw, str) or not raw.strip():
             window.logs.debug("应用", "没有可恢复的窗口位置，使用默认大小")
+            # 默认 1180×1000 在 768p/150% 缩放下可能高于工作区，先按屏幕
+            # 收窄再居中，避免首次启动底部按钮落在屏幕外。
+            window._clamp_to_screen()
+            window._center_on_screen()
             return
         try:
             stored = QByteArray(base64.b64decode(raw.encode("ascii"), validate=True))
@@ -195,12 +199,22 @@ class WindowService:
         )
 
     def _clamp_to_screen(self):
-        """把窗口夹回当前屏幕可用区域，避免显示器变化后窗口跑到屏幕外。"""
+        """把窗口夹回当前屏幕可用区域，并在需要时收窄宽高。"""
         window = self.window
         screen = window.screen() or QApplication.primaryScreen()
         if screen is None:
             return
         bounds = screen.availableGeometry()
+        width = min(window.width(), bounds.width())
+        height = min(window.height(), bounds.height())
+        if (width, height) != (window.width(), window.height()):
+            window.resize(width, height)
+            window.logs.debug(
+                "应用",
+                "窗口尺寸超出屏幕，已收窄",
+                "屏幕：%sx%s；窗口：%sx%s"
+                % (bounds.width(), bounds.height(), width, height),
+            )
         frame = window.frameGeometry()
         left = max(bounds.left(), min(frame.left(), bounds.right() - frame.width() + 1))
         top = max(bounds.top(), min(frame.top(), bounds.bottom() - frame.height() + 1))

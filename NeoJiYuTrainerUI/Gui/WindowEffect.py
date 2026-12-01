@@ -21,7 +21,9 @@ else:  # pragma: no cover - 其他系统没有 DWM 结构体
     MARGINS = None
 
 TRANSPARENT_MARGINS = 16777215
-SYSTEMBACKDROP_NONE = 0
+# DWMSBT_NONE = 1。0 是 DWMSBT_AUTO，会让 DWM 自动挑 Mica/Acrylic，
+# 切到亚克力或纯色时旧的自动材质可能盖住 WCA 效果。
+SYSTEMBACKDROP_NONE = 1
 LIGHT_TINT = (0xF5, 0xF6, 0xF8)
 DARK_TINT = (0x20, 0x20, 0x20)
 ACRYLIC_ALPHA = 0xA0

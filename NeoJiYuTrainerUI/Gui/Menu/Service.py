@@ -57,6 +57,14 @@ class NavigationService:
         panel.expandedChanged.connect(window._save_navigation_expanded)
         panel.layoutSettled.connect(window._refresh_navigation)
         window.stackedWidget.currentChanged.connect(window._on_current_page_changed)
+        # 组内 Pivot 切标签不会触发 stackedWidget.currentChanged；把每个
+        # TabbedPage 的当前路由变化也接到同一套返回按钮/轮询同步逻辑。
+        for host_key in set(PAGE_TABS.values()):
+            host = window.pages.get(host_key)
+            if host is not None:
+                host.currentRouteChanged.connect(
+                    lambda _route: window._on_current_page_changed()
+                )
         if normalize_switch(
             window.settings.value(NAVIGATION_EXPANDED_SETTINGS_KEY, None),
             DEFAULT_NAVIGATION_EXPANDED,

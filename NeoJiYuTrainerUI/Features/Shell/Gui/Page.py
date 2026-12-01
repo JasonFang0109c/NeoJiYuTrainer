@@ -227,6 +227,10 @@ class ShellPage(Page):
                 self.logs.info(
                     "反弹终端", "目标已连回", "来源：%s" % self.server.address
                 )
+                # 只在连接状态从无到有且页面可见时聚焦一次；轮询不能每 120ms
+                # 抢回焦点，否则用户无法编辑目标/端口/轮数或输入中文。
+                if self.isVisible():
+                    self.command_input.setFocus(Qt.FocusReason.OtherFocusReason)
             else:
                 self.logs.warning(
                     "反弹终端", "目标连接断开", "上一次来源：%s" % self._address
@@ -246,5 +250,3 @@ class ShellPage(Page):
         """没有连接时禁用命令输入。"""
         self.command_input.setEnabled(enabled)
         self.command_button.setEnabled(enabled)
-        if enabled:
-            self.command_input.setFocus(Qt.FocusReason.OtherFocusReason)

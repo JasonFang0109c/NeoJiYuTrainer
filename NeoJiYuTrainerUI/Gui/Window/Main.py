@@ -744,17 +744,21 @@ class MainWindow(FluentWindow):
         """未捕获异常导致退出时，按上游 ``-r1`` 重新拉起主程序。
 
         新进程会弹一次「刚才软件进程意外退出」的提示；用户主动退出时不重启。
+        拉起成功后旧进程必须立即退出，否则 -r1 跳过单实例会留下双实例、
+        双托盘与双份轮询/注入。
         """
         if self._quit_requested or self._relaunching:
             return False
         if not Relaunch.schedule_relaunch(Relaunch.NOTICE_CRASH):
             return False
+        self._quit_requested = True
         self._relaunching = True
         self.logs.warning(
             "应用",
             "未捕获异常，已重新拉起主程序",
-            "启动参数：%s" % Relaunch.NOTICE_CRASH,
+            "启动参数：%s；当前实例即将退出" % Relaunch.NOTICE_CRASH,
         )
+        QTimer.singleShot(0, self.quit_application)
         return True
 
     def restart_after_guard_lost(self):

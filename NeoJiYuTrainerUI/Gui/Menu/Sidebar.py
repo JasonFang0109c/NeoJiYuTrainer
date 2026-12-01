@@ -187,10 +187,13 @@ class SidebarPanel(NavigationPanel):
         self.returnButton.move(0, 0)
         menu_x = SIDEBAR_BUTTON_WIDTH if self._return_button_visible else 0
         self.menuButton.move(menu_x, 0)
+        # 只占实际按钮的宽度：首页没有返回按钮时，右半格若仍属于工具层，
+        # 会挡住标题栏的拖动/双击最大化区域。
+        tools_width = SIDEBAR_BUTTON_WIDTH * (2 if self._return_button_visible else 1)
         tools.setGeometry(
             SIDEBAR_BUTTON_INSET,
             SIDEBAR_BUTTON_TOP,
-            SIDEBAR_BUTTON_WIDTH * 2,
+            tools_width,
             SIDEBAR_BUTTON_HEIGHT,
         )
         # FluentTitleBar 左缘固定在 46。菜单占左槽时标题只预留文字间距；子页面
@@ -342,7 +345,15 @@ class SidebarPanel(NavigationPanel):
         if not self._needs_overlay_reflow(width):
             return
         self._overlay_reflow_pending = True
-        QTimer.singleShot(0, self._reflow_overlay)
+        QTimer.singleShot(0, self._reflow_overlay_safe)
+
+    def _reflow_overlay_safe(self):
+        """延迟回调里对象可能已销毁，忽略 RuntimeError。"""
+        self._overlay_reflow_pending = False
+        if self._tools is None:
+            return
+        with contextlib.suppress(RuntimeError):
+            self._reflow_overlay()
 
     def _needs_overlay_reflow(self, width):
         """浮出状态的展开面板遇到变宽的窗口时需要换成贴边展开。"""
@@ -358,7 +369,6 @@ class SidebarPanel(NavigationPanel):
         左侧，看上去就是最大化之后界面错乱。宽度够了就原地换成贴边展开，
         这样面板位置与宽度都不变，只是重新参与布局、把内容推到它右侧。
         """
-        self._overlay_reflow_pending = False
         if not self._needs_overlay_reflow(self.window().width()):
             return
         self.expand(useAni=False)
