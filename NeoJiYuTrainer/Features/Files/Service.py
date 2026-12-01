@@ -233,7 +233,9 @@ class _FileTransferRequestHandler(BaseHTTPRequestHandler):
         segments = [part for part in urlsplit(self.path).path.split("/") if part]
         if len(segments) >= 2 and segments[0] == "b" and segments[1] == transfer.token:
             transfer.mark_requested("script")
-            body = transfer.bootstrap_script.encode("utf-8-sig")
+            # cmd.exe 会把 UTF-8 BOM 当成命令首字符，导致 chcp/@echo 失效；
+            # 脚本自己已经 chcp 65001，这里写不带 BOM 的 UTF-8。
+            body = transfer.bootstrap_script.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

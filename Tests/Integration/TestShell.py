@@ -115,3 +115,20 @@ class ServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StreamDecoderTests(unittest.TestCase):
+    """分块解码：块尾截断的多字节字符要留到下一块，不能整块换编码。"""
+
+    def test_utf8_character_split_across_chunks(self):
+        decoder = shell._StreamDecoder()
+        data = "你好".encode("utf-8")
+        self.assertEqual(decoder.feed(data[:1]), "")
+        self.assertEqual(decoder.feed(data[1:]), "你好")
+
+    def test_gbk_character_split_across_chunks(self):
+        decoder = shell._StreamDecoder()
+        data = "你好".encode("gbk")
+        first = decoder.feed(data[:1])
+        second = decoder.feed(data[1:])
+        self.assertEqual(first + second, "你好")

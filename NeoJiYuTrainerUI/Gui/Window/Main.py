@@ -1169,6 +1169,11 @@ class MainWindow(FluentWindow):
             event.ignore()
             return
         self.pages["shell"].stop_listen()
+        if not self._scan_service.shutdown():
+            # 扫描线程还在收尾，等它结束再关窗口，避免销毁运行中的 QThread。
+            self.logs.warning("应用", "扫描线程仍在运行，延后退出", "")
+            event.ignore()
+            return
         for page in self.task_pages:
             page.footer.ring.stop()
         self.logs.info("应用", "应用退出", "关闭行为：%s" % self.close_behavior)

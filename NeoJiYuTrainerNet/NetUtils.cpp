@@ -98,16 +98,21 @@ bool NetUtils::GetMacByIP(LPCWSTR ipAddr, ULONG srcIp, unsigned char* mac)
     if (InetPtonW(AF_INET, ipAddr, &s) != 1)
         return false;
 
-    SendARP((IPAddr)s.s_addr, (IPAddr)srcIp, mac_address, &mac_address_len);
+    const DWORD result = SendARP((IPAddr)s.s_addr, (IPAddr)srcIp, mac_address,
+                                 &mac_address_len);
+    if (result != NO_ERROR || mac_address_len == 0 || mac_address_len > 6)
+        return false;
 
-    if (mac_address_len)
+    BYTE* mac_address_buffer = (BYTE*)&mac_address;
+    bool all_zero = true;
+    for (int i = 0; i < (int)mac_address_len && i < 6; i++)
     {
-        BYTE* mac_address_buffer = (BYTE*)&mac_address;
-        for (int i = 0; i < (int)mac_address_len && i < 6; i++)
-            mac[i] = (unsigned char)mac_address_buffer[i];
-        return true;
+        mac[i] = (unsigned char)mac_address_buffer[i];
+        if (mac[i] != 0)
+            all_zero = false;
     }
-    return false;
+    // 某些 Windows 版本在目标不可达时仍回 6 字节全零 MAC，不能当成在线。
+    return !all_zero;
 }
 
 std::wstring NetUtils::IPToStringW(sockaddr_in* addr)

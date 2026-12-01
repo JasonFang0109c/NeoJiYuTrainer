@@ -364,10 +364,17 @@ class _StreamDecoder:
             try:
                 text = buffer.decode(encoding)
             except UnicodeDecodeError as error:
-                # 只处理“截断在块尾”的情况，中间的非法字节说明该换下一种编码。
-                if error.end >= len(buffer) and len(buffer) <= self.MAX_PENDING:
-                    self._pending = buffer
-                    return ""
+                # 只有“块尾截断多字节字符”才留到下一块；中间的非法字节
+                # 说明该换下一种编码，不能把整块文本都判成 GBK。
+                truncated = error.reason in (
+                    "unexpected end of data",
+                    "incomplete multibyte sequence",
+                )
+                tail = len(buffer) - error.start
+                if truncated and tail <= self.MAX_PENDING:
+                    self._pending = buffer[error.start :]
+                    prefix = buffer[: error.start]
+                    return prefix.decode(encoding, errors="ignore") if prefix else ""
                 continue
             self._pending = b""
             return text

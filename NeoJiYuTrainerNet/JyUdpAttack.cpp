@@ -152,8 +152,9 @@ int JyUdpAttack::ScanNetworkIP(const wchar_t* localIp, const wchar_t* const* hos
             localValue = s.s_addr;
     }
 
-    // 上游按“每 10 个地址一组”拆线程，线程数为地址数 / 10（至少 1）。
-    int count = hostCount / 10;
+    // 上游按“每 10 个地址一组”拆线程；向上取整，避免 254/15 这类
+    // 非 10 倍数范围丢掉尾部地址。
+    int count = (hostCount + 9) / 10;
     if (count < 1)
         count = 1;
     if (count > 64)
@@ -171,10 +172,11 @@ int JyUdpAttack::ScanNetworkIP(const wchar_t* localIp, const wchar_t* const* hos
     std::vector<ScanIPSubTask*> tasks;
     std::vector<HANDLE> threads;
     int current = 0;
+    const int chunk = (hostCount + count - 1) / count;
     for (int i = 0; i < count; i++)
     {
         auto task = new ScanIPSubTask();
-        for (int j = 0; j < 10 && current < hostCount; j++, current++)
+        for (int j = 0; j < chunk && current < hostCount; j++, current++)
             task->address.push_back(hosts[current]);
         if (task->address.empty())
         {
