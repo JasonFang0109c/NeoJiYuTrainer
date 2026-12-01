@@ -1,5 +1,7 @@
 """局域网扫描页的服务：跑后台扫描、填表、把结果设为当前目标。"""
 
+import threading
+
 from PySide6.QtCore import QObject, Slot
 
 import NeoJiYuTrainer.System.Net.Scanner as net_scanner
@@ -12,13 +14,19 @@ PROGRESS_STEP = 8
 
 
 def _scan_task(start, end, report, cancel=None):
-    """后台执行的扫描任务；把 ``(已完成, 总数)`` 换算成进度文字。"""
+    """后台执行的扫描任务；把 ``(已完成, 总数)`` 换算成进度文字。
+
+    C++ 扫描线程会并发回调进度，这里用锁把「判断是否够一格」与 ``report``
+    串行化，避免多个线程同时改 ``last`` 或并发 emit。
+    """
     last = {"done": 0}
+    lock = threading.Lock()
 
     def progress(done, total):
-        if done == total or done - last["done"] >= PROGRESS_STEP:
-            last["done"] = done
-            report("已扫描 %d/%d" % (done, total))
+        with lock:
+            if done == total or done - last["done"] >= PROGRESS_STEP:
+                last["done"] = done
+                report("已扫描 %d/%d" % (done, total))
 
     return scan_service.scan(start, end, progress=progress, cancel=cancel)
 

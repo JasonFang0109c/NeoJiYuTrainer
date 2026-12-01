@@ -1413,7 +1413,85 @@ bool HeartbeatMarkedLost() {
 }
 
 // 状态窗里的注入端日志：上游 IDD_MSGCT 的列表，这里用只读多行 EDIT 代替。
+// 同一条记录同时追加到 %ProgramData%\NeoJiYuTrainer\Log\Guard-<pid>.log：
+// 学生端没有桌面、状态窗起不来时，仍能在事后查到防护做了什么。
+SRWLOCK g_log_lock = SRWLOCK_INIT;
+std::wstring g_log_path;
+
+std::wstring GuardLogPath() {
+    wchar_t base[MAX_PATH] = {};
+    DWORD length = GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) {
+        length = GetTempPathW(MAX_PATH, base);
+        if (length == 0 || length >= MAX_PATH) {
+            return std::wstring();
+        }
+    }
+    std::wstring directory(base);
+    if (!directory.empty() && directory.back() != L'\\') {
+        directory += L'\\';
+    }
+    directory += L"NeoJiYuTrainer\\Log";
+    CreateDirectoryW((std::wstring(base) + L"NeoJiYuTrainer").c_str(), nullptr);
+    CreateDirectoryW(directory.c_str(), nullptr);
+    return directory + L"\\Guard-" + std::to_wstring(GetCurrentProcessId()) +
+           L".log";
+}
+
+void WriteGuardLogFile(const wchar_t* text) {
+    if (text == nullptr) {
+        return;
+    }
+    AcquireSRWLockExclusive(&g_log_lock);
+    if (g_log_path.empty()) {
+        g_log_path = GuardLogPath();
+    }
+    if (!g_log_path.empty()) {
+        // 单文件上限 4 MB，超出后改名为 .1 再从头写，避免长期占用学生机磁盘。
+        HANDLE file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                  OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            LARGE_INTEGER size = {};
+            if (GetFileSizeEx(file, &size) && size.QuadPart > 4 * 1024 * 1024) {
+                CloseHandle(file);
+                const std::wstring backup = g_log_path + L".1";
+                MoveFileExW(g_log_path.c_str(), backup.c_str(),
+                            MOVEFILE_REPLACE_EXISTING);
+                file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            }
+            if (file != INVALID_HANDLE_VALUE) {
+                SYSTEMTIME now = {};
+                GetLocalTime(&now);
+                wchar_t prefix[80] = {};
+                swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ",
+                           now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
+                           now.wSecond, now.wMilliseconds, GetCurrentProcessId());
+                std::wstring line(prefix);
+                line += text;
+                line += L"\r\n";
+                const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1,
+                                                      nullptr, 0, nullptr, nullptr);
+                if (bytes > 1) {
+                    std::string utf8(static_cast<size_t>(bytes), '\0');
+                    WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, &utf8[0],
+                                        bytes, nullptr, nullptr);
+                    utf8.resize(static_cast<size_t>(bytes - 1));
+                    DWORD written = 0;
+                    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()),
+                              &written, nullptr);
+                }
+                CloseHandle(file);
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&g_log_lock);
+}
+
 void GuardLog(const wchar_t* text) {
+    WriteGuardLogFile(text);
     if (g_guard_hwnd == nullptr || text == nullptr) {
         return;
     }
@@ -3177,6 +3255,7 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall() {
     g_scan_thread = CreateThread(nullptr, 0, WindowScanThread, nullptr, 0, nullptr);
     g_installed = HookAll();
     if (!g_installed) {
+        GuardLog(L"防护安装失败：有钩子未能安装");
         if (g_scan_thread != nullptr) {
             InterlockedExchange(&g_scan_stop, 1);
             WaitForSingleObject(g_scan_thread, 2000);

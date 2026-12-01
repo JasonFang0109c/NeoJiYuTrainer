@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
-from NeoJiYuTrainer.Shared.Logs import Levels, Runtime
+from NeoJiYuTrainer.Shared.Logs import Levels, Rotation, Runtime
 
 
 class LevelTests(unittest.TestCase):
@@ -61,6 +61,23 @@ class CliLogTests(unittest.TestCase):
         logger = cli_log.configure(None)
         with self.assertRaises(ValueError):
             logger.log("LOUD", "测试", "消息")
+
+
+class RotationTests(unittest.TestCase):
+    def test_rotates_when_file_exceeds_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Runtime.log"
+            path.write_bytes(b"x" * (Rotation.LOG_MAX_BYTES + 1))
+            self.assertTrue(Rotation.rotate_if_needed(path))
+            self.assertFalse(path.exists())
+            self.assertTrue(Path(str(path) + ".1").exists())
+
+    def test_keeps_small_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Runtime.log"
+            path.write_text("small", encoding="utf-8")
+            self.assertFalse(Rotation.rotate_if_needed(path))
+            self.assertTrue(path.exists())
 
 
 if __name__ == "__main__":
