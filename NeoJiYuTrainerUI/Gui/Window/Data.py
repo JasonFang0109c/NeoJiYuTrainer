@@ -7,8 +7,8 @@ APP_NAME = "NeoJiYuTrainer"
 
 HOME_LINKS = {
     "repository": "https://github.com/JasonFang0109c/NeoJiYuTrainer",
-    "document": "https://github.com/JasonFang0109c/NeoJiYuTrainerHost/blob/main/Docs/Usage/Gui.md",
-    "feedback": "https://github.com/JasonFang0109c/NeoJiYuTrainerHost/issues",
+    "document": "https://github.com/JasonFang0109c/NeoJiYuTrainer/blob/main/Docs/Usage/Gui.md",
+    "feedback": "https://github.com/JasonFang0109c/NeoJiYuTrainer/issues",
 }
 
 CATEGORIES = {

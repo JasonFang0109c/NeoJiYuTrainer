@@ -1,6 +1,7 @@
 """WindowService 的界面协调逻辑。"""
 
 import base64
+import contextlib
 
 from PySide6.QtCore import (
     QByteArray,
@@ -46,6 +47,33 @@ class WindowService:
 
     def __init__(self, window):
         self.window = window
+        self._watched_screen = None
+
+    def watch_screen_geometry(self):
+        """跟随当前屏幕的可用区域变化，任务栏移动后重新夹取窗口。
+
+        Windows 11 26H2 允许运行时切换小任务栏、移动任务栏或改变缩放；
+        窗口只在启动时夹取的话，底部按钮可能被任务栏挡住。
+        """
+        window = self.window
+        screen = window.screen() or QApplication.primaryScreen()
+        if screen is None or screen is self._watched_screen:
+            return
+        previous = self._watched_screen
+        if previous is not None:
+            with contextlib.suppress(RuntimeError, TypeError):
+                previous.availableGeometryChanged.disconnect(
+                    self._on_screen_geometry_changed
+                )
+        screen.availableGeometryChanged.connect(self._on_screen_geometry_changed)
+        self._watched_screen = screen
+
+    def _on_screen_geometry_changed(self, _geometry):
+        """屏幕可用区域变化后重新夹取，并继续跟随新屏幕。"""
+        window = self.window
+        if not getattr(window, "_navigation_closed", False):
+            self._clamp_to_screen()
+        self.watch_screen_geometry()
 
     def _load_close_behavior(self):
         """读取关闭行为配置，配置损坏时回落默认值并记录原因。"""

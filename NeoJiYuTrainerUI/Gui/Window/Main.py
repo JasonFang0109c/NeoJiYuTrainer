@@ -591,6 +591,7 @@ class MainWindow(FluentWindow):
         """窗口显示后再应用一次模糊，覆盖库在 showEvent 里设下的云母。"""
         super().showEvent(event)
         self._refresh_background_effect()
+        self._window_service.watch_screen_geometry()
         # 滚动区要等窗口真正显示才有尺寸，等这一轮事件走完再滚到当前页面。
         self._navigation_refresh_timer.start()
 
