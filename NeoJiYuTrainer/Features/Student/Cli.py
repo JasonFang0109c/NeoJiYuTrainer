@@ -3,10 +3,12 @@
 from NeoJiYuTrainer.Features.Student.Service import (
     find_student_executable,
     find_student_processes,
+    save_executable,
     start_student_process,
     stop_student_processes,
 )
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
+from NeoJiYuTrainer.System.Windows.Ports import loopback_listen_ports
 
 CATEGORY = "课堂助手"
 
@@ -62,6 +64,17 @@ def register(commands, defaults):
         dest="no_guardian",
         action="store_true",
         help="结束后不等待复查，直接返回（默认会等 2 秒确认有没有被守护服务拉起）",
+    )
+    student.add_argument(
+        "--set-exe",
+        dest="set_student_exe",
+        metavar="PATH",
+        help="只保存学生端主程序路径，不启动也不结束",
+    )
+    student.add_argument(
+        "--ports",
+        action="store_true",
+        help="只打印学生端在 127.0.0.1 上监听的端口，不做任何改动",
     )
 
 
@@ -145,6 +158,50 @@ def run_student_command(arguments):
         int: 0 表示成功，1 表示有进程未能启动、结束或没有找到安装位置。
     """
     log = cli_log.LOG
+    set_exe = getattr(arguments, "set_student_exe", None)
+    ports = getattr(arguments, "ports", False)
+    view = bool(arguments.list or getattr(arguments, "student_path", False) or ports)
+    change = bool(arguments.start_student or arguments.pid)
+    if view and change:
+        print("[-] --list/--path/--ports 不能与 --start/--pid 同时使用")
+        return 2
+    if set_exe and (view or change or arguments.no_guardian):
+        print("[-] --set-exe 只能单独使用")
+        return 2
+    if arguments.student_exe and not arguments.start_student:
+        print("[-] --exe 必须与 --start 一起使用")
+        return 2
+    if arguments.no_guardian and (
+        arguments.start_student
+        or arguments.list
+        or getattr(arguments, "student_path", False)
+        or ports
+        or bool(set_exe)
+    ):
+        print("[-] --no-guardian 只用于结束学生端")
+        return 2
+    if set_exe:
+        if save_executable(set_exe):
+            print("已保存学生端路径：%s" % set_exe)
+            return 0
+        print("[-] 保存学生端路径失败")
+        return 1
+    if ports:
+        processes = find_student_processes()
+        if not processes:
+            print("本机没有正在运行的学生端进程")
+            return 0
+        mapping = loopback_listen_ports([item["pid"] for item in processes])
+        for item in processes:
+            values = mapping.get(int(item["pid"]), [])
+            print(
+                "PID %d  %s"
+                % (
+                    item["pid"],
+                    ", ".join(str(port) for port in values) or "没有回环监听",
+                )
+            )
+        return 0
     if arguments.list:
         processes = find_student_processes()
         _print_student_list(processes)

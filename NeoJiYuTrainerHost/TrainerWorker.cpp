@@ -412,7 +412,10 @@ void TrainerWorkerInternal::DetachInjectedStudent()
 }
 void TrainerWorkerInternal::RunResetPid()
 {
-	FlushProcess();
+	if (!FlushProcess()) {
+		// 进程快照拿不到时不要继续遍历旧/空缓冲，等下一个 2 秒周期重试。
+		return;
+	}
 
 	//CK GET STAT DELAY
 	if (_NextLoopGetCkStat) {
@@ -484,6 +487,7 @@ bool TrainerWorkerInternal::FlushProcess()
 		status = NtQuerySystemInformation(SystemProcessInformation, current_system_process, dwSize, 0);
 		if (!NT_SUCCESS(status)) {
 			currentLogger->LogError2(L"NtQuerySystemInformation failed ! 0x%08X", status);
+			ClearProcess();
 			return false;
 		}
 	}
@@ -572,7 +576,11 @@ bool TrainerWorkerInternal::ReadTopDomanPassword(BOOL forceKnock)
 		if (StrEqual(Data, L"Passwd[123456]")) goto READ_EX; //6.0以后读取不了了，都显示Passwd[123456]，用新的方法读取
 		else {
 			_TopDomainPassword = Data;
-			_TopDomainPassword = _TopDomainPassword.substr(6, _TopDomainPassword.size() - 6);
+			if (_TopDomainPassword.size() > 6) {
+				_TopDomainPassword = _TopDomainPassword.substr(6, _TopDomainPassword.size() - 6);
+			} else {
+				_TopDomainPassword.clear();
+			}
 			return true;
 		}
 
@@ -843,6 +851,25 @@ void TrainerWorkerInternal::UpdateState()
 
 bool TrainerWorkerInternal::InstallVirus()
 {
+	// 宿主是 64 位，LoadLibraryW 地址也是 64 位；32 位学生端需要 Python
+	// 侧用 GuardX86 注入。这里只做一次提示，避免每 2 秒刷日志。
+	static DWORD warnedPid = 0;
+	HANDLE probe = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, _StudentMainPid);
+	if (probe != nullptr) {
+		BOOL wow64 = FALSE;
+		IsWow64Process(probe, &wow64);
+		CloseHandle(probe);
+		if (wow64) {
+			if (warnedPid != _StudentMainPid) {
+				warnedPid = _StudentMainPid;
+				currentLogger->LogWarn(L"学生端是 32 位进程，宿主不自动注入 x64 Hook DLL；请由 Python 侧使用 GuardX86");
+			}
+			return false;
+		}
+	}
+	if (warnedPid == _StudentMainPid) {
+		warnedPid = 0;
+	}
 	return InjectDll(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER));
 }
 bool TrainerWorkerInternal::InstallVirusForMaster()
@@ -863,9 +890,19 @@ bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 
 	//使用VirtualAllocEx函数在远程进程的内存地址空间分配DLL文件名空间
 	pszLibFileRemote = (wchar_t *)VirtualAllocEx(hRemoteProcess, NULL, sizeof(wchar_t) * (lstrlen(dllPath) + 1), MEM_COMMIT, PAGE_READWRITE);
+	if (pszLibFileRemote == nullptr) {
+		currentLogger->LogError2(L"注入失败：VirtualAllocEx 返回空，错误：%d", GetLastError());
+		CloseHandle(hRemoteProcess);
+		return false;
+	}
 
 	//使用WriteProcessMemory函数将DLL的路径名写入到远程进程的内存空间
-	WriteProcessMemory(hRemoteProcess, pszLibFileRemote, (void *)dllPath, sizeof(wchar_t) * (lstrlen(dllPath) + 1), NULL);
+	if (!WriteProcessMemory(hRemoteProcess, pszLibFileRemote, (void *)dllPath, sizeof(wchar_t) * (lstrlen(dllPath) + 1), NULL)) {
+		currentLogger->LogError2(L"注入失败：WriteProcessMemory 错误：%d", GetLastError());
+		VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
+		CloseHandle(hRemoteProcess);
+		return false;
+	}
 
 	//##############################################################################
 		//计算LoadLibraryA的入口地址
@@ -877,14 +914,26 @@ bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 	if ((hRemoteThread = CreateRemoteThread(hRemoteProcess, NULL, 0, pfnStartAddr, pszLibFileRemote, 0, NULL)) == NULL)
 	{
 		currentLogger->LogError2(L"注入线程失败! 错误：CreateRemoteThread %d", GetLastError());
+		VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
+		CloseHandle(hRemoteProcess);
 		return FALSE;
 	}
 
+	// 等远程 LoadLibrary 结束再看退出码，避免把“线程创建成功”当成注入成功。
+	WaitForSingleObject(hRemoteThread, 5000);
+	DWORD exitCode = 0;
+	GetExitCodeThread(hRemoteThread, &exitCode);
+
 	// 释放句柄
 
+	VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
 	CloseHandle(hRemoteProcess);
 	CloseHandle(hRemoteThread);
 
+	if (exitCode == 0) {
+		currentLogger->LogError(L"注入失败：远程 LoadLibraryW 返回空");
+		return false;
+	}
 	return true;
 }
 bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
@@ -900,35 +949,59 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 	wchar_t *pszLibFileRemote;
 	//使用VirtualAllocEx函数在远程进程的内存地址空间分配DLL文件名空间
 	pszLibFileRemote = (wchar_t *)VirtualAllocEx(hProcess, NULL, pszLibFileRemoteSize, MEM_COMMIT, PAGE_READWRITE);
+	if (pszLibFileRemote == nullptr) {
+		currentLogger->LogError2(L"卸载病毒失败：VirtualAllocEx 错误：%d", GetLastError());
+		CloseHandle(hProcess);
+		return FALSE;
+	}
 	//使用WriteProcessMemory函数将DLL的路径名写入到远程进程的内存空间
-	WriteProcessMemory(hProcess, pszLibFileRemote, (void *)moduleName, pszLibFileRemoteSize, NULL);
+	if (!WriteProcessMemory(hProcess, pszLibFileRemote, (void *)moduleName, pszLibFileRemoteSize, NULL)) {
+		currentLogger->LogError2(L"卸载病毒失败：WriteProcessMemory 错误：%d", GetLastError());
+		VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
+		CloseHandle(hProcess);
+		return FALSE;
+	}
 
-	DWORD dwHandle;
-	DWORD dwID;
+	DWORD dwHandle = 0;
+	DWORD dwID = 0;
 	LPVOID pFunc = GetProcAddress(GetModuleHandle(TEXT("Kernel32")), "GetModuleHandleW");
 	HANDLE hThread = CreateRemoteThread(hProcess, NULL, 0, (LPTHREAD_START_ROUTINE)pFunc, pszLibFileRemote, 0, &dwID);
 	if (!hThread) {
 		currentLogger->LogError2(L"卸载病毒失败！创建远程线程失败：%d", GetLastError());
+		VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
+		CloseHandle(hProcess);
 		return FALSE;
 	}
 
-	// 等待GetModuleHandle运行完毕
-	WaitForSingleObject(hThread, INFINITE);
+	// 等待GetModuleHandle运行完毕；超时就不要继续用未初始化的返回值。
+	if (WaitForSingleObject(hThread, 5000) != WAIT_OBJECT_0) {
+		currentLogger->LogError2(L"卸载病毒失败：GetModuleHandle 超时");
+		CloseHandle(hThread);
+		VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
+		CloseHandle(hProcess);
+		return FALSE;
+	}
 	// 获得GetModuleHandle的返回值
 	GetExitCodeThread(hThread, &dwHandle);
 	// 释放目标进程中申请的空间
-	VirtualFreeEx(hProcess, pszLibFileRemote, pszLibFileRemoteSize, MEM_DECOMMIT);
+	VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
 	CloseHandle(hThread);
+	if (dwHandle == 0) {
+		currentLogger->LogError2(L"卸载病毒失败：目标进程里找不到模块 %s", moduleName);
+		CloseHandle(hProcess);
+		return FALSE;
+	}
 	// 使目标进程调用FreeLibrary，卸载DLL
 	pFunc = GetProcAddress(GetModuleHandle(TEXT("Kernel32")), "FreeLibrary"); ;
 	hThread = CreateRemoteThread(hProcess, NULL, 0, (LPTHREAD_START_ROUTINE)pFunc, (LPVOID)dwHandle, 0, &dwID);
 	if (!hThread) {
 		currentLogger->LogError2(L"卸载病毒失败！创建远程线程失败：%d", GetLastError());
+		CloseHandle(hProcess);
 		return FALSE;
 	}
-	
+
 	// 等待FreeLibrary卸载完毕
-	WaitForSingleObject(hThread, INFINITE);
+	WaitForSingleObject(hThread, 5000);
 	CloseHandle(hThread);
 	CloseHandle(hProcess);
 
@@ -949,16 +1022,21 @@ static LPCWSTR JiyuHookerModuleName()
 
 bool TrainerWorkerInternal::UnLoadAllVirus()
 {
+	bool unloaded = false;
 	if (_MasterHelperPid > 4) {
-		if (UnInjectDll(_MasterHelperPid, JiyuHookerModuleName()))
+		if (UnInjectDll(_MasterHelperPid, JiyuHookerModuleName())) {
+			unloaded = true;
 			currentLogger->Log(L"已强制卸载 MasterHelper 病毒");
+		}
 		//KillProcess(_MasterHelperPid, false);
 	}
 	if (_StudentMainPid > 4)
-		if (UnInjectDll(_StudentMainPid, JiyuHookerModuleName()))
+		if (UnInjectDll(_StudentMainPid, JiyuHookerModuleName())) {
+			unloaded = true;
 			currentLogger->Log(L"已强制卸载 StudentMain 病毒");
+		}
 
-	return false;
+	return unloaded;
 }
 bool TrainerWorkerInternal::UnLoadNetFilterDriver()
 {
@@ -1218,6 +1296,9 @@ LRESULT CALLBACK TrainerWorkerInternal::CBTProc(int nCode, WPARAM wParam, LPARAM
 bool UnDecryptJiyuKnock(BYTE* Data, DWORD cbData, WCHAR* ss)
 {
 	//反编译的代码
+	if (Data == nullptr || ss == nullptr || cbData < 8) {
+		return false;
+	}
 	__try {
 		DWORD v5; // esi
 		DWORD v6; // ecx
@@ -1242,24 +1323,22 @@ bool UnDecryptJiyuKnock(BYTE* Data, DWORD cbData, WCHAR* ss)
 			*(DWORD *)i ^= 0x454C4350u;
 			i += 4;
 		}
-		WORD v4[34];
-		v4[0] = 0;
-		memset(&v4[1], 0, 0x40u);
-
-		int a1 = (int)&v4;
-
-		int v13; // edi
-		BYTE *v14; // eax
-		__int16 v15; // cx
-		v13 = a1 - Data[0];
-		v14 = &Data[Data[0]];
-		do
-		{
-			v15 = *(WORD *)v14;
-			*(WORD *)&v14[v13 - (DWORD)Data] = *(WORD *)v14;
-			v14 += 2;
-		} while (v15);
-
+		WORD v4[34] = { 0 };
+		const DWORD offset = Data[0];
+		if (offset >= cbData) {
+			return false;
+		}
+		BYTE* source = &Data[offset];
+		for (int index = 0; index < 32; ++index, source += 2) {
+			if (source + 1 >= Data + cbData) {
+				break;
+			}
+			v4[index] = *(WORD*)source;
+			if (v4[index] == 0) {
+				break;
+			}
+		}
+		v4[32] = 0;
 
 		for (int i = 0; i < 32; i++) ss[i] = v4[i];
 		return true;

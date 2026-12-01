@@ -27,6 +27,15 @@ const wchar_t* JiyuTrainerVersion(void)
 	return L"1.0";
 }
 
+// 驱动导出可能先于 JiyuTrainerInit 被 Python 调用（例如只强杀、不加载课堂
+// 助手）；没有 Logger 时先建宿主，避免 DriverLoader/KernelUtils 空指针。
+static void JiyuEnsureHost()
+{
+	if (currentLogger == nullptr) {
+		JiyuTrainerCreateHost();
+	}
+}
+
 int JiyuTrainerInit(const wchar_t* dataDir)
 {
 	JiyuTrainerCreateHost();
@@ -36,31 +45,37 @@ int JiyuTrainerInit(const wchar_t* dataDir)
 
 int JiyuDriverLoad(void)
 {
+	JiyuEnsureHost();
 	return XLoadDriver() ? 1 : 0;
 }
 
 int JiyuDriverUnload(void)
 {
+	JiyuEnsureHost();
 	return XUnLoadDriver() ? 1 : 0;
 }
 
 int JiyuDriverReady(void)
 {
+	JiyuEnsureHost();
 	return XDriverLoaded() ? 1 : 0;
 }
 
 int JiyuDriverSelfProtect(void)
 {
+	JiyuEnsureHost();
 	return KFInstallSelfProtect() ? 1 : 0;
 }
 
 int JiyuDriverUnloadSelfProtect(void)
 {
+	JiyuEnsureHost();
 	return KFUnInstallSelfProtect() ? 1 : 0;
 }
 
 int JiyuKernelKill(unsigned long pid, long* status)
 {
+	JiyuEnsureHost();
 	NTSTATUS result = 0;
 	const BOOL ok = KForceKill((DWORD)pid, &result);
 	if (status != nullptr) {

@@ -228,13 +228,20 @@ static DWORD WINAPI JiyuHostThread(LPVOID)
 
 	delete g_hostWorker;
 	g_hostWorker = nullptr;
+	// 线程退出后必须复位窗口句柄，否则 HostReady 仍为真，密码/修复/网络
+	// 控制会静默失败且不再回退 DLL。
+	g_hostWindow = nullptr;
 	return 0;
 }
 
 void JTAppInternal::StartHostWorker()
 {
-	if (g_hostWindow != nullptr) {
+	if (g_hostWindow != nullptr && IsWindow(g_hostWindow)) {
 		return;
+	}
+	if (g_hostWindow != nullptr && !IsWindow(g_hostWindow)) {
+		g_hostWindow = nullptr;
+		g_hostWorker = nullptr;
 	}
 	g_hostReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 	HANDLE thread = CreateThread(nullptr, 0, JiyuHostThread, nullptr, 0, nullptr);
@@ -249,12 +256,12 @@ void JTAppInternal::StartHostWorker()
 // 由 JiYuApi.cpp 的课堂助手导出调用：把请求转给宿主线程执行。
 bool JiyuTrainerHostReady(void)
 {
-	return g_hostWindow != nullptr;
+	return g_hostWindow != nullptr && IsWindow(g_hostWindow) && g_hostWorker != nullptr;
 }
 
 LRESULT JiyuTrainerHostCall(UINT msg, WPARAM wParam, LPARAM lParam)
 {
-	if (g_hostWindow == nullptr) {
+	if (g_hostWindow == nullptr || !IsWindow(g_hostWindow)) {
 		return 0;
 	}
 	return SendMessageW(g_hostWindow, msg, wParam, lParam);
@@ -272,7 +279,7 @@ long JiyuTrainerHostStudentPid()
 
 void JiyuTrainerStopHostWorker()
 {
-	if (g_hostWindow != nullptr) {
+	if (g_hostWindow != nullptr && IsWindow(g_hostWindow)) {
 		SendMessageW(g_hostWindow, WM_APP + 13, 0, 0);
 	}
 }
@@ -311,6 +318,10 @@ void JTAppInternal::SetDataDir(LPCWSTR dir)
 	}
 	RefreshPaths();
 
+	// Logger 不负责建目录；Host.log 放在 Data/Log 下，先保证目录存在。
+	const std::wstring logDir = JoinPath(fullDir, L"Log");
+	CreateDirectoryW(logDir.c_str(), nullptr);
+
 	if (appSetting != nullptr) {
 		delete appSetting;
 		appSetting = nullptr;
@@ -320,6 +331,7 @@ void JTAppInternal::SetDataDir(LPCWSTR dir)
 	if (appLogger != nullptr) {
 		appLogger->SetLogOutPut(LogOutPutFile);
 		appLogger->SetLogOutPutFile(partLog.c_str());
+		appLogger->LogInfo(L"原生日志已启用：%s", partLog.c_str());
 	}
 }
 
@@ -333,7 +345,7 @@ void JTAppInternal::SetHookerPath(LPCWSTR path)
 void JTAppInternal::RefreshPaths()
 {
 	partIni = JoinPath(fullDir, L"NeoJiYuTrainer.ini");
-	partLog = JoinPath(fullDir, L"NeoJiYuTrainer.log");
+	partLog = JoinPath(fullDir, L"Log\\Host.log");
 	partHooker = JoinPath(fullDir, L"NeoJiYuTrainerHooks.dll");
 	partDriver = JoinPath(fullDir, L"JiYuGuardDriver.sys");
 }
@@ -370,7 +382,10 @@ void JiyuTrainerCreateHost()
 	currentApp = host;
 
 	LoggerInternal* logger = new LoggerInternal();
-	logger->SetLogLevel(LogLevelInfo);
+	// 记录全部级别（T/I/W/E），包括上游大量使用的 Log()/Log2() 定位日志；
+	// 文件输出由 SetDataDir 配置，未配置前只走调试输出。
+	logger->SetLogLevel(LogLevelText);
+	host->SetLogger(logger);
 	currentLogger = logger;
 }
 

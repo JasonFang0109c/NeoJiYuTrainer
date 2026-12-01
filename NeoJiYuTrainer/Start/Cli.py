@@ -2,9 +2,14 @@
 
 import sys
 
+from NeoJiYuTrainer.Features.Classroom import Cli as classroom_cli
 from NeoJiYuTrainer.Features.Files import Cli as files_cli
+from NeoJiYuTrainer.Features.Logs import Cli as logs_cli
+from NeoJiYuTrainer.Features.Names import Cli as names_cli
+from NeoJiYuTrainer.Features.Names.Service import DeviceAliasService
 from NeoJiYuTrainer.Features.Scan import Cli as scan_cli
 from NeoJiYuTrainer.Features.Send import Cli as send_cli
+from NeoJiYuTrainer.Features.Settings import Cli as settings_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
 from NeoJiYuTrainer.Features.Student import Cli as student_cli
 from NeoJiYuTrainer.Features.Student.Service import (
@@ -36,31 +41,60 @@ def log_arguments(arguments):
         "group=%s；command=%s；target=%s；port=%s；message=%s；command_text=%s；"
         "file_count=%s；loops=%s；interval=%s"
         % (
-            arguments.group,
-            arguments.command,
-            arguments.ip,
-            arguments.p,
-            "已提供" if arguments.msg or arguments.msg_file else "未提供",
-            "已提供" if arguments.c else "未提供",
-            len(arguments.file or ()),
-            arguments.l,
-            arguments.t,
+            getattr(arguments, "group", ""),
+            getattr(arguments, "command", ""),
+            getattr(arguments, "ip", None),
+            getattr(arguments, "p", None),
+            "已提供"
+            if getattr(arguments, "msg", None) or getattr(arguments, "msg_file", None)
+            else "未提供",
+            "已提供" if getattr(arguments, "c", None) else "未提供",
+            len(getattr(arguments, "file", None) or ()),
+            getattr(arguments, "l", None),
+            getattr(arguments, "t", None),
         ),
     )
+
+
+def _resolve_target_alias(arguments):
+    """把 -ip 里的设备备注名统一换成地址。"""
+    target = getattr(arguments, "ip", None)
+    if not target:
+        return
+    try:
+        resolved = DeviceAliasService().resolve(target)
+    except (OSError, ValueError, RuntimeError):
+        return
+    if resolved != target:
+        cli_log.LOG.debug(
+            "解析设备备注", "命令行", "输入：%s；地址：%s" % (target, resolved)
+        )
+        arguments.ip = resolved
 
 
 def run_from_cmd(arguments):
     """校验参数并分发 CLI 请求。"""
     log_arguments(arguments)
+    _resolve_target_alias(arguments)
     log = cli_log.LOG
     try:
-        if arguments.group == "classroom":
-            return student_cli.run_student_command(arguments)
-        if arguments.command == "shell":
+        group = getattr(arguments, "group", "")
+        command = getattr(arguments, "command", "")
+        if group == "classroom":
+            if command == "student":
+                return student_cli.run_student_command(arguments)
+            return classroom_cli.run_command(arguments)
+        if group == "names":
+            return names_cli.run_command(arguments)
+        if group == "logs":
+            return logs_cli.run_command(arguments)
+        if group == "settings":
+            return settings_cli.run_command(arguments)
+        if command == "shell":
             return shell_cli.run_shell(arguments)
-        if arguments.command == "scan":
+        if command == "scan":
             return scan_cli.run_scan_command(arguments)
-        if arguments.command == "file":
+        if command == "file":
             return files_cli.run_file_transfer(arguments)
         return send_cli.run_send(arguments)
     except Exception as e:

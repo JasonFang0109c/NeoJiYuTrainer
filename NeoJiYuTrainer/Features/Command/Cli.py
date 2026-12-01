@@ -24,6 +24,8 @@ def create_command_packets(arguments):
     """
     log = cli_log.LOG
     send_list = []
+    if not str(arguments.c or "").strip():
+        raise ValueError("命令不能为空")
     if arguments.c:
         log.debug("已加入命令", "命令", "命令字符数：%d" % len(arguments.c))
         send_list.extend(elevated_packets(arguments.ip, arguments.c))

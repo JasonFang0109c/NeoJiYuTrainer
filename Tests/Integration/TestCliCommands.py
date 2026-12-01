@@ -19,6 +19,31 @@ from Tests.Fixtures.Offline import OfflineCase
 
 
 class CliCommandsTests(OfflineCase):
+    def test_cli_dispatches_new_groups(self):
+        cases = (
+            ("names", "list", "names_cli"),
+            ("logs", "tail", "logs_cli"),
+            ("settings", "show", "settings_cli"),
+        )
+        for group, command, module_name in cases:
+            with self.subTest(group=group):
+                arguments = SimpleNamespace(group=group, command=command, ip=None)
+                with patch.object(
+                    getattr(cli, module_name), "run_command", return_value=7
+                ) as runner:
+                    self.assertEqual(cli.run_from_cmd(arguments), 7)
+                runner.assert_called_once_with(arguments)
+
+    def test_cli_resolves_device_alias_before_dispatch(self):
+        arguments = SimpleNamespace(group="names", command="list", ip="讲台机")
+        alias = SimpleNamespace(resolve=lambda value: "10.0.0.5")
+        with (
+            patch.object(cli, "DeviceAliasService", return_value=alias),
+            patch.object(cli.names_cli, "run_command", return_value=0),
+        ):
+            cli.run_from_cmd(arguments)
+        self.assertEqual(arguments.ip, "10.0.0.5")
+
     def test_shell_success_returns_zero_exit_code(self):
         server = SimpleNamespace(
             address="127.0.0.1",

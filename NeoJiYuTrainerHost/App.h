@@ -23,6 +23,9 @@ public:
 	// 指定注入学生端用的 Hook DLL（GuardX64.dll / GuardX86.dll）。
 	void SetHookerPath(LPCWSTR path);
 
+	// 绑定原生日志器；JiyuTrainerCreateHost 在创建 Logger 后调用。
+	void SetLogger(LoggerInternal* logger) { appLogger = logger; }
+
 	LPCWSTR GetPartFullPath(int partId) override;
 	LPCWSTR GetFullPath() override { return fullPath.c_str(); }
 	LPCWSTR GetCurrentDir() override { return fullDir.c_str(); }

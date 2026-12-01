@@ -40,6 +40,19 @@ def _print_progress(done, total):
         print("[*] 已扫描 %d/%d" % (done, total))
 
 
+def _complete_range(start, end):
+    """只给一端时补成同一 /24 的另一端，两端都缺时用本机网段。"""
+    if not start and not end:
+        return default_range()
+    if start and not end:
+        prefix = start.rsplit(".", 1)[0]
+        return start, prefix + ".254"
+    if end and not start:
+        prefix = end.rsplit(".", 1)[0]
+        return prefix + ".1", end
+    return start, end
+
+
 def run_scan_command(arguments):
     """执行扫描并打印结果。
 
@@ -49,10 +62,7 @@ def run_scan_command(arguments):
     log = cli_log.LOG
     start = getattr(arguments, "scan_start", None)
     end = getattr(arguments, "scan_end", None)
-    if not start or not end:
-        default_start, default_end = default_range()
-        start = start or default_start
-        end = end or default_end
+    start, end = _complete_range(start, end)
     print("扫描 %s - %s" % (start, end))
     try:
         result = scan(start, end, progress=_print_progress)

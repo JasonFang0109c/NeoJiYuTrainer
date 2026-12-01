@@ -82,7 +82,7 @@ public:
 private:
 
 	std::list< LOG_SLA> logPendingBuffer;
-	WCHAR logFilePath[MAX_PATH];
+	WCHAR logFilePath[MAX_PATH] = { 0 };
 	FILE *logFile = nullptr;
 	LogLevel level = LogLevelInfo;
 	LogOutPut outPut = LogOutPutConsolne;
