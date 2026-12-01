@@ -31,6 +31,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
 )
 from NeoJiYuTrainer.Features.Settings.Service import advanced_options, portable_settings
 from NeoJiYuTrainer.Features.Student.Service import find_student_processes
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
 from NeoJiYuTrainer.System.Windows import Guard as guard
@@ -159,8 +160,12 @@ def write_host_ini(data_dir=None):
         lines.append("%s=%s" % (name, text))
     try:
         path.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
-    except OSError:
+    except OSError as error:
+        runtime.warning(
+            "课堂助手", "写入宿主 INI 失败", "路径：%s；原因：%s" % (path, error)
+        )
         return False
+    runtime.debug("课堂助手", "写入宿主 INI 成功", "路径：%s" % path)
     return True
 
 
@@ -186,6 +191,8 @@ _window_session = None
 def student_pid(processes=None):
     """返回学生端进程号；优先采用同目录带 ``LibTDMaster.dll`` 的真身。"""
     rows = find_student_processes() if processes is None else processes
+    # 已经退出的 PID 不再保留在拉黑表里，避免 PID 复用后误跳过新的学生端。
+    _invalid_targets.intersection_update(int(row.get("pid", 0)) for row in rows)
     rows = [row for row in rows if int(row.get("pid", 0)) not in _invalid_targets]
     if not rows:
         return 0

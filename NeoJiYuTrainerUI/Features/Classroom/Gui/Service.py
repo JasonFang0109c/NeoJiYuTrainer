@@ -565,6 +565,11 @@ class ClassroomService:
         for request in requests:
             if self._remote_allow_all:
                 self._guard.resolve_remote(request.index, True, request.generation)
+                self.window.logs.info(
+                    CATEGORY,
+                    "远程命令已按“全部允许”自动放行",
+                    request.command,
+                )
                 continue
             self._show_remote_dialog(request)
             return

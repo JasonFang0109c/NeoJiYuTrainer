@@ -17,6 +17,7 @@ from NeoJiYuTrainer.Features.Student.Service import (
     run_student_helper,
 )
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_cli_log_path
 from NeoJiYuTrainer.Start.Parser import build_group_parser
 from NeoJiYuTrainer.System.Windows import Privileges
@@ -26,6 +27,8 @@ def start_logging():
     """启用命令行日志；写入阈值跟构建变体一致，文件与界面日志分开。"""
     cli_log.configure(portable_cli_log_path())
     log = cli_log.LOG
+    # 核心模块（发送、扫描、文件、终端）通过这个出口写同一条命令行日志。
+    runtime.set_sink(log.log)
     if log.storage_error:
         print("[-] %s" % log.storage_error)
         return log
@@ -147,4 +150,5 @@ def main(argv=None):
         cli_log.LOG.info("命令行结束", "命令行", "退出码：%s" % code)
         return code
     finally:
+        runtime.set_sink(None)
         cli_log.configure(None)

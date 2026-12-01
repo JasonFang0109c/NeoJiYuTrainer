@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from NeoJiYuTrainer.Packets.Codec import pkg_sendlist
 from NeoJiYuTrainer.Packets.Constants import COMMAND_MAX_BYTES
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.System.Net.Local import detect_local_ip, validate_listen_ip
 from NeoJiYuTrainer.System.Net.Targets import count_targets, get_ip
 from NeoJiYuTrainer.System.Net.Udp import send
@@ -232,6 +233,9 @@ class _FileTransferRequestHandler(BaseHTTPRequestHandler):
         transfer = self.server.transfer
         segments = [part for part in urlsplit(self.path).path.split("/") if part]
         if len(segments) >= 2 and segments[0] == "b" and segments[1] == transfer.token:
+            runtime.debug(
+                "文件传送", "目标请求引导脚本", "客户端：%s" % (self.client_address[0],)
+            )
             transfer.mark_requested("script")
             # cmd.exe 会把 UTF-8 BOM 当成命令首字符，导致 chcp/@echo 失效；
             # 脚本自己已经 chcp 65001，这里写不带 BOM 的 UTF-8。
@@ -252,6 +256,11 @@ class _FileTransferRequestHandler(BaseHTTPRequestHandler):
                     self.send_error(404)
                     return
             transfer.mark_requested("file")
+            runtime.debug(
+                "文件传送",
+                "目标请求文件",
+                "客户端：%s；序号：%d" % (self.client_address[0], index),
+            )
             self._send_file(transfer, index)
             return
         self.send_error(404)
@@ -284,9 +293,18 @@ class _FileTransferRequestHandler(BaseHTTPRequestHandler):
                     sent += len(chunk)
                     transfer.report_progress(total + sent, None)
         except OSError as error:
+            runtime.warning(
+                "文件传送", "目标下载中断", "文件：%s；原因：%s" % (source.name, error)
+            )
             transfer.fail("目标下载中断：%s" % error)
             return
         if sent == size:
+            runtime.debug(
+                "文件传送",
+                "文件下载完成",
+                "文件：%s；字节：%d；客户端：%s"
+                % (source.name, sent, self.client_address[0]),
+            )
             transfer.complete_file(index)
         else:
             transfer.fail("文件传送不完整")
@@ -558,6 +576,12 @@ def transfer_file(
     label = (
         Path(entries[0][0]).name if len(entries) == 1 else "%d 个文件" % len(entries)
     )
+    runtime.info(
+        "文件传送",
+        "开始文件传送",
+        "目标：%s；文件：%s（%d 字节）；下发地址：%s；绑定：%s；重试：%d 次"
+        % (target, label, total_size, advertised_ip, bind_host, attempts),
+    )
     transferred = []
     failures = []
     last_port = None
@@ -602,10 +626,25 @@ def transfer_file(
                 )
                 send([packet], host, port, 1, 0, emit, cancel_event)
                 if transfer.requested.wait(0 if attempt == attempts else retry_delay):
+                    runtime.debug(
+                        "文件传送",
+                        "目标已响应命令",
+                        "目标：%s；第 %d 次下发；阶段：%s"
+                        % (host, attempt, transfer.request_stage),
+                    )
                     break
+                runtime.debug(
+                    "文件传送",
+                    "等待目标响应命令超时",
+                    "目标：%s；第 %d/%d 次；%.1f 秒"
+                    % (host, attempt, attempts, retry_delay),
+                )
             emit("等待目标 %d/%d（%s）下载到桌面" % (index, len(targets), host))
             transfer.wait(timeout, cancel_event)
             transferred.append(host)
+            runtime.info(
+                "文件传送", "目标下载完成", "目标：%s；文件：%s" % (host, label)
+            )
             emit(
                 "目标 %d/%d（%s）已下载文件：%s（%s）"
                 % (index, len(targets), host, label, format_size(total_size))
@@ -614,6 +653,9 @@ def transfer_file(
             if cancel_event and cancel_event.is_set():
                 raise RuntimeError("操作已取消") from error
             failures.append((host, str(error)))
+            runtime.warning(
+                "文件传送", "目标传送失败", "目标：%s；原因：%s" % (host, error)
+            )
             emit("目标 %d/%d（%s）传送失败：%s" % (index, len(targets), host, error))
         finally:
             transfer.stop()

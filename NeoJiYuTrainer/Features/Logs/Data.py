@@ -30,6 +30,23 @@ LOG_LEVEL_RANK = {level: index for index, level in enumerate(LogLevel)}
 LOG_LEVELS = tuple(LogLevel(name) for name in SELECTABLE_LEVELS)
 
 DEFAULT_LOG_LEVEL = LogLevel(DEFAULT_LEVEL)
+# 日志页筛选下拉框的功能列表；新增功能分类时只改这里。
+LOG_CATEGORY_NAMES = (
+    "全部功能",
+    "应用",
+    "文本消息",
+    "文件传送",
+    "设备操作",
+    "远程命令",
+    "反弹终端",
+    "局域网扫描",
+    "重放攻击",
+    "课堂助手",
+    "课堂防护",
+    "驱动",
+    "网络",
+    "运行日志",
+)
 
 _LEVEL_ALIASES = {
     "DEBUG": LogLevel.DEBUG,

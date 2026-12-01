@@ -57,7 +57,7 @@ def run_file_transfer(arguments):
         paths[0],
         listen_ip=arguments.file_ip,
         timeout=arguments.file_timeout,
-        report=print,
+        report=lambda message: cli_log.report(message, "文件传送"),
         paths=paths,
     )
     log.debug(

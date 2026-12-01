@@ -14,7 +14,7 @@ from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
-from NeoJiYuTrainer.Shared.Logs.Levels import allows
+from NeoJiYuTrainer.Shared.Logs.Levels import allows, normalize
 
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 DEFAULT_CATEGORY = "命令行"
@@ -83,13 +83,38 @@ class CliLog:
             details: 附加上下文，按续行写在正文之后。
             skip: 计算调用位置时跳过的栈帧数。
         """
-        level = str(level).upper()
-        if level not in LEVELS:
-            level = "DEBUG"
+        level = normalize(level)
         if not allows(level):
             return
         category = str(category or self._category)
         logger_name, line_number = self._caller_location(skip + 1)
+        self._write(level, category, message, details, logger_name, line_number)
+
+    def log(self, level, category, message, details="", logger_name="", line_number=0):
+        """用调用方给出的位置写一条记录，供核心模块的轻量日志转发。
+
+        Args:
+            level: 等级文本。
+            category: 功能分类。
+            message: 日志正文。
+            details: 附加上下文。
+            logger_name: 产生日志的模块与函数名。
+            line_number: 源码行号。
+        """
+        level = normalize(level)
+        if not allows(level):
+            return
+        self._write(
+            level,
+            str(category or self._category),
+            message,
+            details,
+            logger_name or "NeoJiYuTrainer",
+            int(line_number or 0),
+        )
+
+    def _write(self, level, category, message, details, logger_name, line_number):
+        """按已规范化的等级拼装并追加一条记录。"""
         text = self._format(
             level, category, str(message), str(details or ""), logger_name, line_number
         )
@@ -172,3 +197,9 @@ def configure(path=None, category=DEFAULT_CATEGORY):
 def close():
     """关闭全局日志对象的文件句柄。"""
     LOG.close()
+
+
+def report(message, category=None):
+    """把命令行进度同时打印到终端并写入 ``cli.log`` 的 ``DEBUG``。"""
+    print(message)
+    LOG.debug(message, category)

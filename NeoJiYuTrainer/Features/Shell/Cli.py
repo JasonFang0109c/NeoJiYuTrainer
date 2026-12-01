@@ -43,7 +43,12 @@ def run_shell(arguments):
         )
         command = server.command()
         print("向 %s 下发连接命令（%d 个字符）" % (host, len(command)), flush=True)
-        send_command(host, command, port=arguments.p, report=print)
+        send_command(
+            host,
+            command,
+            port=arguments.p,
+            report=lambda message: cli_log.report(message, "反弹终端"),
+        )
         log.info(
             "反弹终端",
             "反弹终端",

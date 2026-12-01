@@ -11,6 +11,13 @@ from pathlib import Path
 from NeoJiYuTrainer.Shared.Paths import project_root
 
 
+class ElevationCancelled(RuntimeError):
+    """用户在 UAC 授权对话框里点了“否”。
+
+    与普通失败区分开：界面按用户取消记 INFO，而不是记成操作失败。
+    """
+
+
 def _is_admin():
     if sys.platform != "win32":
         return False
@@ -80,7 +87,7 @@ def _run_elevated_process(executable, parameters, directory=None, action="操作
     if not shell32.ShellExecuteExW(ctypes.byref(info)):
         error = ctypes.WinError(ctypes.get_last_error())
         if getattr(error, "winerror", None) == 1223:
-            raise RuntimeError("管理员授权已取消，未执行%s" % action)
+            raise ElevationCancelled("管理员授权已取消，未执行%s" % action) from error
         raise error
     if not info.hProcess:
         raise RuntimeError("无法启动管理员权限进程")

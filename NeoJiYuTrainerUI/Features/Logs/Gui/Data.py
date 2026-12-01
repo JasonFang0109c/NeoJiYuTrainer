@@ -19,6 +19,7 @@ from NeoJiYuTrainer.Features.Logs.Data import (
     LogLevel,
     normalize_log_level,
 )
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
 
 
@@ -58,6 +59,8 @@ class LogStore(QObject):
             self._minimum_level = normalize_log_level(minimum_level)
         self._next_uid = 1
         self._load()
+        # 核心模块通过 Shared.Logs.Runtime 写日志，这里接上界面日志库。
+        runtime.set_sink(self.log)
 
     @property
     def minimum_level(self):
@@ -79,6 +82,7 @@ class LogStore(QObject):
 
     def close(self):
         """关闭日志文件句柄并释放文件占用。"""
+        runtime.clear_sink(self.log)
         with self._lock:
             self._close_file()
 
@@ -294,6 +298,18 @@ class LogStore(QObject):
         """写入一条指定等级的记录。"""
         return self._emit(
             category, message, level, details, logger_name, line_number, skip=3
+        )
+
+    def log(self, level, category, message, details="", logger_name="", line_number=0):
+        """用核心模块给出的位置写一条记录，供 ``Shared.Logs.Runtime`` 转发。"""
+        return self._emit(
+            category,
+            message,
+            level,
+            details,
+            logger_name or "NeoJiYuTrainer",
+            int(line_number or 0),
+            skip=3,
         )
 
     def debug(self, category, message, details=""):

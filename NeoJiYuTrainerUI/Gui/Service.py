@@ -237,7 +237,7 @@ class GuiService:
             titles: 提示标题，依次为已取消与失败两种。
         """
         window = self.window
-        cancelled = message == "操作已取消"
+        cancelled = message == "操作已取消" or message.startswith("管理员授权已取消")
         if cancelled:
             window.logs.info(category, message, details)
         else:

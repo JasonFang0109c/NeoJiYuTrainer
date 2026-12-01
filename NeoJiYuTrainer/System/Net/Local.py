@@ -3,6 +3,7 @@
 import ipaddress
 import socket
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.System.Net.Targets import get_ip
 
 
@@ -75,6 +76,9 @@ def detect_local_ip(target=None):
         if local:
             route_local = local
         if _is_usable_local_address(local, address):
+            runtime.debug(
+                "网络", "出口地址探测成功", "目标：%s；本机：%s" % (address, local)
+            )
             return local
 
     # TUN/VPN 会改变系统默认路由，socket 的出口地址可能是虚拟网卡地址。
@@ -107,5 +111,11 @@ def detect_local_ip(target=None):
             return parsed[0][0]
         return usable[0]
     if route_local:
+        runtime.warning(
+            "网络",
+            "本机地址回退到出口地址",
+            "候选：%s；出口：%s" % (usable, route_local),
+        )
         return route_local
+    runtime.warning("网络", "本机地址探测失败，回退到回环地址")
     return "127.0.0.1"
