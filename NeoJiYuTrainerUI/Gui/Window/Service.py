@@ -214,9 +214,13 @@ class WindowService:
             stored = QByteArray(base64.b64decode(raw.encode("ascii"), validate=True))
         except (ValueError, UnicodeEncodeError):
             window.logs.warning("设置", "窗口位置记录已损坏，使用默认大小")
+            window._clamp_to_screen()
+            window._center_on_screen()
             return
         if not window.restoreGeometry(stored):
             window.logs.warning("设置", "窗口位置恢复失败，使用默认大小")
+            window._clamp_to_screen()
+            window._center_on_screen()
             return
         window._clamp_to_screen()
         window.logs.debug(
