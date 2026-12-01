@@ -103,11 +103,19 @@ void LoggerInternal::SetLogOutPut(LogOutPut output)
 }
 void LoggerInternal::SetLogOutPutFile(const wchar_t * filePath)
 {
+	if (filePath == nullptr || filePath[0] == L'\0') {
+		return;
+	}
 	if (!StrEqual(logFilePath, filePath))
 	{
 		CloseLogFile();
 		wcsncpy_s(logFilePath, filePath, MAX_PATH);
-		_wfopen_s(&logFile, logFilePath, L"w");
+		// 追加写：保留上次运行的记录；文件过大由用户/清理脚本处理。
+		_wfopen_s(&logFile, logFilePath, L"a, ccs=UTF-8");
+		if (logFile == nullptr) {
+			// 路径不可写时退回调试输出，至少不丢调用方。
+			logFilePath[0] = L'\0';
+		}
 	}
 }
 void LoggerInternal::SetLogOutPutCallback(LogCallBack callback, LPARAM lparam)
@@ -164,7 +172,10 @@ void LoggerInternal::LogOutput(LogLevel level, const wchar_t * str, size_t len)
 		OutputDebugString(str);
 #endif
 	if (outPut == LogOutPutFile && logFile)
+	{
 		fwprintf_s(logFile, L"%s", str);
+		fflush(logFile);
+	}
 	else if (outPut == LogOutPutCallback && callBack)
 		callBack(str, level, callBackData);
 	else
