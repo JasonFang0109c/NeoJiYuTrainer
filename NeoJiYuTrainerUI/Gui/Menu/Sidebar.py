@@ -1,5 +1,7 @@
 """侧边导航：一级入口、面板宽度动画与标题栏顶部按钮。"""
 
+import contextlib
+
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
@@ -142,6 +144,7 @@ class SidebarPanel(NavigationPanel):
         if self._tools is not None:
             self._tools.show()
             self._raise_tools()
+            self._raise_tools_later()
 
     def hideEvent(self, event):
         if self._tools is not None:
@@ -202,6 +205,23 @@ class SidebarPanel(NavigationPanel):
         """面板或标题栏抬到最上层之后，把按钮重新压回它们上面。"""
         self._tools.raise_()
 
+    def _raise_tools_later(self):
+        """等本轮布局/标题栏 raise 结束后再抬按钮。
+
+        FluentWindow 在 resizeEvent、showEvent 与 displayModeChanged 里都会
+        ``titleBar.raise_()``；如果只在 expand() 里同步 raise，标题栏随后会把
+        侧边栏左上角的返回/菜单按钮盖住，表现为“按钮点不动”。排到事件循环
+        下一拍再抬一次，保证按钮始终在标题栏之上。
+        """
+        QTimer.singleShot(0, self._raise_tools_safe)
+
+    def _raise_tools_safe(self):
+        """延迟回调里对象可能已销毁，忽略 C++ 侧已删除的 RuntimeError。"""
+        if self._tools is None:
+            return
+        with contextlib.suppress(RuntimeError):
+            self._tools.raise_()
+
     def insertItem(
         self,
         index,
@@ -246,8 +266,9 @@ class SidebarPanel(NavigationPanel):
         else:
             self._detach_to_window()
         # 浮出的面板是窗口的子控件，新排进最上层后要先让按钮浮回面板之上。
-        self._raise_tools()
         self.displayModeChanged.emit(self.displayMode)
+        self._raise_tools()
+        self._raise_tools_later()
         if changed:
             self.expandedChanged.emit(True)
         if useAni:
@@ -281,8 +302,12 @@ class SidebarPanel(NavigationPanel):
 
     def eventFilter(self, obj, e):
         """窗口变宽后把浮出的面板收回布局，避免它盖在内容上。"""
-        if obj is self.window() and e.type() == QEvent.Resize:
-            self._queue_overlay_reflow(QResizeEvent(e).size().width())
+        if obj is self.window():
+            if e.type() in (QEvent.Resize, QEvent.Show):
+                # 标题栏会在同一轮 resize/show 里 raise_，按钮要晚一拍再抬。
+                self._raise_tools_later()
+            if e.type() == QEvent.Resize:
+                self._queue_overlay_reflow(QResizeEvent(e).size().width())
         return super().eventFilter(obj, e)
 
     def _queue_overlay_reflow(self, width):
@@ -349,6 +374,7 @@ class SidebarPanel(NavigationPanel):
         super()._onExpandAniFinished()
         self._stopIndicatorAnimation()
         self._raise_tools()
+        self._raise_tools_later()
         self.layout().activate()
         self.scrollLayout.activate()
         self.layoutSettled.emit()
