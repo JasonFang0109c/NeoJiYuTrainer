@@ -804,8 +804,8 @@ class MainWindow(FluentWindow):
     def _claim_task(self, category, action):
         return self._task_service._claim_task(category, action)
 
-    def refresh_student_processes(self):
-        return self._student_service.refresh_student_processes()
+    def refresh_student_processes(self, purpose="poll"):
+        return self._student_service.refresh_student_processes(purpose)
 
     @Slot()
     def _poll_student_processes(self):
