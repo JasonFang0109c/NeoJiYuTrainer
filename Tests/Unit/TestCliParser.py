@@ -9,13 +9,16 @@ class GroupParserTests(unittest.TestCase):
     def test_groups_match_gui_sidebar(self):
         self.assertEqual(
             list(cli_parser.GROUPS),
-            ["classroom", "remote"],
+            ["classroom", "remote", "names", "logs", "settings"],
         )
         self.assertEqual(
             list(cli_parser.COMMANDS["remote"]),
             ["message", "file", "device", "command", "shell", "scan"],
         )
-        self.assertEqual(list(cli_parser.COMMANDS["classroom"]), ["student"])
+        self.assertEqual(
+            list(cli_parser.COMMANDS["classroom"]),
+            ["student", "window", "guard", "password"],
+        )
 
     def test_every_command_has_a_parser(self):
         group = cli_parser.build_group_parser()
@@ -78,6 +81,38 @@ class GroupParserTests(unittest.TestCase):
         self.assertTrue(
             parser.parse_args(["classroom", "endstudent"]).endstudent,
         )
+
+    def test_classroom_window_and_guard_options_parse(self):
+        parser = cli_parser.build_group_parser()
+        window = parser.parse_args(["classroom", "window", "--repair", "--json"])
+        self.assertTrue(window.repair)
+        self.assertTrue(window.json)
+        fake = parser.parse_args(["classroom", "window", "--fake-full"])
+        self.assertTrue(fake.fake_full)
+        top = parser.parse_args(["classroom", "window", "--no-topmost"])
+        self.assertFalse(top.topmost)
+        guard = parser.parse_args(
+            ["classroom", "guard", "--start", "--block-close", "off", "--json"]
+        )
+        self.assertTrue(guard.start)
+        self.assertEqual(guard.block_close, "off")
+        self.assertTrue(guard.json)
+        password = parser.parse_args(["classroom", "password", "--force-knock"])
+        self.assertTrue(password.force_knock)
+
+    def test_names_logs_settings_groups_parse(self):
+        parser = cli_parser.build_group_parser()
+        added = parser.parse_args(["names", "add", "讲台机", "10.0.0.5"])
+        self.assertEqual(added.name, "讲台机")
+        self.assertEqual(added.address, "10.0.0.5")
+        tail = parser.parse_args(["logs", "tail", "-n", "10", "--level", "ERROR"])
+        self.assertEqual(tail.limit, 10)
+        self.assertEqual(tail.level, "ERROR")
+        setting = parser.parse_args(
+            ["settings", "set", "--kill-mode", "kernel", "--auto-guard", "on"]
+        )
+        self.assertEqual(setting.kill_mode, "kernel")
+        self.assertEqual(setting.auto_guard, "on")
 
     def test_legacy_flat_syntax_is_rejected(self):
         parser = cli_parser.build_group_parser()

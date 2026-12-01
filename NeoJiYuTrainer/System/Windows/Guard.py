@@ -842,6 +842,25 @@ class GuardSession:
         self.module = 0
         self.heartbeat = None
 
+    def attach(self):
+        """连接到已经注入的 Guard DLL，不重新加载模块。
+
+        供命令行 `guard --stop/--status/--boom` 使用：另一个进程注入后
+        退出，Python 侧没有会话对象，只能按 PID 找模块基址再调用导出。
+        """
+        self.process = RemoteProcess(self.pid, self.inject_mode)
+        module_name = Path(self.dll_path).name
+        self.module = _module_base(self.pid, module_name)
+        if not self.module:
+            self.process.close()
+            self.process = None
+            raise RuntimeError("目标进程中未加载 %s" % module_name)
+        with contextlib.suppress(OSError, RuntimeError):
+            self.heartbeat = HeartbeatChannel(self.pid)
+        with contextlib.suppress(OSError, RuntimeError):
+            self.remote = RemoteCommandChannel(self.pid)
+        return self
+
     def start(self, flags, extend=0):
         """创建策略、注入 DLL 并安装钩子；任一步失败都回滚。
 
@@ -940,6 +959,20 @@ class GuardSession:
         """拒绝所有仍在等待的命令。"""
         if self.remote is not None:
             self.remote.deny_all()
+
+    def detach(self):
+        """关闭本会话打开的句柄，但不卸载目标进程里的 DLL。"""
+        if self.heartbeat is not None:
+            self.heartbeat.close()
+            self.heartbeat = None
+        if self.remote is not None:
+            self.remote.close()
+            self.remote = None
+        if self.process is not None:
+            self.process.close()
+            self.process = None
+        self.module = 0
+        self.channel = None
 
     def stop(self):
         """卸载钩子、释放 DLL 与共享内存；可重复调用。"""

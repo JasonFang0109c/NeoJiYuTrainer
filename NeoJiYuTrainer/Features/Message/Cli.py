@@ -31,6 +31,8 @@ def create_message_packets(arguments):
     send_list = []
     # 先统一读取消息来源，确保 -msg 与 --msg-file 的处理保持一致。
     message = read_message(arguments)
+    if not message:
+        raise ValueError("消息内容不能为空")
     if message:
         chunks = list(split_message(message))
         log.debug(

@@ -624,3 +624,40 @@ def force_stop_guard(session):
         if item.force_stop():
             boomed += 1
     return {"boomed": boomed, "stopped": len(sessions)}
+
+
+def attach_guard(pid=None, data_dir=None):
+    """连接到已经注入的 Guard DLL，供 CLI 停止/爆破/查询。"""
+    target = int(pid or student_pid())
+    if not target:
+        raise RuntimeError("没有找到学生端进程")
+    session = guard.GuardSession(target, str(_guard_dll(target)))
+    session.attach()
+    return session
+
+
+def stop_guard_pid(pid=None, data_dir=None):
+    """停止并卸载指定学生端里已经注入的 Guard DLL。"""
+    session = attach_guard(pid, data_dir)
+    session.stop()
+    return int(session.pid)
+
+
+def guard_status(pid=None):
+    """返回已注入 Guard DLL 的状态，供 CLI 输出。"""
+    target = int(pid or student_pid())
+    if not target:
+        return {"pid": 0, "loaded": False, "heartbeat": None}
+    name = "GuardX86.dll" if guard.is_32bit(target) else "GuardX64.dll"
+    loaded = bool(guard._module_base(target, name))
+    heartbeat = None
+    if loaded:
+        try:
+            channel = guard.HeartbeatChannel(target)
+            try:
+                heartbeat = channel.read()
+            finally:
+                channel.close()
+        except (OSError, RuntimeError):
+            heartbeat = None
+    return {"pid": target, "loaded": loaded, "heartbeat": heartbeat}
