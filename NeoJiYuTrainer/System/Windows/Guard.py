@@ -13,6 +13,8 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
+
 PROCESS_CREATE_THREAD = 0x0002
 PROCESS_VM_OPERATION = 0x0008
 PROCESS_VM_WRITE = 0x0020
@@ -886,6 +888,12 @@ class GuardSession:
             extend: ``GUARD_EXT_*`` 扩展位，写入策略结构的 ``reserved``。
         """
         self.channel = PolicyChannel(self.pid)
+        runtime.info(
+            "课堂防护",
+            "开始注入防护 DLL",
+            "PID：%d；方式：%s；DLL：%s；策略位：%d；扩展位：%d"
+            % (self.pid, self.inject_mode, Path(self.dll_path).name, flags, extend),
+        )
         try:
             self.channel.update(flags, extend)
             # 上游没有“监控总开关”，CreateProcess 钩子始终生效；确认框
@@ -912,6 +920,12 @@ class GuardSession:
         except Exception:
             self.stop()
             raise
+        runtime.info(
+            "课堂防护",
+            "防护 DLL 已安装",
+            "PID：%d；模块基址：0x%X；心跳：%s"
+            % (self.pid, self.module, "可用" if self.heartbeat else "不可用"),
+        )
         return self
 
     def update(self, flags, extend=0):
@@ -923,6 +937,11 @@ class GuardSession:
                 self.remote = RemoteCommandChannel(self.pid)
         self.channel.update(flags, extend)
         self.process.call_export(self.module, self.dll_path, "JiyuGuardRefresh")
+        runtime.debug(
+            "课堂防护",
+            "防护策略已更新",
+            "PID：%d；策略位：%d；扩展位：%d" % (self.pid, flags, extend),
+        )
 
     def heartbeat_state(self):
         """读一次心跳；DLL 没建心跳或结构不符时返回 ``None``。"""
@@ -990,6 +1009,7 @@ class GuardSession:
             self.process = None
         self.module = 0
         self.channel = None
+        runtime.info("课堂防护", "已释放防护会话（未卸载 DLL）", "PID：%d" % self.pid)
 
     def stop(self):
         """卸载钩子、释放 DLL 与共享内存；可重复调用。"""
@@ -1015,6 +1035,7 @@ class GuardSession:
         if self.channel is not None:
             self.channel.close()
             self.channel = None
+        runtime.info("课堂防护", "防护已停止", "PID：%d" % self.pid)
 
     def __enter__(self):
         return self

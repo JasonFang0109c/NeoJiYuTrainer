@@ -126,7 +126,7 @@ class TaskService:
                     and key != window.active_kind
                 ):
                     footer.set_status("排队任务已取消")
-            window.logs.warning(
+            window.logs.info(
                 CATEGORIES.get(window.active_kind, "任务"),
                 "已取消全部排队任务",
                 "排队任务数：%d" % queued,
@@ -137,7 +137,7 @@ class TaskService:
             for page in window.task_pages:
                 page.footer.cancel_button.setEnabled(False)
             window.pages["logs"].cancel_button.setEnabled(False)
-            window.logs.warning(
+            window.logs.info(
                 CATEGORIES[window.active_kind],
                 "已请求取消",
                 "任务：%s；耗时：%.3f 秒"
@@ -151,6 +151,7 @@ class TaskService:
         """线程结束后清理状态，必要时关闭窗口或启动下一个排队任务。"""
         window = self.window
         finished_kind = window.active_kind
+        started_at = window.active_started_at
         window.thread = None
         window.worker = None
         window.active_cancel = None
@@ -162,12 +163,14 @@ class TaskService:
             window._set_busy(False)
         window.active_kind = ""
         if finished_kind:
+            elapsed = time.monotonic() - started_at if started_at is not None else 0.0
             window.logs.debug(
                 CATEGORIES.get(finished_kind, "应用"),
                 "后台线程已结束",
-                "任务：%s；排队任务数：%d；关闭延后：%s"
+                "任务：%s；耗时：%.3f 秒；排队任务数：%d；关闭延后：%s"
                 % (
                     finished_kind,
+                    elapsed,
                     len(window._task_queue),
                     "是" if window.close_after_task else "否",
                 ),

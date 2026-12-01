@@ -116,6 +116,7 @@ class DriverDelegationTests(unittest.TestCase):
     def test_kernel_kill_prefers_the_native_layer(self):
         with (
             patch.object(kernel, "available", return_value=True),
+            patch.object(kernel, "ready", return_value=True),
             patch.object(kernel, "kill", return_value=True) as native_kill,
             patch.object(driver, "DriverSession") as session,
         ):

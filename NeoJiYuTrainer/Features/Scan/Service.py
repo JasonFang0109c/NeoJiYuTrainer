@@ -4,6 +4,7 @@ import threading
 
 import NeoJiYuTrainer.System.Net.Local as net_local
 import NeoJiYuTrainer.System.Net.Scanner as scanner
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 
 
 def default_range(target=None):
@@ -16,6 +17,11 @@ def default_range(target=None):
         tuple: ``(起始地址, 结束地址)``，覆盖本机所在 ``/24`` 的可用主机。
     """
     prefix = net_local.detect_local_ip(target).rsplit(".", 1)[0]
+    runtime.debug(
+        "局域网扫描",
+        "选择默认扫描范围",
+        "目标：%s；网段：%s.0/24" % (target or "未指定", prefix),
+    )
     return (
         "%s.%d" % (prefix, scanner.FIRST_OCTET),
         "%s.%d" % (prefix, scanner.LAST_OCTET),
@@ -37,7 +43,16 @@ def scan(start, end, progress=None, cancel=None):
     Raises:
         ValueError: 起止地址格式不对或不在同一网段。
     """
-    return scanner.scan(start, end, progress=progress, cancel=cancel)
+    runtime.debug("局域网扫描", "开始扫描", "范围：%s - %s" % (start, end))
+    result = scanner.scan(start, end, progress=progress, cancel=cancel)
+    cancelled = bool(cancel is not None and cancel.is_set())
+    runtime.debug(
+        "局域网扫描",
+        "扫描结束",
+        "地址：%d；在线：%d；取消：%s"
+        % (result["total"], len(result["hosts"]), "是" if cancelled else "否"),
+    )
+    return result
 
 
 def cancel_event():

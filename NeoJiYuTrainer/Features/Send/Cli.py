@@ -134,7 +134,7 @@ def run_send(arguments):
             arguments.p,
             arguments.l,
             arguments.t,
-            report=print,
+            report=lambda message: cli_log.report(message, "重放攻击"),
         )
         print_delivery(outcome)
         if getattr(arguments, "e", "") == "b":

@@ -38,6 +38,7 @@ def _print_progress(done, total):
     """扫描过程中每 16 台打一行进度，避免刷屏。"""
     if done == total or done % 16 == 0:
         print("[*] 已扫描 %d/%d" % (done, total))
+        cli_log.LOG.debug("扫描进度", CATEGORY, "%d/%d" % (done, total))
 
 
 def _complete_range(start, end):

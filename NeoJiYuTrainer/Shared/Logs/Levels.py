@@ -7,12 +7,32 @@
 from NeoJiYuTrainer.Shared.BuildVariant import IS_DEBUG
 
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+_ALIASES = {"WARN": "WARNING", "ERR": "ERROR", "TRACE": "DEBUG"}
 # 正常版本不产出 DEBUG 记录，下拉框里也就不给这个选项。
 SELECTABLE_LEVELS = LEVELS if IS_DEBUG else ("INFO", "WARNING", "ERROR")
 DEFAULT_LEVEL = "DEBUG" if IS_DEBUG else "WARNING"
 MINIMUM_LEVEL = DEFAULT_LEVEL
 # 调试版本固定阈值：设置文件里的默认等级不参与判断，界面也不给改。
 FORCED_LEVEL = "DEBUG" if IS_DEBUG else None
+
+
+def normalize(level):
+    """把等级文本统一成规范写法，未知等级抛 ``ValueError``。
+
+    Args:
+        level: 等级文本，大小写不敏感；``WARN``/``ERR``/``TRACE`` 视为别名。
+
+    Returns:
+        str: ``DEBUG``、``INFO``、``WARNING`` 或 ``ERROR``。
+
+    Raises:
+        ValueError: 等级不在规范内。
+    """
+    text = str(level).strip().upper()
+    normalized = _ALIASES.get(text, text)
+    if normalized not in LEVELS:
+        raise ValueError("未知日志等级：%s" % level)
+    return normalized
 
 
 def allows(level):
@@ -25,6 +45,6 @@ def allows(level):
         bool: 达到阈值返回 True，未知等级返回 False。
     """
     try:
-        return LEVELS.index(str(level).upper()) >= LEVELS.index(MINIMUM_LEVEL)
+        return LEVELS.index(normalize(level)) >= LEVELS.index(MINIMUM_LEVEL)
     except ValueError:
         return False

@@ -1797,9 +1797,7 @@ class GuiTests(unittest.TestCase):
             self.application.processEvents()
             # 组内页面在可滚动区域里，先滚到底部再检查底栏没有被窗口裁掉。
             scroll = self.window.pages["remote"].scroll
-            scroll.verticalScrollBar().setValue(
-                scroll.verticalScrollBar().maximum()
-            )
+            scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
             self.application.processEvents()
             for button in [page.footer.send_button, page.footer.cancel_button]:
                 if button.isHidden():

@@ -4,6 +4,7 @@ import select
 import socket
 from time import monotonic, sleep
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.System.Net import Native as native
 from NeoJiYuTrainer.System.Net.Data import Delivery, DeliveryState, SendOutcome
 from NeoJiYuTrainer.System.Net.Reachability import ping_hosts
@@ -39,11 +40,18 @@ def send(
     # 同一批报文要发往多个目标并重复多轮，先统一转成 bytes 再交给原生库，
     # 避免每次发送都重新编码一遍。
     payloads = [bytes(packet) for packet in send_list]
+    runtime.debug(
+        "重放攻击",
+        "开始 UDP 发送",
+        "目标：%s；端口：%d；报文：%d 条；轮数：%d；间隔：%.1f 秒"
+        % (target_host, port, len(payloads), loops, interval),
+    )
     sent_count = 0
     if cancel_event and cancel_event.is_set():
         raise RuntimeError("操作已取消")
     for _ in _iter_rounds(loops, interval, cancel_event, report):
         sent_count += native.send(payloads, target_host, port)
+    runtime.debug("重放攻击", "UDP 发送结束", "实际发送：%d 条" % sent_count)
     return sent_count
 
 
@@ -121,6 +129,12 @@ def send_tracked(
     _check_send_arguments(send_list, port, loops, interval)
     hosts = get_ip(target_ip)
     payloads = [bytes(packet) for packet in send_list]
+    runtime.debug(
+        "重放攻击",
+        "开始送达探测发送",
+        "目标：%s；端口：%d；报文：%d 条；轮数：%d"
+        % ("、".join(hosts), port, len(payloads), loops),
+    )
     if cancel_event and cancel_event.is_set():
         raise RuntimeError("操作已取消")
     sockets = {}
@@ -137,6 +151,9 @@ def send_tracked(
                 client.close()
                 del sockets[host]
                 states[host] = (DeliveryState.UNREACHABLE, str(error))
+                runtime.warning(
+                    "重放攻击", "目标套接字连接失败", "%s：%s" % (host, error)
+                )
         for _ in _iter_rounds(loops, interval, cancel_event, report):
             for host in hosts:
                 client = sockets.get(host)
@@ -163,6 +180,17 @@ def send_tracked(
         state, detail = states.get(host, (DeliveryState.DELIVERED, ""))
         deliveries.append(
             Delivery(host=host, sent=sent[host], state=state, detail=detail)
+        )
+        runtime.debug(
+            "重放攻击",
+            "目标送达判定",
+            "%s：%s；发送 %d 条%s"
+            % (
+                host,
+                state.value if hasattr(state, "value") else state,
+                sent[host],
+                "；%s" % detail if detail else "",
+            ),
         )
     return SendOutcome(sent=sum(sent.values()), deliveries=tuple(deliveries))
 

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QHBoxLayout, QTableWidgetItem
 from qfluentwidgets import CaptionLabel, SearchLineEdit
 from qfluentwidgets import FluentIcon as FIF
 
-from NeoJiYuTrainer.Features.Logs.Data import LOG_LEVELS
+from NeoJiYuTrainer.Features.Logs.Data import LOG_CATEGORY_NAMES, LOG_LEVELS
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentComboBox,
     SectionCard,
@@ -54,19 +54,7 @@ class LogPage(Page):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._on_query_changed)
         self.category = FluentComboBox(self)
-        self.category.addItems(
-            [
-                "全部功能",
-                "应用",
-                "文本消息",
-                "远程命令",
-                "设备操作",
-                "文件传送",
-                "本机信息",
-                "防火墙",
-                "运行日志",
-            ]
-        )
+        self.category.addItems(list(LOG_CATEGORY_NAMES))
         self.category.currentIndexChanged.connect(self.apply_filter)
         self.category.setMinimumWidth(130)
         self.level_filter = FluentComboBox(self)
