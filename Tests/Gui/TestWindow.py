@@ -3679,7 +3679,11 @@ class SingleInstanceTests(unittest.TestCase):
             self.application.processEvents()
 
     def test_single_instance_key_is_user_specific(self):
-        self.assertIn(startup.SINGLE_INSTANCE_KEY, startup.single_instance_key())
+        key = startup.single_instance_key()
+        self.assertIn(startup.SINGLE_INSTANCE_KEY, key)
+        # Windows 上按登录会话隔离，SMAA 提权与未提权实例共用同一个键。
+        if sys.platform == "win32":
+            self.assertRegex(key, r"-s\d+$")
 
 
 class TestTrayIcon(QSystemTrayIcon):

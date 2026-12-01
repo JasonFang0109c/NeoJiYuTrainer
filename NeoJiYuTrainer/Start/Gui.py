@@ -2,6 +2,7 @@
 
 import getpass
 import hashlib
+import os
 import sys
 import traceback
 
@@ -75,7 +76,22 @@ STARTUP_NOTICE_TEXTS = {
 
 
 def single_instance_key():
-    """生成当前用户的单实例标识，避免多用户会话互相阻塞。"""
+    """生成单实例标识：同一登录会话一个标识，多用户会话互不阻塞。
+
+    用会话 ID 而不是用户名：Administrator Protection 的 SMAA 用独立管理员
+    账户执行提权，按用户名生成会让提权与未提权实例互相看不见；同一交互
+    会话的会话 ID 不变，正好覆盖两边。
+    """
+    try:
+        import ctypes
+
+        session = ctypes.c_ulong()
+        if ctypes.windll.kernel32.ProcessIdToSessionId(
+            os.getpid(), ctypes.byref(session)
+        ):
+            return "%s-s%d" % (SINGLE_INSTANCE_KEY, int(session.value))
+    except Exception:
+        pass
     try:
         user = getpass.getuser()
     except Exception:
@@ -115,7 +131,9 @@ class SingleInstance(QObject):
             )
             return False
         server = QLocalServer(self)
-        server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        # 同一会话内另一个用户（例如 SMAA 提权账户）也要能唤醒已有窗口；
+        # 管道名已带会话 ID，跨会话仍然隔离。
+        server.setSocketOptions(QLocalServer.SocketOption.OtherAccessOption)
         if not server.listen(self.key):
             # 上次异常退出可能遗留同名服务端，清理后重试一次。
             QLocalServer.removeServer(self.key)
