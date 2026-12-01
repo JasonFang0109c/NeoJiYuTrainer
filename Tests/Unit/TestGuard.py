@@ -93,6 +93,15 @@ class RemoteChannelTests(unittest.TestCase):
         self.assertEqual(requests[0].process_id, 4321)
         self.assertEqual(requests[0].command, "whoami /all")
 
+    def test_resolve_rejects_stale_generation(self):
+        channel = self._channel()
+        channel._entries[0].generation = 7
+        self.assertFalse(channel.resolve(0, True, 6))
+        self.assertEqual(channel._entries[0].state, guard.REMOTE_PENDING)
+        self.assertTrue(channel.resolve(0, True, 7))
+        self.assertEqual(channel._entries[0].resolve_generation, 7)
+        self.assertEqual(channel._entries[0].state, guard.REMOTE_ALLOW)
+
     def test_resolve_and_deny_all(self):
         channel = self._channel()
         self.assertTrue(channel.resolve(0, True))

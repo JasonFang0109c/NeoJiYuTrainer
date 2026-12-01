@@ -7,7 +7,7 @@
 #include <windows.h>
 
 #define JIYU_GUARD_REMOTE_MAGIC 0x3152474Au  // 'JGR1'
-#define JIYU_GUARD_REMOTE_VERSION 1u
+#define JIYU_GUARD_REMOTE_VERSION 2u
 #define JIYU_GUARD_REMOTE_SLOTS 32u
 #define JIYU_GUARD_REMOTE_COMMAND_CHARS 1024u
 
@@ -16,6 +16,9 @@ enum JiyuGuardRemoteState {
     JIYU_GUARD_REMOTE_PENDING = 1,
     JIYU_GUARD_REMOTE_ALLOW = 2,
     JIYU_GUARD_REMOTE_DENY = 3,
+    // 写入命令内容的过渡态：先占槽，写完再发布 PENDING，避免桌面端读到
+    // 上一条命令或半截内容。
+    JIYU_GUARD_REMOTE_RESERVED = 4,
 };
 
 #pragma pack(push, 1)
@@ -31,7 +34,12 @@ struct JiyuGuardRemoteEntry {
     unsigned int process_id;
     unsigned int command_length;
     wchar_t command[JIYU_GUARD_REMOTE_COMMAND_CHARS];
-    unsigned int reserved;
+    // 请求代号：桌面端写回的允许/拒绝必须与当前代号一致，避免超时复用
+    // 槽位后把旧对话框的决定写给新命令。
+    unsigned int generation;
+    // 桌面端回写决定时一并写入的代号；DLL 只接受与当前 generation 相同的
+    // ALLOW/DENY，防止旧对话框的决定落到新请求上。
+    unsigned int resolve_generation;
 };
 #pragma pack(pop)
 

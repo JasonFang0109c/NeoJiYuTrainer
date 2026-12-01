@@ -508,6 +508,8 @@ class MainWindow(FluentWindow):
             self.show()
         if key in ("disable_driver", "self_protect", "antivirus_disable_driver"):
             self._apply_advanced_driver()
+        if key in ("disable_watchdog", "auto_force_kill"):
+            self._classroom_service.refresh_guard_policy()
         if key == "auto_guard":
             if value:
                 self._start_auto_guard()
@@ -1169,6 +1171,11 @@ class MainWindow(FluentWindow):
             event.ignore()
             return
         self.pages["shell"].stop_listen()
+        if not self._scan_service.shutdown():
+            # 扫描线程还在收尾，等它结束再关窗口，避免销毁运行中的 QThread。
+            self.logs.warning("应用", "扫描线程仍在运行，延后退出", "")
+            event.ignore()
+            return
         for page in self.task_pages:
             page.footer.ring.stop()
         self.logs.info("应用", "应用退出", "关闭行为：%s" % self.close_behavior)

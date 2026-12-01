@@ -96,7 +96,7 @@ HEARTBEAT_LOST = 1
 HEARTBEAT_RESERVED_OFFSET = 12
 
 REMOTE_MAGIC = 0x3152474A
-REMOTE_VERSION = 1
+REMOTE_VERSION = 2
 REMOTE_SLOTS = 32
 REMOTE_COMMAND_CHARS = 1024
 REMOTE_PENDING = 1
@@ -299,14 +299,15 @@ class _RemoteHeader(ctypes.Structure):
 
 
 class _RemoteEntry(ctypes.Structure):
-    """单个远程命令槽位；``state`` 为 0/1/2/3 四态。"""
+    """单个远程命令槽位；``state`` 为 0/1/2/3/4 五态。"""
 
     _fields_ = [
         ("state", wintypes.LONG),
         ("process_id", wintypes.DWORD),
         ("command_length", wintypes.DWORD),
         ("command", wintypes.WCHAR * REMOTE_COMMAND_CHARS),
-        ("reserved", wintypes.DWORD),
+        ("generation", wintypes.DWORD),
+        ("resolve_generation", wintypes.DWORD),
     ]
 
 
@@ -322,6 +323,7 @@ class RemoteCommandRequest:
     index: int
     process_id: int
     command: str
+    generation: int = 0
 
 
 class RemoteCommandChannel:
@@ -383,16 +385,29 @@ class RemoteCommandChannel:
             command = "".join(entry.command[:length]).rstrip("\0")
             if command:
                 requests.append(
-                    RemoteCommandRequest(index, int(entry.process_id), command)
+                    RemoteCommandRequest(
+                        index,
+                        int(entry.process_id),
+                        command,
+                        int(entry.generation),
+                    )
                 )
         return requests
 
-    def resolve(self, index, allow):
-        """写回单个槽位的决定；只处理仍处于待确认状态的槽位。"""
+    def resolve(self, index, allow, generation=None):
+        """写回单个槽位的决定；只处理仍处于待确认状态的槽位。
+
+        ``generation`` 用于防止旧对话框的决定写给复用后的新命令；未传时
+        按当前 generation 处理（供旧调用方/测试使用）。
+        """
         if not 0 <= int(index) < REMOTE_SLOTS:
             raise ValueError("远程命令槽位越界")
         entry = self._entries[int(index)]
+        current = int(entry.generation)
+        if generation is not None and int(generation) != current:
+            return False
         if entry.state == REMOTE_PENDING:
+            entry.resolve_generation = current
             entry.state = REMOTE_ALLOW if allow else REMOTE_DENY
             return True
         return False
@@ -400,8 +415,10 @@ class RemoteCommandChannel:
     def deny_all(self):
         """拒绝所有仍在等待的命令，用于停止防护或退出。"""
         for index in range(REMOTE_SLOTS):
-            if self._entries[index].state == REMOTE_PENDING:
-                self._entries[index].state = REMOTE_DENY
+            entry = self._entries[index]
+            if entry.state == REMOTE_PENDING:
+                entry.resolve_generation = int(entry.generation)
+                entry.state = REMOTE_DENY
 
     def close(self):
         """释放视图与句柄；重复调用无副作用。"""
@@ -949,11 +966,11 @@ class GuardSession:
             return []
         return self.remote.poll()
 
-    def resolve_remote(self, index, allow):
+    def resolve_remote(self, index, allow, generation=None):
         """写回一条远程命令的允许/拒绝决定。"""
         if self.remote is None:
             return False
-        return self.remote.resolve(index, allow)
+        return self.remote.resolve(index, allow, generation)
 
     def deny_remote_all(self):
         """拒绝所有仍在等待的命令。"""

@@ -235,7 +235,9 @@ void EnterFakeFull(HWND window) {
     const LONG ex_style = GetWindowLongW(window, GWL_EXSTYLE);
     SetWindowLongW(window, GWL_EXSTYLE, ex_style | WS_EX_TOPMOST);
     const LONG style = GetWindowLongW(window, GWL_STYLE);
-    SetWindowLongW(window, GWL_STYLE, style ^ (WS_BORDER | WS_OVERLAPPEDWINDOW));
+    // 只清边框位：ESC 与看护会反复进入，异或会让边框在两次之间来回翻转。
+    SetWindowLongW(window, GWL_STYLE,
+                   style & ~(WS_BORDER | WS_OVERLAPPEDWINDOW));
     const int width = GetSystemMetrics(SM_CXSCREEN);
     const int height = GetSystemMetrics(SM_CYSCREEN);
     SetWindowPos(window, HWND_TOPMOST, 0, 0, width, height, SWP_SHOWWINDOW);

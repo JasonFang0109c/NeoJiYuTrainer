@@ -264,7 +264,7 @@ static NTSTATUS
 JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG ExitCode)
 {
     if (g_JiyuGuardExitThread != NULL) {
-        PKAPC apc = (PKAPC)ExAllocatePoolWithTag(NonPagedPool, sizeof(KAPC),
+        PKAPC apc = (PKAPC)ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(KAPC),
                                                  JIYU_GUARD_POOL_TAG);
         if (apc != NULL) {
             KeInitializeApc(apc, Thread, 0,

@@ -131,6 +131,15 @@ class ScanService(QObject):
             self.page.set_status("已将 %s 设为当前目标" % host)
 
     @Slot(object)
+    def shutdown(self):
+        """取消并等待扫描线程结束；返回是否已经安全退出。"""
+        if self._cancel is not None:
+            self._cancel.set()
+        worker = self._worker
+        if worker is None or not worker.isRunning():
+            return True
+        return bool(worker.wait(5000))
+
     def _scan_done(self, result):
         """扫描结束：回填列表，并在日志里记下范围与在线数。"""
         page = self.page

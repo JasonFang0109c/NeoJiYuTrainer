@@ -684,10 +684,12 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(remote.vbox.contentsMargins().top(), 0)
         self.assertIsInstance(remote.pivot, Pivot)
         self.assertEqual(remote.vbox.indexOf(remote.pivot.parentWidget()), 1)
+        # 子页面放进可滚动区域，矮窗口也能滚到底部按钮。
         self.assertLess(
             remote.vbox.indexOf(remote.pivot.parentWidget()),
-            remote.vbox.indexOf(remote.stack),
+            remote.vbox.indexOf(remote.scroll),
         )
+        self.assertIs(remote.scroll.widget(), remote.stack)
         self.assertEqual(remote.pivot.currentRouteKey(), "scan")
         self.assertEqual(remote.stack.currentIndex(), 0)
         # 指示条沿用 WinUI 选中条的 16×3，导航项字号与卡片正文一致。
@@ -1792,6 +1794,12 @@ class GuiTests(unittest.TestCase):
         self.application.processEvents()
         for page in self.window.task_pages:
             self.window.show_page(page.objectName())
+            self.application.processEvents()
+            # 组内页面在可滚动区域里，先滚到底部再检查底栏没有被窗口裁掉。
+            scroll = self.window.pages["remote"].scroll
+            scroll.verticalScrollBar().setValue(
+                scroll.verticalScrollBar().maximum()
+            )
             self.application.processEvents()
             for button in [page.footer.send_button, page.footer.cancel_button]:
                 if button.isHidden():
