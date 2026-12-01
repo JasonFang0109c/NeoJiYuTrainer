@@ -620,7 +620,7 @@ READ_EX:
 	return false;
 }
 bool TrainerWorkerInternal::AppointStudentMainLocation(LPCWSTR fullPath) {
-	if (Path::GetFileName(fullPath) != L"StudentMain.exe")	return false;
+	if (Path::GetFileName(fullPath) != L"StudentMain.exe" && Path::GetFileName(fullPath) != L"StudentMain64.exe")	return false;
 	if (Path::Exists(fullPath)) 
 	{
 		_StudentMainPath = fullPath;
@@ -690,7 +690,7 @@ bool TrainerWorkerInternal::LocateStudentMain(DWORD *outFirstPid)
 	{
 		bool done = false;
 		for (PSYSTEM_PROCESSES p = current_system_process; !done; p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset)) {
-			if (p->ImageName.Length && StrEqual(p->ImageName.Buffer, L"StudentMain.exe"))
+			if (p->ImageName.Length && (StrEqual(p->ImageName.Buffer, L"StudentMain.exe") || StrEqual(p->ImageName.Buffer, L"StudentMain64.exe")))
 			{
 				if (CheckPidFilterd((DWORD)p->ProcessId)) continue;
 

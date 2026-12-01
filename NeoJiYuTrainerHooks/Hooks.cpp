@@ -3137,7 +3137,9 @@ bool IsExpectedStudentTarget() {
         return false;
     }
     wchar_t* name = wcsrchr(path, L'\\');
-    if (name == nullptr || _wcsicmp(name + 1, L"StudentMain.exe") != 0) {
+    if (name == nullptr ||
+        (_wcsicmp(name + 1, L"StudentMain.exe") != 0 &&
+         _wcsicmp(name + 1, L"StudentMain64.exe") != 0)) {
         return false;
     }
     name[1] = L'\0';
