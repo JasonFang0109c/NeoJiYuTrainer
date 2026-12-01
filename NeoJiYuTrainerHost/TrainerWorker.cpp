@@ -1079,7 +1079,8 @@ void TrainerWorkerInternal::FakeFull(bool fk) {
 	{
 		if (fk) {
 			SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) | WS_EX_TOPMOST);
-			SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) ^ (WS_BORDER | WS_OVERLAPPEDWINDOW));
+			// 只清边框位，不按异或翻转：看护线程会反复执行，异或会让边框来回开关。
+			SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) & ~(WS_BORDER | WS_OVERLAPPEDWINDOW));
 			SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, screenWidth, screenHeight, SWP_SHOWWINDOW);
 			SendMessage(_CurrentBroadcastWnd, WM_SIZE, 0, MAKEWPARAM(screenWidth, screenHeight));
 			/*HWND jiYuGBDeskRdWnd = FindWindowExW(currentGbWnd, NULL, NULL, L"TDDesk Render Window");
@@ -1101,7 +1102,7 @@ void TrainerWorkerInternal::FakeFull(bool fk) {
 	{
 		if (fk) {
 			SetWindowLong(_CurrentBlackScreenWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBlackScreenWnd, GWL_EXSTYLE) | WS_EX_TOPMOST);
-			SetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE, GetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE) ^ (WS_BORDER | WS_OVERLAPPEDWINDOW));
+			SetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE, GetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE) & ~(WS_BORDER | WS_OVERLAPPEDWINDOW));
 			SetWindowPos(_CurrentBlackScreenWnd, HWND_TOPMOST, 0, 0, screenWidth, screenHeight, SWP_SHOWWINDOW);
 			SendMessage(_CurrentBlackScreenWnd, WM_SIZE, 0, MAKEWPARAM(screenWidth, screenHeight));
 			SendMessage(_CurrentBlackScreenWnd, WM_SIZE, 0, MAKEWPARAM(screenWidth, screenHeight));
@@ -1126,7 +1127,7 @@ void TrainerWorkerInternal::ManualFull(bool fk)
 	{
 		if (fk) {
 			SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) | WS_EX_TOPMOST);
-			SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) ^ (WS_BORDER | WS_OVERLAPPEDWINDOW) | WS_SYSMENU);
+			SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE, (GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) & ~(WS_BORDER | WS_OVERLAPPEDWINDOW)) | WS_SYSMENU);
 			SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, screenWidth, screenHeight, SWP_SHOWWINDOW);
 			SendMessage(_CurrentBroadcastWnd, WM_SIZE, 0, MAKEWPARAM(screenWidth, screenHeight));
 		}
@@ -1147,7 +1148,7 @@ void TrainerWorkerInternal::ManualTop(bool fk)
 			SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 		}
 		else {
-			SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) ^ WS_EX_TOPMOST);
+			SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) & ~WS_EX_TOPMOST);
 			SetWindowPos(_CurrentBroadcastWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 		}
 	}
@@ -1190,7 +1191,8 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
 	{
 		oldLong = GetWindowLong(hWnd, GWL_EXSTYLE);
 		{
-			SetWindowLong(hWnd, GWL_EXSTYLE, oldLong ^ WS_EX_APPWINDOW | WS_EX_NOACTIVATE);
+			// 黑屏窗固定成工具窗并隐藏：清掉任务栏按钮位，确保 NOACTIVATE 置位。
+			SetWindowLong(hWnd, GWL_EXSTYLE, (oldLong & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE);
 			SetWindowPos(hWnd, 0, 20, 20, 90, 150, SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
 			ShowWindow(hWnd, SW_HIDE);
 		}
@@ -1200,10 +1202,10 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
 	{
 		if (!setAllowGbTop && (oldLong & WS_EX_TOPMOST) == WS_EX_TOPMOST)
 		{
-			SetWindowLong(hWnd, GWL_EXSTYLE, oldLong ^ WS_EX_TOPMOST);
+			SetWindowLong(hWnd, GWL_EXSTYLE, oldLong & ~WS_EX_TOPMOST);
 			SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 		}
-		if (!gbFullManual) 
+		if (!gbFullManual)
 		{
 			//Set border and sizeable
 			SetWindowLong(hWnd, GWL_STYLE, GetWindowLong(hWnd, GWL_STYLE) | (WS_BORDER | WS_OVERLAPPEDWINDOW));
@@ -1213,7 +1215,7 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
 	{
 		if ((oldLong & WS_EX_TOPMOST) == WS_EX_TOPMOST)
 		{
-			SetWindowLong(hWnd, GWL_EXSTYLE, oldLong ^ WS_EX_TOPMOST);
+			SetWindowLong(hWnd, GWL_EXSTYLE, oldLong & ~WS_EX_TOPMOST);
 			SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 		}
 
