@@ -127,6 +127,8 @@ class SidebarPanel(NavigationPanel):
         self._return_button_visible = False
         # 基类构造期间窗口就会开始派发尺寸事件，待办标记也要先有值。
         self._overlay_reflow_pending = False
+        self._tools_raise_pending = False
+        self._tools_settle_pending = False
         super().__init__(parent)
         self._install_tools()
         # 选中标记由可见条目绘制，避免浮动标记跨布局移动到已隐藏的子项位置。
@@ -213,10 +215,14 @@ class SidebarPanel(NavigationPanel):
         侧边栏左上角的返回/菜单按钮盖住，表现为“按钮点不动”。排到事件循环
         下一拍再抬一次，保证按钮始终在标题栏之上。
         """
+        if self._tools_raise_pending:
+            return
+        self._tools_raise_pending = True
         QTimer.singleShot(0, self._raise_tools_safe)
 
     def _raise_tools_safe(self):
         """延迟回调里对象可能已销毁，忽略 C++ 侧已删除的 RuntimeError。"""
+        self._tools_raise_pending = False
         if self._tools is None:
             return
         with contextlib.suppress(RuntimeError):
@@ -228,9 +234,13 @@ class SidebarPanel(NavigationPanel):
         FluentTitleBar 在最大化/还原与页面切换时会重新布局，若只在返回
         按钮状态变化时写 contentsMargins，菜单按钮与标题会错位重叠。
         """
+        if self._tools_settle_pending:
+            return
+        self._tools_settle_pending = True
         QTimer.singleShot(0, self._settle_tools_safe)
 
     def _settle_tools_safe(self):
+        self._tools_settle_pending = False
         if self._tools is None:
             return
         with contextlib.suppress(RuntimeError):
