@@ -351,6 +351,19 @@ class MainWindow(FluentWindow):
             failed.append(self.fake_full_hotkey)
         if failed:
             self.logs.warning("热键", "注册失败：" + "、".join(failed))
+            # 崩溃重启时旧实例可能还没完全退出，热键会短暂被占用；隔两秒再试，
+            # 最多重试两次，避免和用户主动设置的冲突无限重试。
+            if getattr(self, "_hotkey_retry_count", 0) < 2:
+                self._hotkey_retry_count = getattr(self, "_hotkey_retry_count", 0) + 1
+                self.logs.debug(
+                    "热键",
+                    "稍后重试注册",
+                    "第 %d 次；失败项：%s"
+                    % (self._hotkey_retry_count, "、".join(failed)),
+                )
+                QTimer.singleShot(2000, self._register_hotkeys)
+        else:
+            self._hotkey_retry_count = 0
 
     def _toggle_window_visibility(self):
         """全局热键：显示或隐藏主窗口。"""
