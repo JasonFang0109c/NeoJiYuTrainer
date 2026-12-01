@@ -109,7 +109,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 
 ### 课堂防护原生组件
 
-- 源码在 `NeoJiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `NeoJiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略、防护钩子、状态窗日志、失联处理与远程命令确认；`Menu.cpp` 负责广播窗口右键菜单、显示时窗口化、ESC 退出假全屏和 TDDesk/版本布局；`NeoJiYuTrainerHooks.cpp` 与同名头文件负责课堂窗口，把上游 `TrainerWorker.cpp` 里的 `EnumDesktopWindows`、`FixWindow`、`FakeFull`、`ManualTop` 搬进学生端进程，导出 `JiyuWindowRefresh`/`JiyuWindowRepair`/`JiyuWindowSetTopmost`/`JiyuWindowSetFakeFull`/`JiyuWindowVersion`，窗口记录与开关放在 `Local\JiyuGuardWindow_<pid>` 共享内存里，控制指令走 `WM_COPYDATA` 的 `hk:`/`hkb:`/`hs:`/`hw:` 文本。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
+- 源码在 `NeoJiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `NeoJiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略、防护钩子、状态窗日志、失联处理与远程命令确认；状态窗日志同时追加到 `%ProgramData%\NeoJiYuTrainer\Log\Guard-<pid>.log`（4 MB 轮转），学生端没有桌面时也能事后排查；`Menu.cpp` 负责广播窗口右键菜单、显示时窗口化、ESC 退出假全屏和 TDDesk/版本布局；`NeoJiYuTrainerHooks.cpp` 与同名头文件负责课堂窗口，把上游 `TrainerWorker.cpp` 里的 `EnumDesktopWindows`、`FixWindow`、`FakeFull`、`ManualTop` 搬进学生端进程，导出 `JiyuWindowRefresh`/`JiyuWindowRepair`/`JiyuWindowSetTopmost`/`JiyuWindowSetFakeFull`/`JiyuWindowVersion`，窗口记录与开关放在 `Local\JiyuGuardWindow_<pid>` 共享内存里，控制指令走 `WM_COPYDATA` 的 `hk:`/`hkb:`/`hs:`/`hw:` 文本。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
 - 仓库提交 `NeoJiYuTrainer/Resources/Native/GuardX86.dll`、`GuardX64.dll` 的预编译产物，普通 EXE 构建不需要编译器；PyInstaller 通过 `Pack/NeoJiYuTrainer.spec` 一并收集。
 - 只有修改 `Hooks.cpp`、`Menu.cpp`、`NeoJiYuTrainerHooks.cpp` 或升级第三方源码时才需要重新编译：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `NeoJiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，再复制到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建全部原生项目时，依次执行 `NeoJiYuTrainerHost/Build.ps1`、`NeoJiYuTrainerHooks/Build.ps1`、`NeoJiYuTrainerNet/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
 
@@ -237,8 +237,8 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 ### Smart App Control 与 Administrator Protection
 
 - Smart App Control 会拦截未签名应用及 PyInstaller 释放的 DLL/PYD。开启 SAC 的系统上双击 EXE 可能没有反应，事件查看器里能看到应用控制拦截；解决方式是给 EXE 与随包 PE 全量签名，或在测试机确认 SAC 状态后再决定是否关闭（关闭后通常需要重置系统才能重新开启）。
-- Administrator Protection 用独立的管理员账户（SMAA）执行提权，标准用户与提权进程不再共享 `%TEMP%` 与用户目录。现有提权助手通过临时结果文件回传结果，在该模式下可能读写失败；遇到时把程序放到非用户目录运行，或暂时关闭 Administrator Protection 后重试。首次提权需要 Windows Hello/PIN。
-- 单实例键按当前用户名生成，SMAA 下提权与未提权实例可能互相看不见；目前不主动以管理员身份运行主程序，因此正常使用不受影响，若手动“以管理员身份运行”再启动第二个实例，可能出现双实例，退出其中一个即可。
+- Administrator Protection 用独立的管理员账户（SMAA）执行提权，标准用户与提权进程不再共享 `%TEMP%` 与用户目录。提权助手的结果文件现在放在 `%ProgramData%\NeoJiYuTrainer\Elevation`，目录 DACL 显式授权 SYSTEM、Administrators 与当前用户，SMAA 写回与主程序读取都不再依赖 `%TEMP%`；首次提权需要 Windows Hello/PIN。若 ProgramData 不可写，程序退回系统临时目录并写 WARNING 日志。
+- 单实例键按登录会话 ID（`ProcessIdToSessionId`）生成，同一交互会话里的 SMAA 提权实例与标准用户实例共用一个键；本地套接字使用 `OtherAccessOption`，让另一个账户也能唤醒已有窗口，跨会话仍按会话 ID 隔离。
 
 ### Qt 与界面
 

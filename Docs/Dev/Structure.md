@@ -87,6 +87,7 @@ NeoJiYuTrainer/
 |   |   `-- Logs/
 |   |       |-- Cli.py              # 无 Qt 的命令行日志
 |   |       |-- Levels.py           # 日志等级、规范名与构建变体阈值
+|   |       |-- Rotation.py         # 日志文件 5 MB 轮转与单备份
 |   |       `-- Runtime.py          # 核心模块的轻量日志出口
 |   `-- Resources/
 |       |-- Icons/App.svg           # 唯一静态图标源
@@ -226,7 +227,7 @@ NeoJiYuTrainer/
 | `Packets/` | `Constants.py` 保存报文数组和命令表，`Codec.py` 负责构造、编码与分片；`BlueScreen.py` 临时托管蓝屏脚本；不负责界面。 |
 | `System/Net/` | 目标解析、本机地址、UDP 发送、ICMP/ARP 探测与送达结果；结果数据在 `Data.py`。`Native.py` 是 `NeoJiYuTrainerNet` 编译出的 `NeoJiYuTrainerNetX64.dll` 的封装：UDP 的“地址 × 报文”内层循环与 ARP 并发都在 C++ 里，Python 只负责轮次、间隔、进度与取消；`Scanner.py` 只做地址展开与转发，`Udp.py` 的循环轮次仍由 `_iter_rounds` 控制，`send_tracked` 与 `Reachability.py` 的单点探测保持纯 socket 实现。 |
 | `System/Windows/` | Windows 命令、进程枚举与结束、端口表、提权助手、启动特权、热键解析与可选内核驱动接口。进程与端口直接走 `kernel32` 与 `iphlpapi`，不依赖 `tasklist` / `netstat` 的文本输出。`Guard.py` 负责课堂防护 DLL 的注入、策略与远程命令共享内存，扩展位（`GUARD_EXT_*`）承载失联强杀、隐藏状态窗、禁用看门狗、自动强杀、AllowAllRunOp 与 BandAllRunOp 六类开关，心跳共享内存供界面判断是否与学生端失联；注入本身有三种投递路径（`CreateRemoteThread`、`NtCreateThreadEx`、`QueueUserAPC`），由设置里的 `core/app/inject_mode` 选择，线程 APC 那条路因为没有线程句柄可等，改为轮询模块表确认 DLL 是否真的加载；`DriverLoader.py` 封装 `sc.exe`、IOCTL 与 Windows Driver Policy 查询，不在导入时加载驱动，`Kernel.py` 只是上游遗留的宿主 DLL 封装，未通过它加载驱动时 `kernel_kill` 直接走 JiyuGuard；`Relaunch.py` 用 `-r1`/`-r2`/`-r3` 重新拉起主程序，让新进程知道是怎么重新起来的；`Hotkey.py` 只做文本解析，不创建窗口或消息循环；`AntiVirus.py` 按进程名识别常见安全软件，命中时由界面决定本次运行不加载驱动（对应上游的 `CheckAntiVirusSoftware`），它本身不结束任何进程。 |
-| `Shared/` | JSONC、设置存储、数据路径、构建信息、版本与日志基础；不依赖界面功能。`Logs/Runtime.py` 是核心模块的日志出口，界面启动时接到 `LogStore`，命令行接到 `CliLog`，核心代码不必依赖 Qt 或命令行日志对象。 |
+| `Shared/` | JSONC、设置存储、数据路径、构建信息、版本与日志基础；不依赖界面功能。`Logs/Runtime.py` 是核心模块的日志出口，界面启动时接到 `LogStore`，命令行接到 `CliLog`，核心代码不必依赖 Qt 或命令行日志对象；`Logs/Rotation.py` 在日志超过 5 MB 时把它改名为 `.1`，只保留一个备份。 |
 | `Resources/` | 仅放静态资源。图标源为 `Icons/App.svg`；`Native/` 放课堂防护的 x86/x64 DLL、可选内核驱动 `Driver/JiYuGuardDriver.sys` 与上游许可证。运行时通过 `Shared/Resources.py` 的 `resource_path()` 统一定位源码与解包目录，Qt 图标由界面项目的 `Resources.py` 适配。 |
 | `NeoJiYuTrainerHooks/` | 独立原生项目：防护 Hook、课堂窗口修复、输入拦截、远程命令与广播窗口菜单。DLL 还负责上游的显示时窗口化、ESC 退出假全屏、TDDesk/版本布局、状态窗日志与备用杀死、失联三选一，以及 BandAllRunOp 静默拒绝。`Hooks.cpp` 管注入、策略与防护钩子；`NeoJiYuTrainerHooks.cpp` 管课堂窗口，对应上游 `FixWindow`/`FakeFull`/`ManualTop`，导出 `JiyuWindowRefresh`/`Repair`/`SetTopmost`/`SetFakeFull`/`Version`，与桌面端通过 `Local\JiyuGuardWindow_<pid>` 共享内存交换窗口记录与开关（布局见 `NeoJiYuTrainerHooks.h`）。由 `Build.bat` 单独构建，产物由 `Pack/` 收集进 `Resources/Native/`；Python 侧只通过 `Guard.py` 的注入与 `Classroom/Windows.py` 的共享内存协议交互，窗口不再有进程内实现。`disasm-lib`、`mhook` 是第三方裸源码，原样保留。编译器不打在宿主机上，装在 `Pack/Dockerfile.native` 建出来的 `jiyu-native` 容器里。 |
 | `NeoJiYuTrainerNet/` | 独立原生项目：UDP 批量发送与 ARP 主动扫描，对应上游 `JyUdpAttack.cpp` 与 `NetUtils.cpp`。`SendBatch` 复用同一个 socket、按轮次 `Sleep`，`ScanNetworkIP` 按上游做法每 10 个地址一个线程、用 `SendARP` 取 MAC。导出 `JiyuNetSend`/`JiyuNetSendBatch`/`JiyuNetScanARP`/`JiyuNetVersion`，由 `Build.bat` 单独构建成 `NeoJiYuTrainerNetX64.dll`/`NeoJiYuTrainerNetX86.dll`，产物由 `Pack/` 收集进 `Resources/Native/`；Python 侧只通过 `System/Net/Native.py` 调用，缺少 DLL 时给出中文提示而不是静默失败。与 Hook DLL 共用同一个 `jiyu-native` 容器。 |
