@@ -516,7 +516,7 @@ class ClassroomService:
             return
         for request in requests:
             if self._remote_allow_all:
-                self._guard.resolve_remote(request.index, True)
+                self._guard.resolve_remote(request.index, True, request.generation)
                 continue
             self._show_remote_dialog(request)
             return
@@ -535,7 +535,7 @@ class ClassroomService:
             allowed = bool(dialog.exec())
             if self._guard is None:
                 return
-            self._guard.resolve_remote(request.index, allowed)
+            self._guard.resolve_remote(request.index, allowed, request.generation)
             if allowed and allow_all.isChecked():
                 self._remote_allow_all = True
             self.window.logs.info(
@@ -546,7 +546,7 @@ class ClassroomService:
         except Exception as error:
             self.window.logs.error(CATEGORY, "处理远程命令请求失败", str(error))
             if self._guard is not None:
-                self._guard.resolve_remote(request.index, False)
+                self._guard.resolve_remote(request.index, False, request.generation)
         finally:
             self._remote_dialog_open = False
 

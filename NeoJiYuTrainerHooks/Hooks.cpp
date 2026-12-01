@@ -266,6 +266,7 @@ HOOKPROC g_saved_keyboard_proc = nullptr;
 HANDLE g_remote_mapping = nullptr;
 JiyuGuardRemoteHeader* g_remote_header = nullptr;
 JiyuGuardRemoteEntry* g_remote_entries = nullptr;
+volatile LONG g_remote_generation = 0;
 
 // 伪句柄：极域拿到的不是真实 HHOOK，真正 hook 由本 DLL 持有。
 const ULONG_PTR kPseudoMouseHook = 0x0001;
@@ -1948,8 +1949,10 @@ bool RequestRemoteCommand(LPCWSTR application, LPCWSTR command_line) {
     JiyuGuardRemoteEntry* slot = nullptr;
     for (unsigned int index = 0; index < JIYU_GUARD_REMOTE_SLOTS; ++index) {
         JiyuGuardRemoteEntry* candidate = &g_remote_entries[index];
+        // 先占 RESERVED，写完命令内容再发布 PENDING，避免桌面端读到
+        // 上一条命令或半截内容。
         if (InterlockedCompareExchange(&candidate->state,
-                                       JIYU_GUARD_REMOTE_PENDING,
+                                       JIYU_GUARD_REMOTE_RESERVED,
                                        JIYU_GUARD_REMOTE_EMPTY) ==
             JIYU_GUARD_REMOTE_EMPTY) {
             slot = candidate;
@@ -1961,28 +1964,42 @@ bool RequestRemoteCommand(LPCWSTR application, LPCWSTR command_line) {
         return false;
     }
 
+    const LONG generation = InterlockedIncrement(&g_remote_generation);
     slot->process_id = GetCurrentProcessId();
     slot->command_length = 0;
     wcsncpy_s(slot->command, text, _TRUNCATE);
     slot->command_length = static_cast<unsigned int>(wcslen(slot->command));
+    slot->generation = static_cast<unsigned int>(generation);
+    slot->resolve_generation = 0;
     MemoryBarrier();
+    InterlockedExchange(&slot->state, JIYU_GUARD_REMOTE_PENDING);
 
     const DWORD started = GetTickCount();
     while (GetTickCount() - started < 30000) {
-        LONG state = slot->state;
-        if (state == JIYU_GUARD_REMOTE_ALLOW) {
+        const LONG state = slot->state;
+        MemoryBarrier();
+        if (state == JIYU_GUARD_REMOTE_ALLOW ||
+            state == JIYU_GUARD_REMOTE_DENY) {
+            // 旧对话框的决定可能写在复用后的槽位上；只接受与本次请求
+            // generation 匹配的回写。
+            if (slot->generation != static_cast<unsigned int>(generation) ||
+                slot->resolve_generation != static_cast<unsigned int>(generation)) {
+                Sleep(25);
+                continue;
+            }
             InterlockedExchange(&slot->state, JIYU_GUARD_REMOTE_EMPTY);
-            return true;
-        }
-        if (state == JIYU_GUARD_REMOTE_DENY) {
-            InterlockedExchange(&slot->state, JIYU_GUARD_REMOTE_EMPTY);
+            if (state == JIYU_GUARD_REMOTE_ALLOW) {
+                return true;
+            }
             SetLastError(ERROR_ACCESS_DENIED);
             return false;
         }
         Sleep(25);
     }
-    InterlockedCompareExchange(&slot->state, JIYU_GUARD_REMOTE_EMPTY,
-                               JIYU_GUARD_REMOTE_PENDING);
+    const LONG current = slot->state;
+    if (slot->generation == static_cast<unsigned int>(generation)) {
+        InterlockedCompareExchange(&slot->state, JIYU_GUARD_REMOTE_EMPTY, current);
+    }
     SetLastError(ERROR_ACCESS_DENIED);
     return false;
 }
