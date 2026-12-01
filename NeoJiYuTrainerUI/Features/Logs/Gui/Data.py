@@ -21,6 +21,7 @@ from NeoJiYuTrainer.Features.Logs.Data import (
 )
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
+from NeoJiYuTrainer.Shared.Logs.Rotation import rotate_if_needed
 
 
 class LogStore(QObject):
@@ -46,6 +47,7 @@ class LogStore(QObject):
         self._pending_notifications = deque()
         self._draining_notifications = False
         self._notificationReady.connect(self._drain_notifications)
+        self._lines_since_rotate = 0
         self.log_path = log_path
         self.storage_error = ""
         self.entries = deque(maxlen=limit)
@@ -189,6 +191,13 @@ class LogStore(QObject):
                     self._file_handle = handle
                 handle.write(entry.as_text() + "\n")
                 handle.flush()
+                # 每 100 条检查一次大小，避免每条日志都 stat；超过上限后
+                # 关闭句柄改名为 .1，下一条记录自动写新文件。
+                self._lines_since_rotate += 1
+                if self._lines_since_rotate >= 100:
+                    self._lines_since_rotate = 0
+                    self._close_file()
+                    rotate_if_needed(self._log_path)
             except OSError as error:
                 self.storage_error = "运行日志保存失败：%s" % error
                 self._close_file()

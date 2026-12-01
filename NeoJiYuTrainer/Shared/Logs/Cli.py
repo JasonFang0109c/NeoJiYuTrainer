@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared.Logs.Levels import allows, normalize
+from NeoJiYuTrainer.Shared.Logs.Rotation import rotate_if_needed
 
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 DEFAULT_CATEGORY = "命令行"
@@ -36,6 +37,7 @@ class CliLog:
         self._path = Path(path) if path is not None else None
         self._category = category
         self._handle = None
+        self._lines_since_rotate = 0
         self.storage_error = ""
 
     @property
@@ -169,6 +171,11 @@ class CliLog:
                 self._handle = handle
             handle.write(text + "\n")
             handle.flush()
+            self._lines_since_rotate += 1
+            if self._lines_since_rotate >= 100:
+                self._lines_since_rotate = 0
+                self.close()
+                rotate_if_needed(self._path)
         except OSError as error:
             self.storage_error = "命令行日志保存失败：%s" % error
             self.close()
