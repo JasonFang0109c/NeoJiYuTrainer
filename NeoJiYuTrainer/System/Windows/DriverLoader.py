@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import struct
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import winreg
 from dataclasses import dataclass
 from pathlib import Path
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
 DEVICE_PATH = r"\\.\JiyuGuard"
@@ -25,6 +27,10 @@ ERROR_SERVICE_ALREADY_RUNNING = 1056
 ERROR_SERVICE_DOES_NOT_EXIST = 1060
 ERROR_SERVICE_MARKED_FOR_DELETE = 1072
 SERVICE_KEY = rf"SYSTEM\CurrentControlSet\Services\{SERVICE_NAME}"
+# Windows Driver Policy（26H2 起内置）的审核与强制策略 GUID。来源：
+# Microsoft Support《The Windows Driver Policy》，用 CiTool -lp -json 查询。
+DRIVER_POLICY_AUDIT = "784c4414-79f4-4c32-a6a5-f0fb42a51d0d"
+DRIVER_POLICY_ENFORCE = "8f9cb695-5d48-48d6-a329-7202b44607e3"
 
 
 def ctl_code(function: int) -> int:
@@ -98,6 +104,71 @@ def available(sys_path: Path | None = None) -> bool:
     return sys.platform == "win32" and Path(sys_path or default_driver_path()).is_file()
 
 
+def windows_driver_policy():
+    """读取 Windows Driver Policy 的状态。
+
+    26H2 起系统内置该策略：审核模式只记录事件（3076），强制模式会阻止
+    未通过 WHCP 签名的驱动加载（3077）。策略 GUID 来自 Microsoft Support
+    的《The Windows Driver Policy》，用系统自带 ``CiTool.exe -lp -json`` 查询。
+
+    Returns:
+        str: ``enforced``、``audit``、``absent`` 或 ``unknown``；``unknown``
+        表示查询命令不可用或输出无法解析。
+    """
+    if sys.platform != "win32":
+        return "unknown"
+    try:
+        completed = subprocess.run(
+            ["CiTool.exe", "-lp", "-json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if completed.returncode != 0:
+        return "unknown"
+    try:
+        payload = json.loads((completed.stdout or "").lstrip("﻿"))
+    except ValueError:
+        return "unknown"
+    policies = payload.get("Policies") if isinstance(payload, dict) else None
+    if not isinstance(policies, list):
+        return "unknown"
+    states = {}
+    for policy in policies:
+        if not isinstance(policy, dict):
+            continue
+        identifier = str(policy.get("PolicyID", "")).strip("{}").lower()
+        enforced = bool(policy.get("IsEnforced"))
+        authorized = policy.get("IsAuthorized", True)
+        states[identifier] = enforced and bool(authorized)
+    if states.get(DRIVER_POLICY_ENFORCE):
+        return "enforced"
+    if states.get(DRIVER_POLICY_AUDIT):
+        return "audit"
+    return "absent"
+
+
+def driver_policy_note():
+    """返回驱动策略状态对应的中文提示，没有风险时返回空串。"""
+    state = windows_driver_policy()
+    if state == "enforced":
+        return (
+            "Windows 驱动策略处于强制模式：未通过 WHCP 签名的驱动会被阻止加载，"
+            "自签名测试驱动需要关闭该策略或改用正式签名。"
+        )
+    if state == "audit":
+        return (
+            "Windows 驱动策略处于审核模式：自签名测试驱动暂时可用，"
+            "系统满足 250 小时与 3 次重启后会转为强制模式。"
+        )
+    return ""
+
+
 class DriverSession:
     """安装、打开并控制 JiyuGuard 驱动。
 
@@ -119,7 +190,15 @@ class DriverSession:
             errors="replace",
             check=False,
         )
-        return completed.returncode, (completed.stdout or "") + (completed.stderr or "")
+        code = completed.returncode
+        output = (completed.stdout or "") + (completed.stderr or "")
+        runtime.debug(
+            "驱动",
+            "执行 sc.exe",
+            "参数：%s；退出码：%d；输出：%s"
+            % (" ".join(args[:2]), code, output.strip()[:500]),
+        )
+        return code, output
 
     def service_state(self) -> str:
         """返回 stopped/running/absent 之一。"""
@@ -161,14 +240,22 @@ class DriverSession:
 
     def install(self) -> None:
         """创建并启动内核服务。"""
+        runtime.info("驱动", "安装并启动驱动服务", "文件：%s" % self.sys_path)
         if self.service_state() == "absent":
             self._create_service()
         code, output = self._run_sc("start", SERVICE_NAME)
         if code != 0 and str(ERROR_SERVICE_ALREADY_RUNNING) not in output:
-            raise OSError(f"启动驱动服务失败：{output.strip()}")
+            note = driver_policy_note()
+            message = "启动驱动服务失败：%s" % output.strip()
+            if note:
+                message += "（%s）" % note
+            runtime.error("驱动", "驱动服务启动失败", message)
+            raise OSError(message)
+        runtime.info("驱动", "驱动服务已启动")
 
     def uninstall(self) -> None:
         """停止并删除内核服务。"""
+        runtime.info("驱动", "停止并卸载驱动服务")
         self._run_sc("stop", SERVICE_NAME)
         code, output = self._run_sc("delete", SERVICE_NAME)
         if code != 0 and str(ERROR_SERVICE_DOES_NOT_EXIST) not in output:
@@ -177,6 +264,7 @@ class DriverSession:
                 return
             raise OSError(f"删除驱动服务失败：{output.strip()}")
         self._force_delete_service_key()
+        runtime.info("驱动", "驱动服务已卸载")
 
     def _open(self) -> int:
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

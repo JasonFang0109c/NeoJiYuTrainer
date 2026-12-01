@@ -54,7 +54,7 @@ from NeoJiYuTrainer.Features.Settings.Service import (
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir, portable_log_path
 from NeoJiYuTrainer.System.Windows import AntiVirus as antivirus
 from NeoJiYuTrainer.System.Windows import Relaunch
-from NeoJiYuTrainer.System.Windows.DriverLoader import DriverSession
+from NeoJiYuTrainer.System.Windows.DriverLoader import DriverSession, driver_policy_note
 from NeoJiYuTrainerUI.Features.About.Gui.Page import AboutPage
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
     ClassroomGuardPage,
@@ -424,8 +424,10 @@ class MainWindow(FluentWindow):
                 self._driver_session.kill(int(pid))
                 self.logs.info("驱动", "已强杀进程", "PID：%d" % int(pid))
         except (OSError, ValueError) as error:
-            self.logs.error("驱动", "操作失败", str(error))
-            self._notify("驱动操作失败", str(error))
+            note = driver_policy_note()
+            detail = "%s（%s）" % (error, note) if note else str(error)
+            self.logs.error("驱动", "操作失败", detail)
+            self._notify("驱动操作失败", detail)
 
     def _antivirus_products(self):
         """返回命中的安全软件；对应项关掉时返回空表，不做进程枚举。"""
@@ -468,7 +470,10 @@ class MainWindow(FluentWindow):
             session.open()
             session.protect(os.getpid())
         except OSError as error:
-            self.logs.warning("驱动", "启动自保护失败", str(error))
+            note = driver_policy_note()
+            self.logs.warning(
+                "驱动", "启动自保护失败", "%s%s" % (error, "；" + note if note else "")
+            )
             return
         self._driver_session = session
         self.logs.info("驱动", "启动自保护已启用", "PID：%d" % os.getpid())

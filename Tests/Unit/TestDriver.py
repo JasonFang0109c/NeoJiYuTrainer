@@ -1,5 +1,6 @@
 """JiyuGuard 驱动用户态接口测试。"""
 
+import json
 import struct
 import tempfile
 import unittest
@@ -143,6 +144,48 @@ class DriverProtocolTests(unittest.TestCase):
         ):
             session.uninstall()
         force.assert_called_once_with()
+
+
+class DriverPolicyTests(unittest.TestCase):
+    """Windows Driver Policy 状态解析。"""
+
+    def _policy(self, identifier, *, enforced=True, authorized=True):
+        return {
+            "PolicyID": "{%s}" % identifier,
+            "IsEnforced": enforced,
+            "IsAuthorized": authorized,
+        }
+
+    def _run(self, policies, returncode=0, stdout=None):
+        payload = {"Policies": policies}
+        completed = unittest.mock.MagicMock()
+        completed.returncode = returncode
+        completed.stdout = stdout if stdout is not None else json.dumps(payload)
+        return patch.object(driver.subprocess, "run", return_value=completed)
+
+    def test_detects_enforcement_mode(self):
+        with self._run([self._policy(driver.DRIVER_POLICY_ENFORCE)]):
+            self.assertEqual(driver.windows_driver_policy(), "enforced")
+
+    def test_detects_audit_mode(self):
+        with self._run([self._policy(driver.DRIVER_POLICY_AUDIT)]):
+            self.assertEqual(driver.windows_driver_policy(), "audit")
+
+    def test_reports_absent_when_policy_missing(self):
+        with self._run([self._policy("11111111-1111-1111-1111-111111111111")]):
+            self.assertEqual(driver.windows_driver_policy(), "absent")
+
+    def test_unknown_when_citool_unavailable(self):
+        with patch.object(driver.subprocess, "run", side_effect=OSError("missing")):
+            self.assertEqual(driver.windows_driver_policy(), "unknown")
+
+    def test_unknown_when_output_is_not_json(self):
+        with self._run([], stdout="not json"):
+            self.assertEqual(driver.windows_driver_policy(), "unknown")
+
+    def test_policy_note_explains_enforcement(self):
+        with self._run([self._policy(driver.DRIVER_POLICY_ENFORCE)]):
+            self.assertIn("强制模式", driver.driver_policy_note())
 
 
 if __name__ == "__main__":
