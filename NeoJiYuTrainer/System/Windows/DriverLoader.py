@@ -266,7 +266,12 @@ class DriverSession:
     def uninstall(self) -> None:
         """停止并删除内核服务。"""
         runtime.info("驱动", "停止并卸载驱动服务")
-        self._run_sc("stop", SERVICE_NAME)
+        stop_code, stop_output = self._run_sc("stop", SERVICE_NAME)
+        if stop_code != 0 and not any(
+            str(code) in stop_output
+            for code in (ERROR_SERVICE_DOES_NOT_EXIST, 1062)  # 1062：服务未启动
+        ):
+            raise OSError(f"停止驱动服务失败：{stop_output.strip()}")
         code, output = self._run_sc("delete", SERVICE_NAME)
         if code != 0 and str(ERROR_SERVICE_DOES_NOT_EXIST) not in output:
             if str(ERROR_SERVICE_MARKED_FOR_DELETE) in output:
