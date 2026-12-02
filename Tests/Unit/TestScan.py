@@ -85,6 +85,36 @@ class ScanTests(unittest.TestCase):
             scanner.scan_hosts(["10.0.0.1"])
 
 
+class ScanAdapterTests(unittest.TestCase):
+    def test_scan_uses_adapter_for_the_requested_subnet(self):
+        calls = []
+
+        def fake_scan(targets, local_ip=None, progress=None, cancel=None):
+            calls.append(local_ip)
+            return []
+
+        with (
+            mock.patch(
+                "NeoJiYuTrainer.System.Net.Local.detect_local_ip",
+                return_value="10.20.30.40",
+            ) as detect,
+            mock.patch.object(scanner.Native, "scan", side_effect=fake_scan),
+        ):
+            scanner.scan("10.20.30.1", "10.20.30.20")
+        detect.assert_called_once_with("10.20.30.1")
+        self.assertEqual(calls, ["10.20.30.40"])
+
+    def test_one_end_is_completed_in_the_same_slash_24(self):
+        self.assertEqual(
+            scan_service.complete_range("10.20.30.5", None),
+            ("10.20.30.5", "10.20.30.254"),
+        )
+        self.assertEqual(
+            scan_service.complete_range(None, "10.20.30.9"),
+            ("10.20.30.1", "10.20.30.9"),
+        )
+
+
 class ScanCliTests(unittest.TestCase):
     def test_arguments_default_to_none(self):
         from NeoJiYuTrainer.Start import Parser as cli_parser

@@ -28,6 +28,17 @@ def default_range(target=None):
     )
 
 
+def complete_range(start=None, end=None, target=None):
+    """只给一端时补成同一 /24 的另一端，两端都缺时用本机网段。"""
+    if not start and not end:
+        return default_range(target)
+    if start and not end:
+        return start, start.rsplit(".", 1)[0] + ".254"
+    if end and not start:
+        return end.rsplit(".", 1)[0] + ".1", end
+    return start, end
+
+
 def scan(start, end, progress=None, cancel=None):
     """扫描起止地址之间的主机。
 

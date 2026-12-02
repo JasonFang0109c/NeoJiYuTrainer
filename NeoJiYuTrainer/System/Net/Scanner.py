@@ -81,15 +81,20 @@ def scan(start=None, end=None, progress=None, cancel=None):
     Returns:
         dict: ``hosts`` 为扫描结果，``total`` 为展开后的地址数量。
     """
-    if start is None or end is None:
-        from NeoJiYuTrainer.System.Net.Local import detect_local_ip
+    from NeoJiYuTrainer.System.Net.Local import detect_local_ip
 
-        prefix = detect_local_ip().rsplit(".", 1)[0]
+    # 有明确范围时按范围内的地址挑出口网卡：多网卡机器上默认路由可能是
+    # 以太网/虚拟网卡，而用户想扫的是 Wi-Fi 网段，选错网卡会让 254 次
+    # SendARP 全部无响应。
+    target = start or end
+    local_ip = detect_local_ip(target)
+    if start is None or end is None:
+        prefix = local_ip.rsplit(".", 1)[0]
         start = start or "%s.%d" % (prefix, FIRST_OCTET)
         end = end or "%s.%d" % (prefix, LAST_OCTET)
     hosts = expand_range(start, end)
     return {
-        "hosts": scan_hosts(hosts, progress=progress, cancel=cancel),
+        "hosts": scan_hosts(hosts, progress=progress, cancel=cancel, local_ip=local_ip),
         "total": len(hosts),
     }
 
