@@ -47,35 +47,16 @@ class DriverProtocolTests(unittest.TestCase):
 
     def test_kernel_kill_opens_and_closes_session(self):
         fake = unittest.mock.MagicMock()
-        with (
-            patch.object(driver, "DriverSession", return_value=fake),
-            patch("NeoJiYuTrainer.System.Windows.Kernel.available", return_value=False),
-        ):
+        with patch.object(driver, "DriverSession", return_value=fake):
             self.assertTrue(driver.kernel_kill(123, 9))
         fake.open.assert_called_once_with()
         fake.kill.assert_called_once_with(123, 9)
         fake.close.assert_called_once_with()
 
-    def test_kernel_kill_falls_back_when_legacy_layer_not_ready(self):
-        fake = unittest.mock.MagicMock()
-        legacy = unittest.mock.MagicMock()
-        legacy.ready.return_value = False
-        with (
-            patch.object(driver, "DriverSession", return_value=fake),
-            patch("NeoJiYuTrainer.System.Windows.Kernel.available", return_value=True),
-            patch("NeoJiYuTrainer.System.Windows.Kernel.ready", legacy.ready),
-        ):
-            self.assertTrue(driver.kernel_kill(123, 9))
-        fake.open.assert_called_once_with()
-        fake.kill.assert_called_once_with(123, 9)
-
     def test_kernel_kill_returns_false_when_driver_missing(self):
         fake = unittest.mock.MagicMock()
         fake.open.side_effect = OSError("missing")
-        with (
-            patch.object(driver, "DriverSession", return_value=fake),
-            patch("NeoJiYuTrainer.System.Windows.Kernel.available", return_value=False),
-        ):
+        with patch.object(driver, "DriverSession", return_value=fake):
             self.assertFalse(driver.kernel_kill(123))
         fake.kill.assert_not_called()
         fake.close.assert_called_once_with()

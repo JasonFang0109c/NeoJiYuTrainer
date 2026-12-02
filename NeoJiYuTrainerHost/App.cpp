@@ -1,9 +1,8 @@
-// 无界面宿主：实现上游 App.cpp 里与内核驱动相关的这部分。
+// 无界面宿主：提供课堂助手需要的消息循环、隐藏窗口与日志。
 #include "App.h"
 
 #include <shellapi.h>
 
-#include "DriverLoader.h"
 #include "TrainerWorker.h"
 
 #include <vector>

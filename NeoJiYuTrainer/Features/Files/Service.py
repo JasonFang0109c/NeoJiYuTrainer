@@ -2,15 +2,15 @@
 
 import secrets
 from contextlib import suppress
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from math import isfinite
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import Event, Lock
 from time import monotonic
 from urllib.parse import urlsplit
 
 from NeoJiYuTrainer.Packets.Codec import pkg_sendlist
 from NeoJiYuTrainer.Packets.Constants import COMMAND_MAX_BYTES
+from NeoJiYuTrainer.Shared.HttpServer import HostedHttpServer
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.System.Net.Local import detect_local_ip, validate_listen_ip
 from NeoJiYuTrainer.System.Net.Targets import count_targets, get_ip
@@ -221,96 +221,7 @@ def _validate_transfer_request(target, port):
     return port
 
 
-class _FileTransferRequestHandler(BaseHTTPRequestHandler):
-    # 响应带 Content-Length 并主动断开，目标端读完即可结束，不必维持长连接。
-    protocol_version = "HTTP/1.0"
-
-    def log_message(self, format, *args):
-        # 覆盖掉 http.server 默认的访问日志，避免刷屏干扰命令行输出。
-        return
-
-    def do_GET(self):
-        transfer = self.server.transfer
-        segments = [part for part in urlsplit(self.path).path.split("/") if part]
-        if len(segments) >= 2 and segments[0] == "b" and segments[1] == transfer.token:
-            runtime.debug(
-                "文件传送", "目标请求引导脚本", "客户端：%s" % (self.client_address[0],)
-            )
-            transfer.mark_requested("script")
-            # cmd.exe 会把 UTF-8 BOM 当成命令首字符，导致 chcp/@echo 失效；
-            # 脚本自己已经 chcp 65001，这里写不带 BOM 的 UTF-8。
-            body = transfer.bootstrap_script.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        if len(segments) >= 2 and segments[0] == "f" and segments[1] == transfer.token:
-            index = 0
-            if len(segments) >= 3:
-                try:
-                    index = int(segments[2])
-                except ValueError:
-                    self.send_error(404)
-                    return
-            transfer.mark_requested("file")
-            runtime.debug(
-                "文件传送",
-                "目标请求文件",
-                "客户端：%s；序号：%d" % (self.client_address[0], index),
-            )
-            self._send_file(transfer, index)
-            return
-        self.send_error(404)
-
-    def _send_file(self, transfer, index=0):
-        if not 0 <= index < len(transfer.sources):
-            self.send_error(404)
-            return
-        source = transfer.sources[index][0]
-        total = transfer.completed_before(index)
-        try:
-            size = source.stat().st_size
-        except OSError:
-            self.send_error(404)
-            return
-        self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(size))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Disposition", "attachment")
-        self.end_headers()
-        sent = 0
-        try:
-            with source.open("rb") as stream:
-                while True:
-                    chunk = stream.read(64 * 1024)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    sent += len(chunk)
-                    transfer.report_progress(total + sent, None)
-        except OSError as error:
-            runtime.warning(
-                "文件传送", "目标下载中断", "文件：%s；原因：%s" % (source.name, error)
-            )
-            transfer.fail("目标下载中断：%s" % error)
-            return
-        if sent == size:
-            runtime.debug(
-                "文件传送",
-                "文件下载完成",
-                "文件：%s；字节：%d；客户端：%s"
-                % (source.name, sent, self.client_address[0]),
-            )
-            transfer.complete_file(index)
-        else:
-            transfer.fail("文件传送不完整")
-
-
-class FileTransferServer:
+class FileTransferServer(HostedHttpServer):
     """临时 HTTP 文件服务：目标电脑通过它下载脚本与待传送文件。
 
     Attributes:
@@ -345,26 +256,103 @@ class FileTransferServer:
         self._progress_value = -1
         self._lock = Lock()
         self._served = set()
-        self.httpd = ThreadingHTTPServer((bind_host, port), _FileTransferRequestHandler)
-        self.httpd.transfer = self
-        self.httpd.daemon_threads = True
-        self.thread = Thread(target=self.httpd.serve_forever, daemon=True)
+        super().__init__(bind_host=bind_host, port=port, handler=self.handle)
 
     @property
     def port(self):
         """临时 HTTP 服务实际监听的端口，端口 0 构造时由系统分配。"""
-        return self.httpd.server_address[1]
+        return super().port
 
     def start(self):
         """启动 HTTP 服务线程，调用前已完成端口绑定。"""
-        self.thread.start()
+        return super().start()
 
     def stop(self):
         """停止 HTTP 服务并释放端口，可重复调用。"""
-        if self.thread.is_alive():
-            self.httpd.shutdown()
-            self.thread.join(timeout=2)
-        self.httpd.server_close()
+        self.close()
+
+    def handle(self, request):
+        """按 URL 返回引导脚本或文件。"""
+        segments = [part for part in urlsplit(request.path).path.split("/") if part]
+        if len(segments) >= 2 and segments[0] == "b" and segments[1] == self.token:
+            runtime.debug(
+                "文件传送",
+                "目标请求引导脚本",
+                "客户端：%s" % (request.client_address[0],),
+            )
+            self.mark_requested("script")
+            # cmd.exe 会把 UTF-8 BOM 当成命令首字符，导致 chcp/@echo 失效；
+            # 脚本自己已经 chcp 65001，这里写不带 BOM 的 UTF-8。
+            body = self.bootstrap_script.encode("utf-8")
+            request.send_response(200)
+            request.send_header("Content-Type", "text/plain; charset=utf-8")
+            request.send_header("Content-Length", str(len(body)))
+            request.send_header("Cache-Control", "no-store")
+            request.end_headers()
+            request.wfile.write(body)
+            return
+        if len(segments) >= 2 and segments[0] == "f" and segments[1] == self.token:
+            index = 0
+            if len(segments) >= 3:
+                try:
+                    index = int(segments[2])
+                except ValueError:
+                    request.send_error(404)
+                    return
+            self.mark_requested("file")
+            runtime.debug(
+                "文件传送",
+                "目标请求文件",
+                "客户端：%s；序号：%d" % (request.client_address[0], index),
+            )
+            self._send_file(request, index)
+            return
+        request.send_error(404)
+
+    def _send_file(self, request, index=0):
+        """把第 index 个文件流式写给目标。"""
+        if not 0 <= index < len(self.sources):
+            request.send_error(404)
+            return
+        source = self.sources[index][0]
+        total = self.completed_before(index)
+        try:
+            size = source.stat().st_size
+        except OSError:
+            request.send_error(404)
+            return
+        request.send_response(200)
+        request.send_header("Content-Type", "application/octet-stream")
+        request.send_header("Content-Length", str(size))
+        request.send_header("Cache-Control", "no-store")
+        request.send_header("Content-Disposition", "attachment")
+        request.end_headers()
+        sent = 0
+        try:
+            with source.open("rb") as stream:
+                while True:
+                    chunk = stream.read(64 * 1024)
+                    if not chunk:
+                        break
+                    request.wfile.write(chunk)
+                    sent += len(chunk)
+                    self.report_progress(total + sent, None)
+        except OSError as error:
+            runtime.warning(
+                "文件传送", "目标下载中断", "文件：%s；原因：%s" % (source.name, error)
+            )
+            self.fail("目标下载中断：%s" % error)
+            return
+        if sent == size:
+            runtime.debug(
+                "文件传送",
+                "文件下载完成",
+                "文件：%s；字节：%d；客户端：%s"
+                % (source.name, sent, request.client_address[0]),
+            )
+            self.complete_file(index)
+        else:
+            self.fail("文件传送不完整")
 
     def bootstrap_url(self, host):
         """返回目标下载引导脚本的地址。

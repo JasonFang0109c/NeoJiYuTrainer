@@ -2,9 +2,9 @@
 //
 // 上游这个头把界面、火车头（TrainerWorker）、UDP 攻击全塞进 JTApp，
 // 本项目把这些能力拆成各自的 DLL（JiYuTrainer / NeoJiYuTrainerHooks / NeoJiYuTrainerNet），
-// 所以这里只保留内核驱动这一层用得到的路径查询与日志、设置入口。
-// 宏名、类名、方法名与上游保持一致，复制过来的 DriverLoader.cpp / KernelUtils.cpp
-// 不改一行就能编译。
+// 所以这里只保留课堂助手与路径查询用得到的日志、设置入口。
+// 宏名、类名、方法名与上游保持一致，复制过来的 TrainerWorker.cpp
+// 可以直接使用。
 #pragma once
 
 #include "stdafx.h"

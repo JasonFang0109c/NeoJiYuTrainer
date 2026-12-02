@@ -7,8 +7,6 @@
 #include "StringHlp.h"
 #include "MsgCenter.h"
 #include "StringSplit.h"
-#include "DriverLoader.h"
-#include "KernelUtils.h"
 #include "SysHlp.h"
 #include "SettingHlp.h"
 #include "RegHlp.h"
@@ -285,18 +283,9 @@ bool TrainerWorkerInternal::Kill(bool autoWork)
 	}
 
 FORCEKILL:
-	if (XDriverLoaded() && MessageBox(hWndMain, L"普通无法结束极域，是否调用驱动结束极域？\n（驱动可能不稳定，请慎用。您也可以使用 PCHunter 等安全软件进行强杀）", L"JiYuTrainer - 提示", MB_ICONEXCLAMATION | MB_YESNO | MB_TOPMOST) == IDYES)
-	{
-		if (KForceKill(_StudentMainPid, &status)) {
-			_StudentMainPid = 0;
-			_StudentMainControlled = false;
-			UpdateState();
-			UpdateStudentMainInfo(!autoWork);
-			CloseHandle(hProcess);
-			return true;
-		}
-		else if(!autoWork) MessageBox(hWndMain, L"驱动也无法结束，请使用 PCHunter 结束它吧！", L"错误", MB_ICONEXCLAMATION);
-	}
+	// 旧的上游 JKRK 驱动层已删除；内核强杀由 Python 侧 DriverLoader.py
+	// 通过 JiyuGuard 设备完成，这里只记录用户态结束失败。
+	currentLogger->LogWarn(L"用户态结束学生端失败（PID %d），交由上层决定是否使用 JiyuGuard 驱动", _StudentMainPid);
 	CloseHandle(hProcess);
 	return false;
 }
@@ -543,18 +532,8 @@ bool TrainerWorkerInternal::KillProcess(DWORD pid, bool force)
 		}
 	}
 FORCEKILL:
-	if (XDriverLoaded())
-	{
-		if (KForceKill(_StudentMainPid, &status)) {
-			currentLogger->Log(L"进程 [%d] 强制结束成功", pid);
-			CloseHandle(hProcess);
-			return true;
-		}
-		else {
-			currentLogger->LogError2(L"驱动强制结束进程 [%d] 错误：0x%08X", pid);
-		}
-	}
-	else currentLogger->Log(L"驱动未加载，无法强制结束进程");
+	// 旧驱动层已删除；需要内核强杀时由上层 Python 用 JiyuGuard 设备处理。
+	currentLogger->LogWarn(L"用户态强制结束进程 [%d] 失败，交由上层决定是否使用 JiyuGuard 驱动", pid);
 	CloseHandle(hProcess);
 	return false;
 }
@@ -1040,7 +1019,35 @@ bool TrainerWorkerInternal::UnLoadAllVirus()
 }
 bool TrainerWorkerInternal::UnLoadNetFilterDriver()
 {
-	return MUnLoadDriverServiceWithMessage(L"TDNetFilter");
+	// 原先复用上游 DriverLoader.cpp 的 MUnLoadDriverServiceWithMessage；
+	// 该文件连同 JKRK 旧驱动层一起删除，这里直接走 SCM 停止并删除服务，
+	// 再清掉残留注册表键。失败原因由调用方界面提示。
+	SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+	if (manager == nullptr) {
+		currentLogger->LogError(L"解除网络控制失败：打开服务管理器错误 %d", GetLastError());
+		return false;
+	}
+	bool deleted = false;
+	SC_HANDLE service = OpenServiceW(
+		manager, L"TDNetFilter",
+		SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
+	if (service != nullptr) {
+		SERVICE_STATUS state = {};
+		ControlService(service, SERVICE_CONTROL_STOP, &state);
+		deleted = DeleteService(service) != FALSE;
+		CloseServiceHandle(service);
+	}
+	CloseServiceHandle(manager);
+	// DeleteService 只把服务标记为删除，注册表键会在最后句柄关闭后消失；
+	// 这里主动清理一次，避免服务管理器残留导致下次安装冲突。
+	if (RegDeleteTreeW(HKEY_LOCAL_MACHINE,
+	                   L"SYSTEM\\CurrentControlSet\\Services\\TDNetFilter") != ERROR_SUCCESS &&
+	    !deleted) {
+		currentLogger->LogError(L"解除网络控制失败：删除 TDNetFilter 服务与注册表键均未成功");
+		return false;
+	}
+	currentLogger->Log(L"已停止并删除 TDNetFilter 服务");
+	return true;
 }
 bool TrainerWorkerInternal::UnLoadJiYuProtectDriver()
 {

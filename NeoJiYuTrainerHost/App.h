@@ -1,8 +1,8 @@
-// 无界面的宿主实现：上游 App.cpp 里与内核驱动有关的那一小部分。
+// 无界面的宿主实现：提供课堂助手需要的消息循环、路径与日志。
 //
 // 上游 App.cpp 同时负责 Sciter 界面、资源解压与自安装，这里只保留
-// currentApp / currentLogger 两个全局对象和路径查询，供照搬过来的
-// DriverLoader.cpp、KernelUtils.cpp 使用。
+// currentApp / currentLogger 两个全局对象和路径查询，供
+// TrainerWorker.cpp 与 JiYuApi.cpp 使用。
 #pragma once
 
 #include "stdafx.h"
