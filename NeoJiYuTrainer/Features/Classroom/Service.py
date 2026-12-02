@@ -490,6 +490,10 @@ def guard_extend(data_dir=None):
     """
     advanced = advanced_options(data_dir)
     extend = 0
+    # 看门狗开启时允许上游的失联自动重启（forceKill 位）；显式禁用看门狗
+    # 后只保留三选一对话框，不再自动重启主程序。
+    if not advanced.get("disable_watchdog"):
+        extend |= guard.GUARD_EXT_FORCE_KILL
     if advanced.get("auto_force_kill"):
         extend |= guard.GUARD_EXT_AUTO_FORCE_KILL
     if advanced.get("disable_watchdog"):

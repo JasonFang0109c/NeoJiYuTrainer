@@ -88,6 +88,17 @@ class ClassroomServiceTests(OfflineCase):
             classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_ALLOW_RUN
         )
 
+    def test_disable_watchdog_controls_lost_auto_restart(self):
+        self.assertTrue(
+            classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_FORCE_KILL
+        )
+        settings_service.save_advanced_option(
+            settings_data.DISABLE_WATCHDOG_SETTINGS_KEY, True, self.data_dir
+        )
+        self.assertFalse(
+            classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_FORCE_KILL
+        )
+
     def test_save_and_reload_options(self):
         self.assertTrue(
             classroom.save_option(SETTINGS_AUTO_REPAIR, False, self.data_dir)["ok"]
