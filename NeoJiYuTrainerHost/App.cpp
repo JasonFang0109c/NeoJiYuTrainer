@@ -159,11 +159,9 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 	case WM_APP + 10:
 		return (g_hostWorker && g_hostWorker->AppointStudentMainLocation((LPCWSTR)lParam)) ? 1 : 0;
 	case WM_APP + 11:
-		if (g_hostWorker) g_hostWorker->RunOperation(TrainerWorkerOpForceUnLoadVirus);
-		return 1;
+		return (g_hostWorker && g_hostWorker->RunOperation(TrainerWorkerOpForceUnLoadVirus)) ? 1 : 0;
 	case WM_APP + 12:
-		if (g_hostWorker) g_hostWorker->RunOperation(TrainerWorkerOp5);
-		return 1;
+		return (g_hostWorker && g_hostWorker->RunOperation(TrainerWorkerOp5)) ? 1 : 0;
 	case WM_APP + 13:
 		PostQuitMessage(0);
 		return 1;

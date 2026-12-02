@@ -21,7 +21,7 @@ if /I "%ARCH%"=="x64" (
 if errorlevel 1 goto failed
 
 pushd "%SRC%"
-cl /nologo /LD /MT /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE /DUNICODE /D_UNICODE /DJTEXPORT /utf-8 ^
+cl /nologo /LD /MT /O2 /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE /DUNICODE /D_UNICODE /DJTEXPORT /utf-8 ^
     App.cpp JiYuApi.cpp TrainerWorker.cpp Logger.cpp NtHlp.cpp RegHlp.cpp ^
     StringHlp.cpp StringSplit.cpp PathHelper.cpp SysHlp.cpp SettingHlp.cpp MsgCenter.cpp ^
     CAutoLock.cpp TxtUtils.cpp ^
@@ -34,6 +34,10 @@ if /I "%ARCH%"=="x64" (
     copy /Y JiYuTrainer.dll "%OUT%\NeoJiYuTrainerHostX64.dll" >nul
 ) else (
     copy /Y JiYuTrainer.dll "%OUT%\NeoJiYuTrainerHostX86.dll" >nul
+)
+if errorlevel 1 (
+    echo COPY_FAILED %ARCH%
+    exit /b 1
 )
 popd
 echo BUILD_OK %ARCH%

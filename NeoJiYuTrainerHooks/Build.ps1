@@ -43,4 +43,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "课堂防护 x86 构建失败:$LASTEXITCODE"
 }
 
-Write-Host "构建产物:Build\Native\Hooks"
+$resources = Join-Path $PSScriptRoot "..\NeoJiYuTrainer\Resources\Native"
+Copy-Item (Join-Path $out "GuardX64.dll") $resources -Force
+Copy-Item (Join-Path $out "GuardX86.dll") $resources -Force
+Write-Host "构建产物:Build\Native\Hooks（已同步 Resources\Native）"

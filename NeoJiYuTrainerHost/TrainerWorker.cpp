@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "TrainerWorker.h"
+#include <tlhelp32.h>
 #include "NeoJiYuTrainer.h"
 #include "AppPublic.h"
 #include "NtHlp.h"
@@ -326,8 +327,7 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 		break;
 	}
 	case TrainerWorkerOpForceUnLoadVirus: {
-		UnLoadAllVirus();
-		break;
+		return (void*)UnLoadAllVirus();
 	}
 	case TrainerWorkerOp2: {
 		if (ReadTopDomanPassword(false))
@@ -338,9 +338,6 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 		if (ReadTopDomanPassword(true)) 
 			return (LPVOID)_TopDomainPassword.c_str();
 		return nullptr;
-	}
-	case TrainerWorkerOp4: {
-		return (void*)UnLoadJiYuProtectDriver();
 	}
 	case TrainerWorkerOp5: {
 		return (void*) UnLoadNetFilterDriver();
@@ -355,6 +352,10 @@ bool TrainerWorkerInternal::RunCk()
 	_LastResoveBroadcastWindow = false;
 	_LastResoveBlackScreenWindow = false;
 	_FirstBlackScreenWindow = false;
+	// 上一次扫描留下的窗口句柄可能已经销毁；每轮枚举前清空，避免假全屏
+	// 操作野句柄。
+	_CurrentBroadcastWnd = nullptr;
+	_CurrentBlackScreenWnd = nullptr;
 
 	EnumDesktopWindows(hDesktop, EnumWindowsProc, (LPARAM)this);
 
@@ -899,9 +900,12 @@ bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 	}
 
 	// 等远程 LoadLibrary 结束再看退出码，避免把“线程创建成功”当成注入成功。
-	WaitForSingleObject(hRemoteThread, 5000);
+	const DWORD waitResult = WaitForSingleObject(hRemoteThread, 5000);
 	DWORD exitCode = 0;
-	GetExitCodeThread(hRemoteThread, &exitCode);
+	if (waitResult == WAIT_OBJECT_0)
+		GetExitCodeThread(hRemoteThread, &exitCode);
+	else
+		currentLogger->LogError(L"注入失败：等待远程 LoadLibraryW 超时");
 
 	// 释放句柄
 
@@ -909,12 +913,36 @@ bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 	CloseHandle(hRemoteProcess);
 	CloseHandle(hRemoteThread);
 
+	if (waitResult != WAIT_OBJECT_0) return false;
 	if (exitCode == 0) {
 		currentLogger->LogError(L"注入失败：远程 LoadLibraryW 返回空");
 		return false;
 	}
 	return true;
 }
+// 远程线程退出码是 32 位，x64 下 HMODULE 可能高于 4GB；卸载前用模块快照
+// 按名字重新取一次真实基址，避免把截断后的句柄传给 FreeLibrary。
+static DWORD_PTR FindRemoteModuleBase(DWORD pid, LPCWSTR moduleName)
+{
+	HANDLE snapshot = CreateToolhelp32Snapshot(
+		TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+	if (snapshot == INVALID_HANDLE_VALUE)
+		return 0;
+	MODULEENTRY32W entry = {};
+	entry.dwSize = sizeof(entry);
+	DWORD_PTR result = 0;
+	if (Module32FirstW(snapshot, &entry)) {
+		do {
+			if (_wcsicmp(entry.szModule, moduleName) == 0) {
+				result = (DWORD_PTR)entry.modBaseAddr;
+				break;
+			}
+		} while (Module32NextW(snapshot, &entry));
+	}
+	CloseHandle(snapshot);
+	return result;
+}
+
 bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 {
 	HANDLE hProcess;
@@ -941,7 +969,7 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 		return FALSE;
 	}
 
-	DWORD dwHandle = 0;
+	DWORD_PTR dwHandle = 0;
 	DWORD dwID = 0;
 	LPVOID pFunc = GetProcAddress(GetModuleHandle(TEXT("Kernel32")), "GetModuleHandleW");
 	HANDLE hThread = CreateRemoteThread(hProcess, NULL, 0, (LPTHREAD_START_ROUTINE)pFunc, pszLibFileRemote, 0, &dwID);
@@ -960,8 +988,13 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 		CloseHandle(hProcess);
 		return FALSE;
 	}
-	// 获得GetModuleHandle的返回值
-	GetExitCodeThread(hThread, &dwHandle);
+	// 获得GetModuleHandle的返回值（32 位退出码）；x64 再按模块名取完整基址。
+	DWORD exitCode32 = 0;
+	GetExitCodeThread(hThread, &exitCode32);
+	dwHandle = (DWORD_PTR)exitCode32;
+	const DWORD_PTR snapshotBase = FindRemoteModuleBase(pid, moduleName);
+	if (snapshotBase != 0)
+		dwHandle = snapshotBase;
 	// 释放目标进程中申请的空间
 	VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
 	CloseHandle(hThread);
@@ -980,7 +1013,13 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 	}
 
 	// 等待FreeLibrary卸载完毕
-	WaitForSingleObject(hThread, 5000);
+	const DWORD freeWait = WaitForSingleObject(hThread, 5000);
+	if (freeWait != WAIT_OBJECT_0) {
+		currentLogger->LogError2(L"卸载病毒失败：FreeLibrary 超时");
+		CloseHandle(hThread);
+		CloseHandle(hProcess);
+		return FALSE;
+	}
 	CloseHandle(hThread);
 	CloseHandle(hProcess);
 
@@ -1028,12 +1067,18 @@ bool TrainerWorkerInternal::UnLoadNetFilterDriver()
 		return false;
 	}
 	bool deleted = false;
+	bool stopped = false;
 	SC_HANDLE service = OpenServiceW(
 		manager, L"TDNetFilter",
 		SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
 	if (service != nullptr) {
 		SERVICE_STATUS state = {};
-		ControlService(service, SERVICE_CONTROL_STOP, &state);
+		stopped = ControlService(service, SERVICE_CONTROL_STOP, &state) != FALSE;
+		if (!stopped) {
+			const DWORD error = GetLastError();
+			if (error == ERROR_SERVICE_NOT_ACTIVE) stopped = true;
+			else currentLogger->LogError(L"停止 TDNetFilter 服务失败：错误 %d", error);
+		}
 		deleted = DeleteService(service) != FALSE;
 		CloseServiceHandle(service);
 	}
@@ -1043,17 +1088,16 @@ bool TrainerWorkerInternal::UnLoadNetFilterDriver()
 	if (RegDeleteTreeW(HKEY_LOCAL_MACHINE,
 	                   L"SYSTEM\\CurrentControlSet\\Services\\TDNetFilter") != ERROR_SUCCESS &&
 	    !deleted) {
-		currentLogger->LogError(L"解除网络控制失败：删除 TDNetFilter 服务与注册表键均未成功");
+		currentLogger->LogError(L"删除 TDNetFilter 服务与注册表键均未成功");
+	}
+	if (!stopped) {
+		currentLogger->LogError(L"TDNetFilter 已标记删除但未能停止，请重启后确认");
 		return false;
 	}
-	currentLogger->Log(L"已停止并删除 TDNetFilter 服务");
+	currentLogger->Log(deleted ? L"已停止并删除 TDNetFilter 服务"
+	                           : L"已停止 TDNetFilter 服务，服务项仍保留");
 	return true;
 }
-bool TrainerWorkerInternal::UnLoadJiYuProtectDriver()
-{
-	return false;
-}
-
 bool TrainerWorkerInternal::SetFakeFull(bool fk)
 {
 	// 上游 SwitchFakeFull 只允许在极域锁屏/锁键时进入假全屏；这里改成
