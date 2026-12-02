@@ -3,13 +3,10 @@
 #include <iphlpapi.h>
 #include <string>
 
-// 对应上游 NeoJiYuTrainerHost/NetUtils.h。上游的 GetCanonname、IPToStringA 与
-// GetHostNameByIP 在本项目没有调用者，未搬；其余保持同名同签名。
+// 对应上游 NeoJiYuTrainerHost/NetUtils.h，本项目只保留扫描实际使用的
+// SendARP 封装；上游的 GetIP、GetIPForHostName、IPToStringW 没有调用者，已删除。
 class NetUtils
 {
 public:
-    static std::wstring GetIP(int family = AF_UNSPEC);
-    static std::wstring GetIPForHostName(LPCWSTR hostName);
     static bool GetMacByIP(LPCWSTR ipAddr, ULONG srcIp, unsigned char* mac);
-    static std::wstring IPToStringW(sockaddr_in* addr);
 };

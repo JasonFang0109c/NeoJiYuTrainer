@@ -19,11 +19,14 @@ int __stdcall JiyuNetSendBatch(const JiyuNetPayload* payloads, int payloadCount,
                                   intervalMs, cancel);
 }
 
-int __stdcall JiyuNetSend(const void* payload, int length, const char* const* hosts, int hostCount,
-                          unsigned short port, int loops, int intervalMs, volatile LONG* cancel)
+int __stdcall JiyuNetSendTracked(const JiyuNetPayload* payloads, int payloadCount,
+                                 const char* const* hosts, int hostCount, unsigned short port,
+                                 int loops, int intervalMs, volatile LONG* cancel,
+                                 JiyuNetDelivery* out, int capacity,
+                                 JiyuNetRoundProgress progress, void* user)
 {
-    return JyUdpAttack::SendPayload(payload, length, hosts, hostCount, port, loops, intervalMs,
-                                    cancel);
+    return JyUdpAttack::SendTracked(payloads, payloadCount, hosts, hostCount, port, loops,
+                                    intervalMs, cancel, out, capacity, progress, user);
 }
 
 int __stdcall JiyuNetScanARP(const wchar_t* localIp, const wchar_t* const* hosts, int hostCount,

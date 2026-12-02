@@ -17,8 +17,8 @@ if /I "%ARCH%"=="x64" (
 if errorlevel 1 exit /b 1
 
 pushd "%SRC%"
-cl /nologo /LD /MT /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE ^
-    JyUdpAttack.cpp NetUtils.cpp JiYuNetApi.cpp ^
+cl /nologo /LD /MT /O2 /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE ^
+    JyUdpAttack.cpp NetUtils.cpp HttpServer.cpp JiYuNetApi.cpp ^
     /Fe:JiYuNet.dll ws2_32.lib iphlpapi.lib
 if errorlevel 1 (
     popd
@@ -29,6 +29,10 @@ popd
 if /I "%ARCH%"=="x64" (set "NAME=NeoJiYuTrainerNetX64.dll") else (set "NAME=NeoJiYuTrainerNetX86.dll")
 if not exist "%OUT%" mkdir "%OUT%"
 copy /Y "%SRC%\JiYuNet.dll" "%OUT%\%NAME%" >nul
+if errorlevel 1 (
+    echo COPY_FAILED %ARCH%
+    exit /b 1
+)
 echo BUILD_OK %ARCH%
 exit /b 0
 

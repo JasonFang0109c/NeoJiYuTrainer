@@ -7,6 +7,7 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread, Timer
+from time import monotonic, sleep
 
 
 class _RequestHandler(BaseHTTPRequestHandler):
@@ -41,7 +42,7 @@ class HostedHttpServer:
         """
         self.host = None
         self.path = "/"
-        self._handler = handler or self.handle
+        self._handler = handler
         self._ttl = ttl
         self._closed = False
         self._thread = None
@@ -92,8 +93,11 @@ class HostedHttpServer:
         return self
 
     def handle(self, request):
-        """默认响应 404；子类或回调覆盖这个方法。"""
-        request.send_error(404)
+        """把请求交给构造时传入的回调；没有回调时返回 404。"""
+        if self._handler is None:
+            request.send_error(404)
+            return
+        self._handler(request)
 
     def close(self):
         """停止监听并等线程退出，可重复调用。"""
@@ -112,7 +116,11 @@ class HostedHttpServer:
 
 
 class ScriptHttpServer(HostedHttpServer):
-    """任何路径都回同一份脚本文本，目标取走后置位 ``served``。"""
+    """任何路径都回同一份脚本文本，目标取走后置位 ``served``。
+
+    优先使用 ``NeoJiYuTrainerNet`` 的原生脚本服务；旧版 DLL 没有该导出时
+    退回 Python 的 ``HostedHttpServer``。
+    """
 
     def __init__(self, host, body, path, ttl=None):
         """初始化服务。
@@ -123,22 +131,103 @@ class ScriptHttpServer(HostedHttpServer):
             path: 写进下载地址的路径。
             ttl: 自动关闭秒数。
         """
+        self.host = host
+        self.path = path
         self.body = str(body).encode("utf-8")
         self.served = Event()
+        self._served_ips = set()
+        self._native = None
+        self._port = 0
+        self._closed = False
+        self._started = False
+        self._timer = None
+        self._native_ttl = ttl
+        try:
+            from NeoJiYuTrainer.System.Net import Native as native
+
+            self._native = native.script_server_start("0.0.0.0", self.body, path)
+        except (OSError, AttributeError):
+            self._native = None
+        if self._native is not None:
+            self._port = self._native.port
+            return
         super().__init__(ttl=ttl)
-        # 基类构造函数会初始化 host/path，脚本服务在这之后再写入自己的值。
+        # 基类构造会重置 host/path，回退路径要再写回自己的值。
         self.host = host
         self.path = path
 
+    @property
+    def port(self):
+        """返回实际监听端口。"""
+        if self._port:
+            return self._port
+        return super().port
+
+    def start(self):
+        """启动服务；原生路径在构造时已经开始监听。"""
+        if self._started:
+            return self
+        if self._native is not None:
+            self._started = True
+            if self._native_ttl is not None:
+                timer = Timer(self._native_ttl, self.close)
+                timer.daemon = True
+                timer.start()
+                self._timer = timer
+            return self
+        return super().start()
+
     def handle(self, request):
         """返回脚本文本并记一次“已被取走”。"""
+        request_path = request.path.split("?", 1)[0]
+        if self.path and request_path != self.path:
+            request.send_error(404)
+            return
         request.send_response(200)
         request.send_header("Content-Type", "text/plain; charset=utf-8")
         request.send_header("Content-Length", str(len(self.body)))
         request.end_headers()
         request.wfile.write(self.body)
+        self._served_ips.add(request.client_address[0])
         self.served.set()
 
-    def wait(self, timeout):
-        """等目标取走脚本。"""
-        return self.served.wait(timeout)
+    def served_count(self):
+        """返回已经取走脚本的不同客户端数量。"""
+        if self._native is not None:
+            return self._native.served_count()
+        return len(self._served_ips)
+
+    def set_body(self, body):
+        """更新脚本文本，供目标后续请求下载。"""
+        data = str(body).encode("utf-8")
+        self.body = data
+        if self._native is not None:
+            self._native.set_body(data)
+
+    def wait(self, timeout, expected=1):
+        """等至少 ``expected`` 个不同目标取走脚本。"""
+        if self._native is None and expected <= 1:
+            return super().wait(timeout)
+        deadline = monotonic() + timeout
+        while not self._closed:
+            if self.served_count() >= expected:
+                self.served.set()
+                return True
+            if monotonic() >= deadline:
+                return False
+            sleep(0.02)
+        return self.served_count() >= expected
+
+    def close(self):
+        """停止监听并释放句柄，可重复调用。"""
+        if self._closed:
+            return
+        self._closed = True
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        if self._native is not None:
+            self._native.close()
+            self._native = None
+            return
+        super().close()

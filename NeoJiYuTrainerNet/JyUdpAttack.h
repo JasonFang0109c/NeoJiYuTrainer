@@ -17,10 +17,13 @@ public:
                          const char* const* hosts, int hostCount, unsigned short port, int loops,
                          int intervalMs, volatile LONG* cancel);
 
-    // 单条报文的便捷入口，内部转 SendBatch。
-    static int SendPayload(const void* payload, int length, const char* const* hosts,
-                           int hostCount, unsigned short port, int loops, int intervalMs,
-                           volatile LONG* cancel);
+    // 带送达判定的发送：逻辑与 Python 侧 send_tracked 一致，逐目标建立连接
+    // 套接字，收集 ICMP 端口不可达，再用回显与 ARP 缓存区分在线与不存在。
+    static int SendTracked(const JiyuNetPayload* payloads, int payloadCount,
+                           const char* const* hosts, int hostCount, unsigned short port,
+                           int loops, int intervalMs, volatile LONG* cancel,
+                           JiyuNetDelivery* out, int capacity, JiyuNetRoundProgress progress,
+                           void* user);
 
     // 上游 ScanNetworkIPThread 与 ScanNetworkIPSubTaskThread 的合并版本。
     static int ScanNetworkIP(const wchar_t* localIp, const wchar_t* const* hosts, int hostCount,
