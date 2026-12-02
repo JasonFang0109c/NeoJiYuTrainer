@@ -36,9 +36,14 @@ def run_shell(arguments):
     server = ShellServer(port=0, local_ip=None, target=host)
     server.start()
     try:
+        listen_host = (
+            server.callback_host()
+            if hasattr(server, "callback_host")
+            else server.address
+        )
         print(
             "本机监听 %s:%d，脚本服务端口 %d"
-            % (server.address, server.port, server.http_port),
+            % (listen_host, server.port, server.http_port),
             flush=True,
         )
         command = server.command()
@@ -54,7 +59,10 @@ def run_shell(arguments):
             "反弹终端",
             "目标：%s；监听端口：%d" % (host, server.port),
         )
-        relay_shell(server, host)
+        try:
+            relay_shell(server, host)
+        except KeyboardInterrupt:
+            print("\n已结束会话", flush=True)
     finally:
         server.close()
         print("已停止监听与脚本服务", flush=True)

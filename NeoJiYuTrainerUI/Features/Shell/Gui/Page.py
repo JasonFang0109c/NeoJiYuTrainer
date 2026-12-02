@@ -36,6 +36,8 @@ class ShellPage(Page):
         # 记录上一次的连接状态与来源，只在状态变化时写日志。
         self._connected = False
         self._address = ""
+        self._cached_target = None
+        self._cached_callback = ""
         page_heading(self.vbox, "反弹终端")
 
         # 目标与端口来自重放攻击共用的连接状态，和其它页面保持一致。
@@ -68,6 +70,9 @@ class ShellPage(Page):
         self.console.setReadOnly(True)
         self.console.setMinimumHeight(CONSOLE_MIN_HEIGHT)
         self.console.setFont(QFont("Consolas", 10))
+        # 长时间会话/递归列目录时限制回滚行数，避免内存与重绘无限增长。
+        if hasattr(self.console, "setMaximumBlockCount"):
+            self.console.setMaximumBlockCount(5000)
         self.terminal_card.body.addWidget(self.console, 1)
 
         command_row = QHBoxLayout()
@@ -201,6 +206,14 @@ class ShellPage(Page):
             "反弹终端", "发送命令", "目标：%s；命令：%s" % (self.server.address, text)
         )
 
+    def _callback_host(self):
+        """缓存目标对应的本机回连地址，避免 120ms 轮询反复探测网卡。"""
+        target = self.state.values.get("target", "").strip()
+        if target != self._cached_target:
+            self._cached_target = target
+            self._cached_callback = self.server.callback_host(target or None)
+        return self._cached_callback
+
     def _refresh_status(self):
         """按监听与连接状态写一行摘要。"""
         if self.server is None:
@@ -211,7 +224,7 @@ class ShellPage(Page):
             return
         self.status.setText(
             "监听 0.0.0.0:%d，本机地址 %s，等待目标连回"
-            % (self.server.port, self.server.callback_host())
+            % (self.server.port, self._callback_host())
         )
 
     def _poll(self):
