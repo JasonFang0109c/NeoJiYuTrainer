@@ -10,8 +10,15 @@ from NeoJiYuTrainer.Packets.Constants import (
 
 
 def format_b4_send(content):
-    """把文本编码为 UTF-16LE 字节值列表，供报文字节数组填充。"""
-    return list(content.encode("utf-16le"))
+    """把文本编码为 UTF-16LE 字节值列表，供报文字节数组填充。
+
+    Raises:
+        ValueError: 文本包含无法编码为 UTF-16LE 的孤立代理项。
+    """
+    try:
+        return list(content.encode("utf-16le"))
+    except UnicodeEncodeError as error:
+        raise ValueError("文本包含无法编码的 Unicode 字符") from error
 
 
 def split_message(content):
@@ -28,6 +35,8 @@ def split_message(content):
     """
     if "\x00" in content:
         raise ValueError("消息不能包含 NUL 字符")
+    if any(0xD800 <= ord(character) <= 0xDFFF for character in content):
+        raise ValueError("消息包含无效的 Unicode 代理项")
     # 容量以 UTF-16 字节数计算：BMP 字符占 2 字节，增补平面字符（emoji 等）占 4 字节。
     # 逐字符 encode 只为了拿长度，改为按码位判断宽度后再整体切片。
     chunk_start = 0

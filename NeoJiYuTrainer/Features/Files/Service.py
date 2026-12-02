@@ -4,7 +4,7 @@ import secrets
 from contextlib import suppress
 from math import isfinite
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event, Lock, Thread
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -256,20 +256,98 @@ class FileTransferServer(HostedHttpServer):
         self._progress_value = -1
         self._lock = Lock()
         self._served = set()
+        self._native_file = None
+        self._watch_stop = Event()
+        self._watch_thread = None
+        self._port = 0
+        self._closed = False
+        self._started = False
+        try:
+            from NeoJiYuTrainer.System.Net import Native as native
+
+            self._native_file = native.file_server_create(
+                bind_host,
+                port,
+                self.token,
+                [str(path) for path, _ in self.sources],
+                [size for _, _, size in self.items],
+            )
+        except (OSError, AttributeError):
+            self._native_file = None
+        if self._native_file is not None:
+            self._port = self._native_file.port
+            return
         super().__init__(bind_host=bind_host, port=port, handler=self.handle)
 
     @property
     def port(self):
         """临时 HTTP 服务实际监听的端口，端口 0 构造时由系统分配。"""
+        if self._port:
+            return self._port
         return super().port
 
     def start(self):
         """启动 HTTP 服务线程，调用前已完成端口绑定。"""
-        return super().start()
+        if self._native_file is None:
+            return super().start()
+        if self._started:
+            return self
+        if not self._native_file.set_script(self.bootstrap_script):
+            raise OSError("原生文件服务设置引导脚本失败")
+        if not self._native_file.start():
+            raise OSError("原生文件服务启动失败")
+        self._started = True
+        self._watch_thread = Thread(target=self._watch_native, daemon=True)
+        self._watch_thread.start()
+        return self
+
+    def _watch_native(self):
+        """轮询原生服务状态，更新 requested/downloaded/进度与错误。"""
+        while not self._watch_stop.wait(0.01):
+            if not self.poll_native():
+                return
+
+    def poll_native(self):
+        """读取一次原生服务状态。
+
+        Returns:
+            bool: 服务仍在运行返回 True；已结束或句柄消失返回 False。
+        """
+        if self._native_file is None:
+            return False
+        status = self._native_file.status()
+        if status is None:
+            self.fail("原生文件服务已停止")
+            return False
+        if status["requested_stage"] >= 1:
+            self.mark_requested("file" if status["requested_stage"] >= 2 else "script")
+        if status["bytes"] > 0:
+            self.report_progress(status["bytes"])
+        if status["error"]:
+            self.fail("目标下载中断：原生文件服务错误码 %d" % status["error"])
+            return False
+        if status["served_count"] >= len(self.items):
+            self.report_progress(self.total_size)
+            self.downloaded.set()
+            return False
+        return True
 
     def stop(self):
         """停止 HTTP 服务并释放端口，可重复调用。"""
         self.close()
+
+    def close(self):
+        """停止服务线程与原生句柄，可重复调用。"""
+        if self._native_file is None:
+            return super().close()
+        if self._closed:
+            return
+        self._closed = True
+        self._watch_stop.set()
+        if self._watch_thread is not None:
+            self._watch_thread.join(timeout=1)
+            self._watch_thread = None
+        self._native_file.close()
 
     def handle(self, request):
         """按 URL 返回引导脚本或文件。"""
@@ -331,7 +409,7 @@ class FileTransferServer(HostedHttpServer):
         try:
             with source.open("rb") as stream:
                 while True:
-                    chunk = stream.read(64 * 1024)
+                    chunk = stream.read(1024 * 1024)
                     if not chunk:
                         break
                     request.wfile.write(chunk)
@@ -579,10 +657,10 @@ def transfer_file(
         transfer = FileTransferServer(entries, bind_host=bind_host)
         transfer.desktop_dir = desktop_dir
         try:
-            transfer.start()
             last_port = transfer.port
             transfer.advertised_host = advertised_ip
             transfer.bootstrap_script = transfer.bootstrap_script_for(advertised_ip)
+            transfer.start()
 
             def report_target(message, index=index, host=host):
                 if message.startswith("目标正在下载文件："):
@@ -613,6 +691,9 @@ def transfer_file(
                     % (index, len(targets), host, attempt, attempts)
                 )
                 send([packet], host, port, 1, 0, emit, cancel_event)
+                # 原生服务由后台线程轮询；这里同步再读一次，避免模拟目标
+                # 在同一轮立刻下载时多等一个重试间隔。
+                transfer.poll_native()
                 if transfer.requested.wait(0 if attempt == attempts else retry_delay):
                     runtime.debug(
                         "文件传送",
@@ -627,6 +708,11 @@ def transfer_file(
                     "目标：%s；第 %d/%d 次；%.1f 秒"
                     % (host, attempt, attempts, retry_delay),
                 )
+            transfer.poll_native()
+            if not transfer.requested.wait(min(2.0, timeout)):
+                # 命令重发完仍未访问服务：不必再等满 --file-timeout，
+                # 否则 /24 里大量离线目标会串行卡住几个小时。
+                raise RuntimeError("等待目标下载超时：%s" % transfer.timeout_reason())
             emit("等待目标 %d/%d（%s）下载到桌面" % (index, len(targets), host))
             transfer.wait(timeout, cancel_event)
             transferred.append(host)

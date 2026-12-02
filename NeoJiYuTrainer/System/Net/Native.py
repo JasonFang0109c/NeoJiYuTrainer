@@ -8,6 +8,7 @@
 
 import ctypes
 import threading
+from contextlib import suppress
 
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
@@ -32,7 +33,62 @@ class _Host(ctypes.Structure):
     ]
 
 
+class _Delivery(ctypes.Structure):
+    """单个目标的送达结果，对应 C++ 侧的 ``JiyuNetDelivery``。"""
+
+    _fields_ = [
+        ("host", ctypes.c_char * HOST_IP_LENGTH),
+        ("sent", ctypes.c_int),
+        ("state", ctypes.c_int),
+        ("detail", ctypes.c_char * 128),
+    ]
+
+
+class _FileStatus(ctypes.Structure):
+    """原生文件服务的状态，对应 C++ 侧 ``JiyuFileServerStatus``。"""
+
+    _fields_ = [
+        ("requestedStage", ctypes.c_int),
+        ("servedCount", ctypes.c_int),
+        ("bytesSent", ctypes.c_longlong),
+        ("errorCode", ctypes.c_int),
+    ]
+
+
 _PROGRESS = ctypes.WINFUNCTYPE(None, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
+_ROUND_PROGRESS = ctypes.WINFUNCTYPE(None, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
+
+# x86 DLL 的 __stdcall 导出带 `_Name@字节数` 修饰；Python 按无修饰名查找，
+# 这里给出每个导出的参数栈大小，缺失时回退到修饰名。
+_EXPORT_STACK = {
+    "JiyuNetVersion": 0,
+    "JiyuNetSendBatch": 32,
+    "JiyuNetSendTracked": 48,
+    "JiyuNetScanARP": 32,
+    "JiyuScriptServerStart": 20,
+    "JiyuScriptServerStartEx": 24,
+    "JiyuScriptServerServed": 4,
+    "JiyuScriptServerServedCount": 4,
+    "JiyuScriptServerSetBody": 12,
+    "JiyuScriptServerStop": 4,
+    "JiyuFileServerCreate": 28,
+    "JiyuFileServerSetScript": 12,
+    "JiyuFileServerStart": 4,
+    "JiyuFileServerGetStatus": 8,
+    "JiyuFileServerStop": 4,
+}
+
+
+def _resolve_export(library, name):
+    """按无修饰名取导出；x86 旧 DLL 回退到 __stdcall 修饰名。"""
+    try:
+        return getattr(library, name)
+    except AttributeError:
+        stack = _EXPORT_STACK.get(name)
+        if stack is None:
+            raise
+        return getattr(library, f"_{name}@{stack}")
+
 
 _library = None
 _load_failed = False
@@ -49,7 +105,16 @@ def _dll_name():
 
 
 def _declare(library):
-    """声明四个导出的签名，只做一次。"""
+    """声明导出签名，只做一次。"""
+    # 把 x86 修饰名解析成无修饰属性，后续 hasattr/调用都按同一个名字走。
+    for name in _EXPORT_STACK:
+        try:
+            function = _resolve_export(library, name)
+        except AttributeError:
+            continue
+        with suppress(AttributeError, TypeError):
+            setattr(library, name, function)
+
     library.JiyuNetVersion.restype = ctypes.c_wchar_p
     library.JiyuNetVersion.argtypes = []
     library.JiyuNetSendBatch.restype = ctypes.c_int
@@ -63,17 +128,23 @@ def _declare(library):
         ctypes.c_int,
         ctypes.POINTER(ctypes.c_long),
     ]
-    library.JiyuNetSend.restype = ctypes.c_int
-    library.JiyuNetSend.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_int,
-        ctypes.POINTER(ctypes.c_char_p),
-        ctypes.c_int,
-        ctypes.c_ushort,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.POINTER(ctypes.c_long),
-    ]
+    # 新版本 DLL 才有带送达判定的发送；旧 DLL 保持 Python 回退路径。
+    if hasattr(library, "JiyuNetSendTracked"):
+        library.JiyuNetSendTracked.restype = ctypes.c_int
+        library.JiyuNetSendTracked.argtypes = [
+            ctypes.POINTER(_Payload),
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_char_p),
+            ctypes.c_int,
+            ctypes.c_ushort,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_long),
+            ctypes.POINTER(_Delivery),
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
     library.JiyuNetScanARP.restype = ctypes.c_int
     library.JiyuNetScanARP.argtypes = [
         ctypes.c_wchar_p,
@@ -81,10 +152,69 @@ def _declare(library):
         ctypes.c_int,
         ctypes.POINTER(_Host),
         ctypes.c_int,
-        _PROGRESS,
+        ctypes.c_void_p,
         ctypes.c_void_p,
         ctypes.POINTER(ctypes.c_long),
     ]
+    if hasattr(library, "JiyuScriptServerStart"):
+        library.JiyuScriptServerStart.restype = ctypes.c_void_p
+        library.JiyuScriptServerStart.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_ushort,
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        if hasattr(library, "JiyuScriptServerStartEx"):
+            library.JiyuScriptServerStartEx.restype = ctypes.c_void_p
+            library.JiyuScriptServerStartEx.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_ushort,
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.POINTER(ctypes.c_int),
+            ]
+        library.JiyuScriptServerServed.restype = ctypes.c_int
+        library.JiyuScriptServerServed.argtypes = [ctypes.c_void_p]
+        if hasattr(library, "JiyuScriptServerServedCount"):
+            library.JiyuScriptServerServedCount.restype = ctypes.c_int
+            library.JiyuScriptServerServedCount.argtypes = [ctypes.c_void_p]
+        if hasattr(library, "JiyuScriptServerSetBody"):
+            library.JiyuScriptServerSetBody.restype = ctypes.c_int
+            library.JiyuScriptServerSetBody.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+        library.JiyuScriptServerStop.restype = None
+        library.JiyuScriptServerStop.argtypes = [ctypes.c_void_p]
+    if hasattr(library, "JiyuFileServerCreate"):
+        library.JiyuFileServerCreate.restype = ctypes.c_void_p
+        library.JiyuFileServerCreate.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_ushort,
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_wchar_p),
+            ctypes.POINTER(ctypes.c_longlong),
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        library.JiyuFileServerSetScript.restype = ctypes.c_int
+        library.JiyuFileServerSetScript.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        library.JiyuFileServerStart.restype = ctypes.c_int
+        library.JiyuFileServerStart.argtypes = [ctypes.c_void_p]
+        library.JiyuFileServerGetStatus.restype = ctypes.c_int
+        library.JiyuFileServerGetStatus.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(_FileStatus),
+        ]
+        library.JiyuFileServerStop.restype = None
+        library.JiyuFileServerStop.argtypes = [ctypes.c_void_p]
 
 
 def _load():
@@ -99,10 +229,10 @@ def _load():
             return _library
         try:
             library = ctypes.WinDLL(str(resource_path("Native", _dll_name())))
+            _declare(library)
         except (OSError, AttributeError):
             _load_failed = True
             return None
-        _declare(library)
         _library = library
         return _library
 
@@ -126,16 +256,17 @@ def missing_message():
     )
 
 
-def send(payloads, hosts, port):
+def send(payloads, hosts, port, cancel_event=None):
     """把一批报文发往多个地址，只发一轮。
 
-    轮次、间隔与取消由调用方控制，这里只做“地址 × 报文”的内层循环，
-    与上游 ``SendThread`` 的发送段一一对应。
+    轮次、间隔与取消由调用方控制；取消标志会传给 C++，让它在“地址 × 报文”
+    内层循环里尽快停下。
 
     Args:
         payloads: 报文字节序列。
         hosts: 目标地址序列。
         port: 目标 UDP 端口。
+        cancel_event: 可选的取消信号。
 
     Returns:
         int: 成功发出的报文条数。
@@ -159,12 +290,326 @@ def send(payloads, hosts, port):
     )
     encoded = [str(host).encode("ascii") for host in hosts]
     host_array = (ctypes.c_char_p * len(encoded))(*encoded)
-    sent = library.JiyuNetSendBatch(
-        entries, len(buffers), host_array, len(encoded), port, 1, 0, None
-    )
+    flag = ctypes.c_long(0)
+    cancel_ptr = None
+    stop = threading.Event()
+    watcher = None
+    if cancel_event is not None:
+
+        def watch():
+            while not stop.is_set():
+                if cancel_event.wait(0.05):
+                    flag.value = 1
+                    return
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        cancel_ptr = ctypes.byref(flag)
+    try:
+        sent = library.JiyuNetSendBatch(
+            entries,
+            len(buffers),
+            host_array,
+            len(encoded),
+            port,
+            1,
+            0,
+            cancel_ptr,
+        )
+    finally:
+        stop.set()
+        if watcher is not None:
+            watcher.join(timeout=1.0)
     if sent < 0:
         raise OSError("原生 UDP 发送失败")
+    if cancel_event is not None and cancel_event.is_set():
+        raise RuntimeError("操作已取消")
     return sent
+
+
+def send_tracked(
+    payloads, hosts, port, loops, interval, report=None, cancel_event=None
+):
+    """用原生库发送并判定每个目标的送达状态。
+
+    与 Python 版 ``Udp.send_tracked`` 语义一致：为每个目标建立已连接 UDP
+    套接字，先收集 ICMP 端口不可达，再对没有反馈的目标做 ICMP 回显与 ARP
+    缓存检查。旧版 DLL 没有该导出时返回 ``None``，由调用方走 Python 回退。
+
+    Args:
+        payloads: 报文字节序列。
+        hosts: 目标地址序列。
+        port: 目标 UDP 端口。
+        loops: 发送轮数。
+        interval: 轮次间隔秒数。
+        report: 每轮结束后的进度回调。
+        cancel_event: 取消信号。
+
+    Returns:
+        tuple[int, list[dict]] | None: 总发送条数与逐目标结果。
+    """
+    library = _load()
+    if library is None or not hasattr(library, "JiyuNetSendTracked"):
+        return None
+    if not payloads or not hosts:
+        return 0, []
+    buffers = [
+        (ctypes.c_char * len(data)).from_buffer_copy(bytes(data)) for data in payloads
+    ]
+    entries = (_Payload * len(buffers))(
+        *[
+            _Payload(ctypes.cast(buffer, ctypes.c_void_p), len(data))
+            for buffer, data in zip(buffers, payloads, strict=False)
+        ]
+    )
+    encoded = [str(host).encode("ascii") for host in hosts]
+    host_array = (ctypes.c_char_p * len(encoded))(*encoded)
+    out = (_Delivery * len(encoded))()
+
+    callback = None
+    if report is not None:
+
+        def on_round(round_number, total, _user):
+            report("第 %d/%d 轮已发送" % (round_number, total))
+
+        callback = _ROUND_PROGRESS(on_round)
+
+    flag = ctypes.c_long(0)
+    stop = threading.Event()
+    watcher = None
+    if cancel_event is not None:
+
+        def watch():
+            while not stop.is_set():
+                if cancel_event.wait(0.05):
+                    flag.value = 1
+                    return
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+    try:
+        sent = library.JiyuNetSendTracked(
+            entries,
+            len(buffers),
+            host_array,
+            len(encoded),
+            port,
+            max(1, int(loops)),
+            max(0, int(interval * 1000)),
+            ctypes.byref(flag),
+            out,
+            len(encoded),
+            callback,
+            None,
+        )
+    finally:
+        stop.set()
+        if watcher is not None:
+            watcher.join(timeout=1.0)
+    if sent < 0:
+        return None
+    rows = [
+        {
+            "host": bytes(item.host).split(b"\0", 1)[0].decode("ascii", "replace"),
+            "sent": int(item.sent),
+            "state": int(item.state),
+            "detail": bytes(item.detail).split(b"\0", 1)[0].decode("mbcs", "replace"),
+        }
+        for item in out[: len(encoded)]
+    ]
+    return int(sent), rows
+
+
+class NativeScriptServer:
+    """原生临时脚本 HTTP 服务的句柄。"""
+
+    def __init__(self, handle, port):
+        self._handle = handle
+        self._port = int(port)
+        self._closed = False
+
+    @property
+    def port(self):
+        """实际监听端口。"""
+        return self._port
+
+    def served(self):
+        """目标是否已经取走过脚本。"""
+        library = _load()
+        if library is None or self._handle is None:
+            return False
+        return bool(library.JiyuScriptServerServed(self._handle))
+
+    def served_count(self):
+        """返回已经取走脚本的不同客户端数量。"""
+        library = _load()
+        if library is None or self._handle is None:
+            return 0
+        if hasattr(library, "JiyuScriptServerServedCount"):
+            return int(library.JiyuScriptServerServedCount(self._handle))
+        return 1 if self.served() else 0
+
+    def set_body(self, body):
+        """更新脚本正文；目标后续下载到新内容。"""
+        library = _load()
+        if library is None or self._handle is None:
+            return False
+        if not hasattr(library, "JiyuScriptServerSetBody"):
+            return False
+        payload = body.encode("utf-8") if isinstance(body, str) else bytes(body)
+        buffer = ctypes.create_string_buffer(payload, len(payload))
+        return bool(
+            library.JiyuScriptServerSetBody(
+                self._handle, ctypes.cast(buffer, ctypes.c_void_p), len(payload)
+            )
+        )
+
+    def close(self):
+        """停止监听并释放句柄，可重复调用。"""
+        if self._closed:
+            return
+        self._closed = True
+        library = _load()
+        if library is not None and self._handle is not None:
+            library.JiyuScriptServerStop(self._handle)
+        self._handle = None
+
+
+def script_server_start(bind_host, body, path=""):
+    """启动原生脚本 HTTP 服务。
+
+    Args:
+        bind_host: 监听地址，空串表示全部网卡。
+        body: 脚本正文，bytes。
+        path: 只允许下载的 URL 路径；空串表示任意路径。
+
+    Returns:
+        NativeScriptServer | None: 旧版 DLL 没有该导出时返回 None。
+    """
+    library = _load()
+    if library is None:
+        return None
+    payload = body.encode("utf-8") if isinstance(body, str) else bytes(body)
+    buffer = ctypes.create_string_buffer(payload, len(payload))
+    port = ctypes.c_int(0)
+    encoded_path = str(path or "").encode("ascii")
+    if hasattr(library, "JiyuScriptServerStartEx"):
+        handle = library.JiyuScriptServerStartEx(
+            str(bind_host or "").encode("ascii"),
+            0,
+            ctypes.cast(buffer, ctypes.c_void_p),
+            len(payload),
+            encoded_path,
+            ctypes.byref(port),
+        )
+    elif not encoded_path:
+        handle = library.JiyuScriptServerStart(
+            str(bind_host or "").encode("ascii"),
+            0,
+            ctypes.cast(buffer, ctypes.c_void_p),
+            len(payload),
+            ctypes.byref(port),
+        )
+    else:
+        # 旧 DLL 不支持路径校验，退回 Python 实现而不是放宽到任意路径。
+        return None
+    if not handle:
+        return None
+    return NativeScriptServer(handle, port.value)
+
+
+class NativeFileServer:
+    """原生临时文件 HTTP 服务的句柄。"""
+
+    def __init__(self, handle, port):
+        self._handle = handle
+        self._port = int(port)
+        self._closed = False
+
+    @property
+    def port(self):
+        """实际监听端口。"""
+        return self._port
+
+    def set_script(self, body):
+        """设置 /b/<token> 返回的引导脚本。"""
+        library = _load()
+        if library is None or self._handle is None:
+            return False
+        payload = body.encode("utf-8") if isinstance(body, str) else bytes(body)
+        buffer = ctypes.create_string_buffer(payload, len(payload))
+        return bool(
+            library.JiyuFileServerSetScript(
+                self._handle, ctypes.cast(buffer, ctypes.c_void_p), len(payload)
+            )
+        )
+
+    def start(self):
+        """启动服务线程。"""
+        library = _load()
+        if library is None or self._handle is None:
+            return False
+        return bool(library.JiyuFileServerStart(self._handle))
+
+    def status(self):
+        """返回状态字典；服务已关闭时返回 None。"""
+        library = _load()
+        if library is None or self._handle is None:
+            return None
+        status = _FileStatus()
+        if not library.JiyuFileServerGetStatus(self._handle, ctypes.byref(status)):
+            return None
+        return {
+            "requested_stage": int(status.requestedStage),
+            "served_count": int(status.servedCount),
+            "bytes": int(status.bytesSent),
+            "error": int(status.errorCode),
+        }
+
+    def close(self):
+        """停止监听并释放句柄，可重复调用。"""
+        if self._closed:
+            return
+        self._closed = True
+        library = _load()
+        if library is not None and self._handle is not None:
+            library.JiyuFileServerStop(self._handle)
+        self._handle = None
+
+
+def file_server_create(bind_host, port, token, paths, sizes):
+    """创建原生文件服务。
+
+    Args:
+        bind_host: 监听地址。
+        port: 端口，0 表示系统分配。
+        token: URL 路径里的随机令牌。
+        paths: 文件绝对路径序列。
+        sizes: 与 ``paths`` 等长的字节数序列。
+
+    Returns:
+        NativeFileServer | None: 旧版 DLL 没有该导出或创建失败时返回 None。
+    """
+    library = _load()
+    if library is None or not hasattr(library, "JiyuFileServerCreate"):
+        return None
+    if not paths or len(paths) != len(sizes):
+        return None
+    path_array = (ctypes.c_wchar_p * len(paths))(*[str(path) for path in paths])
+    size_array = (ctypes.c_longlong * len(sizes))(*[int(size) for size in sizes])
+    actual_port = ctypes.c_int(0)
+    handle = library.JiyuFileServerCreate(
+        str(bind_host or "").encode("ascii"),
+        int(port),
+        str(token).encode("ascii"),
+        path_array,
+        size_array,
+        len(paths),
+        ctypes.byref(actual_port),
+    )
+    if not handle:
+        return None
+    return NativeFileServer(handle, actual_port.value)
 
 
 def scan(hosts, local_ip=None, progress=None, cancel=None):

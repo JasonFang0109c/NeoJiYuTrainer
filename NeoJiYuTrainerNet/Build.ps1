@@ -43,4 +43,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "原生网络 x86 构建失败：$LASTEXITCODE"
 }
 
-Write-Host "构建产物:Build\Native\Net"
+$resources = Join-Path $PSScriptRoot "..\NeoJiYuTrainer\Resources\Native"
+Copy-Item (Join-Path $out "NeoJiYuTrainerNetX64.dll") $resources -Force
+Copy-Item (Join-Path $out "NeoJiYuTrainerNetX86.dll") $resources -Force
+Write-Host "构建产物:Build\Native\Net（已同步 Resources\Native）"

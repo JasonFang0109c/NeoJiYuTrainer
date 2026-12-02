@@ -27,6 +27,19 @@ def validate_listen_ip(value):
         raise ValueError("发送端 IP 格式无效") from error
 
 
+def _address_penalty(value):
+    """TUN/Docker/WSL 常用网段的地址排在真实局域网之后。"""
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        return 2
+    if address in ipaddress.IPv4Network("172.16.0.0/12"):
+        return 1
+    if address in ipaddress.IPv4Network("100.64.0.0/10"):
+        return 1
+    return 0
+
+
 def _is_usable_local_address(value, target=None):
     try:
         address = ipaddress.IPv4Address(str(value).strip())
@@ -97,19 +110,21 @@ def detect_local_ip(target=None):
         value for value in candidates if _is_usable_local_address(value, target_host)
     ]
     if usable:
+        target_prefix = None
         if target_host and not ipaddress.IPv4Address(target_host).is_loopback:
-            # 每个候选地址只解析一次 IPv4Address，排序 key 里直接复用解析结果。
             target_prefix = ipaddress.IPv4Address(target_host).packed[:2]
-            parsed = [(value, ipaddress.IPv4Address(value)) for value in usable]
-            parsed.sort(
-                key=lambda item: (
-                    0 if item[1].packed[:2] == target_prefix else 1,
-                    0 if item[1].is_private else 1,
-                    item[0],
-                )
+        # 每个候选地址只解析一次 IPv4Address，排序 key 里直接复用解析结果。
+        # 没有目标时也必须排序：getaddrinfo 的第一个地址常是 TUN/Docker 网卡。
+        parsed = [(value, ipaddress.IPv4Address(value)) for value in usable]
+        parsed.sort(
+            key=lambda item: (
+                0 if target_prefix and item[1].packed[:2] == target_prefix else 1,
+                _address_penalty(item[0]),
+                0 if item[1].is_private else 1,
+                item[0],
             )
-            return parsed[0][0]
-        return usable[0]
+        )
+        return parsed[0][0]
     if route_local:
         runtime.warning(
             "网络",

@@ -11,7 +11,6 @@ enum TrainerWorkerOp {
 	TrainerWorkerOpForceUnLoadVirus,
 	TrainerWorkerOp2,
 	TrainerWorkerOp3,
-	TrainerWorkerOp4,
 	TrainerWorkerOp5,
 };
 
@@ -157,7 +156,7 @@ private:
 	// RunCk 修过的窗口数累计到下一次被取走，供界面显示“本次修复 N 个”。
 	int _PendingWindowCount = 0;
 	bool _FakeBroadcastFull = false, _FakeBlackScreenFull = false;
-	HWND _CurrentBroadcastWnd, _CurrentBlackScreenWnd;
+	HWND _CurrentBroadcastWnd = nullptr, _CurrentBlackScreenWnd = nullptr;
 
 	bool RunCk();
 	void RunResetPid();
@@ -190,7 +189,6 @@ private:
 	bool UnInjectDll(DWORD pid, LPCWSTR moduleName);
 	bool UnLoadAllVirus();
 	bool UnLoadNetFilterDriver();
-	bool UnLoadJiYuProtectDriver();
 
 	/*Window resolver*/
 

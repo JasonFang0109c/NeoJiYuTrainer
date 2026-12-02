@@ -130,7 +130,7 @@ class GuiService:
             action = {"r": "重启", "s": "关机", "l": "注销", "b": "蓝屏"}[options.extra]
             commands = {
                 "l": packets_constants.LOGOFF_COMMAND,
-                "b": "taskkill /f /im svchost.exe",
+                "b": "取回并执行 NtRaiseHardError 蓝屏脚本",
             }
             method = (
                 "（远程命令 %s）" % commands[options.extra]

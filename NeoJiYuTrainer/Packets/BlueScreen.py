@@ -122,15 +122,16 @@ def payload_hint():
     )
 
 
-def wait_for_blue_screen(timeout=BLUE_SCREEN_WAIT_SECONDS):
+def wait_for_blue_screen(timeout=BLUE_SCREEN_WAIT_SECONDS, expected=1):
     """等目标取回脚本，供发完就退出的命令行使用。
 
     Args:
         timeout: 最长等待秒数。
+        expected: 需要取回脚本的不同目标数量。
 
     Returns:
         bool: 目标已取回脚本时为 True。
     """
     with _server_lock:
         server = _server
-    return server is not None and server.wait(timeout)
+    return server is not None and server.wait(timeout, expected)

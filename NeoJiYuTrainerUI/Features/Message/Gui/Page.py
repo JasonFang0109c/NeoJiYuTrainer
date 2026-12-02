@@ -1,6 +1,6 @@
 """文本消息页：编辑消息正文并统计会被拆成几条报文。"""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy
 from qfluentwidgets import BodyLabel, CaptionLabel, PlainTextEdit
 from qfluentwidgets import FluentIcon as FIF
@@ -36,7 +36,12 @@ class MessagePage(NetworkPage):
         self.editor = PlainTextEdit(self)
         self.editor.setPlaceholderText("输入消息内容")
         self.editor.setMinimumHeight(120)
-        self.editor.textChanged.connect(self.update_statistics)
+        self.editor.textChanged.connect(self._on_text_changed)
+        # 大段粘贴时逐字符分片会卡住界面：超过 4 KB 的内容等输入停顿后再统计。
+        self._stats_timer = QTimer(self)
+        self._stats_timer.setSingleShot(True)
+        self._stats_timer.setInterval(180)
+        self._stats_timer.timeout.connect(self.update_statistics)
         self.body.addWidget(self.editor, 1)
         # 文件名只在导入或保存后出现，单独一行贴在右下角，平时不占地方。
         self.filename = CaptionLabel("", self.content_card)
@@ -61,6 +66,14 @@ class MessagePage(NetworkPage):
 
     def _request_save(self):
         self.saveRequested.emit()
+
+    def _on_text_changed(self):
+        """短文本立即统计；大段粘贴等停顿后再算，避免阻塞输入。"""
+        if len(self.editor.toPlainText()) <= 4096:
+            self._stats_timer.stop()
+            self.update_statistics()
+        else:
+            self._stats_timer.start()
 
     def update_statistics(self):
         """按实际分片结果刷新字符数与报文条数。"""

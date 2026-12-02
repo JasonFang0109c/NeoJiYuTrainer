@@ -61,7 +61,7 @@ class ScanService(QObject):
         page = self.page
         if page is None:
             return
-        target = self.window.connection_state.values.get("target", "").strip()
+        target = self.window.connection_state.resolve_target()
         try:
             start, end = scan_service.default_range(target or None)
         except Exception as error:
@@ -79,11 +79,13 @@ class ScanService(QObject):
             return
         if not start or not end:
             try:
-                start, end = scan_service.default_range()
+                target = window.connection_state.resolve_target()
+                start, end = scan_service.complete_range(start, end, target or None)
             except Exception as error:
                 window.logs.error(CATEGORY, "推算本机网段失败", str(error))
                 window._notify("无法确定扫描范围", str(error), "错误")
                 return
+            page.set_range(start, end)
         try:
             hosts = net_scanner.expand_range(start, end)
         except ValueError as error:

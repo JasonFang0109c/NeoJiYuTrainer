@@ -38,6 +38,7 @@ class CliLog:
         self._category = category
         self._handle = None
         self._lines_since_rotate = 0
+        self._lock = threading.RLock()
         self.storage_error = ""
 
     @property
@@ -52,8 +53,9 @@ class CliLog:
 
     def close(self):
         """关闭写入句柄并释放文件占用。"""
-        handle = self._handle
-        self._handle = None
+        with self._lock:
+            handle = self._handle
+            self._handle = None
         if handle is None:
             return
         with suppress(OSError):
@@ -160,25 +162,30 @@ class CliLog:
             del frame
 
     def _append(self, text):
-        """追加一行记录；写失败只记录状态，不打断命令本身。"""
+        """追加一行记录；写失败只记录状态，不打断命令本身。
+
+        扫描进度等回调来自 C++ 工作线程，同一个日志对象可能被多个线程同时
+        写入；加锁保证句柄打开、写入与轮转不会交叉。
+        """
         if self._path is None:
             return
-        try:
-            handle = self._handle
-            if handle is None:
-                self._path.parent.mkdir(parents=True, exist_ok=True)
-                handle = self._path.open("a", encoding="utf-8", newline="\n")
-                self._handle = handle
-            handle.write(text + "\n")
-            handle.flush()
-            self._lines_since_rotate += 1
-            if self._lines_since_rotate >= 100:
-                self._lines_since_rotate = 0
+        with self._lock:
+            try:
+                handle = self._handle
+                if handle is None:
+                    self._path.parent.mkdir(parents=True, exist_ok=True)
+                    handle = self._path.open("a", encoding="utf-8", newline="\n")
+                    self._handle = handle
+                handle.write(text + "\n")
+                handle.flush()
+                self._lines_since_rotate += 1
+                if self._lines_since_rotate >= 100:
+                    self._lines_since_rotate = 0
+                    self.close()
+                    rotate_if_needed(self._path)
+            except OSError as error:
+                self.storage_error = "命令行日志保存失败：%s" % error
                 self.close()
-                rotate_if_needed(self._path)
-        except OSError as error:
-            self.storage_error = "命令行日志保存失败：%s" % error
-            self.close()
 
 
 LOG = CliLog()

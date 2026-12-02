@@ -2,6 +2,7 @@
 
 import select
 import socket
+from math import isfinite
 from time import monotonic, sleep
 
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
@@ -50,7 +51,7 @@ def send(
     if cancel_event and cancel_event.is_set():
         raise RuntimeError("操作已取消")
     for _ in _iter_rounds(loops, interval, cancel_event, report):
-        sent_count += native.send(payloads, target_host, port)
+        sent_count += native.send(payloads, target_host, port, cancel_event)
     runtime.debug("重放攻击", "UDP 发送结束", "实际发送：%d 条" % sent_count)
     return sent_count
 
@@ -92,6 +93,8 @@ def _check_send_arguments(send_list, port, loops, interval):
         raise ValueError("发送轮数必须大于 0")
     if interval < 0:
         raise ValueError("发送间隔不能小于 0")
+    if not isfinite(interval):
+        raise ValueError("发送间隔必须是有限的秒数")
 
 
 def send_tracked(
@@ -137,6 +140,52 @@ def send_tracked(
     )
     if cancel_event and cancel_event.is_set():
         raise RuntimeError("操作已取消")
+    # 原生库一次完成“发送 + 逐目标探测”，比 Python 逐目标建套接字循环快；
+    # 旧 DLL 没有该导出时返回 None，继续走下面的纯 Python 实现。
+    native_result = native.send_tracked(
+        payloads,
+        hosts,
+        port,
+        loops,
+        interval,
+        report=report,
+        cancel_event=cancel_event,
+    )
+    if native_result is not None:
+        total, rows = native_result
+        if cancel_event and cancel_event.is_set():
+            raise RuntimeError("操作已取消")
+        states = {
+            0: DeliveryState.DELIVERED,
+            1: DeliveryState.REJECTED,
+            2: DeliveryState.UNREACHABLE,
+            3: DeliveryState.NO_RESPONSE,
+        }
+        deliveries = tuple(
+            Delivery(
+                host=row["host"],
+                sent=row["sent"],
+                state=states.get(row["state"], DeliveryState.UNREACHABLE),
+                detail=(
+                    "主机可能不存在，或屏蔽了 ICMP 回显"
+                    if states.get(row["state"]) is DeliveryState.NO_RESPONSE
+                    and row["detail"]
+                    else row["detail"]
+                ),
+            )
+            for row in rows
+        )
+        runtime.debug(
+            "重放攻击",
+            "原生送达判定完成",
+            "目标：%d；报文：%d；异常目标：%d"
+            % (
+                len(deliveries),
+                total,
+                len([item for item in deliveries if not item.ok]),
+            ),
+        )
+        return SendOutcome(sent=total, deliveries=deliveries)
     sockets = {}
     sent = dict.fromkeys(hosts, 0)
     states = {}
@@ -170,8 +219,14 @@ def send_tracked(
                         states.setdefault(host, (DeliveryState.REJECTED, ""))
                     except OSError as error:
                         states.setdefault(host, (DeliveryState.UNREACHABLE, str(error)))
+        if cancel_event and cancel_event.is_set():
+            raise RuntimeError("操作已取消")
         _collect_icmp_errors(sockets, states)
+        if cancel_event and cancel_event.is_set():
+            raise RuntimeError("操作已取消")
         _probe_silent_hosts(hosts, states)
+        if cancel_event and cancel_event.is_set():
+            raise RuntimeError("操作已取消")
     finally:
         for client in sockets.values():
             client.close()
@@ -195,7 +250,7 @@ def send_tracked(
     return SendOutcome(sent=sum(sent.values()), deliveries=tuple(deliveries))
 
 
-def _collect_icmp_errors(sockets, states, timeout=0.4):
+def _collect_icmp_errors(sockets, states, timeout=0.2):
     """短暂等待 ICMP 反馈，把套接字错误归到对应目标。
 
     Windows 的 ``select`` 一次最多处理 64 个句柄，目标较多时分批等待。
@@ -205,24 +260,27 @@ def _collect_icmp_errors(sockets, states, timeout=0.4):
         return
     deadline = monotonic() + timeout
     while pending and monotonic() < deadline:
-        batch = pending[:60]
-        try:
-            readable, _, _ = select.select(
-                [sockets[host] for host in batch], [], [], 0.05
-            )
-        except (OSError, TypeError, ValueError):
-            return
-        for host in batch:
-            client = sockets[host]
-            if client not in readable:
-                continue
-            pending.remove(host)
+        # Windows 的 select 一次最多处理 64 个句柄；分批检查全部目标，
+        # 不能只看开头 60 个，否则第 61 台之后的 ICMP 错误永远收不到。
+        for start in range(0, len(pending), 60):
+            batch = pending[start : start + 60]
             try:
-                client.recv(1)
-            except ConnectionResetError:
-                states[host] = (DeliveryState.REJECTED, "")
-            except OSError as error:
-                states[host] = (DeliveryState.UNREACHABLE, str(error))
+                readable, _, _ = select.select(
+                    [sockets[host] for host in batch], [], [], 0.05
+                )
+            except (OSError, TypeError, ValueError):
+                return
+            for host in batch:
+                client = sockets[host]
+                if client not in readable:
+                    continue
+                try:
+                    client.recv(1)
+                except ConnectionResetError:
+                    states[host] = (DeliveryState.REJECTED, "")
+                except OSError as error:
+                    states[host] = (DeliveryState.UNREACHABLE, str(error))
+        pending = [host for host in pending if host not in states]
 
 
 def _probe_silent_hosts(hosts, states):

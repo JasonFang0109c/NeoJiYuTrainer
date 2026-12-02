@@ -122,8 +122,9 @@ NeoJiYuTrainer/
 |-- NeoJiYuTrainerNet/              # 原生网络库：UDP 批量发送与 ARP 扫描
 |   |-- Build.bat / Build.ps1
 |   |-- JiYuNetApi.cpp              # extern "C" 导出
-|   |-- JyUdpAttack.cpp/.h          # UDP 发送与扫描线程
-|   `-- NetUtils.cpp/.h             # 地址、ARP 与字符串工具
+|   |-- JyUdpAttack.cpp/.h          # UDP 发送、送达判定与扫描线程
+|   |-- HttpServer.cpp              # 脚本/文件临时 HTTP 服务
+|   `-- NetUtils.cpp/.h             # SendARP 与 MAC 校验
 |-- NeoJiYuTrainerDriver/           # 可选 WDM 驱动，独立构建
 |   |-- Build.bat / Build.ps1
 |   |-- Driver.c                    # 驱动入口、IOCTL 分发与强杀编排
@@ -227,7 +228,7 @@ NeoJiYuTrainer/
 | `Shared/` | JSONC、设置存储、数据路径、构建信息、版本与日志基础；不依赖界面功能。`HttpServer.py` 提供蓝屏、提权、反弹终端与文件传送共用的临时 HTTP 服务生命周期，`Logs/Runtime.py` 是核心模块的日志出口，界面启动时接到 `LogStore`，命令行接到 `CliLog`，核心代码不必依赖 Qt 或命令行日志对象；`Logs/Rotation.py` 在日志超过 5 MB 时把它改名为 `.1`，只保留一个备份。 |
 | `Resources/` | 仅放静态资源。图标源为 `Icons/App.svg`；`Native/` 放课堂防护的 x86/x64 DLL、可选内核驱动 `Driver/JiYuGuardDriver.sys` 与上游许可证。运行时通过 `Shared/Resources.py` 的 `resource_path()` 统一定位源码与解包目录，Qt 图标由界面项目的 `Resources.py` 适配。 |
 | `NeoJiYuTrainerHooks/` | 独立原生项目：防护 Hook、课堂窗口修复、输入拦截、远程命令与广播窗口菜单。DLL 还负责上游的显示时窗口化、ESC 退出假全屏、TDDesk/版本布局、状态窗日志与备用杀死、失联三选一，以及 BandAllRunOp 静默拒绝。`Hooks.cpp` 管注入、策略与防护钩子；`NeoJiYuTrainerHooks.cpp` 管课堂窗口，对应上游 `FixWindow`/`FakeFull`/`ManualTop`，导出 `JiyuWindowRefresh`/`Repair`/`SetTopmost`/`SetFakeFull`/`Version`，与桌面端通过 `Local\JiyuGuardWindow_<pid>` 共享内存交换窗口记录与开关（布局见 `NeoJiYuTrainerHooks.h`）。由 `Build.bat` 单独构建，产物由 `Pack/` 收集进 `Resources/Native/`；Python 侧只通过 `Guard.py` 的注入与 `Classroom/Windows.py` 的共享内存协议交互，窗口不再有进程内实现。`disasm-lib`、`mhook` 是第三方裸源码，原样保留。编译器不打在宿主机上，装在 `Pack/Dockerfile.native` 建出来的 `jiyu-native` 容器里。 |
-| `NeoJiYuTrainerNet/` | 独立原生项目：UDP 批量发送与 ARP 主动扫描，对应上游 `JyUdpAttack.cpp` 与 `NetUtils.cpp`。`SendBatch` 复用同一个 socket、按轮次 `Sleep`，`ScanNetworkIP` 按上游做法每 10 个地址一个线程、用 `SendARP` 取 MAC。导出 `JiyuNetSend`/`JiyuNetSendBatch`/`JiyuNetScanARP`/`JiyuNetVersion`，由 `Build.bat` 单独构建成 `NeoJiYuTrainerNetX64.dll`/`NeoJiYuTrainerNetX86.dll`，产物由 `Pack/` 收集进 `Resources/Native/`；Python 侧只通过 `System/Net/Native.py` 调用，缺少 DLL 时给出中文提示而不是静默失败。与 Hook DLL 共用同一个 `jiyu-native` 容器。 |
+| `NeoJiYuTrainerNet/` | 独立原生项目：重放攻击的原生执行层。`JyUdpAttack.cpp` 负责 UDP 批量发送、逐目标送达判定（ICMP 端口不可达、ICMP 回显、ARP 缓存）与 ARP 扫描；`HttpServer.cpp` 负责脚本托管（蓝屏/提权/反弹终端，可校验随机路径）与文件托管（`/b/<token>` 脚本、`/f/<token>/<index>` 流式文件）；`NetUtils.cpp` 只保留 `GetMacByIP`。导出 `JiyuNetSendBatch`/`JiyuNetSendTracked`/`JiyuNetScanARP`/`JiyuNetVersion` 与 `JiyuScriptServer*`、`JiyuFileServer*`，用 `/O2` 构建成 `NeoJiYuTrainerNetX64.dll`/`X86.dll`。Python 侧只通过 `System/Net/Native.py` 调用：新导出缺失时消息/扫描/文件/脚本服务分别回退到纯 Python 实现，x86 修饰名也会自动解析。 |
 | `NeoJiYuTrainerHost/` | 独立原生项目：保留上游课堂助手的用户态代码（`TrainerWorker.cpp`）、无界面宿主（`App.cpp`）与 C 导出（`JiYuApi.cpp`），编成 `NeoJiYuTrainerHostX64.dll`/`NeoJiYuTrainerHostX86.dll`。上游的 `DriverLoader.cpp` / `KernelUtils.cpp`（旧设备名 `JKRK`、只支持 32 位）与 Python 侧的 `Kernel.py` 已删除，内核强杀统一由 `DriverLoader.py` 操作 JiyuGuard。`TrainerWorker.cpp` 照搬上游课堂助手（定位学生端、注入 Hook DLL、结束与重启、破解密码、按 `CKInterval` 定时 `RunCk` 修窗口），`App.cpp` 提供 `currentApp`、`Log/Host.log` 与隐藏宿主窗口（`WM_COPYDATA` 收发上游 `hk:`/`hkb:`/`hs:`/`hw:` 文本），导出给 `Features/Classroom/Native.py` 调用；界面上的“自动看护间隔”就是 `CKInterval`，“立即修复”直接调 `JiyuClassroomRepairWindows`，解除网络控制在 `UnLoadNetFilterDriver` 里直接用 SCM 停止并删除 `TDNetFilter`。 |
 | `NeoJiYuTrainerDriver/` | 独立原生项目：WDM 驱动、自保护、进程强杀与 IOCTL。除本项目原有的线程优先强杀外，`0x903` 恢复上游 ZeroKill，逐线程强杀优先用 PspExitThread APC。由 `Build.bat` 单独构建，产物由 `Pack/SignDriver.ps1` 签名后随包分发；Python 侧只通过 `DriverLoader.py` 调用，默认不加载。与 Hook DLL 共用同一个 `jiyu-native` 容器，容器参数写在根目录 `compose.yaml`。 |
 

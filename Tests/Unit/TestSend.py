@@ -17,6 +17,13 @@ from Tests.Fixtures.Offline import OfflineCase
 
 
 class SendTests(OfflineCase):
+    def setUp(self):
+        # 这些用例验证 Python 回退实现；原生路径由专门的用例覆盖。
+        super().setUp()
+        patcher = patch.object(udp.native, "send_tracked", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_options_validation(self):
         good = send_data.SendOptions("192.168.1.10", message="通知")
         send_service.validate_options(good)
@@ -251,3 +258,36 @@ class SendTests(OfflineCase):
             [net_data.DeliveryState.NO_RESPONSE],
         )
         self.assertEqual(outcome.deliveries[0].state.text, "失败：目标未响应")
+
+
+class NativeTrackedSendTests(OfflineCase):
+    """原生送达判定的 Python 适配层。"""
+
+    def test_native_rows_map_to_delivery_states(self):
+        rows = [
+            {"host": "192.0.2.1", "sent": 2, "state": 0, "detail": ""},
+            {"host": "192.0.2.2", "sent": 0, "state": 1, "detail": ""},
+            {
+                "host": "192.0.2.3",
+                "sent": 0,
+                "state": 2,
+                "detail": "network unreachable",
+            },
+            {"host": "192.0.2.4", "sent": 0, "state": 3, "detail": "offline"},
+        ]
+        with (
+            patch.object(udp, "get_ip", return_value=[row["host"] for row in rows]),
+            patch.object(udp.native, "send_tracked", return_value=(2, rows)),
+        ):
+            outcome = udp.send_tracked([[1], [2]], "模拟目标", interval=0)
+        self.assertEqual(outcome.sent, 2)
+        self.assertEqual(
+            [item.state for item in outcome.deliveries],
+            [
+                net_data.DeliveryState.DELIVERED,
+                net_data.DeliveryState.REJECTED,
+                net_data.DeliveryState.UNREACHABLE,
+                net_data.DeliveryState.NO_RESPONSE,
+            ],
+        )
+        self.assertIn("ICMP", outcome.deliveries[3].detail)
