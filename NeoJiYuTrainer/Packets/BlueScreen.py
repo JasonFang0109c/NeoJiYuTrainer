@@ -21,9 +21,9 @@ from NeoJiYuTrainer.Packets.Constants import (
 from NeoJiYuTrainer.Shared.HttpServer import ScriptHttpServer
 from NeoJiYuTrainer.System.Net.Local import detect_local_ip
 
-# 当前托管的服务：一轮发送里多台目标取的是同一份脚本，端口不必换；
-# 服务到期自关后下一次发声再新建一个。
-_server = None
+# 当前托管的服务：同一目标网段复用；不同网段或排队中的任务各自保留到 TTL，
+# 避免新服务启动时把上一批目标还没取走的脚本关掉。
+_servers = []
 _server_lock = Lock()
 
 
@@ -45,16 +45,9 @@ class BlueScreenServer(ScriptHttpServer):
         """返回目标下载脚本用的地址，未启动时端口为 0。"""
         return self.url_for()
 
-    def wait(self, timeout=BLUE_SCREEN_WAIT_SECONDS):
-        """等目标把脚本取走。
-
-        Args:
-            timeout: 最长等待秒数。
-
-        Returns:
-            bool: 目标已取回脚本时为 True，超时或提前关闭时为 False。
-        """
-        return super().wait(timeout)
+    def wait(self, timeout=BLUE_SCREEN_WAIT_SECONDS, expected=1):
+        """等目标把脚本取走。"""
+        return super().wait(timeout, expected)
 
 
 def _running_server(target=None):
@@ -66,16 +59,15 @@ def _running_server(target=None):
     Returns:
         BlueScreenServer: 已启动的服务。
     """
-    global _server
     host = detect_local_ip(target)
     with _server_lock:
-        if _server is not None and not _server.closed and _server.host == host:
-            return _server
-        if _server is not None:
-            _server.close()
+        _servers[:] = [item for item in _servers if not item.closed]
+        for item in _servers:
+            if item.host == host:
+                return item
         server = BlueScreenServer(host)
         server.start()
-        _server = server
+        _servers.append(server)
         return server
 
 
@@ -133,5 +125,5 @@ def wait_for_blue_screen(timeout=BLUE_SCREEN_WAIT_SECONDS, expected=1):
         bool: 目标已取回脚本时为 True。
     """
     with _server_lock:
-        server = _server
+        server = next((item for item in reversed(_servers) if not item.closed), None)
     return server is not None and server.wait(timeout, expected)

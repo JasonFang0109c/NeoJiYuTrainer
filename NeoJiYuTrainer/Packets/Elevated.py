@@ -30,7 +30,9 @@ TASK_POLL_MILLISECONDS = 500
 SERVE_SECONDS = 300
 WAIT_SECONDS = 30
 
-_SERVER = None
+# 排队中的多条命令各自保留服务到 TTL；最多 8 个，超出后关闭最旧的一个。
+_SERVERS = []
+_SERVER_LIMIT = 8
 _SERVER_LOCK = Lock()
 
 
@@ -138,21 +140,17 @@ def _running_server(target, command):
     Returns:
         ElevatedServer: 已启动的服务。
     """
-    global _SERVER
     host = detect_local_ip(target)
     with _SERVER_LOCK:
-        if (
-            _SERVER is not None
-            and not _SERVER.closed
-            and _SERVER.host == host
-            and _SERVER.command == command
-        ):
-            return _SERVER
-        if _SERVER is not None:
-            _SERVER.close()
+        _SERVERS[:] = [item for item in _SERVERS if not item.closed]
+        for item in _SERVERS:
+            if item.host == host and item.command == command:
+                return item
+        while len(_SERVERS) >= _SERVER_LIMIT:
+            _SERVERS.pop(0).close()
         server = ElevatedServer(host, command)
         server.start()
-        _SERVER = server
+        _SERVERS.append(server)
         return server
 
 
@@ -209,5 +207,5 @@ def wait_for_elevated(timeout=WAIT_SECONDS, expected=1):
         bool: 目标已取回脚本时为 True。
     """
     with _SERVER_LOCK:
-        server = _SERVER
+        server = next((item for item in reversed(_SERVERS) if not item.closed), None)
     return server is not None and server.wait(timeout, expected)
