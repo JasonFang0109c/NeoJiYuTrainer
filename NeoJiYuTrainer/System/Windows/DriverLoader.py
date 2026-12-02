@@ -369,7 +369,7 @@ class DriverSession:
 
 
 def kernel_kill(pid: int, exit_code: int = 1) -> bool:
-    """尝试通过已加载的 JiyuGuard 驱动结束进程。
+    """通过已加载的 JiyuGuard 驱动结束进程。
 
     驱动是可选组件：没有安装或没有运行时这里只返回 False，不主动安装，
     从而保留“用户显式启用驱动”的边界。调用方先走用户态流程，失败后再调用
@@ -382,18 +382,6 @@ def kernel_kill(pid: int, exit_code: int = 1) -> bool:
     Returns:
         bool: 驱动调用成功时为 True。
     """
-    from NeoJiYuTrainer.System.Windows import Kernel as kernel
-
-    # 上游遗留层打开的是旧设备名 JKRK，只在本进程确实通过它加载过驱动时
-    # 才可用；其余情况直接走本项目的 JiyuGuard 设备，避免“DLL 存在但强杀
-    # 永远返回失败”把后续回退路径挡住。
-    if kernel.available():
-        try:
-            if kernel.ready() and kernel.kill(int(pid), int(exit_code)):
-                return True
-        except (OSError, RuntimeError):
-            pass
-
     session = DriverSession()
     try:
         session.open()
