@@ -1,5 +1,7 @@
 """发送参数校验、报文组装与结果汇总。"""
 
+from math import isfinite
+
 from NeoJiYuTrainer.Packets.BlueScreen import blue_screen_packets
 from NeoJiYuTrainer.Packets.Codec import pkg_sendlist, split_message
 from NeoJiYuTrainer.Packets.Constants import LOGOFF_COMMAND, basicCMD
@@ -20,8 +22,10 @@ def validate_options(options):
         raise ValueError("端口必须在 1 到 65535 之间")
     if options.loops < 1:
         raise ValueError("发送轮数必须大于 0")
-    if options.interval < 0:
-        raise ValueError("发送间隔不能小于 0")
+    if options.interval < 0 or not isfinite(options.interval):
+        raise ValueError("发送间隔必须是有限的非负数")
+    if options.command and not str(options.command).strip():
+        raise ValueError("命令不能为空")
     if options.extra not in {"", "r", "s", "l", "b"}:
         raise ValueError("网络发送仅支持 r、s、l 或 b 扩展操作")
     if not options.message and not options.command and not options.extra:
@@ -45,8 +49,6 @@ def prepare_packets(options, report=None):
             if options.cancel_event and options.cancel_event.is_set():
                 raise RuntimeError("操作已取消")
             packets.append(pkg_sendlist("-msg", chunk))
-        if report:
-            report("已准备 %d 条消息" % len(packets))
     if options.command:
         # 命令正文塞进报文会超长，改由本机临时 HTTP 托管脚本，
         # 报文只负责取回并执行，脚本自己注册 SYSTEM 计划任务。
@@ -58,6 +60,8 @@ def prepare_packets(options, report=None):
     elif options.extra == "b":
         # 蓝屏脚本由本机临时 HTTP 托管，只发一条让目标取回执行的命令。
         packets.extend(blue_screen_packets(options.target))
+    if report:
+        report("已准备 %d 条报文" % len(packets))
     return packets
 
 

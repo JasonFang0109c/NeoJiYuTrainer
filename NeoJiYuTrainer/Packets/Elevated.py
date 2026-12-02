@@ -61,13 +61,18 @@ def elevated_script(command):
         "$bat=Join-Path $dir 'run.bat'",
         "$out=Join-Path $dir 'out.txt'",
         # 批处理用系统 ANSI 代码页写盘，中文命令才不会在任务里变成乱码。
-        "$body='@echo off'+[char]13+[char]10+$cmd+' >> \"'+$out+'\" 2>&1'+[char]13+[char]10",
+        # 用括号包住整段命令，多行命令的每一行输出都进同一个文件。
+        "$body='@echo off'+[char]13+[char]10+'('+[char]13+[char]10+$cmd+"
+        "[char]13+[char]10+') >> \"'+$out+'\" 2>&1'+[char]13+[char]10",
         "[IO.File]::WriteAllText($bat,$body,[Text.Encoding]::Default)",
         # 记早一秒：LastRunTime 只精确到秒，留容差免得同秒启动被判成没跑过。
         "$created=(Get-Date).AddSeconds(-1)",
         # 起始时刻写死在过去，触发只靠 /Run：目标时钟与本机是否同步都不影响。
-        "& schtasks /Create /TN '%s' /SC ONCE /ST 00:00 /SD 01/01/2000 "
-        "/RL HIGHEST /RU 'NT AUTHORITY\\SYSTEM' /TR $bat /F | Out-Null" % TASK_NAME,
+        # 不写 /SD，避免非 en-US 区域把 01/01/2000 解析成别的日期。
+        "$create=& schtasks /Create /TN '%s' /SC ONCE /ST 00:00 "
+        "/RL HIGHEST /RU 'NT AUTHORITY\\SYSTEM' /TR $bat /F 2>&1" % TASK_NAME,
+        "if($LASTEXITCODE -ne 0){[IO.File]::WriteAllText($out,"
+        "('schtasks create failed: '+($create -join ' ')),[Text.Encoding]::Default);exit}",
         "& schtasks /Run /TN '%s' | Out-Null" % TASK_NAME,
         # 用秒表而不是比时间戳判断超时：系统时钟被同步校正也不会影响等待。
         "$sw=[Diagnostics.Stopwatch]::StartNew()",
@@ -193,15 +198,16 @@ def payload_hint():
     )
 
 
-def wait_for_elevated(timeout=WAIT_SECONDS):
+def wait_for_elevated(timeout=WAIT_SECONDS, expected=1):
     """等目标取回脚本，供发完就退出的命令行使用。
 
     Args:
         timeout: 最长等待秒数。
+        expected: 需要取回脚本的不同目标数量。
 
     Returns:
         bool: 目标已取回脚本时为 True。
     """
     with _SERVER_LOCK:
         server = _SERVER
-    return server is not None and server.wait(timeout)
+    return server is not None and server.wait(timeout, expected)
