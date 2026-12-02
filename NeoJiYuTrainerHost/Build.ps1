@@ -35,6 +35,7 @@ foreach ($Arch in @("x64", "x86")) {
 }
 
 $resources = Join-Path $PSScriptRoot "..\NeoJiYuTrainer\Resources\Native"
-Copy-Item (Join-Path $OutDir "NeoJiYuTrainerHostX64.dll") $resources -Force
-Copy-Item (Join-Path $OutDir "NeoJiYuTrainerHostX86.dll") $resources -Force
+$outHost = Join-Path $PSScriptRoot "..\Build\Native\NeoJiYuTrainerHost"
+Copy-Item (Join-Path $outHost "NeoJiYuTrainerHostX64.dll") $resources -Force
+Copy-Item (Join-Path $outHost "NeoJiYuTrainerHostX86.dll") $resources -Force
 Write-Host "构建产物:Build\Native\NeoJiYuTrainerHost（已同步 Resources\Native）"

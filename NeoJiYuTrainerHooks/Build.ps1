@@ -44,6 +44,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $resources = Join-Path $PSScriptRoot "..\NeoJiYuTrainer\Resources\Native"
-Copy-Item (Join-Path $out "GuardX64.dll") $resources -Force
-Copy-Item (Join-Path $out "GuardX86.dll") $resources -Force
+$outHost = Join-Path $PSScriptRoot "..\Build\Native\Hooks"
+Copy-Item (Join-Path $outHost "GuardX64.dll") $resources -Force
+Copy-Item (Join-Path $outHost "GuardX86.dll") $resources -Force
 Write-Host "构建产物:Build\Native\Hooks（已同步 Resources\Native）"

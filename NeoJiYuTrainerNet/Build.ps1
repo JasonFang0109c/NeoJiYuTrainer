@@ -44,6 +44,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $resources = Join-Path $PSScriptRoot "..\NeoJiYuTrainer\Resources\Native"
-Copy-Item (Join-Path $out "NeoJiYuTrainerNetX64.dll") $resources -Force
-Copy-Item (Join-Path $out "NeoJiYuTrainerNetX86.dll") $resources -Force
+$outHost = Join-Path $PSScriptRoot "..\Build\Native\Net"
+Copy-Item (Join-Path $outHost "NeoJiYuTrainerNetX64.dll") $resources -Force
+Copy-Item (Join-Path $outHost "NeoJiYuTrainerNetX86.dll") $resources -Force
 Write-Host "构建产物:Build\Native\Net（已同步 Resources\Native）"
