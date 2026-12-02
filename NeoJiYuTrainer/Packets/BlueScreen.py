@@ -9,8 +9,7 @@
 关机特权并调用 NtRaiseHardError。
 """
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Event, Lock, Thread, Timer
+from threading import Lock
 
 from NeoJiYuTrainer.Packets.Codec import pkg_sendlist
 from NeoJiYuTrainer.Packets.Constants import (
@@ -19,6 +18,7 @@ from NeoJiYuTrainer.Packets.Constants import (
     BLUE_SCREEN_SERVE_SECONDS,
     BLUE_SCREEN_WAIT_SECONDS,
 )
+from NeoJiYuTrainer.Shared.HttpServer import ScriptHttpServer
 from NeoJiYuTrainer.System.Net.Local import detect_local_ip
 
 # 当前托管的服务：一轮发送里多台目标取的是同一份脚本，端口不必换；
@@ -27,7 +27,7 @@ _server = None
 _server_lock = Lock()
 
 
-class BlueScreenServer:
+class BlueScreenServer(ScriptHttpServer):
     """临时托管的 HTTP 服务：任何路径都回同一份脚本，取走后等超时自关。"""
 
     def __init__(self, host):
@@ -36,53 +36,14 @@ class BlueScreenServer:
         Args:
             host: 目标回连用的本机 IPv4 地址，监听端口由系统分配。
         """
-        self.host = host
-        self.served = Event()
-        self._httpd = None
-        self._thread = None
-        self._closed = False
+        super().__init__(
+            host, BLUE_SCREEN_SCRIPT, BLUE_SCREEN_PATH, BLUE_SCREEN_SERVE_SECONDS
+        )
 
     @property
     def url(self):
         """返回目标下载脚本用的地址，未启动时端口为 0。"""
-        port = self._httpd.server_address[1] if self._httpd else 0
-        return "http://%s:%d%s" % (self.host, port, BLUE_SCREEN_PATH)
-
-    @property
-    def closed(self):
-        """服务是否已经关闭。"""
-        return self._closed
-
-    def start(self):
-        """开始监听，并在 ``BLUE_SCREEN_SERVE_SECONDS`` 秒后自动关闭。"""
-        body = BLUE_SCREEN_SCRIPT.encode("utf-8")
-        served = self.served
-
-        class Handler(BaseHTTPRequestHandler):
-            """任何路径都回同一份脚本，目标取走时记一次。"""
-
-            def do_GET(self):
-                self.send_response(200)
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                served.set()
-
-            def log_message(self, *_args):
-                """不往标准错误写访问日志。"""
-
-        self._httpd = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
-        self._thread = Thread(
-            target=self._httpd.serve_forever,
-            kwargs={"poll_interval": 0.1},
-            daemon=True,
-        )
-        self._thread.start()
-        timer = Timer(BLUE_SCREEN_SERVE_SECONDS, self.close)
-        # 定时器也是线程，非守护的话界面退出会一直等它。
-        timer.daemon = True
-        timer.start()
+        return self.url_for()
 
     def wait(self, timeout=BLUE_SCREEN_WAIT_SECONDS):
         """等目标把脚本取走。
@@ -93,18 +54,7 @@ class BlueScreenServer:
         Returns:
             bool: 目标已取回脚本时为 True，超时或提前关闭时为 False。
         """
-        return self.served.wait(timeout)
-
-    def close(self):
-        """停止监听并等线程退出，可重复调用。"""
-        if self._closed:
-            return
-        self._closed = True
-        if self._httpd is not None:
-            self._httpd.shutdown()
-            self._httpd.server_close()
-        if self._thread is not None:
-            self._thread.join(1)
+        return super().wait(timeout)
 
 
 def _running_server(target=None):
