@@ -394,11 +394,7 @@ class FileTransferServer(HostedHttpServer):
             return
         source = self.sources[index][0]
         total = self.completed_before(index)
-        try:
-            size = source.stat().st_size
-        except OSError:
-            request.send_error(404)
-            return
+        size = self.items[index][2]
         request.send_response(200)
         request.send_header("Content-Type", "application/octet-stream")
         request.send_header("Content-Length", str(size))
@@ -408,8 +404,10 @@ class FileTransferServer(HostedHttpServer):
         sent = 0
         try:
             with source.open("rb") as stream:
-                while True:
-                    chunk = stream.read(1024 * 1024)
+                while sent < size:
+                    # 只发送打开时记录的字节数：源文件在传送期间被追加时
+                    # 不会超出 Content-Length，被截短时按失败处理。
+                    chunk = stream.read(min(1024 * 1024, size - sent))
                     if not chunk:
                         break
                     request.wfile.write(chunk)

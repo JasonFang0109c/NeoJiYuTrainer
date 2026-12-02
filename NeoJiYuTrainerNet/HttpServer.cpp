@@ -221,8 +221,9 @@ namespace
             SendFileNotFound(client);
             return;
         }
-        _fseeki64(file, 0, SEEK_END);
-        const long long size = _ftelli64(file);
+        // 以启动文件服务时记录的大小为准：传送期间源文件被追加/截断时，
+        // Content-Length 仍然对得上；截短会在发送循环里按不完整处理。
+        const long long size = server->sizes[index];
         _fseeki64(file, 0, SEEK_SET);
         char header[320] = {};
         const int headerLength = sprintf_s(
@@ -240,9 +241,12 @@ namespace
         }
         std::vector<char> buffer(256 * 1024);
         long long sentTotal = 0;
-        while (!server->stop)
+        while (!server->stop && sentTotal < size)
         {
-            const size_t read = fread(buffer.data(), 1, buffer.size(), file);
+            const size_t want = (size_t)((size - sentTotal) < (long long)buffer.size()
+                                             ? (size - sentTotal)
+                                             : (long long)buffer.size());
+            const size_t read = fread(buffer.data(), 1, want, file);
             if (read == 0)
                 break;
             if (!SendAll(client, buffer.data(), (int)read))
