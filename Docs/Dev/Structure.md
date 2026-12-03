@@ -124,6 +124,7 @@ NeoJiYuTrainer/
 |   |-- JiYuNetApi.cpp              # extern "C" 导出
 |   |-- JyUdpAttack.cpp/.h          # UDP 发送、送达判定与扫描线程
 |   |-- HttpServer.cpp              # 脚本/文件临时 HTTP 服务
+|   |-- ShellServer.cpp             # 反弹终端 TCP 会话与收发缓冲
 |   `-- NetUtils.cpp/.h             # SendARP 与 MAC 校验
 |-- NeoJiYuTrainerDriver/           # 可选 WDM 驱动，独立构建
 |   |-- Build.bat / Build.ps1

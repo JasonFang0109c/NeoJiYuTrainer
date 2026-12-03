@@ -116,7 +116,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 ### 原生网络库
 
 - 源码在 `NeoJiYuTrainerNet/`（对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`JyUdpAttack.cpp` 是 UDP 批量发送、送达判定与 ARP 扫描的主体，`HttpServer.cpp` 是蓝屏/提权/反弹终端的脚本服务和文件传送的原生文件服务，`NetUtils.cpp` 保留扫描实际使用的 `GetMacByIP`，`JiYuNetApi.cpp` 只做 `extern "C"` 导出。
-- 导出接口：`JiyuNetVersion`、`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP`，以及 `JiyuScriptServer*`（脚本托管）与 `JiyuFileServer*`（文件托管）两组。`SendTracked` 在 C++ 内完成“多目标 × 多报文 × 轮次”的发送、ICMP 端口不可达收集、ICMP 回显与 ARP 缓存检查；扫描按每 2 个地址一组、最多 128 线程并发 `SendARP`。x86 的 `__stdcall` 导出名带 `_Name@N` 修饰，`Native.py` 会先按无修饰名查找，再回退到修饰名。
+- 导出接口：`JiyuNetVersion`、`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP`，以及 `JiyuScriptServer*`（脚本托管）、`JiyuFileServer*`（文件托管）与 `JiyuShellServer*`（反弹终端 TCP 会话）三组。`SendTracked` 在 C++ 内完成“多目标 × 多报文 × 轮次”的发送、ICMP 端口不可达收集、ICMP 回显与 ARP 缓存检查；扫描按每 2 个地址一组、最多 128 线程并发 `SendARP`。x86 的 `__stdcall` 导出名带 `_Name@N` 修饰，`Native.py` 会先按无修饰名查找，再回退到修饰名。
 - 重新编译：容器起来后执行 `NeoJiYuTrainerNet/Build.ps1`，用 `Build.bat` 分别编译 x86/x64（`/O2`），产物落在 `Build/Native/Net/`，脚本会自动同步到 `NeoJiYuTrainer/Resources/Native/`。运行 `NeoJiYuTrainerNetX64.dll` 的机器不需要额外运行库（`/MT` 静态链接）。
 
 ### 原生主程序层
