@@ -93,11 +93,30 @@ class StudentTests(OfflineCase):
             ),
             patch.object(student_service, "run_windows_command", return_value=tasks),
             patch.object(student_service, "listening_ports", return_value={}),
+            patch.object(student_service, "process_path", return_value=""),
             patch.object(student_service, "process_creation_time", return_value=1),
         ):
             processes = student_service.find_student_processes()
         self.assertEqual([item["pid"] for item in processes], [17600])
         self.assertEqual(processes[0]["path"], "")
+
+    def test_find_student_processes_reads_path_only_for_candidates(self):
+        rows = [
+            {"pid": 100, "name": "explorer.exe"},
+            {"pid": 200, "name": "StudentMain.exe"},
+        ]
+        with (
+            patch.object(
+                student_service, "list_processes", return_value=rows
+            ) as enumerate_processes,
+            patch.object(student_service, "process_path", return_value="") as read_path,
+            patch.object(student_service, "listening_ports", return_value={}),
+            patch.object(student_service, "process_creation_time", return_value=1),
+        ):
+            processes = student_service.find_student_processes()
+        enumerate_processes.assert_called_once_with(include_path=False)
+        read_path.assert_called_once_with(200)
+        self.assertEqual([item["pid"] for item in processes], [200])
 
     def test_stop_student_processes_forces_when_window_close_is_ignored(self):
         forced = {

@@ -40,7 +40,7 @@ def _process_names(processes=None):
     if processes is None:
         if sys.platform != "win32":
             return []
-        processes = list_processes()
+        processes = list_processes(include_path=False)
     names = []
     for item in processes:
         name = item.get("name") if isinstance(item, dict) else None

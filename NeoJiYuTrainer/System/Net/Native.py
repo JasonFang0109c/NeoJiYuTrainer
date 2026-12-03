@@ -677,13 +677,17 @@ class NativeShellServer:
         return buffer.raw[:copied].decode("ascii", "replace")
 
     def poll(self, limit=65536):
-        """取出并清空积压输出。"""
+        """取出并清空积压输出，返回原始字节。
+
+        编码由调用方决定：目标输出可能是 UTF-8，也可能是控制台默认的
+        GBK，解码时需要跨数据块保留被切断的多字节字符。
+        """
         library = _load()
         if library is None or self._handle is None:
-            return ""
+            return b""
         buffer = ctypes.create_string_buffer(limit)
         copied = library.JiyuShellServerPoll(self._handle, buffer, limit)
-        return buffer.raw[:copied].decode("utf-8", "replace")
+        return buffer.raw[:copied]
 
     def send(self, text):
         """向目标写一段 UTF-8 文本。"""

@@ -1,6 +1,7 @@
 """蓝屏脚本托管与报文组装的离线回归测试。"""
 
 import urllib.request
+from unittest.mock import patch
 
 import NeoJiYuTrainer.Packets.BlueScreen as blue_screen
 import NeoJiYuTrainer.Packets.Codec as codec
@@ -79,5 +80,22 @@ class BlueScreenTests(OfflineCase):
         server.start()
         try:
             self.assertFalse(server.wait(0.1))
+        finally:
+            server.close()
+
+    def test_fallback_wait_uses_served_event(self):
+        # 原生脚本服务缺失时退回 Python HTTP 服务，wait 不能调用不存在的
+        # 基类方法，而应等待 handle 置位的 served 事件。
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        with patch(
+            "NeoJiYuTrainer.System.Net.Native.script_server_start",
+            return_value=None,
+        ):
+            server = blue_screen.BlueScreenServer("127.0.0.1")
+        try:
+            self.assertFalse(server.wait(0.05))
+            server.served.set()
+            self.assertTrue(server.wait(0.05))
         finally:
             server.close()

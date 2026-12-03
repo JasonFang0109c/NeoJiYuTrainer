@@ -127,6 +127,8 @@ class ShellServer:
         self._native_shell = None
         self._native_prev_connected = False
         self._native_prev_address = ""
+        # 原生只负责搬运字节，编码与跨块切分由与 Python 回退相同的解码器处理。
+        self._native_decoder = _StreamDecoder()
         try:
             from NeoJiYuTrainer.System.Net import Native as native
 
@@ -249,13 +251,18 @@ class ShellServer:
     def poll(self):
         """取出并清空这段时间新增的输出。"""
         if self._native_shell is not None:
-            data = self._native_shell.poll()
+            raw = self._native_shell.poll()
             connected = self._native_shell.connected()
             address = self._native_shell.address() if connected else ""
-            prefix = ""
-            if connected and (
+            new_session = connected and (
                 not self._native_prev_connected or address != self._native_prev_address
-            ):
+            )
+            if new_session:
+                # 新连接从干净的字符边界开始，丢掉上一条会话残留的半个字符。
+                self._native_decoder = _StreamDecoder()
+            data = self._native_decoder.feed(raw) if raw else ""
+            prefix = ""
+            if new_session:
                 prefix = "\n目标已连回：%s\n" % address
             elif not connected and self._native_prev_connected:
                 prefix = "\n连接已断开\n"

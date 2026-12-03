@@ -468,7 +468,7 @@ PROC_HELPER_NAME = "ProcHelper64.exe"
 def _helper_pids(names):
     """按映像名找注入目标；读不到进程列表时返回空列表，不影响学生端。"""
     try:
-        rows = process.list_processes()
+        rows = process.list_processes(include_path=False)
     except OSError:
         return []
     wanted = {name.casefold() for name in names}
