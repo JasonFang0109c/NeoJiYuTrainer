@@ -69,7 +69,7 @@ class SendTests(OfflineCase):
         self.assertEqual(len(packets), 1)
         command = self.command_text(packets[0])
         self.assertIn("DownloadString", command)
-        self.assertIn(constants.BLUE_SCREEN_PATH, command)
+        self.assertRegex(command, r"/bs-[A-Za-z0-9_-]+\.ps1")
 
     def test_command_uses_hosted_script(self):
         # 命令正文不进报文，改由本机 HTTP 托管脚本注册 SYSTEM 计划任务。
@@ -81,7 +81,7 @@ class SendTests(OfflineCase):
         self.assertEqual(len(packets), 1)
         command = self.command_text(packets[0])
         self.assertIn("DownloadString", command)
-        self.assertIn(elevated.SCRIPT_PATH, command)
+        self.assertRegex(command, r"/e-[A-Za-z0-9_-]+\.ps1")
         # 命令超过命令通道容量也能发：正文只经脚本下发。
         long_command = "cmd /c echo " + "a" * 500
         packets = send_service.prepare_packets(
@@ -181,11 +181,11 @@ class SendTests(OfflineCase):
             udp.send_tracked([[1]], "模拟目标", interval=0)
         first.close.assert_called_once()
 
-    def test_hosted_servers_refresh_when_selected_local_address_changes(self):
-        blue_screen._server = None
-        elevated._SERVER = None
-        self.addCleanup(setattr, blue_screen, "_server", None)
-        self.addCleanup(setattr, elevated, "_SERVER", None)
+    def test_hosted_servers_keep_previous_address_alive(self):
+        blue_screen._servers = []
+        elevated._SERVERS = []
+        self.addCleanup(setattr, blue_screen, "_servers", [])
+        self.addCleanup(setattr, elevated, "_SERVERS", [])
 
         self.network_guard.stop()
         self.addCleanup(self.network_guard.start)
@@ -195,7 +195,8 @@ class SendTests(OfflineCase):
             first_blue = blue_screen._running_server("192.0.2.1")
             second_blue = blue_screen._running_server("198.51.100.1")
         self.assertNotEqual(first_blue, second_blue)
-        self.assertTrue(first_blue.closed)
+        # 旧服务保留到 TTL，上一批目标仍能取回脚本。
+        self.assertFalse(first_blue.closed)
         self.assertEqual(second_blue.host, "198.51.100.10")
 
         with patch.object(
@@ -204,7 +205,7 @@ class SendTests(OfflineCase):
             first_elevated = elevated._running_server("192.0.2.1", "whoami")
             second_elevated = elevated._running_server("198.51.100.1", "whoami")
         self.assertNotEqual(first_elevated, second_elevated)
-        self.assertTrue(first_elevated.closed)
+        self.assertFalse(first_elevated.closed)
         self.assertEqual(second_elevated.host, "198.51.100.10")
 
         self.addCleanup(first_blue.close)

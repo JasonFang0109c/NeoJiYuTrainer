@@ -82,6 +82,7 @@ class AliasPage(Page):
         self.table = table_widget(
             ["备注名", "IP 地址"], self.table_card, radius=SURFACE_CORNER_RADIUS
         )
+        self.table.verticalHeader().setDefaultSectionSize(36)
         # 列宽可拖动，末尾列仍按剩余宽度自适应。
         self.table.setColumnWidth(0, 260)
         self.table.setColumnWidth(1, 220)
@@ -157,7 +158,6 @@ class AliasPage(Page):
         for row, (name, address) in enumerate(items):
             self.table.setItem(row, 0, QTableWidgetItem(name))
             self.table.setItem(row, 1, QTableWidgetItem(address))
-            self.table.setRowHeight(row, 36)
             if name == selected or name == self._editing_name:
                 self.table.setCurrentCell(row, 0)
         self.count_label.setText("%d 条备注" % len(items))

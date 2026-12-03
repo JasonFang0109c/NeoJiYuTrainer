@@ -7,6 +7,7 @@
 import contextlib
 import os
 import sys
+import time
 from pathlib import Path
 
 DATA_DIRECTORY_NAME = "Data"
@@ -47,8 +48,13 @@ def _migrate_legacy_data_dir(parent):
         if target.exists():
             continue
         # 目录被占用或权限不足时保留旧目录，不能让启动因为迁移失败而中断。
-        with contextlib.suppress(OSError):
-            legacy.rename(target)
+        # 杀毒软件扫描刚写入的文件时会短暂占用目录，等几十毫秒再试两次。
+        for _attempt in range(3):
+            try:
+                legacy.rename(target)
+                break
+            except OSError:
+                time.sleep(0.02)
 
 
 def _is_same_directory(left, right):

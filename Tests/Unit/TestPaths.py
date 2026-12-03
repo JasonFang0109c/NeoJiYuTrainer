@@ -1,6 +1,7 @@
 """运行数据目录迁移测试。"""
 
 import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -11,9 +12,9 @@ class PortableDataDirTests(unittest.TestCase):
     """旧版数据目录改名到 data。"""
 
     def setUp(self):
-        self.root = Path("Build") / "TestData" / "PathsTemp"
-        shutil.rmtree(self.root, ignore_errors=True)
-        self.root.mkdir(parents=True, exist_ok=True)
+        parent = Path("Build") / "TestData"
+        parent.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(prefix="PathsTemp-", dir=parent))
         self.addCleanup(lambda: shutil.rmtree(self.root, ignore_errors=True))
 
     def _make_legacy(self, name):

@@ -120,6 +120,29 @@ if __name__ == "__main__":
 class StreamDecoderTests(unittest.TestCase):
     """分块解码：块尾截断的多字节字符要留到下一块，不能整块换编码。"""
 
+    def test_native_output_uses_stream_decoder(self):
+        class _NativeShell:
+            def __init__(self):
+                self.chunks = [b"\xd6\xd0", b"\xce\xc4"]  # “中文”的 GBK 编码
+
+            def poll(self):
+                return self.chunks.pop(0) if self.chunks else b""
+
+            @staticmethod
+            def connected():
+                return True
+
+            @staticmethod
+            def address():
+                return "10.1.1.1"
+
+        server = shell.ShellServer.__new__(shell.ShellServer)
+        server._native_shell = _NativeShell()
+        server._native_prev_connected = True
+        server._native_prev_address = "10.1.1.1"
+        server._native_decoder = shell._StreamDecoder()
+        self.assertEqual(server.poll() + server.poll(), "中文")
+
     def test_utf8_character_split_across_chunks(self):
         decoder = shell._StreamDecoder()
         data = "你好".encode("utf-8")

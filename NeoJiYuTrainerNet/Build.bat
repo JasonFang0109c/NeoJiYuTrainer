@@ -18,7 +18,7 @@ if errorlevel 1 exit /b 1
 
 pushd "%SRC%"
 cl /nologo /LD /MT /O2 /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE ^
-    JyUdpAttack.cpp NetUtils.cpp HttpServer.cpp JiYuNetApi.cpp ^
+    JyUdpAttack.cpp NetUtils.cpp HttpServer.cpp ShellServer.cpp JiYuNetApi.cpp ^
     /Fe:JiYuNet.dll ws2_32.lib iphlpapi.lib
 if errorlevel 1 (
     popd

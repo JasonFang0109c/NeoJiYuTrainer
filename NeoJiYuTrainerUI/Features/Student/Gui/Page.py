@@ -201,6 +201,25 @@ class StudentProcessPage(Page):
                 0,
             )
         self.port_owner = int(port_owner or 0)
+        # 轮询每 2 秒来一次，数据没变时不要整表重建；重建会丢掉滚动位置
+        # 并触发一次全表重绘。
+        signature = (
+            tuple(
+                (
+                    int(item.get("pid", 0)),
+                    str(item.get("name", "")),
+                    tuple(item.get("ports") or ()),
+                    str(item.get("path") or ""),
+                    bool(item.get("genuine")),
+                )
+                for item in self.processes
+            ),
+            self.port_owner,
+            self.exe_path,
+        )
+        if getattr(self, "_process_signature", None) == signature:
+            return
+        self._process_signature = signature
         self.table.setRowCount(len(self.processes))
         for row, item in enumerate(self.processes):
             ports = "、".join(str(port) for port in item.get("ports") or []) or "-"

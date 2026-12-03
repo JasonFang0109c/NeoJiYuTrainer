@@ -4,7 +4,12 @@ from PySide6.QtGui import QIcon
 
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
+_APP_ICON = None
+
 
 def app_icon():
-    """读取源码或打包目录中的项目图标。"""
-    return QIcon(str(resource_path("Icons", "App.svg")))
+    """读取源码或打包目录中的项目图标；同一进程复用已解析的 QIcon。"""
+    global _APP_ICON
+    if _APP_ICON is None:
+        _APP_ICON = QIcon(str(resource_path("Icons", "App.svg")))
+    return _APP_ICON

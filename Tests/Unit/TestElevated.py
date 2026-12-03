@@ -44,7 +44,7 @@ class ElevatedTests(OfflineCase):
         self.addCleanup(self.network_guard.start)
         command = elevated.elevated_command("127.0.0.1", "whoami")
         self.assertIn("DownloadString", command)
-        self.assertIn(elevated.SCRIPT_PATH, command)
+        self.assertRegex(command, r"/e-[A-Za-z0-9_-]+\.ps1")
         self.assertLessEqual(len(command), 163)
         packets = elevated.elevated_packets("127.0.0.1", "whoami")
         self.assertEqual(len(packets), 1)

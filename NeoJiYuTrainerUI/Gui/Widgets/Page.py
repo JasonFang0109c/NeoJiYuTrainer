@@ -72,7 +72,10 @@ class ResizableHeader(QHeaderView):
         """悬停在列边界时给出拖动光标。"""
         super().mouseMoveEvent(event)
         if not event.buttons():
-            self._show_grip_cursor(self._grip_at(event.position().x()) is not None)
+            near = self._grip_at(event.position().x()) is not None
+            if near != getattr(self, "_grip_near", None):
+                self._grip_near = near
+                self._show_grip_cursor(near)
 
     def mousePressEvent(self, event):
         """按在边界附近时把按点对齐到边界，交给基类进入拖动状态。"""
@@ -107,6 +110,8 @@ class SelectAllHeaderView(ResizableHeader):
         accessible_name="全选当前筛选结果",
     ):
         super().__init__(orientation, parent)
+        # 表头创建后父链与模型不再变化，缓存一次，paintEvent 不再回溯父链。
+        self._cached_model = self._table_model()
         self.select_all_checkbox = self._create_select_all_checkbox(self.viewport())
         self.select_all_checkbox.setAccessibleName(accessible_name)
         self.select_all_checkbox.setToolTip(tooltip)
@@ -129,6 +134,9 @@ class SelectAllHeaderView(ResizableHeader):
 
     def _table_model(self):
         """沿父链找到承载本表头的表格模型。"""
+        cached = getattr(self, "_cached_model", None)
+        if cached is not None:
+            return cached
         widget = self.parentWidget()
         while widget is not None:
             if isinstance(widget, QAbstractItemView):
@@ -336,9 +344,9 @@ class LogTableWidget(TableWidget):
         """窗口宽度变化时重新计算日志内容列宽。"""
         super().resizeEvent(event)
         reserved = sum(self.columnWidth(column) for column in self.FIXED_COLUMNS)
-        self.setColumnWidth(
-            4, max(self.MIN_CONTENT_WIDTH, self.viewport().width() - reserved)
-        )
+        width = max(self.MIN_CONTENT_WIDTH, self.viewport().width() - reserved)
+        if width != self.columnWidth(4):
+            self.setColumnWidth(4, width)
 
 
 def table_widget(
@@ -447,6 +455,7 @@ class TabbedPage(Page):
         # 指示条按当前主题取色，切主题后重绘一次。
         qconfig.themeChanged.connect(self.pivot.update)
         self._routes = []
+        self._current_route = None
 
     def _follow_pivot(self, key):
         """跟随导航项的选择切换子页面，并通知容器页当前路由变化。"""
@@ -454,7 +463,11 @@ class TabbedPage(Page):
             index = self._routes.index(key)
             if self.stack.currentIndex() != index:
                 self.stack.setCurrentIndex(index)
-            self.currentRouteChanged.emit(key)
+            # set_current 会先让 Pivot 发一次信号，再显式调用本方法；
+            # 同一路由只通知一次，避免轮询同步逻辑跑两遍。
+            if key != self._current_route:
+                self._current_route = key
+                self.currentRouteChanged.emit(key)
 
     def add_tab(self, widget, text, icon=None):
         """加入一个子页面并隐藏它重复的页标题行。

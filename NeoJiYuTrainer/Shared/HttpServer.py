@@ -207,7 +207,9 @@ class ScriptHttpServer(HostedHttpServer):
     def wait(self, timeout, expected=1):
         """等至少 ``expected`` 个不同目标取走脚本。"""
         if self._native is None and expected <= 1:
-            return super().wait(timeout)
+            # 回退服务由 ``handle`` 置位 ``served``；基类没有 wait 方法，
+            # 不能调用 ``super().wait``。
+            return self.served.wait(timeout)
         deadline = monotonic() + timeout
         while not self._closed:
             if self.served_count() >= expected:
@@ -222,12 +224,17 @@ class ScriptHttpServer(HostedHttpServer):
         """停止监听并释放句柄，可重复调用。"""
         if self._closed:
             return
-        self._closed = True
-        if self._timer is not None:
-            self._timer.cancel()
-            self._timer = None
         if self._native is not None:
-            self._native.close()
+            # 原生路径没有基类的 HTTP 服务对象；基类 close 会先看 _closed
+            # 直接返回，所以这里自己置位并释放。
+            self._closed = True
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            native = self._native
             self._native = None
+            native.close()
             return
+        # 回退路径交给基类关闭监听套接字；不能在调用前先把 _closed 置位，
+        # 否则基类会直接返回，socket 不会被释放。
         super().close()

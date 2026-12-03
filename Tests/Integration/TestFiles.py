@@ -51,6 +51,44 @@ class FilesTests(OfflineCase):
         finally:
             shutil.rmtree(directory, ignore_errors=True)
 
+    def test_native_truncated_source_reports_partial_download(self):
+        # 原生文件服务在传送期间发现源文件变小时返回错误码 3，界面必须给出
+        # “只收到部分内容”的专门提示，而不是笼统的下载中断。
+        directory = self.test_root / "truncated"
+        directory.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        source = directory / "payload.bin"
+        source.write_bytes(b"x" * 1000)
+
+        class _FakeNativeServer:
+            port = 12345
+
+            @staticmethod
+            def status():
+                return {
+                    "requested_stage": 2,
+                    "bytes": 400,
+                    "error": 3,
+                    "served_count": 0,
+                }
+
+            @staticmethod
+            def close():
+                pass
+
+        with patch(
+            "NeoJiYuTrainer.System.Net.Native.file_server_create",
+            return_value=_FakeNativeServer(),
+        ):
+            server = files_service.FileTransferServer(
+                [(source, "payload.bin", 1000)]
+            )
+        self.assertFalse(server.poll_native())
+        self.assertEqual(
+            server.error, "文件源在传送期间被截短，目标只收到部分内容"
+        )
+        self.assertTrue(server.downloaded.is_set())
+
     def test_file_transfer_supports_multiple_targets(self):
         self.network_guard.stop()
         self.addCleanup(self.network_guard.start)

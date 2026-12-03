@@ -64,6 +64,7 @@ from NeoJiYuTrainer.System.Windows.Process import (
     list_processes,
     nt_terminate_process,
     process_creation_time,
+    process_path,
     process_rows,
     terminate_process,
 )
@@ -82,13 +83,16 @@ __all__ = [
 
 
 def _rows():
-    """枚举进程；直接枚举失败时退回 ``tasklist``，两条路都失败才报错。
+    """枚举进程名；直接枚举失败时退回 ``tasklist``，两条路都失败才报错。
+
+    只取映像名，不读取每个进程的完整路径：调用方先按名字筛出候选，
+    再对少数候选调用 :func:`process_path`，可以省掉大部分枚举开销。
 
     Raises:
         RuntimeError: 两种枚举方式都不可用。
     """
     try:
-        return list_processes()
+        return list_processes(include_path=False)
     except (OSError, RuntimeError):
         pass
     process = run_windows_command(["tasklist", "/FO", "CSV", "/NH"])
@@ -116,7 +120,10 @@ def _is_genuine(path):
 
 def _describe(row, ports):
     """把一条进程记录补成界面与命令行共用的结构。"""
-    path = row.get("path") or ""
+    # 名字枚举不读路径，只对已筛出的候选补一次路径查询。
+    path = row.get("path")
+    if path is None:
+        path = process_path(row["pid"])
     return {
         "pid": row["pid"],
         "name": row.get("name") or STUDENT_EXECUTABLE_NAMES[0],

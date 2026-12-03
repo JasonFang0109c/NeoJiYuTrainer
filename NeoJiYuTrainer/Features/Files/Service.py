@@ -324,7 +324,17 @@ class FileTransferServer(HostedHttpServer):
         if status["bytes"] > 0:
             self.report_progress(status["bytes"])
         if status["error"]:
-            self.fail("目标下载中断：原生文件服务错误码 %d" % status["error"])
+            messages = {
+                1: "目标下载中断：响应头写入失败",
+                2: "目标下载中断：连接被目标关闭",
+                3: "文件源在传送期间被截短，目标只收到部分内容",
+            }
+            self.fail(
+                messages.get(
+                    status["error"],
+                    "目标下载中断：原生文件服务错误码 %d" % status["error"],
+                )
+            )
             return False
         if status["served_count"] >= len(self.items):
             self.report_progress(self.total_size)
@@ -394,11 +404,7 @@ class FileTransferServer(HostedHttpServer):
             return
         source = self.sources[index][0]
         total = self.completed_before(index)
-        try:
-            size = source.stat().st_size
-        except OSError:
-            request.send_error(404)
-            return
+        size = self.items[index][2]
         request.send_response(200)
         request.send_header("Content-Type", "application/octet-stream")
         request.send_header("Content-Length", str(size))
@@ -408,8 +414,10 @@ class FileTransferServer(HostedHttpServer):
         sent = 0
         try:
             with source.open("rb") as stream:
-                while True:
-                    chunk = stream.read(1024 * 1024)
+                while sent < size:
+                    # 只发送打开时记录的字节数：源文件在传送期间被追加时
+                    # 不会超出 Content-Length，被截短时按失败处理。
+                    chunk = stream.read(min(1024 * 1024, size - sent))
                     if not chunk:
                         break
                     request.wfile.write(chunk)
@@ -430,7 +438,7 @@ class FileTransferServer(HostedHttpServer):
             )
             self.complete_file(index)
         else:
-            self.fail("文件传送不完整")
+            self.fail("文件源在传送期间被截短，目标只收到 %d/%d 字节" % (sent, size))
 
     def bootstrap_url(self, host):
         """返回目标下载引导脚本的地址。

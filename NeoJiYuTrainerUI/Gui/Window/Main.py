@@ -86,11 +86,7 @@ from NeoJiYuTrainerUI.Gui.Hotkey import HotkeyManager
 from NeoJiYuTrainerUI.Gui.Menu.Service import NavigationService
 from NeoJiYuTrainerUI.Gui.Resources import app_icon
 from NeoJiYuTrainerUI.Gui.Service import GuiService
-from NeoJiYuTrainerUI.Gui.Theme import (
-    WINDOW_BACKGROUND_DARK,
-    WINDOW_BACKGROUND_LIGHT,
-    window_background,
-)
+from NeoJiYuTrainerUI.Gui.Theme import window_background
 from NeoJiYuTrainerUI.Gui.Widgets.Page import TabbedPage
 from NeoJiYuTrainerUI.Gui.Window.Data import (
     APP_NAME,
@@ -102,6 +98,7 @@ from NeoJiYuTrainerUI.Gui.Window.Data import (
 from NeoJiYuTrainerUI.Gui.Window.Service import WindowService
 from NeoJiYuTrainerUI.Gui.Window.Tray import TrayService
 from NeoJiYuTrainerUI.Gui.Workers.Service import TaskService
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker
 
 # 高级配置项到设置键的映射，界面只传短名。
 _ADVANCED_KEYS = {
@@ -189,6 +186,7 @@ class MainWindow(FluentWindow):
         self._auto_guard_timer = QTimer(self)
         self._auto_guard_timer.setInterval(AUTO_GUARD_INTERVAL)
         self._auto_guard_timer.timeout.connect(self._auto_guard_tick)
+        self._auto_guard_probe = None
         # 进程枚举会拉起子进程，只在后台线程里跑，界面线程只取结果。
         self._student_probe_thread = None
         self._student_probe_queued = None
@@ -214,7 +212,8 @@ class MainWindow(FluentWindow):
         self.apply_window_material(self.window_material)
         self.theme_accent = self._load_theme_accent()
         self.system_accent_color = QColor()
-        self.setCustomBackgroundColor(WINDOW_BACKGROUND_LIGHT, WINDOW_BACKGROUND_DARK)
+        # 页面按最终主题色创建，建好后不必再整页重绘一次。
+        self._window_service.prepare_theme_accent(self.theme_accent)
         self.setMinimumSize(960, 640)
         self.resize(1180, 1000)
         self._restore_window_geometry()
@@ -280,7 +279,6 @@ class MainWindow(FluentWindow):
         self._build_navigation()
         self._connect_actions()
         self._register_hotkeys()
-        self.apply_theme_accent(self.theme_accent)
         self._tune_scroll_bars()
         self.logs.info(
             "应用",
@@ -309,14 +307,31 @@ class MainWindow(FluentWindow):
         self._auto_guard_tick()
 
     def _auto_guard_tick(self):
-        """学生端出现就启用课堂防护，已启用或开关关闭后停止轮询。"""
+        """学生端出现就启用课堂防护，已启用或开关关闭后停止轮询。
+
+        进程枚举放到 ProbeWorker，避免每 2 秒在主线程同步扫描一遍进程表。
+        """
         if not self.advanced.get("auto_guard"):
             self._auto_guard_timer.stop()
             return
         if self._classroom_service.guard_active:
             self._auto_guard_timer.stop()
             return
-        if not student_pid():
+        if self._auto_guard_probe is not None:
+            return
+        worker = ProbeWorker(student_pid, logs=self.logs, category="课堂助手")
+        worker.setObjectName("auto-guard-probe")
+        worker.completed.connect(self._auto_guard_probe_done)
+        worker.finished.connect(lambda w=worker: self._auto_guard_probe_finished(w))
+        self._auto_guard_probe = worker
+        worker.start()
+
+    def _auto_guard_probe_done(self, pid):
+        """后台枚举结束：确实有学生端时才启用防护。"""
+        if not pid or self._classroom_service.guard_active:
+            return
+        if not self.advanced.get("auto_guard"):
+            self._auto_guard_timer.stop()
             return
         self._auto_guard_timer.stop()
         saved = self._classroom_service.options.get("guard_flags")
@@ -327,6 +342,13 @@ class MainWindow(FluentWindow):
             details="拦截策略：%d" % flags,
         )
         self._classroom_service.apply_guard(flags)
+
+    def _auto_guard_probe_finished(self, worker):
+        """释放探针线程；下一次定时器拍点会重新检查。"""
+        if self._auto_guard_probe is worker:
+            self._auto_guard_probe = None
+        # 不在 finished 里销毁线程对象：completed 信号可能仍在事件队列里。
+        # QThread 已结束，对象随窗口退出由 Qt 回收。
 
     def _load_close_behavior(self):
         return self._window_service._load_close_behavior()
@@ -553,6 +575,14 @@ class MainWindow(FluentWindow):
 
     def _load_window_material(self):
         return self._window_service._load_window_material()
+
+    def _updateBackgroundColor(self):
+        """底色目标没变时跳过 120ms 动画，避免悬停/激活触发全窗口重绘。"""
+        target = self._normalBackgroundColor()
+        current = self.backgroundColor
+        if current.isValid() and current == target:
+            return
+        super()._updateBackgroundColor()
 
     def _normalBackgroundColor(self):
         """返回窗口常态底色，材质开启时必须是全透明。

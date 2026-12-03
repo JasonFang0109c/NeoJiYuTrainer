@@ -10,6 +10,7 @@ SYSTEM 运行时才登记成功，普通用户令牌会被系统拒绝，命令�
 批处理里，便于失败后查看。执行输出写到批处理旁边的 ``out.txt``。
 """
 
+import secrets
 from base64 import b64encode
 from threading import Lock
 
@@ -17,8 +18,6 @@ from NeoJiYuTrainer.Packets.Codec import pkg_sendlist
 from NeoJiYuTrainer.Shared.HttpServer import ScriptHttpServer
 from NeoJiYuTrainer.System.Net.Local import detect_local_ip
 
-# 脚本路径取短名，把命令长度留给地址与端口。
-SCRIPT_PATH = "/e.ps1"
 # 任务名固定，同一台目标上重复执行只留一个任务，跑完即删。
 TASK_NAME = "JiYuElev"
 # 脚本与输出都放公共目录：路径无空格，普通用户也有写权限。
@@ -30,7 +29,9 @@ TASK_POLL_MILLISECONDS = 500
 SERVE_SECONDS = 300
 WAIT_SECONDS = 30
 
-_SERVER = None
+# 排队中的多条命令各自保留服务到 TTL；不在创建新服务时关闭旧的，
+# 否则前一条命令尚未取脚本的目标会下载失败。
+_SERVERS = []
 _SERVER_LOCK = Lock()
 
 
@@ -109,7 +110,9 @@ class ElevatedServer(ScriptHttpServer):
         """
         self.command = command
         self.script = elevated_script(command)
-        super().__init__(host, self.script, SCRIPT_PATH, SERVE_SECONDS)
+        # 每条命令一个随机脚本路径，避免固定 /e.ps1 被端口扫描提前取走。
+        path = "/e-%s.ps1" % secrets.token_urlsafe(8)
+        super().__init__(host, self.script, path, SERVE_SECONDS)
 
     @property
     def url(self):
@@ -138,21 +141,15 @@ def _running_server(target, command):
     Returns:
         ElevatedServer: 已启动的服务。
     """
-    global _SERVER
     host = detect_local_ip(target)
     with _SERVER_LOCK:
-        if (
-            _SERVER is not None
-            and not _SERVER.closed
-            and _SERVER.host == host
-            and _SERVER.command == command
-        ):
-            return _SERVER
-        if _SERVER is not None:
-            _SERVER.close()
+        _SERVERS[:] = [item for item in _SERVERS if not item.closed]
+        for item in _SERVERS:
+            if item.host == host and item.command == command:
+                return item
         server = ElevatedServer(host, command)
         server.start()
-        _SERVER = server
+        _SERVERS.append(server)
         return server
 
 
@@ -209,5 +206,5 @@ def wait_for_elevated(timeout=WAIT_SECONDS, expected=1):
         bool: 目标已取回脚本时为 True。
     """
     with _SERVER_LOCK:
-        server = _SERVER
+        server = next((item for item in reversed(_SERVERS) if not item.closed), None)
     return server is not None and server.wait(timeout, expected)

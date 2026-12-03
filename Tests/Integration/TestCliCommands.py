@@ -92,7 +92,7 @@ class CliCommandsTests(OfflineCase):
         self.assertEqual(len(packets), 1)
         command = self.command_text(packets[0])
         self.assertIn("DownloadString", command)
-        self.assertIn(constants.BLUE_SCREEN_PATH, command)
+        self.assertRegex(command, r"/bs-[A-Za-z0-9_-]+\.ps1")
 
     def test_file_transfer_cli_reports_multiple_targets(self):
         result = {

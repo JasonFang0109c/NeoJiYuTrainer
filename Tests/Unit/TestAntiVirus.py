@@ -39,8 +39,9 @@ class DetectTests(unittest.TestCase):
     def test_without_processes_enumerates_the_system(self):
         with mock.patch.object(
             AntiVirus, "list_processes", return_value=_processes("QQPCTray.exe")
-        ):
+        ) as enumerate_processes:
             self.assertEqual(AntiVirus.detect(), ["腾讯电脑管家"])
+        enumerate_processes.assert_called_once_with(include_path=False)
 
     def test_non_windows_returns_nothing(self):
         with mock.patch.object(AntiVirus.sys, "platform", "linux"):

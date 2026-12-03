@@ -12,7 +12,6 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QApplication, QWidget
 from qfluentwidgets import (
     NavigationDisplayMode,
@@ -286,8 +285,11 @@ class SidebarPanel(NavigationPanel):
         self.displayMode = (
             NavigationDisplayMode.EXPAND if inline else NavigationDisplayMode.MENU
         )
-        self.setProperty("menu", not inline)
-        self.setStyle(QApplication.style())
+        # 属性值没变时 setStyle 只会重复解析同一份 QSS。
+        menu = not inline
+        if bool(self.property("menu")) != menu:
+            self.setProperty("menu", menu)
+            self.setStyle(QApplication.style())
         if inline:
             self._attach_to_parent()
         else:
@@ -335,7 +337,7 @@ class SidebarPanel(NavigationPanel):
                 self._raise_tools_later()
                 self._settle_tools_later()
             if e.type() == QEvent.Resize:
-                self._queue_overlay_reflow(QResizeEvent(e).size().width())
+                self._queue_overlay_reflow(e.size().width())
         return super().eventFilter(obj, e)
 
     def _queue_overlay_reflow(self, width):
