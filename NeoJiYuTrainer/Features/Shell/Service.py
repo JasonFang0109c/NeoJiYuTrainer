@@ -124,6 +124,17 @@ class ShellServer:
         # 每次监听用随机路径，避免局域网内任意主机猜到 /s.ps1 后抢在目标
         # 之前取走脚本或用它抢占 TCP 会话。
         self._script_path = "/s/%s.ps1" % secrets.token_urlsafe(8)
+        self._native_shell = None
+        self._native_prev_connected = False
+        self._native_prev_address = ""
+        try:
+            from NeoJiYuTrainer.System.Net import Native as native
+
+            self._native_shell = native.shell_server_start(bind_ip, port)
+        except (OSError, AttributeError):
+            self._native_shell = None
+        if self._native_shell is not None:
+            self._port = self._native_shell.port
 
     @property
     def port(self):
@@ -138,12 +149,16 @@ class ShellServer:
     @property
     def connected(self):
         """返回目标是否已连上。"""
+        if self._native_shell is not None:
+            return self._native_shell.connected()
         with self._lock:
             return self._client is not None
 
     @property
     def address(self):
         """返回已连接目标的地址，未连接时为空串。"""
+        if self._native_shell is not None:
+            return self._native_shell.address()
         with self._lock:
             return self._address
 
@@ -156,6 +171,17 @@ class ShellServer:
         Raises:
             OSError: 端口被占用或无权限绑定。
         """
+        if self._native_shell is not None:
+            self._closed = False
+            self._start_http()
+            runtime.info(
+                "反弹终端",
+                "开始监听",
+                "绑定：%s；TCP 端口：%d；脚本端口：%d；目标：%s"
+                % (self.bind_ip, self._port, self._http_port, self.target or "未指定"),
+            )
+            self._push("正在 %s:%d 等待目标连回…" % (self.bind_ip, self._port))
+            return self
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
@@ -222,6 +248,20 @@ class ShellServer:
 
     def poll(self):
         """取出并清空这段时间新增的输出。"""
+        if self._native_shell is not None:
+            data = self._native_shell.poll()
+            connected = self._native_shell.connected()
+            address = self._native_shell.address() if connected else ""
+            prefix = ""
+            if connected and (
+                not self._native_prev_connected or address != self._native_prev_address
+            ):
+                prefix = "\n目标已连回：%s\n" % address
+            elif not connected and self._native_prev_connected:
+                prefix = "\n连接已断开\n"
+            self._native_prev_connected = connected
+            self._native_prev_address = address
+            return prefix + data
         with self._lock:
             data = "".join(self._output)
             self._output.clear()
@@ -236,11 +276,16 @@ class ShellServer:
         Returns:
             bool: 目标已连接并写出成功返回 True。
         """
+        payload = text if text.endswith("\n") else text + "\r\n"
+        if self._native_shell is not None:
+            if not self._native_shell.send(payload):
+                self._push("\n发送失败：目标连接已断开\n")
+                return False
+            return True
         with self._lock:
             client = self._client
         if client is None:
             return False
-        payload = text if text.endswith("\n") else text + "\r\n"
         try:
             client.sendall(payload.encode("utf-8"))
         except OSError as error:
@@ -254,6 +299,10 @@ class ShellServer:
         if self._closed:
             return
         self._closed = True
+        if self._native_shell is not None:
+            native = self._native_shell
+            self._native_shell = None
+            native.close()
         with self._lock:
             client = self._client
             self._client = None

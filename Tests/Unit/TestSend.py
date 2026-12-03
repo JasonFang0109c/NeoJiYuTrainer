@@ -69,7 +69,7 @@ class SendTests(OfflineCase):
         self.assertEqual(len(packets), 1)
         command = self.command_text(packets[0])
         self.assertIn("DownloadString", command)
-        self.assertIn(constants.BLUE_SCREEN_PATH, command)
+        self.assertRegex(command, r"/bs-[A-Za-z0-9_-]+\.ps1")
 
     def test_command_uses_hosted_script(self):
         # 命令正文不进报文，改由本机 HTTP 托管脚本注册 SYSTEM 计划任务。
@@ -81,7 +81,7 @@ class SendTests(OfflineCase):
         self.assertEqual(len(packets), 1)
         command = self.command_text(packets[0])
         self.assertIn("DownloadString", command)
-        self.assertIn(elevated.SCRIPT_PATH, command)
+        self.assertRegex(command, r"/e-[A-Za-z0-9_-]+\.ps1")
         # 命令超过命令通道容量也能发：正文只经脚本下发。
         long_command = "cmd /c echo " + "a" * 500
         packets = send_service.prepare_packets(

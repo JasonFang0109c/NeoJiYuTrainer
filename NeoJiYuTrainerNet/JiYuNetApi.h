@@ -107,6 +107,19 @@ __declspec(dllexport) int __stdcall JiyuFileServerGetStatus(
     void* handle, JiyuFileServerStatus* status);
 __declspec(dllexport) void __stdcall JiyuFileServerStop(void* handle);
 
+// 反弹终端 TCP 会话：目标主动连回后的 accept/recv/send 与连接替换。
+__declspec(dllexport) void* __stdcall JiyuShellServerStart(const char* bindHost,
+                                                           unsigned short port,
+                                                           int* outPort);
+__declspec(dllexport) int __stdcall JiyuShellServerConnected(void* handle);
+__declspec(dllexport) int __stdcall JiyuShellServerAddress(void* handle, char* buffer,
+                                                           int capacity);
+__declspec(dllexport) int __stdcall JiyuShellServerPoll(void* handle, char* buffer,
+                                                        int capacity);
+__declspec(dllexport) int __stdcall JiyuShellServerSend(void* handle, const char* text,
+                                                        int length);
+__declspec(dllexport) void __stdcall JiyuShellServerStop(void* handle);
+
 #ifdef __cplusplus
 }
 #endif

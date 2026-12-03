@@ -324,7 +324,17 @@ class FileTransferServer(HostedHttpServer):
         if status["bytes"] > 0:
             self.report_progress(status["bytes"])
         if status["error"]:
-            self.fail("目标下载中断：原生文件服务错误码 %d" % status["error"])
+            messages = {
+                1: "目标下载中断：响应头写入失败",
+                2: "目标下载中断：连接被目标关闭",
+                3: "文件源在传送期间被截短，目标只收到部分内容",
+            }
+            self.fail(
+                messages.get(
+                    status["error"],
+                    "目标下载中断：原生文件服务错误码 %d" % status["error"],
+                )
+            )
             return False
         if status["served_count"] >= len(self.items):
             self.report_progress(self.total_size)
@@ -428,7 +438,7 @@ class FileTransferServer(HostedHttpServer):
             )
             self.complete_file(index)
         else:
-            self.fail("文件传送不完整")
+            self.fail("文件源在传送期间被截短，目标只收到 %d/%d 字节" % (sent, size))
 
     def bootstrap_url(self, host):
         """返回目标下载引导脚本的地址。

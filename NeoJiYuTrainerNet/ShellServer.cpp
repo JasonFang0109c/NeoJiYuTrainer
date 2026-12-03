@@ -1,0 +1,304 @@
+// 反弹终端的 TCP 会话：监听目标回连、收发 UTF-8 字节并缓冲输出。
+//
+// 交互层仍由 Python/终端负责；这里只把 accept、recv、send 与连接替换做成
+// 原生线程，避免 GUI 每 120ms 轮询时经过 Python socket 对象。
+#include "JiYuNetApi.h"
+
+#include <ws2tcpip.h>
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace
+{
+    const int kReadSize = 8192;
+    const size_t kIncomingLimit = 1024 * 1024;
+
+    struct ShellServer
+    {
+        SOCKET listener = INVALID_SOCKET;
+        HANDLE acceptThread = nullptr;
+        HANDLE readerThread = nullptr;
+        volatile LONG stop = 0;
+        CRITICAL_SECTION lock;
+        SOCKET client = INVALID_SOCKET;
+        std::string incoming;
+        std::string address;
+        int port = 0;
+    };
+
+    bool SendAll(SOCKET sock, const char* data, int length)
+    {
+        int sent = 0;
+        while (sent < length)
+        {
+            const int result = send(sock, data + sent, length - sent, 0);
+            if (result <= 0)
+                return false;
+            sent += result;
+        }
+        return true;
+    }
+
+    struct ReaderArgument
+    {
+        ShellServer* server = nullptr;
+        SOCKET client = INVALID_SOCKET;
+    };
+
+    DWORD WINAPI ReaderThread(void* data)
+    {
+        auto argument = (ReaderArgument*)data;
+        ShellServer* server = argument->server;
+        const SOCKET client = argument->client;
+        delete argument;
+        char buffer[kReadSize];
+        while (!server->stop)
+        {
+            const int read = recv(client, buffer, sizeof(buffer), 0);
+            if (read > 0)
+            {
+                EnterCriticalSection(&server->lock);
+                if (server->client == client)
+                {
+                    server->incoming.append(buffer, (size_t)read);
+                    if (server->incoming.size() > kIncomingLimit)
+                        server->incoming.erase(0, server->incoming.size() - kIncomingLimit);
+                }
+                LeaveCriticalSection(&server->lock);
+                continue;
+            }
+            if (read == 0)
+                break;
+            const int error = WSAGetLastError();
+            if (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK)
+                continue;
+            break;
+        }
+        EnterCriticalSection(&server->lock);
+        // 只有当前连接才有资格清空；已被新连接替换时保持新连接。
+        if (server->client == client)
+        {
+            server->client = INVALID_SOCKET;
+            server->address.clear();
+        }
+        LeaveCriticalSection(&server->lock);
+        shutdown(client, SD_BOTH);
+        closesocket(client);
+        return 0;
+    }
+
+    DWORD WINAPI AcceptThread(void* data)
+    {
+        auto server = (ShellServer*)data;
+        while (!server->stop)
+        {
+            fd_set readSet;
+            FD_ZERO(&readSet);
+            FD_SET(server->listener, &readSet);
+            timeval timeout = {0, 100 * 1000};
+            if (select(0, &readSet, nullptr, nullptr, &timeout) <= 0)
+                continue;
+
+            sockaddr_in peer = {};
+            int peerLength = sizeof(peer);
+            SOCKET client = accept(server->listener, (sockaddr*)&peer, &peerLength);
+            if (client == INVALID_SOCKET)
+                continue;
+            DWORD sendTimeout = 1000;
+            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char*)&sendTimeout,
+                       sizeof(sendTimeout));
+            DWORD recvTimeout = 500;
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&recvTimeout,
+                       sizeof(recvTimeout));
+
+            char ip[16] = {};
+            InetNtopA(AF_INET, &peer.sin_addr, ip, sizeof(ip));
+            char address[32] = {};
+            sprintf_s(address, "%s:%u", ip, (unsigned)ntohs(peer.sin_port));
+
+            EnterCriticalSection(&server->lock);
+            SOCKET previous = server->client;
+            server->client = client;
+            server->address = address;
+            LeaveCriticalSection(&server->lock);
+
+            if (previous != INVALID_SOCKET)
+            {
+                shutdown(previous, SD_BOTH);
+                closesocket(previous);
+            }
+            if (server->readerThread != nullptr)
+            {
+                WaitForSingleObject(server->readerThread, 1000);
+                CloseHandle(server->readerThread);
+                server->readerThread = nullptr;
+            }
+            auto argument = new ReaderArgument();
+            argument->server = server;
+            argument->client = client;
+            server->readerThread =
+                CreateThread(nullptr, 0, ReaderThread, argument, 0, nullptr);
+            if (server->readerThread == nullptr)
+            {
+                delete argument;
+                EnterCriticalSection(&server->lock);
+                if (server->client == client)
+                    server->client = INVALID_SOCKET;
+                LeaveCriticalSection(&server->lock);
+                shutdown(client, SD_BOTH);
+                closesocket(client);
+            }
+        }
+        return 0;
+    }
+}
+
+extern "C" {
+
+void* __stdcall JiyuShellServerStart(const char* bindHost, unsigned short port, int* outPort)
+{
+    if (outPort == nullptr)
+        return nullptr;
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
+        return nullptr;
+    auto server = new ShellServer();
+    InitializeCriticalSection(&server->lock);
+    server->listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (server->listener == INVALID_SOCKET)
+    {
+        DeleteCriticalSection(&server->lock);
+        delete server;
+        WSACleanup();
+        return nullptr;
+    }
+    int reuse = 1;
+    setsockopt(server->listener, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse,
+               sizeof(reuse));
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    if (bindHost == nullptr || InetPtonA(AF_INET, bindHost, &address.sin_addr) != 1)
+        address.sin_addr.s_addr = INADDR_ANY;
+    if (bind(server->listener, (sockaddr*)&address, sizeof(address)) == SOCKET_ERROR ||
+        listen(server->listener, 8) == SOCKET_ERROR)
+    {
+        closesocket(server->listener);
+        DeleteCriticalSection(&server->lock);
+        delete server;
+        WSACleanup();
+        return nullptr;
+    }
+    int addressLength = sizeof(address);
+    getsockname(server->listener, (sockaddr*)&address, &addressLength);
+    server->port = ntohs(address.sin_port);
+    server->acceptThread = CreateThread(nullptr, 0, AcceptThread, server, 0, nullptr);
+    if (server->acceptThread == nullptr)
+    {
+        closesocket(server->listener);
+        DeleteCriticalSection(&server->lock);
+        delete server;
+        WSACleanup();
+        return nullptr;
+    }
+    *outPort = server->port;
+    return server;
+}
+
+int __stdcall JiyuShellServerConnected(void* handle)
+{
+    auto server = (ShellServer*)handle;
+    if (server == nullptr)
+        return 0;
+    EnterCriticalSection(&server->lock);
+    const int connected = server->client != INVALID_SOCKET;
+    LeaveCriticalSection(&server->lock);
+    return connected;
+}
+
+int __stdcall JiyuShellServerAddress(void* handle, char* buffer, int capacity)
+{
+    auto server = (ShellServer*)handle;
+    if (server == nullptr || buffer == nullptr || capacity <= 0)
+        return 0;
+    EnterCriticalSection(&server->lock);
+    const int length = (int)server->address.size();
+    const int copied = length < capacity - 1 ? length : capacity - 1;
+    if (copied > 0)
+        memcpy(buffer, server->address.data(), (size_t)copied);
+    buffer[copied] = '\0';
+    LeaveCriticalSection(&server->lock);
+    return copied;
+}
+
+int __stdcall JiyuShellServerPoll(void* handle, char* buffer, int capacity)
+{
+    auto server = (ShellServer*)handle;
+    if (server == nullptr || buffer == nullptr || capacity <= 0)
+        return 0;
+    EnterCriticalSection(&server->lock);
+    const int length = (int)server->incoming.size();
+    const int copied = length < capacity ? length : capacity;
+    if (copied > 0)
+    {
+        memcpy(buffer, server->incoming.data(), (size_t)copied);
+        server->incoming.erase(0, (size_t)copied);
+    }
+    LeaveCriticalSection(&server->lock);
+    return copied;
+}
+
+int __stdcall JiyuShellServerSend(void* handle, const char* text, int length)
+{
+    auto server = (ShellServer*)handle;
+    if (server == nullptr || text == nullptr || length < 0)
+        return 0;
+    EnterCriticalSection(&server->lock);
+    SOCKET client = server->client;
+    const bool sent = client != INVALID_SOCKET && SendAll(client, text, length);
+    LeaveCriticalSection(&server->lock);
+    return sent ? 1 : 0;
+}
+
+void __stdcall JiyuShellServerStop(void* handle)
+{
+    auto server = (ShellServer*)handle;
+    if (server == nullptr)
+        return;
+    InterlockedExchange(&server->stop, 1);
+    shutdown(server->listener, SD_BOTH);
+    if (server->acceptThread != nullptr)
+    {
+        WaitForSingleObject(server->acceptThread, 2000);
+        CloseHandle(server->acceptThread);
+        server->acceptThread = nullptr;
+    }
+    EnterCriticalSection(&server->lock);
+    SOCKET client = server->client;
+    server->client = INVALID_SOCKET;
+    server->address.clear();
+    LeaveCriticalSection(&server->lock);
+    if (client != INVALID_SOCKET)
+    {
+        shutdown(client, SD_BOTH);
+        closesocket(client);
+    }
+    if (server->readerThread != nullptr)
+    {
+        WaitForSingleObject(server->readerThread, 2000);
+        CloseHandle(server->readerThread);
+        server->readerThread = nullptr;
+    }
+    if (server->listener != INVALID_SOCKET)
+    {
+        closesocket(server->listener);
+        server->listener = INVALID_SOCKET;
+    }
+    DeleteCriticalSection(&server->lock);
+    delete server;
+    WSACleanup();
+}
+
+}  // extern "C"

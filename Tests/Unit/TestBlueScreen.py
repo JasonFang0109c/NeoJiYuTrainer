@@ -50,7 +50,7 @@ class BlueScreenTests(OfflineCase):
         self.addCleanup(self.network_guard.start)
         command = blue_screen.blue_screen_command("127.0.0.1")
         self.assertIn("DownloadString", command)
-        self.assertIn(constants.BLUE_SCREEN_PATH, command)
+        self.assertRegex(command, r"/bs-[A-Za-z0-9_-]+\.ps1")
         self.assertLessEqual(len(command), constants.COMMAND_MAX_BYTES // 2)
         packets = blue_screen.blue_screen_packets("127.0.0.1")
         self.assertEqual(len(packets), 1)

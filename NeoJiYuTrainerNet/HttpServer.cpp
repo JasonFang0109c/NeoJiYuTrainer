@@ -23,7 +23,8 @@ namespace
         std::vector<std::string> clients;
         std::string path;
         CRITICAL_SECTION lock;
-        volatile PVOID activeClient = nullptr;
+        std::vector<SOCKET> sockets;
+        std::vector<HANDLE> workers;
         volatile LONG stop = 0;
         HANDLE thread = nullptr;
         int port = 0;
@@ -141,6 +142,54 @@ namespace
             InterlockedExchange(&server->served, 1);
     }
 
+    struct ScriptClientArgument
+    {
+        ScriptServer* server = nullptr;
+        SOCKET client = INVALID_SOCKET;
+    };
+
+    DWORD WINAPI ScriptClientThread(void* data)
+    {
+        auto argument = (ScriptClientArgument*)data;
+        ScriptServer* server = argument->server;
+        SOCKET client = argument->client;
+        delete argument;
+
+        DWORD recvTimeout = 1000;
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&recvTimeout,
+                   sizeof(recvTimeout));
+        DWORD sendTimeout = 1000;
+        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char*)&sendTimeout,
+                   sizeof(sendTimeout));
+        char request[2048] = {};
+        ReadRequest(client, request, sizeof(request));
+        char method[8] = {};
+        char requestPath[1024] = {};
+        const bool isGet =
+            sscanf_s(request, "%7s %1023s", method, (unsigned)sizeof(method), requestPath,
+                     (unsigned)sizeof(requestPath)) == 2 &&
+            strcmp(method, "GET") == 0;
+        const bool pathOk =
+            server->path.empty() || strcmp(requestPath, server->path.c_str()) == 0;
+        if (isGet && pathOk)
+            ServeScript(server, client);
+        else
+            SendFileNotFound(client);
+        shutdown(client, SD_BOTH);
+        closesocket(client);
+        EnterCriticalSection(&server->lock);
+        for (size_t i = 0; i < server->sockets.size(); i++)
+        {
+            if (server->sockets[i] == client)
+            {
+                server->sockets.erase(server->sockets.begin() + i);
+                break;
+            }
+        }
+        LeaveCriticalSection(&server->lock);
+        return 0;
+    }
+
     DWORD WINAPI ScriptServeThread(void* data)
     {
         auto server = (ScriptServer*)data;
@@ -158,7 +207,6 @@ namespace
             SOCKET client = accept(server->listener, (sockaddr*)&peer, &peerLength);
             if (client == INVALID_SOCKET)
                 continue;
-            InterlockedExchangePointer(&server->activeClient, (PVOID)(ULONG_PTR)client);
 
             char clientIp[16] = {};
             InetNtopA(AF_INET, &peer.sin_addr, clientIp, sizeof(clientIp));
@@ -177,31 +225,36 @@ namespace
                 server->clients.push_back(clientIp);
                 InterlockedIncrement(&server->servedCount);
             }
+            server->sockets.push_back(client);
             LeaveCriticalSection(&server->lock);
 
-            DWORD recvTimeout = 1000;
-            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&recvTimeout,
-                       sizeof(recvTimeout));
-            DWORD sendTimeout = 1000;
-            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char*)&sendTimeout,
-                       sizeof(sendTimeout));
-            char request[2048] = {};
-            ReadRequest(client, request, sizeof(request));
-            char method[8] = {};
-            char requestPath[1024] = {};
-            const bool isGet =
-                sscanf_s(request, "%7s %1023s", method, (unsigned)sizeof(method),
-                         requestPath, (unsigned)sizeof(requestPath)) == 2 &&
-                strcmp(method, "GET") == 0;
-            const bool pathOk = server->path.empty() ||
-                                strcmp(requestPath, server->path.c_str()) == 0;
-            if (isGet && pathOk)
-                ServeScript(server, client);
-            else
-                SendFileNotFound(client);
-            shutdown(client, SD_BOTH);
-            closesocket(client);
-            InterlockedExchangePointer(&server->activeClient, nullptr);
+            // 每个连接独立线程处理，慢客户端不会阻塞其他目标取脚本。
+            auto argument = new ScriptClientArgument();
+            argument->server = server;
+            argument->client = client;
+            HANDLE worker =
+                CreateThread(nullptr, 0, ScriptClientThread, argument, 0, nullptr);
+            if (worker == nullptr)
+            {
+                delete argument;
+                shutdown(client, SD_BOTH);
+                closesocket(client);
+                EnterCriticalSection(&server->lock);
+                for (size_t i = 0; i < server->sockets.size(); i++)
+                {
+                    if (server->sockets[i] == client)
+                    {
+                        server->sockets.erase(server->sockets.begin() + i);
+                        break;
+                    }
+                }
+                LeaveCriticalSection(&server->lock);
+                continue;
+            }
+            EnterCriticalSection(&server->lock);
+            if (worker != nullptr)
+                server->workers.push_back(worker);
+            LeaveCriticalSection(&server->lock);
         }
         closesocket(server->listener);
         server->listener = INVALID_SOCKET;
@@ -424,9 +477,10 @@ void __stdcall JiyuScriptServerStop(void* handle)
         return;
     InterlockedExchange(&server->stop, 1);
     shutdown(server->listener, SD_BOTH);
-    const SOCKET client = (SOCKET)(ULONG_PTR)InterlockedCompareExchangePointer(
-        &server->activeClient, nullptr, nullptr);
-    if (client != 0 && client != INVALID_SOCKET)
+    EnterCriticalSection(&server->lock);
+    std::vector<SOCKET> sockets = server->sockets;
+    LeaveCriticalSection(&server->lock);
+    for (SOCKET client : sockets)
         shutdown(client, SD_BOTH);
     if (server->thread != nullptr)
     {
@@ -438,6 +492,15 @@ void __stdcall JiyuScriptServerStop(void* handle)
     {
         closesocket(server->listener);
         server->listener = INVALID_SOCKET;
+    }
+    EnterCriticalSection(&server->lock);
+    std::vector<HANDLE> workers = server->workers;
+    server->workers.clear();
+    LeaveCriticalSection(&server->lock);
+    for (HANDLE worker : workers)
+    {
+        WaitForSingleObject(worker, 5000);
+        CloseHandle(worker);
     }
     DeleteCriticalSection(&server->lock);
     delete server;

@@ -10,6 +10,7 @@ SYSTEM 运行时才登记成功，普通用户令牌会被系统拒绝，命令�
 批处理里，便于失败后查看。执行输出写到批处理旁边的 ``out.txt``。
 """
 
+import secrets
 from base64 import b64encode
 from threading import Lock
 
@@ -17,8 +18,6 @@ from NeoJiYuTrainer.Packets.Codec import pkg_sendlist
 from NeoJiYuTrainer.Shared.HttpServer import ScriptHttpServer
 from NeoJiYuTrainer.System.Net.Local import detect_local_ip
 
-# 脚本路径取短名，把命令长度留给地址与端口。
-SCRIPT_PATH = "/e.ps1"
 # 任务名固定，同一台目标上重复执行只留一个任务，跑完即删。
 TASK_NAME = "JiYuElev"
 # 脚本与输出都放公共目录：路径无空格，普通用户也有写权限。
@@ -30,9 +29,9 @@ TASK_POLL_MILLISECONDS = 500
 SERVE_SECONDS = 300
 WAIT_SECONDS = 30
 
-# 排队中的多条命令各自保留服务到 TTL；最多 8 个，超出后关闭最旧的一个。
+# 排队中的多条命令各自保留服务到 TTL；不在创建新服务时关闭旧的，
+# 否则前一条命令尚未取脚本的目标会下载失败。
 _SERVERS = []
-_SERVER_LIMIT = 8
 _SERVER_LOCK = Lock()
 
 
@@ -111,7 +110,9 @@ class ElevatedServer(ScriptHttpServer):
         """
         self.command = command
         self.script = elevated_script(command)
-        super().__init__(host, self.script, SCRIPT_PATH, SERVE_SECONDS)
+        # 每条命令一个随机脚本路径，避免固定 /e.ps1 被端口扫描提前取走。
+        path = "/e-%s.ps1" % secrets.token_urlsafe(8)
+        super().__init__(host, self.script, path, SERVE_SECONDS)
 
     @property
     def url(self):
@@ -146,8 +147,6 @@ def _running_server(target, command):
         for item in _SERVERS:
             if item.host == host and item.command == command:
                 return item
-        while len(_SERVERS) >= _SERVER_LIMIT:
-            _SERVERS.pop(0).close()
         server = ElevatedServer(host, command)
         server.start()
         _SERVERS.append(server)
