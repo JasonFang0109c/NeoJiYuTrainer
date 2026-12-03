@@ -356,7 +356,9 @@ class _SpinEditorGeometry:
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        self._restore_editor()
+        # 只有样式变化会影响编辑区的内边距；忙碌/字体等事件不必重摆几何。
+        if event.type() == QEvent.Type.StyleChange:
+            self._restore_editor()
 
 
 class ReadableSpinBox(_SpinEditorGeometry, SpinBox):
@@ -717,6 +719,7 @@ class TaskFooter(QWidget):
         self.ring.setFixedSize(18, 18)
         self.ring.setStrokeWidth(2)
         self.ring.hide()
+        self._busy = False
         self.status = CaptionLabel("", self)
         self.status.hide()
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -746,11 +749,24 @@ class TaskFooter(QWidget):
         """按忙碌状态切换按钮可用性与进度环。"""
         self.send_button.setEnabled(not busy or queueable)
         self.cancel_button.setEnabled(busy and cancellable)
+        self._busy = bool(busy)
         self.ring.setVisible(busy)
-        if busy:
+        # 隐藏页面的进度环不必运行动画，切回时 showEvent 再启动。
+        if busy and self.isVisible():
             self.ring.start()
         else:
             self.ring.stop()
+
+    def showEvent(self, event):
+        """页面显示时恢复忙碌状态下的进度环动画。"""
+        super().showEvent(event)
+        if self._busy:
+            self.ring.start()
+
+    def hideEvent(self, event):
+        """页面隐藏时停掉进度环，避免隐藏页持续重绘。"""
+        self.ring.stop()
+        super().hideEvent(event)
 
     def set_status(self, text=""):
         """显示状态文字，空文本时隐藏该行。"""

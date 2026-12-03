@@ -106,14 +106,24 @@ def accent_color(accent):
     return QColor(ACCENT_COLORS.get(accent, ACCENT_COLORS[ACCENT_BLUE]))
 
 
+_CARD_FILL = {True: QColor(CARD_FILL_DARK), False: QColor(CARD_FILL_LIGHT)}
+_CARD_STROKE = {True: QColor(CARD_STROKE_DARK), False: QColor(CARD_STROKE_LIGHT)}
+
+
 def card_fill():
     """返回当前主题下的卡片填充色。"""
-    return QColor(CARD_FILL_DARK if isDarkTheme() else CARD_FILL_LIGHT)
+    return QColor(_CARD_FILL[isDarkTheme()])
 
 
 def card_stroke():
     """返回当前主题下的卡片描边色。"""
-    return QColor(CARD_STROKE_DARK if isDarkTheme() else CARD_STROKE_LIGHT)
+    return QColor(_CARD_STROKE[isDarkTheme()])
+
+
+_WINDOW_BACKGROUND = {
+    True: QColor(WINDOW_BACKGROUND_DARK),
+    False: QColor(WINDOW_BACKGROUND_LIGHT),
+}
 
 
 def window_background(dark=None):
@@ -127,7 +137,7 @@ def window_background(dark=None):
     """
     if dark is None:
         dark = isDarkTheme()
-    return QColor(WINDOW_BACKGROUND_DARK if dark else WINDOW_BACKGROUND_LIGHT)
+    return QColor(_WINDOW_BACKGROUND[dark])
 
 
 def tone_color(tone):

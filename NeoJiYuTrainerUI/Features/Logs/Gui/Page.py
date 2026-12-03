@@ -85,6 +85,8 @@ class LogPage(Page):
             LogTableWidget,
             stretch_last=False,
         )
+        # 行高统一由表头默认值控制，追加时不必逐行设置。
+        self.table.verticalHeader().setDefaultSectionSize(38)
         self.table.setHorizontalHeader(LogHeaderView(Qt.Horizontal, self.table))
         header = self.table.horizontalHeader()
         self.select_all_checkbox = header.select_all_checkbox
@@ -131,8 +133,11 @@ class LogPage(Page):
         # 回填历史日志时先关闭重绘，整批插完再统一刷新一次。
         self.table.setUpdatesEnabled(False)
         try:
-            for entry in self.store.snapshot_entries():
-                self._append_entry(entry)
+            history = self.store.snapshot_entries()
+            # 一次分配行数再逐格填，比每条 insertRow 少 2000 次表模型增删。
+            self.table.setRowCount(len(history))
+            for row, entry in enumerate(history):
+                self._append_entry(entry, row)
         finally:
             self.table.setUpdatesEnabled(True)
             self._suspend_filter = False
@@ -140,14 +145,19 @@ class LogPage(Page):
         self._position_header_checkbox()
 
     @Slot(object)
-    def _append_entry(self, entry):
+    def _append_entry(self, entry, row=None):
         if self.category.findText(entry.category) < 0:
             self.category.addItem(entry.category)
         self._trim_rows()
-        row = self.table.rowCount()
+        if row is None:
+            row = self.table.rowCount()
+            self.table.blockSignals(True)
+            try:
+                self.table.insertRow(row)
+            finally:
+                self.table.blockSignals(False)
         self.table.blockSignals(True)
         try:
-            self.table.insertRow(row)
             checkbox = QTableWidgetItem()
             checkbox.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
             checkbox.setCheckState(Qt.Unchecked)
@@ -171,7 +181,6 @@ class LogPage(Page):
             self.table.blockSignals(False)
         self._row_by_uid[entry.uid] = row
         self._uid_by_row.append(entry.uid)
-        self.table.setRowHeight(row, 38)
         # 筛选字段预先算好，后续刷新只做字符串比较。
         self._meta_by_uid[entry.uid] = (
             entry.category,

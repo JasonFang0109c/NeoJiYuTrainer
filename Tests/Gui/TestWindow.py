@@ -3089,11 +3089,16 @@ class GuiTests(unittest.TestCase):
 
     def test_auto_guard_starts_guard_when_student_is_running(self):
         self.window._auto_guard_timer.stop()
+        # 窗口构造时可能已经启动过一拍探针；直接丢掉引用，让下面这一拍
+        # 使用被替换的 student_pid。旧探针返回 0 时不会触发防护。
+        self.window._auto_guard_probe = None
         with (
             patch.object(gui, "student_pid", return_value=1234),
             patch.object(self.window._classroom_service, "apply_guard") as apply_guard,
         ):
             self.window._auto_guard_tick()
+            # 进程枚举在 ProbeWorker 里跑，等结果回到主线程。
+            self.wait_for(lambda: apply_guard.called)
         apply_guard.assert_called_once_with(classroom_data.DEFAULT_GUARD_FLAGS)
         self.assertFalse(self.window._auto_guard_timer.isActive())
 

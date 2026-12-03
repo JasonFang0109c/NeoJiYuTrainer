@@ -10,11 +10,17 @@ from NeoJiYuTrainerUI.Gui.Window.Data import CATEGORIES
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import TaskWorker
 
 
+def _collect_transfer_task(paths, report=None):
+    """后台展开文件/文件夹，避免大目录在 GUI 线程同步遍历磁盘。"""
+    return files_service.collect_transfer_items(paths)
+
+
 class FileService:
     """组织同一职责的界面操作，保留窗口作为 Qt 信号接收者。"""
 
     def __init__(self, window):
         self.window = window
+        self._add_worker = None
 
     def choose_transfer_files(self):
         """选择单个或多个文件加入待传送列表。"""
@@ -37,19 +43,45 @@ class FileService:
         window._add_transfer_paths([directory])
 
     def _add_transfer_paths(self, paths):
-        """把路径展开成文件条目并加入列表，重复项会被忽略。"""
+        """在后台展开路径，完成后回到主线程并入列表。"""
+        window = self.window
+        if self._add_worker is not None:
+            return
+        paths = list(paths)
+        worker = TaskWorker(
+            _collect_transfer_task,
+            paths,
+            logs=window.logs,
+            category=CATEGORIES["file"],
+        )
+        worker.setObjectName("file-add-worker")
+        worker.completed.connect(
+            lambda entries, paths=paths: self._add_paths_done(paths, entries)
+        )
+        worker.failed.connect(
+            lambda message, details: self._add_paths_failed(message, details)
+        )
+        worker.finished.connect(lambda w=worker: self._add_paths_finished(w))
+        self._add_worker = worker
+        worker.start()
+
+    def _add_paths_finished(self, worker):
+        """释放展开线程；下一次选择文件可以继续。"""
+        if self._add_worker is worker:
+            self._add_worker = None
+        worker.deleteLater()
+
+    def _add_paths_failed(self, message, details):
+        """展开失败时写日志并提示，与同步版本文案一致。"""
+        window = self.window
+        window.logs.error(CATEGORIES["file"], "无法添加待传送文件", details or message)
+        window._notify("无法添加文件", message, "错误")
+
+    def _add_paths_done(self, paths, entries):
+        """后台展开完成：并入列表并按同步版本的规则提示结果。"""
         window = self.window
         page = window.pages["file"]
-        try:
-            count, size = page.add_paths(paths)
-        except (OSError, ValueError) as error:
-            window.logs.error(
-                CATEGORIES["file"],
-                "无法添加待传送文件",
-                "路径：%s；异常：%s" % ("；".join(map(str, paths)), error),
-            )
-            window._notify("无法添加文件", str(error), "错误")
-            return
+        count, size = page.add_entries(entries)
         if not count:
             window.logs.info(
                 CATEGORIES["file"],

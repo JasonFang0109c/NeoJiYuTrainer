@@ -233,8 +233,7 @@ class ClassroomService:
         )
 
     def _probe_finished(self, worker):
-        """查询线程结束后释放引用；先等线程真正停下再丢弃对象。"""
-        worker.wait()
+        """查询线程结束后释放引用；finished 已表示线程真正停止。"""
         if self._probe is worker:
             self._probe = None
 
@@ -330,8 +329,7 @@ class ClassroomService:
         self.window._notify("课堂助手", message, "错误")
 
     def _action_finished(self, worker):
-        """动作线程结束后释放引用；先等线程真正停下再丢弃对象。"""
-        worker.wait()
+        """动作线程结束后释放引用；finished 已表示线程真正停止。"""
         if self._action is worker:
             self._action = None
 
@@ -494,7 +492,7 @@ class ClassroomService:
             return
         # 上游的失联处理在 DLL 侧（找不到主窗口才弹框/重启）；这里的
         # 心跳只用于界面诊断，关闭看门狗时不再轮询，避免误报。
-        if classroom.advanced_options(self.window.data_dir).get("disable_watchdog"):
+        if self.window.advanced.get("disable_watchdog"):
             self._heartbeat_timer.stop()
             return
         try:
@@ -843,7 +841,9 @@ class ClassroomService:
 
         后台看护不占用页面忙碌状态，也不弹提示，只在真的修了窗口时写日志。
         """
-        if self._quit or self._action is not None or self._probe is not None:
+        if self._quit or self._guard is None:
+            return
+        if self._action is not None or self._probe is not None:
             return
         worker = TaskWorker(
             _auto_tick_task,

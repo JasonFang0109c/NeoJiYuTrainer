@@ -1,6 +1,6 @@
 """局域网扫描页：按地址段扫出在线主机与物理地址。"""
 
-from PySide6.QtCore import Signal, Slot
+from PySide6.QtCore import QSignalBlocker, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -85,6 +85,7 @@ class ScanPage(Page):
         self.content_card.body.addLayout(title_row)
 
         self.table = table_widget(["IP 地址", "MAC 地址"], self.content_card)
+        self.table.verticalHeader().setDefaultSectionSize(36)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setColumnWidth(0, 300)
         self.table.setColumnWidth(1, 260)
@@ -131,12 +132,16 @@ class ScanPage(Page):
             hosts: ``{"ip", "mac"}`` 列表。
             total: 本次扫描的地址数量；为 0 时只显示在线台数。
         """
-        self.table.setRowCount(len(hosts))
-        for row, item in enumerate(hosts):
-            self.table.setItem(row, 0, QTableWidgetItem(item["ip"]))
-            self.table.setItem(row, 1, QTableWidgetItem(item.get("mac", "")))
-            self.table.setRowHeight(row, 36)
-        self.table.clearSelection()
+        self.table.setUpdatesEnabled(False)
+        try:
+            self.table.setRowCount(len(hosts))
+            for row, item in enumerate(hosts):
+                self.table.setItem(row, 0, QTableWidgetItem(item["ip"]))
+                self.table.setItem(row, 1, QTableWidgetItem(item.get("mac", "")))
+        finally:
+            self.table.setUpdatesEnabled(True)
+        with QSignalBlocker(self.table.selectionModel()):
+            self.table.clearSelection()
         self._on_selection_changed()
         parts = ["发现 %d 台在线" % len(hosts)]
         if total:

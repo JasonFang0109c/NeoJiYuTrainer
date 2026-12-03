@@ -320,6 +320,21 @@ class ClassroomWindowPage(ClassroomPane):
 
     def _fill_table(self):
         """把窗口记录写进表格，状态列组合出全屏、置顶与待修复。"""
+        signature = tuple(
+            (
+                str(window.get("title", "")),
+                str(window.get("kind", "")),
+                int(window.get("pid", 0)),
+                bool(window.get("visible")),
+                bool(window.get("fullscreen")),
+                bool(window.get("topmost")),
+                bool(window.get("sizable")),
+            )
+            for window in self.windows
+        )
+        if getattr(self, "_window_signature", None) == signature:
+            return
+        self._window_signature = signature
         self.table.setRowCount(len(self.windows))
         for row, window in enumerate(self.windows):
             if window["kind"] == "black":

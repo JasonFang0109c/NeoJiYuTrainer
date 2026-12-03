@@ -175,9 +175,11 @@ class AboutPage(Page):
         icon = QApplication.windowIcon()
         if icon.isNull():
             icon = QIcon(str(resource_path("Icons", "App.svg")))
-        icon = icon.pixmap(96, 96)
         icon_label = QLabel(hero)
-        icon_label.setPixmap(icon)
+        # 首页隐藏时不必光栅化 96px SVG；showEvent 首次显示前再取图。
+        self._hero_icon_source = icon
+        self._hero_icon_label = icon_label
+        self._hero_icon_loaded = False
         icon_label.setFixedSize(96, 96)
         icon_label.setAlignment(Qt.AlignCenter)
         icon_row = QHBoxLayout()
@@ -295,3 +297,10 @@ class AboutPage(Page):
         # 与内容宿主，调用时机不对会漏掉后者，留下默认灰底。
         scroll.enableTransparentBackground()
         self.vbox.addWidget(scroll)
+
+    def showEvent(self, event):
+        """首次显示时才光栅化首屏图标。"""
+        super().showEvent(event)
+        if not self._hero_icon_loaded:
+            self._hero_icon_loaded = True
+            self._hero_icon_label.setPixmap(self._hero_icon_source.pixmap(96, 96))

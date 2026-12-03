@@ -215,17 +215,18 @@ class ShellPage(Page):
         return self._cached_callback
 
     def _refresh_status(self):
-        """按监听与连接状态写一行摘要。"""
+        """按监听与连接状态写一行摘要；文本没变时不触发重绘。"""
         if self.server is None:
-            self.status.setText("未监听")
-            return
-        if self.server.connected:
-            self.status.setText("已连接 %s" % self.server.address)
-            return
-        self.status.setText(
-            "监听 0.0.0.0:%d，本机地址 %s，等待目标连回"
-            % (self.server.port, self._callback_host())
-        )
+            text = "未监听"
+        elif self.server.connected:
+            text = "已连接 %s" % self.server.address
+        else:
+            text = "监听 0.0.0.0:%d，本机地址 %s，等待目标连回" % (
+                self.server.port,
+                self._callback_host(),
+            )
+        if text != self.status.text():
+            self.status.setText(text)
 
     def _poll(self):
         """取出后台积攒的输出并刷新状态。"""
@@ -257,7 +258,6 @@ class ShellPage(Page):
         """把文本追加到输出区并滚到末尾。"""
         self.console.moveCursor(QTextCursor.MoveOperation.End)
         self.console.insertPlainText(text)
-        self.console.moveCursor(QTextCursor.MoveOperation.End)
 
     def _set_command_enabled(self, enabled):
         """没有连接时禁用命令输入。"""

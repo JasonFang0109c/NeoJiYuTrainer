@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import (
     isDarkTheme,
+    qconfig,
     setTheme,
     setThemeColor,
 )
@@ -105,6 +106,16 @@ class WindowService:
         raw = self.window.settings.value(THEME_ACCENT_SETTINGS_KEY, None)
         return normalize_theme_accent(raw)
 
+    def prepare_theme_accent(self, accent):
+        """在页面构造前应用主题色，避免页面建好后再逐个重绘。
+
+        Args:
+            accent: 设置里保存的主题色标识。
+        """
+        window = self.window
+        window.system_accent_color = accent_color(accent)
+        setThemeColor(window.system_accent_color, lazy=True)
+
     def apply_theme_accent(self, accent):
         """把主题色交给组件库并重绘页面。
 
@@ -115,8 +126,12 @@ class WindowService:
             accent: ``THEME_ACCENTS`` 中的主题色标识。
         """
         window = self.window
-        window.system_accent_color = accent_color(accent)
-        setThemeColor(window.system_accent_color)
+        color = accent_color(accent)
+        window.system_accent_color = color
+        if QColor(qconfig.themeColor.value) == color:
+            return
+        # lazy 只推迟不可见页面，当前可见控件仍立即换肤。
+        setThemeColor(color, lazy=True)
         for page in window.pages.values():
             page.update()
         window.update()
@@ -291,7 +306,10 @@ class WindowService:
             theme: ``Theme`` 枚举值，来自设置页的下拉框。
         """
         window = self.window
-        setTheme(theme, save=False)
+        if theme == qconfig.themeMode.value:
+            return
+        # 深浅主题只改颜色不改尺寸，组件库的 lazy 模式会让隐藏页在首次绘制前补齐。
+        setTheme(theme, save=False, lazy=True)
         window.logs.info("应用", "界面主题已切换", "主题：%s" % theme)
 
     def set_window_material(self, material):

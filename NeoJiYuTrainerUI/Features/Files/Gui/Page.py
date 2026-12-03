@@ -1,6 +1,6 @@
 """文件传送页：选择文件或文件夹，预览目录结构并发起传送。"""
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -140,11 +140,15 @@ class FilePage(Page):
 
     def add_paths(self, paths):
         """添加文件或文件夹，并按默认勾选加入待传送列表。"""
+        return self.add_entries(files_service.collect_transfer_items(paths))
+
+    def add_entries(self, entries):
+        """把已展开的 (路径, 相对路径, 大小) 条目并入列表，重复项忽略。"""
         current = list(self.items)
         states = self._check_states()
         existing = {relative.casefold() for _, relative, _ in current}
         added = []
-        for path, relative, size in files_service.collect_transfer_items(paths):
+        for path, relative, size in entries:
             if relative.casefold() in existing:
                 continue
             existing.add(relative.casefold())
@@ -258,7 +262,12 @@ class FilePage(Page):
             if item.isExpanded()
         }
         self._syncing = True
+        # 同一轮重建里所有文件夹/文件共用同一个 QIcon，避免每个条目都从
+        # SVG 重新取一次图标。
+        folder_icon = FIF.FOLDER.icon()
+        file_icon = FIF.DOCUMENT.icon()
         self.tree.blockSignals(True)
+        self.tree.setUpdatesEnabled(False)
         try:
             self._hovered_item = None
             self.tree.reset_hover_item()
@@ -272,7 +281,7 @@ class FilePage(Page):
                     folder = folders.get(key)
                     if folder is None:
                         folder = QTreeWidgetItem(parent, [name, "", key])
-                        self._set_item_icon(folder, FIF.FOLDER.icon())
+                        self._set_item_icon(folder, folder_icon)
                         folder.setFlags(
                             Qt.ItemIsEnabled
                             | Qt.ItemIsSelectable
@@ -286,7 +295,7 @@ class FilePage(Page):
                 file_item = QTreeWidgetItem(
                     parent, [parts[-1], files_service.format_size(size), relative]
                 )
-                self._set_item_icon(file_item, FIF.DOCUMENT.icon())
+                self._set_item_icon(file_item, file_icon)
                 file_item.setFlags(
                     Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable
                 )
@@ -316,6 +325,7 @@ class FilePage(Page):
                 if folder is not None:
                     folder.setExpanded(True)
         finally:
+            self.tree.setUpdatesEnabled(True)
             self.tree.blockSignals(False)
             self._syncing = False
         self._update_selection_controls()
@@ -365,7 +375,9 @@ class FilePage(Page):
         if hovered is None:
             hovered = item is getattr(self, "_hovered_item", None)
         show_checkbox = hovered or state != Qt.Unchecked
-        was_blocked = self.tree.blockSignals(True)
+        was_blocked = self.tree.signalsBlocked()
+        if not was_blocked:
+            self.tree.blockSignals(True)
         try:
             if show_checkbox:
                 item.setCheckState(0, state)
@@ -374,7 +386,8 @@ class FilePage(Page):
                 item.setData(0, Qt.CheckStateRole, None)
                 item.setIcon(0, item.data(0, Qt.UserRole + 2) or QIcon())
         finally:
-            self.tree.blockSignals(was_blocked)
+            if not was_blocked:
+                self.tree.blockSignals(False)
 
     def _hover_item_changed(self, item):
         previous = getattr(self, "_hovered_item", None)
@@ -394,10 +407,10 @@ class FilePage(Page):
 
     def _item_clicked(self, item, column):
         if column != 0:
-            self._update_selection_controls()
+            # 只有第 0 列会改复选状态；点击名称/大小不需要重算勾选统计。
             return
-        # Qt 在点击后才切换复选状态，延后到下一轮事件同步文件夹状态。
-        QTimer.singleShot(0, self._update_selection_controls)
+        # 复选状态变化由 itemChanged -> _item_changed 统一更新统计；
+        # 行点击本身不改变勾选，不需要再排队一次全树遍历。
 
     def _item_changed(self, item, column):
         if self._syncing or column != 0:
@@ -428,6 +441,7 @@ class FilePage(Page):
                     Qt.Checked if checked else Qt.Unchecked,
                 )
         finally:
+            self.tree.setUpdatesEnabled(True)
             self.tree.blockSignals(False)
             self._syncing = False
         self._update_selection_controls()
