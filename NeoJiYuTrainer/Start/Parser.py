@@ -61,6 +61,7 @@ COMMANDS = {
         "log-level": "修改运行日志等级",
         "driver": "安装、停止驱动或内核强杀",
         "clear-data": "删除本地 Data 数据目录",
+        "uninstall": "停止防护与驱动并删除 EXE",
     },
 }
 

@@ -183,6 +183,25 @@ class SettingsCliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("PID", output)
 
+    def test_uninstall_requires_yes(self):
+        code, output = self._run(command="uninstall", yes=False)
+        self.assertEqual(code, 1)
+        self.assertIn("--yes", output)
+
+    def test_uninstall_source_run_stops_services_without_deleting_python(self):
+        fake_driver = _FakeDriver()
+        with (
+            patch.object(
+                settings_cli.classroom, "guard_status", return_value={"loaded": False}
+            ),
+            patch.object(settings_cli, "DriverSession", return_value=fake_driver),
+            patch.object(settings_cli.classroom.Native, "close"),
+            patch.object(settings_cli.sys, "frozen", False, create=True),
+        ):
+            code, output = self._run(command="uninstall", yes=True)
+        self.assertEqual(code, 0)
+        self.assertIn("源码运行", output)
+
     def test_clear_data_requires_yes_and_removes_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "Data"

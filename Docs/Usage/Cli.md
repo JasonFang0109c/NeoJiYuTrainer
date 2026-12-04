@@ -46,7 +46,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `classroom password` | 破解极域的密码 | 读取学生端保存的解锁/卸载密码，必要时强制按 Knock1 解密 |
 | `names list/add/update/remove/resolve` | 设备备注 | 管理备注名；`remote` 各命令的 `-ip` 也可直接写备注名 |
 | `logs tail/export/clear/delete` | 运行日志 | 查看 / 导出日志，清空日志或按等级、分类、关键词删除记录 |
-| `settings show/set/appearance/hotkey/log-level/driver/clear-data` | 设置 | 查看与修改 `core`/`gui` 配置、外观、快捷键、日志等级，安装/停止驱动或内核强杀，以及清除本地数据 |
+| `settings show/set/appearance/hotkey/log-level/driver/clear-data/uninstall` | 设置 | 查看与修改 `core`/`gui` 配置、外观、快捷键、日志等级，安装/停止驱动或内核强杀，清除本地数据或卸载软件 |
 
 ### 常见疑问
 
@@ -345,14 +345,14 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--fake-full TEXT` | 字符串 | 不改 | 紧急全屏全局热键，留空表示禁用 |
 | `LEVEL` | 选项 | 不改 | `settings log-level`，GUI 运行日志等级 |
 | `--start/--stop/--kill PID` | 选项 | 无 | `settings driver` 安装启用、停止卸载或内核强杀 |
-| `--yes` | 开关 | 关 | `settings clear-data` 的确认开关，会删除整个 Data 目录 |
+| `--yes` | 开关 | 关 | `settings clear-data` / `settings uninstall` 的确认开关 |
 
 设置写入与 GUI 共用同一份 `settings.json`。外观、快捷键与日志等级在命令行
 写入后由 GUI 下次启动生效；驱动操作与清除数据会立即执行，需要管理员权限或
-显式 `--yes`。`settings clear-data` 会删除整个 Data 目录，不能撤销；GUI 的
-“卸载软件”会停止当前进程里的防护与驱动并在退出后删除 EXE，属于 GUI 生命周期
-操作，命令行不提供，仍请在 GUI 设置页执行。主题深浅模式（浅色/深色/跟随系统）
-本身不持久化，仍由 GUI 当前会话控制。
+显式 `--yes`。`settings clear-data` 会删除整个 Data 目录，不能撤销；
+`settings uninstall` 会停止课堂防护与驱动服务，并在本命令退出后删除 EXE，
+Data 目录保留。主题深浅模式（浅色/深色/跟随系统）本身不持久化，仍由 GUI
+当前会话控制。
 
 ### 从旧命令迁移
 

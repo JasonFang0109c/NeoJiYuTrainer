@@ -166,21 +166,11 @@ public:
     void HandleMessageFromVirus(LPCWSTR buf);
     void SendMessageToVirus(LPCWSTR buf);
     bool AppointStudentMainLocation(LPCWSTR fullPath);
-    DWORD GetStudentMainPid()
-    {
-        return _StudentMainPid;
-    }
-
     bool Kill(bool autoWork = false);
-    bool KillStAuto();
     bool Rerun(bool autoWork = false);
 
     // 本项目新增的访问器：上游由界面直接调用下面这几个私有实现，
     // 主程序换成 Python 后需要一个公开入口，实现本身没有改动。
-    void ApplyFakeFull(bool fk)
-    {
-        FakeFull(fk);
-    }
     bool SetFakeFull(bool fk);
     bool ApplyTopmost(bool fk)
     {
@@ -260,13 +250,9 @@ private:
 
     bool FlushProcess();
     void ClearProcess();
-    bool FindProcess(LPCWSTR processName, DWORD* outPid);
-    bool KillProcess(DWORD pid, bool force);
-
     bool ReadTopDomanPassword(BOOL forceKnock);
     bool LocateStudentMainLocation();
     bool LocateStudentMain(DWORD* outFirstPid);
-    bool LocateMasterHelper(DWORD* outFirstPid);
     bool CheckPidFilterd(DWORD pid);
     void AddFilterdPid(DWORD pid);
     void ClearFilterdPid();
@@ -279,7 +265,6 @@ private:
     /*Virus*/
 
     bool InstallVirus();
-    bool InstallVirusForMaster();
     bool InjectDll(DWORD pid, LPCWSTR dllPath);
     bool UnInjectDll(DWORD pid, LPCWSTR moduleName);
     bool UnLoadAllVirus();
@@ -287,7 +272,6 @@ private:
 
     /*Window resolver*/
 
-    bool SwitchFakeFull();
     void FakeFull(bool fk);
     void ManualFull(bool fk);
     void ManualTop(bool fk);
@@ -300,7 +284,6 @@ private:
 
     static BOOL CALLBACK EnumWindowsProc(HWND hWnd, LPARAM lParam);
     static VOID CALLBACK TimerProc(HWND, UINT, UINT_PTR, DWORD);
-    static VOID CALLBACK MsgBoxCallback(LPHELPINFO lpHelpInfo);
     static LRESULT CALLBACK CBTProc(int nCode, WPARAM wParam, LPARAM lParam);
 };
 

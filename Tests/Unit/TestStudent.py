@@ -324,32 +324,6 @@ class StudentTests(OfflineCase):
             located = student_service.find_student_executable()
         self.assertEqual(located, str(genuine))
 
-    def test_toggle_student_process_follows_running_state(self):
-        with (
-            patch.object(
-                student_service, "find_student_processes", return_value=[_record()]
-            ),
-            patch.object(
-                student_service,
-                "stop_student_processes",
-                return_value=[{"pid": 17600, "success": True}],
-            ) as stop,
-        ):
-            stopped = student_service.toggle_student_process()
-        self.assertEqual(stopped["action"], "stop")
-        self.assertEqual(stop.call_args.args, ([17600],))
-        with (
-            patch.object(student_service, "find_student_processes", return_value=[]),
-            patch.object(
-                student_service,
-                "start_student_process",
-                return_value=[{"path": "C:/x/StudentMain.exe", "success": True}],
-            ) as start,
-        ):
-            started = student_service.toggle_student_process("C:/x/StudentMain.exe")
-        self.assertEqual(started["action"], "start")
-        self.assertEqual(start.call_args.args, ("C:/x/StudentMain.exe",))
-
     def test_student_status_reports_port_owner_and_saved_path(self):
         exe = self._install_dir()
         with (

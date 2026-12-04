@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
+import sys
+import tempfile
 from contextlib import suppress
 from pathlib import Path
 
@@ -197,6 +200,12 @@ def register(commands, defaults):
     clear_data.set_defaults(**dict(defaults))
     clear_data.add_argument("--yes", action="store_true", help="确认删除，不能撤销")
 
+    uninstall = commands.add_parser(
+        "uninstall", help="卸载软件：停止防护与驱动并删除 EXE"
+    )
+    uninstall.set_defaults(**dict(defaults))
+    uninstall.add_argument("--yes", action="store_true", help="确认卸载，不能撤销")
+
 
 def _save_option(key, value):
     """保存一项设置并打印结果，返回是否成功。"""
@@ -345,6 +354,64 @@ def _run_clear_data(arguments):
     return 0
 
 
+def _run_uninstall(arguments):
+    """停止课堂防护与驱动，并在退出后删除 EXE；Data 目录保留。"""
+    frozen = bool(getattr(sys, "frozen", False))
+    exe = Path(sys.executable).resolve() if frozen else None
+    if not arguments.yes:
+        print("将停止课堂防护与 JiyuGuard 驱动服务")
+        if exe is not None:
+            print("并在本命令退出后删除：%s" % exe)
+        else:
+            print("当前是源码运行，不会删除 Python 解释器")
+        print("Data 目录会保留；确认请加 --yes")
+        return 1
+    errors = []
+    try:
+        status = classroom.guard_status()
+        if status.get("loaded"):
+            classroom.stop_guard_pid(status.get("pid"))
+            print("已停止课堂防护")
+    except (OSError, RuntimeError) as error:
+        errors.append("停止课堂防护失败：%s" % error)
+    try:
+        DriverSession().uninstall()
+        print("已停止并卸载驱动服务")
+    except OSError as error:
+        errors.append("卸载驱动服务失败：%s" % error)
+    with suppress(Exception):
+        classroom.Native.close()
+    if exe is not None and exe.is_file():
+        script = Path(tempfile.gettempdir()) / "NeoJiYuTrainer-uninstall.bat"
+        lines = [
+            "@echo off",
+            "ping -n 3 127.0.0.1 >nul",
+            'del /f /q "%s"' % exe,
+            'del /f /q "%%~f0"',
+        ]
+        try:
+            script.write_text("\r\n".join(lines) + "\r\n", encoding="mbcs")
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+                subprocess, "DETACHED_PROCESS", 0x8
+            )
+            subprocess.Popen(
+                ["cmd.exe", "/c", str(script)],
+                creationflags=flags,
+                close_fds=True,
+            )
+            print("已安排退出后删除 EXE：%s" % exe)
+        except OSError as error:
+            errors.append("安排删除 EXE 失败：%s" % error)
+    elif not frozen:
+        print("源码运行，不删除解释器")
+    for message in errors:
+        print("[-] %s" % message)
+    if errors:
+        return 1
+    print("卸载完成；Data 目录已保留")
+    return 0
+
+
 def _normalize_set_value(key, raw):
     """按设置键校验并规范化通用 set 的值。"""
     if key == KILL_MODE_SETTINGS_KEY:
@@ -420,6 +487,8 @@ def run_command(arguments):
         return 0
     if arguments.command == "clear-data":
         return _run_clear_data(arguments)
+    if arguments.command == "uninstall":
+        return _run_uninstall(arguments)
     if arguments.command == "appearance":
         return _run_appearance(arguments)
     if arguments.command == "hotkey":

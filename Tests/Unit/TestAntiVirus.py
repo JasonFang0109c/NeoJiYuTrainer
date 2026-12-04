@@ -68,16 +68,6 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(AntiVirus.summary(products), "A、B、C")
 
 
-class DriverAllowedTests(unittest.TestCase):
-    """验证驱动放行判断。"""
-
-    def test_allows_driver_without_antivirus(self):
-        self.assertTrue(AntiVirus.driver_allowed(_processes("explorer.exe")))
-
-    def test_blocks_driver_with_antivirus(self):
-        self.assertFalse(AntiVirus.driver_allowed(_processes("usysdiag.exe")))
-
-
 class KnownProcessTableTests(unittest.TestCase):
     """表本身的约束：键一律小写，值不为空。"""
 

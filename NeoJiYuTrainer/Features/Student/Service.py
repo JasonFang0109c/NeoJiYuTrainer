@@ -78,7 +78,6 @@ __all__ = [
     "start_student_process",
     "stop_student_processes",
     "student_status",
-    "toggle_student_process",
 ]
 
 
@@ -826,33 +825,6 @@ def start_student_process(exe_path=None, report=None, remember=True):
         elif not ok:
             report("启动失败，请查看运行日志")
     return results
-
-
-def toggle_student_process(exe_path=None, report=None):
-    """按当前状态启动或结束学生端，供界面的单个按钮与命令行默认动作使用。
-
-    Args:
-        exe_path: 启动时使用的路径，None 表示自动查找。
-        report: 可选的进度回调。
-
-    Returns:
-        dict: ``action`` 为 ``"start"`` 或 ``"stop"``，``results`` 是核心操作
-        的返回值，``processes`` 是操作前的进程列表。
-    """
-    processes = find_student_processes()
-    if processes:
-        return {
-            "action": "stop",
-            "processes": processes,
-            "results": stop_student_processes(
-                [item["pid"] for item in processes], report=report
-            ),
-        }
-    return {
-        "action": "start",
-        "processes": processes,
-        "results": start_student_process(exe_path, report=report),
-    }
 
 
 def run_student_helper(arguments):

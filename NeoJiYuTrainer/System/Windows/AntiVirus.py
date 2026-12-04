@@ -77,8 +77,3 @@ def summary(products):
     if len(products) > len(shown):
         text += " 等 %d 款" % len(products)
     return text
-
-
-def driver_allowed(processes=None):
-    """没有检测到安全软件时返回 ``True``，表示可以照常加载驱动。"""
-    return not detect(processes)
