@@ -37,10 +37,11 @@ namespace
     void SetWsaDetail(char* detail, int code)
     {
         char message[256] = {};
-        DWORD length = FormatMessageA(
-            FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0,
-            message, sizeof(message), nullptr);
-        while (length > 0 && (message[length - 1] == '\r' || message[length - 1] == '\n'))
+        DWORD length =
+            FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                           nullptr, code, 0, message, sizeof(message), nullptr);
+        while (length > 0 &&
+               (message[length - 1] == '\r' || message[length - 1] == '\n'))
             message[--length] = '\0';
         char text[320] = {};
         if (length > 0)
@@ -87,8 +88,9 @@ namespace
                 {
                     wcscpy_s(task->out[index].ip, ip.c_str());
                     swprintf_s(task->out[index].mac, L"%02X-%02X-%02X-%02X-%02X-%02X",
-                               (unsigned int)mac[0], (unsigned int)mac[1], (unsigned int)mac[2],
-                               (unsigned int)mac[3], (unsigned int)mac[4], (unsigned int)mac[5]);
+                               (unsigned int)mac[0], (unsigned int)mac[1],
+                               (unsigned int)mac[2], (unsigned int)mac[3],
+                               (unsigned int)mac[4], (unsigned int)mac[5]);
                     *task->found = index + 1;
                 }
                 LeaveCriticalSection(task->lock);
@@ -132,10 +134,10 @@ namespace
             if (task->cancel != nullptr && *task->cancel)
                 break;
             TrackedHost& host = (*task->hosts)[index];
-            const DWORD count = IcmpSendEcho(
-                icmp, host.dest.sin_addr.S_un.S_addr, (LPVOID)payload,
-                (WORD)(sizeof(payload) - 1), nullptr, reply, sizeof(reply),
-                kEchoTimeoutMs);
+            const DWORD count =
+                IcmpSendEcho(icmp, host.dest.sin_addr.S_un.S_addr, (LPVOID)payload,
+                             (WORD)(sizeof(payload) - 1), nullptr, reply, sizeof(reply),
+                             kEchoTimeoutMs);
             if (count == 0 || reinterpret_cast<ICMP_ECHO_REPLY*>(reply)->Status != 0)
             {
                 host.state = JIYU_DELIVERY_NO_RESPONSE;
@@ -191,9 +193,8 @@ namespace
         if (unresolved.empty())
             return;
 
-        const int workers = unresolved.size() < kPingWorkers
-                                ? (int)unresolved.size()
-                                : kPingWorkers;
+        const int workers =
+            unresolved.size() < kPingWorkers ? (int)unresolved.size() : kPingWorkers;
         std::vector<std::vector<int>> chunks(workers);
         for (size_t i = 0; i < unresolved.size(); i++)
             chunks[i % workers].push_back(unresolved[i]);
@@ -204,7 +205,8 @@ namespace
             tasks[i].indices = &chunks[i];
             tasks[i].hosts = &hosts;
             tasks[i].cancel = cancel;
-            HANDLE thread = CreateThread(nullptr, 0, PingSubTaskThread, &tasks[i], 0, nullptr);
+            HANDLE thread =
+                CreateThread(nullptr, 0, PingSubTaskThread, &tasks[i], 0, nullptr);
             if (thread != nullptr)
                 threads.push_back(thread);
             else
@@ -222,14 +224,14 @@ namespace
             CloseHandle(thread);
         }
     }
-}
+} // namespace
 
 int JyUdpAttack::SendBatch(const JiyuNetPayload* payloads, int payloadCount,
-                           const char* const* hosts, int hostCount, unsigned short port, int loops,
-                           int intervalMs, volatile LONG* cancel)
+                           const char* const* hosts, int hostCount, unsigned short port,
+                           int loops, int intervalMs, volatile LONG* cancel)
 {
-    if (payloads == nullptr || payloadCount <= 0 || hosts == nullptr || hostCount <= 0 ||
-        loops <= 0)
+    if (payloads == nullptr || payloadCount <= 0 || hosts == nullptr ||
+        hostCount <= 0 || loops <= 0)
         return -1;
 
     WSADATA wsa;
@@ -248,7 +250,8 @@ int JyUdpAttack::SendBatch(const JiyuNetPayload* payloads, int payloadCount,
     int optval = 1;
     setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char*)&optval, sizeof(optval));
     int bufferSize = 1 << 20;
-    setsockopt(sock, SOL_SOCKET, SO_SNDBUF, (const char*)&bufferSize, sizeof(bufferSize));
+    setsockopt(sock, SOL_SOCKET, SO_SNDBUF, (const char*)&bufferSize,
+               sizeof(bufferSize));
 
     int sent = 0;
     for (int round = 0; round < loops; round++)
@@ -290,13 +293,13 @@ int JyUdpAttack::SendBatch(const JiyuNetPayload* payloads, int payloadCount,
 }
 
 int JyUdpAttack::SendTracked(const JiyuNetPayload* payloads, int payloadCount,
-                             const char* const* hosts, int hostCount, unsigned short port,
-                             int loops, int intervalMs, volatile LONG* cancel,
-                             JiyuNetDelivery* out, int capacity, JiyuNetRoundProgress progress,
-                             void* user)
+                             const char* const* hosts, int hostCount,
+                             unsigned short port, int loops, int intervalMs,
+                             volatile LONG* cancel, JiyuNetDelivery* out, int capacity,
+                             JiyuNetRoundProgress progress, void* user)
 {
-    if (payloads == nullptr || payloadCount <= 0 || hosts == nullptr || hostCount <= 0 ||
-        loops <= 0 || out == nullptr || capacity <= 0)
+    if (payloads == nullptr || payloadCount <= 0 || hosts == nullptr ||
+        hostCount <= 0 || loops <= 0 || out == nullptr || capacity <= 0)
         return -1;
     if (hostCount > capacity)
         hostCount = capacity;
@@ -418,9 +421,9 @@ int JyUdpAttack::SendTracked(const JiyuNetPayload* payloads, int payloadCount,
             for (size_t start = 0; start < pending.size(); start += kSelectBatch)
             {
                 std::vector<int> batch;
-                const size_t end =
-                    (start + kSelectBatch < pending.size()) ? start + kSelectBatch
-                                                            : pending.size();
+                const size_t end = (start + kSelectBatch < pending.size())
+                                       ? start + kSelectBatch
+                                       : pending.size();
                 for (size_t i = start; i < end; i++)
                     batch.push_back(pending[i]);
 
@@ -487,8 +490,9 @@ int JyUdpAttack::SendTracked(const JiyuNetPayload* payloads, int payloadCount,
     return totalSent;
 }
 
-int JyUdpAttack::ScanNetworkIP(const wchar_t* localIp, const wchar_t* const* hosts, int hostCount,
-                               JiyuNetHost* out, int capacity, JiyuNetProgress progress, void* user,
+int JyUdpAttack::ScanNetworkIP(const wchar_t* localIp, const wchar_t* const* hosts,
+                               int hostCount, JiyuNetHost* out, int capacity,
+                               JiyuNetProgress progress, void* user,
                                volatile LONG* cancel)
 {
     if (hosts == nullptr || hostCount <= 0 || out == nullptr || capacity <= 0)
@@ -548,7 +552,8 @@ int JyUdpAttack::ScanNetworkIP(const wchar_t* localIp, const wchar_t* const* hos
         task->done = &done;
         task->total = hostCount;
 
-        HANDLE thread = CreateThread(nullptr, 0, ScanNetworkIPSubTaskThread, task, 0, nullptr);
+        HANDLE thread =
+            CreateThread(nullptr, 0, ScanNetworkIPSubTaskThread, task, 0, nullptr);
         if (thread == nullptr)
             // 线程创建失败时在本线程把这个分块扫完，不能静默丢掉这些地址。
             ScanNetworkIPSubTaskThread(task);

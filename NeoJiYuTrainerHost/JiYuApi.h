@@ -8,7 +8,8 @@
 #pragma once
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 // 返回 "1.0"。
@@ -23,7 +24,8 @@ __declspec(dllexport) void JiyuTrainerSetHookerPath(const wchar_t* dllPath);
 // 课堂助手：对应上游 TrainerWorkerInternal。Init 只建宿主并初始化，
 // Start 才开始两秒一次的探测与注入；Python 用自己的注入方式时先 Init，
 // 注入成功后 Attach 登记 PID，再 Start，避免宿主重复注入。
-__declspec(dllexport) int JiyuClassroomInit(const wchar_t* dataDir, const wchar_t* hooker);
+__declspec(dllexport) int JiyuClassroomInit(const wchar_t* dataDir,
+                                            const wchar_t* hooker);
 __declspec(dllexport) int JiyuClassroomStart(void);
 __declspec(dllexport) int JiyuClassroomAttach(unsigned long pid);
 __declspec(dllexport) void JiyuClassroomDetach(void);
@@ -37,8 +39,10 @@ __declspec(dllexport) long JiyuClassroomStudentPid(void);
 __declspec(dllexport) int JiyuClassroomKill(void);
 __declspec(dllexport) int JiyuClassroomRerun(void);
 __declspec(dllexport) int JiyuClassroomFakeFull(int enable);
-__declspec(dllexport) int JiyuHotkeyToKeyCode(int code, unsigned int* modifiers, unsigned int* key);
-__declspec(dllexport) int JiyuHotkeyRegister(int id, unsigned int modifiers, unsigned int key);
+__declspec(dllexport) int JiyuHotkeyToKeyCode(int code, unsigned int* modifiers,
+                                              unsigned int* key);
+__declspec(dllexport) int JiyuHotkeyRegister(int id, unsigned int modifiers,
+                                             unsigned int key);
 __declspec(dllexport) int JiyuHotkeyUnregister(int id);
 __declspec(dllexport) int JiyuHotkeyTake(void);
 __declspec(dllexport) int JiyuClassroomRepairWindows(void);
@@ -49,7 +53,8 @@ __declspec(dllexport) int JiyuClassroomStudentPath(const wchar_t* fullPath);
 __declspec(dllexport) int JiyuClassroomUnloadVirus(void);
 __declspec(dllexport) int JiyuClassroomUnloadNetFilter(void);
 // force 为 0 时读 UninstallPasswd，为 1 时按上游 Knock1 重新解密。
-__declspec(dllexport) int JiyuClassroomPassword(int force, wchar_t* buffer, int capacity);
+__declspec(dllexport) int JiyuClassroomPassword(int force, wchar_t* buffer,
+                                                int capacity);
 __declspec(dllexport) void JiyuClassroomClose(void);
 
 #ifdef __cplusplus

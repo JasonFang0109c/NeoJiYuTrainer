@@ -71,7 +71,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 
 ## 代码风格
 
-排版交给 `ruff format`，静态检查交给 `ruff check`，注释与 Docstring 手写，**每写完一处代码就格式化一次**，不要攒到提交前统一处理。行宽、目标版本、Docstring 与注释写法、界面视觉规范等完整规则见[代码风格规范](Style.md)；提交前用 `ruff format --check .` 与 `ruff check .` 确认没有待格式化或待修复内容，纯排版改动按 `style` 类型单独提交，不与功能改动混在一起。
+Python 排版交给 `ruff format`，静态检查交给 `ruff check`；C/C++ 排版交给容器内的 `clang-format`，配置在根目录 `.clang-format`。注释与 Docstring 手写，**每写完一处代码就格式化一次**，不要攒到提交前统一处理。行宽、目标版本、Docstring、注释写法、C/C++ 排版与界面视觉规范等完整规则见[代码风格规范](Style.md)；提交前用 `ruff format --check .`、`ruff check .` 与 `clang-format --dry-run --Werror` 确认没有待格式化或待修复内容，纯排版改动按 `style` 类型单独提交，不与功能改动混在一起。
 
 ## 验证
 
@@ -86,6 +86,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 | 改 `NeoJiYuTrainerUI/Gui/`、`NeoJiYuTrainer/Start/Gui.py` 或 `NeoJiYuTrainerUI/Features/*/Gui/` 的逻辑（线程、任务分发、信号） | 跑 `Tests.Gui.TestWindow` 加对应界面或业务测试 | 截图（除非外观也变了） |
 | 改 GUI 外观、布局、文案或交互（含功能目录中的 GUI） | 跑 `Tests.Gui.TestWindow` 与对应界面测试，并按需截图确认 | 全量测试 |
 | 改 `Pack/`、`Scripts/`、依赖清单、构建配置 | 实际执行一次[构建](Build.md#构建-exe)，并用构建出的 EXE 冒烟 | 全量测试（除非同时改了 `NeoJiYuTrainer/`、`NeoJiYuTrainerUI/` 或原生项目） |
+| 只改 C/C++ 排版或 Doxygen 注释，不改逻辑 | 在 `jiyu-native` 容器内对改动文件跑 `clang-format --dry-run --Werror`；涉及原生目录时按需重新构建 | 全量测试、截图 |
 | 同时涉及多类 | 取并集，但每一项只做一次 | — |
 
 ```powershell

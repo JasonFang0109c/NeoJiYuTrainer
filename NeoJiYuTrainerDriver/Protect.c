@@ -6,7 +6,8 @@
 #include "Driver.h"
 #include "Protect.h"
 
-typedef struct _JIYU_GUARD_PROTECT_STATE {
+typedef struct _JIYU_GUARD_PROTECT_STATE
+{
     KSPIN_LOCK Lock;
     ULONG Pids[JIYU_GUARD_MAX_PIDS];
     ULONG Count;
@@ -17,36 +18,42 @@ static JIYU_GUARD_PROTECT_STATE g_JiyuGuardProtect;
 static PVOID g_JiyuGuardRegistration = NULL;
 
 // 回调函数：进程句柄即将创建或复制时调用。
-static OB_PREOP_CALLBACK_STATUS
-JiyuGuardPreOperation(
-    _In_ PVOID RegistrationContext,
-    _In_ POB_PRE_OPERATION_INFORMATION Information)
+static OB_PREOP_CALLBACK_STATUS JiyuGuardPreOperation(
+    _In_ PVOID RegistrationContext, _In_ POB_PRE_OPERATION_INFORMATION Information)
 {
     ULONG process_id;
     ACCESS_MASK denied;
 
     UNREFERENCED_PARAMETER(RegistrationContext);
 
-    if (Information->KernelHandle) {
+    if (Information->KernelHandle)
+    {
         return OB_PREOP_SUCCESS;
     }
-    if (Information->ObjectType != *PsProcessType) {
+    if (Information->ObjectType != *PsProcessType)
+    {
         return OB_PREOP_SUCCESS;
     }
 
     process_id = HandleToULong(PsGetProcessId((PEPROCESS)Information->Object));
-    if (!JiyuGuardIsProtected(process_id)) {
+    if (!JiyuGuardIsProtected(process_id))
+    {
         return OB_PREOP_SUCCESS;
     }
-    if (HandleToULong(PsGetCurrentProcessId()) == process_id) {
+    if (HandleToULong(PsGetCurrentProcessId()) == process_id)
+    {
         // 保护只拦截其它进程；受保护进程自己仍可正常退出或管理子进程。
         return OB_PREOP_SUCCESS;
     }
 
-    denied = PROCESS_TERMINATE | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE;
-    if (Information->Operation == OB_OPERATION_HANDLE_CREATE) {
+    denied =
+        PROCESS_TERMINATE | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE;
+    if (Information->Operation == OB_OPERATION_HANDLE_CREATE)
+    {
         Information->Parameters->CreateHandleInformation.DesiredAccess &= ~denied;
-    } else if (Information->Operation == OB_OPERATION_HANDLE_DUPLICATE) {
+    }
+    else if (Information->Operation == OB_OPERATION_HANDLE_DUPLICATE)
+    {
         Information->Parameters->DuplicateHandleInformation.DesiredAccess &= ~denied;
     }
     return OB_PREOP_SUCCESS;
@@ -78,7 +85,8 @@ JiyuGuardProtectInit(VOID)
     registration.OperationRegistration = &operation;
 
     status = ObRegisterCallbacks(&registration, &g_JiyuGuardRegistration);
-    if (!NT_SUCCESS(status)) {
+    if (!NT_SUCCESS(status))
+    {
         DbgPrint("JiyuGuard: ObRegisterCallbacks failed 0x%08X\n", status);
         return status;
     }
@@ -86,10 +94,10 @@ JiyuGuardProtectInit(VOID)
     return STATUS_SUCCESS;
 }
 
-VOID
-JiyuGuardProtectUninit(VOID)
+VOID JiyuGuardProtectUninit(VOID)
 {
-    if (g_JiyuGuardRegistration != NULL) {
+    if (g_JiyuGuardRegistration != NULL)
+    {
         ObUnRegisterCallbacks(g_JiyuGuardRegistration);
         g_JiyuGuardRegistration = NULL;
     }
@@ -104,13 +112,16 @@ JiyuGuardIsProtected(_In_ ULONG ProcessId)
     BOOLEAN found = FALSE;
     KIRQL irql;
 
-    if (ProcessId == 0) {
+    if (ProcessId == 0)
+    {
         return FALSE;
     }
 
     KeAcquireSpinLock(&g_JiyuGuardProtect.Lock, &irql);
-    for (index = 0; index < g_JiyuGuardProtect.Count; ++index) {
-        if (g_JiyuGuardProtect.Pids[index] == ProcessId) {
+    for (index = 0; index < g_JiyuGuardProtect.Count; ++index)
+    {
+        if (g_JiyuGuardProtect.Pids[index] == ProcessId)
+        {
             found = TRUE;
             break;
         }
@@ -125,18 +136,22 @@ JiyuGuardProtectAdd(_In_ ULONG ProcessId)
     ULONG index;
     KIRQL irql;
 
-    if (ProcessId == 0) {
+    if (ProcessId == 0)
+    {
         return FALSE;
     }
 
     KeAcquireSpinLock(&g_JiyuGuardProtect.Lock, &irql);
-    for (index = 0; index < g_JiyuGuardProtect.Count; ++index) {
-        if (g_JiyuGuardProtect.Pids[index] == ProcessId) {
+    for (index = 0; index < g_JiyuGuardProtect.Count; ++index)
+    {
+        if (g_JiyuGuardProtect.Pids[index] == ProcessId)
+        {
             KeReleaseSpinLock(&g_JiyuGuardProtect.Lock, irql);
             return TRUE;
         }
     }
-    if (g_JiyuGuardProtect.Count >= JIYU_GUARD_MAX_PIDS) {
+    if (g_JiyuGuardProtect.Count >= JIYU_GUARD_MAX_PIDS)
+    {
         KeReleaseSpinLock(&g_JiyuGuardProtect.Lock, irql);
         return FALSE;
     }
@@ -152,13 +167,16 @@ JiyuGuardProtectRemove(_In_ ULONG ProcessId)
     BOOLEAN removed = FALSE;
     KIRQL irql;
 
-    if (ProcessId == 0) {
+    if (ProcessId == 0)
+    {
         return FALSE;
     }
 
     KeAcquireSpinLock(&g_JiyuGuardProtect.Lock, &irql);
-    for (index = 0; index < g_JiyuGuardProtect.Count; ++index) {
-        if (g_JiyuGuardProtect.Pids[index] == ProcessId) {
+    for (index = 0; index < g_JiyuGuardProtect.Count; ++index)
+    {
+        if (g_JiyuGuardProtect.Pids[index] == ProcessId)
+        {
             g_JiyuGuardProtect.Pids[index] =
                 g_JiyuGuardProtect.Pids[g_JiyuGuardProtect.Count - 1];
             --g_JiyuGuardProtect.Count;
@@ -170,8 +188,7 @@ JiyuGuardProtectRemove(_In_ ULONG ProcessId)
     return removed;
 }
 
-VOID
-JiyuGuardProtectClear(VOID)
+VOID JiyuGuardProtectClear(VOID)
 {
     KIRQL irql;
 

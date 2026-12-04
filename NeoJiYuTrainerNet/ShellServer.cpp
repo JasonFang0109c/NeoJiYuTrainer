@@ -64,7 +64,8 @@ namespace
                 {
                     server->incoming.append(buffer, (size_t)read);
                     if (server->incoming.size() > kIncomingLimit)
-                        server->incoming.erase(0, server->incoming.size() - kIncomingLimit);
+                        server->incoming.erase(0, server->incoming.size() -
+                                                      kIncomingLimit);
                 }
                 LeaveCriticalSection(&server->lock);
                 continue;
@@ -153,11 +154,13 @@ namespace
         }
         return 0;
     }
-}
+} // namespace
 
-extern "C" {
+extern "C"
+{
 
-void* __stdcall JiyuShellServerStart(const char* bindHost, unsigned short port, int* outPort)
+void* __stdcall JiyuShellServerStart(const char* bindHost, unsigned short port,
+                                     int* outPort)
 {
     if (outPort == nullptr)
         return nullptr;
@@ -301,4 +304,4 @@ void __stdcall JiyuShellServerStop(void* handle)
     WSACleanup();
 }
 
-}  // extern "C"
+} // extern "C"

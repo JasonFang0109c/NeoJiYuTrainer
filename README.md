@@ -198,6 +198,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
 
 ### 第三方仓库
 
+- [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)（GPL-3.0）<br>界面使用的 Fluent 风格窗口与控件库，提供侧边栏、卡片、对话框、主题切换等组件。
 - [Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)（由 ht0Ruial 大佬提供 UDP 攻击的原理代码）
 - [curl](https://github.com/curl/curl)（文件传送的下载脚本调用系统自带的 `curl.exe`）
 - [mhook](https://github.com/martona/mhook)（用于 JiYu HOOKER 模块）

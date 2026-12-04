@@ -18,22 +18,25 @@ static PVOID g_JiyuGuardKernelBase = NULL;
 static ULONG g_JiyuGuardKernelSize = 0;
 
 // 从任意内核地址按页回退找 MZ 头，得到 ntoskrnl 映像基址。
-static PVOID
-JiyuGuardFindKernelBase(_In_ PVOID Address)
+static PVOID JiyuGuardFindKernelBase(_In_ PVOID Address)
 {
     PUCHAR page;
     ULONG index;
 
-    if (Address == NULL) {
+    if (Address == NULL)
+    {
         return NULL;
     }
 
     page = (PUCHAR)((ULONG_PTR)Address & ~(ULONG_PTR)(PAGE_SIZE - 1));
-    for (index = 0; index < 0x2000; ++index) {
-        if (!MmIsAddressValid(page)) {
+    for (index = 0; index < 0x2000; ++index)
+    {
+        if (!MmIsAddressValid(page))
+        {
             return NULL;
         }
-        if (page[0] == 'M' && page[1] == 'Z') {
+        if (page[0] == 'M' && page[1] == 'Z')
+        {
             return page;
         }
         page -= PAGE_SIZE;
@@ -42,40 +45,46 @@ JiyuGuardFindKernelBase(_In_ PVOID Address)
 }
 
 // 解析 ntoskrnl 的文件头，记下映像范围，用于校验后面的特征码命中是否可信。
-static VOID
-JiyuGuardLoadKernelRange(_In_ PVOID Address)
+static VOID JiyuGuardLoadKernelRange(_In_ PVOID Address)
 {
     PUCHAR base;
     LONG lfanew;
     ULONG size;
 
-    if (g_JiyuGuardKernelBase != NULL) {
+    if (g_JiyuGuardKernelBase != NULL)
+    {
         return;
     }
 
     base = (PUCHAR)JiyuGuardFindKernelBase(Address);
-    if (base == NULL) {
+    if (base == NULL)
+    {
         DbgPrint("JiyuGuard: kernel base not found\n");
         return;
     }
-    if (!MmIsAddressValid(base + 0x40)) {
+    if (!MmIsAddressValid(base + 0x40))
+    {
         return;
     }
 
-    lfanew = *(LONG *)(base + 0x3C);
-    if (lfanew <= 0 || lfanew > 0x1000) {
+    lfanew = *(LONG*)(base + 0x3C);
+    if (lfanew <= 0 || lfanew > 0x1000)
+    {
         return;
     }
-    if (!MmIsAddressValid(base + lfanew + 0x60)) {
+    if (!MmIsAddressValid(base + lfanew + 0x60))
+    {
         return;
     }
-    if (*(ULONG *)(base + lfanew) != 0x00004550) { // "PE\0\0"
+    if (*(ULONG*)(base + lfanew) != 0x00004550)
+    { // "PE\0\0"
         return;
     }
 
     // PE32+ 可选头偏移 0x18，SizeOfImage 在可选头内偏移 0x38。
-    size = *(ULONG *)(base + lfanew + 0x18 + 0x38);
-    if (size == 0 || size > 0x4000000) {
+    size = *(ULONG*)(base + lfanew + 0x18 + 0x38);
+    if (size == 0 || size > 0x4000000)
+    {
         return;
     }
 
@@ -83,13 +92,14 @@ JiyuGuardLoadKernelRange(_In_ PVOID Address)
     g_JiyuGuardKernelSize = size;
 }
 
-static BOOLEAN
-JiyuGuardIsKernelAddress(_In_ ULONG_PTR Address)
+static BOOLEAN JiyuGuardIsKernelAddress(_In_ ULONG_PTR Address)
 {
-    if (g_JiyuGuardKernelBase == NULL || g_JiyuGuardKernelSize == 0) {
+    if (g_JiyuGuardKernelBase == NULL || g_JiyuGuardKernelSize == 0)
+    {
         return FALSE;
     }
-    if (Address < (ULONG_PTR)g_JiyuGuardKernelBase) {
+    if (Address < (ULONG_PTR)g_JiyuGuardKernelBase)
+    {
         return FALSE;
     }
     return Address < (ULONG_PTR)g_JiyuGuardKernelBase + g_JiyuGuardKernelSize;
@@ -97,8 +107,7 @@ JiyuGuardIsKernelAddress(_In_ ULONG_PTR Address)
 
 // 在 PsTerminateSystemThread 体内找唯一一条 call rel32，它的目标就是
 // PspTerminateThreadByPointer。命中必须落在 ntoskrnl 映像内才算数。
-static ULONG_PTR
-JiyuGuardResolveTerminateThread(VOID)
+static ULONG_PTR JiyuGuardResolveTerminateThread(VOID)
 {
     UNICODE_STRING name;
     PUCHAR start;
@@ -106,34 +115,42 @@ JiyuGuardResolveTerminateThread(VOID)
 
     RtlInitUnicodeString(&name, L"PsTerminateSystemThread");
     start = (PUCHAR)MmGetSystemRoutineAddress(&name);
-    if (start == NULL) {
+    if (start == NULL)
+    {
         return 0;
     }
 
-    for (offset = 0; offset + 5 < 0x60; ++offset) {
+    for (offset = 0; offset + 5 < 0x60; ++offset)
+    {
         LONG relative;
         ULONG_PTR target;
 
-        if (!MmIsAddressValid(start + offset + 5)) {
+        if (!MmIsAddressValid(start + offset + 5))
+        {
             break;
         }
-        if (start[offset] != 0xE8) { // call rel32
+        if (start[offset] != 0xE8)
+        { // call rel32
             continue;
         }
 
         RtlCopyMemory(&relative, start + offset + 1, sizeof(relative));
         target = (ULONG_PTR)(start + offset + 5) + (ULONG_PTR)(LONG_PTR)relative;
-        if (target == (ULONG_PTR)start) {
+        if (target == (ULONG_PTR)start)
+        {
             continue;
         }
-        if (!JiyuGuardIsKernelAddress(target)) {
+        if (!JiyuGuardIsKernelAddress(target))
+        {
             continue;
         }
-        if (!MmIsAddressValid((PVOID)target)) {
+        if (!MmIsAddressValid((PVOID)target))
+        {
             continue;
         }
         // 被调函数开头不可能是 int 3 或空字节，命中这两类一律视为误匹配。
-        if (*(PUCHAR)target == 0xCC || *(PUCHAR)target == 0x00) {
+        if (*(PUCHAR)target == 0xCC || *(PUCHAR)target == 0x00)
+        {
             continue;
         }
         return target;
@@ -143,32 +160,36 @@ JiyuGuardResolveTerminateThread(VOID)
 
 // 在 PspTerminateThreadByPointer 体内找 call PspExitThread 后紧跟 int 3 的特征。
 // 上游用固定偏移；这里沿用映像范围与目标首字节校验，避免补丁改变序言后误跳。
-static ULONG_PTR
-JiyuGuardResolveExitThread(_In_ PUCHAR Start)
+static ULONG_PTR JiyuGuardResolveExitThread(_In_ PUCHAR Start)
 {
     ULONG offset;
 
-    if (Start == NULL) {
+    if (Start == NULL)
+    {
         return 0;
     }
-    for (offset = 1; offset + 5 < 0x60; ++offset) {
+    for (offset = 1; offset + 5 < 0x60; ++offset)
+    {
         LONG relative;
         ULONG_PTR target;
 
-        if (!MmIsAddressValid(Start + offset + 5)) {
+        if (!MmIsAddressValid(Start + offset + 5))
+        {
             break;
         }
-        if (Start[offset] != 0xE8 || Start[offset + 5] != 0xCC) {
+        if (Start[offset] != 0xE8 || Start[offset + 5] != 0xCC)
+        {
             continue;
         }
         RtlCopyMemory(&relative, Start + offset + 1, sizeof(relative));
         target = (ULONG_PTR)(Start + offset + 5) + (ULONG_PTR)(LONG_PTR)relative;
-        if (target == (ULONG_PTR)Start ||
-            !JiyuGuardIsKernelAddress(target) ||
-            !MmIsAddressValid((PVOID)target)) {
+        if (target == (ULONG_PTR)Start || !JiyuGuardIsKernelAddress(target) ||
+            !MmIsAddressValid((PVOID)target))
+        {
             continue;
         }
-        if (*(PUCHAR)target == 0xCC || *(PUCHAR)target == 0x00) {
+        if (*(PUCHAR)target == 0xCC || *(PUCHAR)target == 0x00)
+        {
             continue;
         }
         return target;
@@ -176,101 +197,100 @@ JiyuGuardResolveExitThread(_In_ PUCHAR Start)
     return 0;
 }
 
-VOID
-JiyuGuardResolveUnexported(VOID)
+VOID JiyuGuardResolveUnexported(VOID)
 {
     UNICODE_STRING name;
 
-    if (g_JiyuGuardKernelBase == NULL) {
+    if (g_JiyuGuardKernelBase == NULL)
+    {
         RtlInitUnicodeString(&name, L"PsTerminateSystemThread");
         JiyuGuardLoadKernelRange(MmGetSystemRoutineAddress(&name));
     }
 
-    if (g_JiyuGuardTerminateThread == NULL) {
+    if (g_JiyuGuardTerminateThread == NULL)
+    {
         ULONG_PTR address = JiyuGuardResolveTerminateThread();
-        if (address != 0) {
+        if (address != 0)
+        {
             g_JiyuGuardTerminateThread = (JIYU_PSP_TERMINATE_THREAD)address;
         }
     }
-    if (g_JiyuGuardExitThread == NULL && g_JiyuGuardTerminateThread != NULL) {
+    if (g_JiyuGuardExitThread == NULL && g_JiyuGuardTerminateThread != NULL)
+    {
         ULONG_PTR address =
             JiyuGuardResolveExitThread((PUCHAR)g_JiyuGuardTerminateThread);
-        if (address != 0) {
+        if (address != 0)
+        {
             g_JiyuGuardExitThread = (JIYU_PSP_EXIT_THREAD)address;
         }
     }
 
-    if (g_JiyuGuardSuspendProcess == NULL) {
+    if (g_JiyuGuardSuspendProcess == NULL)
+    {
         RtlInitUnicodeString(&name, L"PsSuspendProcess");
-        *(PVOID *)&g_JiyuGuardSuspendProcess = MmGetSystemRoutineAddress(&name);
+        *(PVOID*)&g_JiyuGuardSuspendProcess = MmGetSystemRoutineAddress(&name);
     }
-    if (g_JiyuGuardResumeProcess == NULL) {
+    if (g_JiyuGuardResumeProcess == NULL)
+    {
         RtlInitUnicodeString(&name, L"PsResumeProcess");
-        *(PVOID *)&g_JiyuGuardResumeProcess = MmGetSystemRoutineAddress(&name);
+        *(PVOID*)&g_JiyuGuardResumeProcess = MmGetSystemRoutineAddress(&name);
     }
-    if (g_JiyuGuardNextProcessThread == NULL) {
+    if (g_JiyuGuardNextProcessThread == NULL)
+    {
         RtlInitUnicodeString(&name, L"PsGetNextProcessThread");
-        *(PVOID *)&g_JiyuGuardNextProcessThread = MmGetSystemRoutineAddress(&name);
+        *(PVOID*)&g_JiyuGuardNextProcessThread = MmGetSystemRoutineAddress(&name);
     }
 
     DbgPrint("JiyuGuard: PspTerminateThreadByPointer 0x%p, PsSuspendProcess 0x%p, "
              "PsResumeProcess 0x%p, PsGetNextProcessThread 0x%p\n",
-             g_JiyuGuardTerminateThread,
-             g_JiyuGuardSuspendProcess,
-             g_JiyuGuardResumeProcess,
-             g_JiyuGuardNextProcessThread);
+             g_JiyuGuardTerminateThread, g_JiyuGuardSuspendProcess,
+             g_JiyuGuardResumeProcess, g_JiyuGuardNextProcessThread);
 }
 
 // 这版 WDK 的 ntifs.h 没有带出 APC 的公开声明，按内核真实 ABI 自行声明；
 // 只在这里使用，参数用 PVOID 承载函数指针，避免依赖未定义的类型名。
-NTKERNELAPI VOID KeInitializeApc(
-    _In_ PKAPC Apc,
-    _In_ PVOID Thread,
-    _In_ ULONG Environment,
-    _In_ PVOID KernelRoutine,
-    _In_opt_ PVOID RundownRoutine,
-    _In_opt_ PVOID NormalRoutine,
-    _In_ KPROCESSOR_MODE ApcMode,
-    _In_opt_ PVOID NormalContext);
+NTKERNELAPI VOID KeInitializeApc(_In_ PKAPC Apc, _In_ PVOID Thread,
+                                 _In_ ULONG Environment, _In_ PVOID KernelRoutine,
+                                 _In_opt_ PVOID RundownRoutine,
+                                 _In_opt_ PVOID NormalRoutine,
+                                 _In_ KPROCESSOR_MODE ApcMode,
+                                 _In_opt_ PVOID NormalContext);
 
-NTKERNELAPI BOOLEAN KeInsertQueueApc(
-    _In_ PKAPC Apc,
-    _In_opt_ PVOID SystemArgument1,
-    _In_opt_ PVOID SystemArgument2,
-    _In_ ULONG Increment);
+NTKERNELAPI BOOLEAN KeInsertQueueApc(_In_ PKAPC Apc, _In_opt_ PVOID SystemArgument1,
+                                     _In_opt_ PVOID SystemArgument2,
+                                     _In_ ULONG Increment);
 
 // 上游 KxTerminateThreadApc：把 PspExitThread 包进内核 APC，让线程自己退出。
 // KAPC 由内核在分发期间持有，这里不在回调里释放，避免释放后仍被引用；
 // 每次强杀每线程最多留一个 KAPC，量很小。
-VOID
-JiyuGuardExitThreadApc(
-    _In_ PKAPC Apc,
-    _Inout_ PVOID *NormalRoutine,
-    _Inout_ PVOID *NormalContext,
-    _Inout_ PVOID *SystemArgument1,
-    _Inout_ PVOID *SystemArgument2)
+VOID JiyuGuardExitThreadApc(_In_ PKAPC Apc, _Inout_ PVOID* NormalRoutine,
+                            _Inout_ PVOID* NormalContext,
+                            _Inout_ PVOID* SystemArgument1,
+                            _Inout_ PVOID* SystemArgument2)
 {
     UNREFERENCED_PARAMETER(Apc);
     UNREFERENCED_PARAMETER(NormalRoutine);
     UNREFERENCED_PARAMETER(NormalContext);
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
-    if (g_JiyuGuardExitThread != NULL) {
+    if (g_JiyuGuardExitThread != NULL)
+    {
         g_JiyuGuardExitThread(STATUS_SUCCESS);
     }
 }
 
-static NTSTATUS
-JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG ExitCode)
+static NTSTATUS JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG ExitCode)
 {
-    if (g_JiyuGuardExitThread != NULL) {
+    if (g_JiyuGuardExitThread != NULL)
+    {
         PKAPC apc = (PKAPC)ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(KAPC),
                                                  JIYU_GUARD_POOL_TAG);
-        if (apc != NULL) {
-            KeInitializeApc(apc, Thread, 0,
-                            (PVOID)JiyuGuardExitThreadApc, NULL, NULL, KernelMode,
-                            NULL);
-            if (KeInsertQueueApc(apc, apc, NULL, 2)) {
+        if (apc != NULL)
+        {
+            KeInitializeApc(apc, Thread, 0, (PVOID)JiyuGuardExitThreadApc, NULL, NULL,
+                            KernelMode, NULL);
+            if (KeInsertQueueApc(apc, apc, NULL, 2))
+            {
                 return STATUS_SUCCESS;
             }
             ExFreePoolWithTag(apc, JIYU_GUARD_POOL_TAG);
@@ -282,10 +302,8 @@ JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG ExitCode)
 // 逐个线程调用未导出的 PspTerminateThreadByPointer。
 // 线程链拿不到时退回按线程 ID 探测，两条路径都以“至少结束一个线程”为成功。
 NTSTATUS
-JiyuGuardTerminateProcessThreads(
-    _In_ PEPROCESS Process,
-    _In_ ULONG ExitCode,
-    _Out_ PULONG TerminatedCount)
+JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode,
+                                 _Out_ PULONG TerminatedCount)
 {
     PETHREAD thread;
     PETHREAD next;
@@ -293,41 +311,54 @@ JiyuGuardTerminateProcessThreads(
     ULONG index;
     BOOLEAN suspended = FALSE;
 
-    if (TerminatedCount == NULL) {
+    if (TerminatedCount == NULL)
+    {
         return STATUS_INVALID_PARAMETER;
     }
     *TerminatedCount = 0;
-    if (Process == NULL) {
+    if (Process == NULL)
+    {
         return STATUS_INVALID_PARAMETER;
     }
-    if (g_JiyuGuardTerminateThread == NULL) {
+    if (g_JiyuGuardTerminateThread == NULL)
+    {
         return STATUS_NOT_SUPPORTED;
     }
 
     // 先挂起，避免目标在遍历线程时又开出新线程。
     if (g_JiyuGuardSuspendProcess != NULL &&
-        NT_SUCCESS(g_JiyuGuardSuspendProcess(Process))) {
+        NT_SUCCESS(g_JiyuGuardSuspendProcess(Process)))
+    {
         suspended = TRUE;
     }
 
-    if (g_JiyuGuardNextProcessThread != NULL) {
+    if (g_JiyuGuardNextProcessThread != NULL)
+    {
         thread = g_JiyuGuardNextProcessThread(Process, NULL);
-        for (index = 0; thread != NULL && index < 0x1000; ++index) {
+        for (index = 0; thread != NULL && index < 0x1000; ++index)
+        {
             next = g_JiyuGuardNextProcessThread(Process, thread);
-            if (NT_SUCCESS(JiyuGuardTerminateOneThread(thread, ExitCode))) {
+            if (NT_SUCCESS(JiyuGuardTerminateOneThread(thread, ExitCode)))
+            {
                 ++count;
             }
             ObDereferenceObject(thread);
             thread = next;
         }
-    } else {
-        for (index = 8; index < 0x10000; index += 4) {
+    }
+    else
+    {
+        for (index = 8; index < 0x10000; index += 4)
+        {
             thread = NULL;
-            if (!NT_SUCCESS(PsLookupThreadByThreadId(ULongToHandle(index), &thread))) {
+            if (!NT_SUCCESS(PsLookupThreadByThreadId(ULongToHandle(index), &thread)))
+            {
                 continue;
             }
-            if (IoThreadToProcess(thread) == Process) {
-                if (NT_SUCCESS(JiyuGuardTerminateOneThread(thread, ExitCode))) {
+            if (IoThreadToProcess(thread) == Process)
+            {
+                if (NT_SUCCESS(JiyuGuardTerminateOneThread(thread, ExitCode)))
+                {
                     ++count;
                 }
             }
@@ -335,7 +366,8 @@ JiyuGuardTerminateProcessThreads(
         }
     }
 
-    if (suspended && g_JiyuGuardResumeProcess != NULL) {
+    if (suspended && g_JiyuGuardResumeProcess != NULL)
+    {
         g_JiyuGuardResumeProcess(Process);
     }
 

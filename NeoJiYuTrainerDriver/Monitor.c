@@ -6,16 +6,14 @@
 
 static BOOLEAN g_monitor_active = FALSE;
 
-static VOID
-JiyuGuardProcessNotify(
-    _In_ PEPROCESS Process,
-    _In_ HANDLE ProcessId,
-    _In_opt_ PPS_CREATE_NOTIFY_INFO CreateInfo)
+static VOID JiyuGuardProcessNotify(_In_ PEPROCESS Process, _In_ HANDLE ProcessId,
+                                   _In_opt_ PPS_CREATE_NOTIFY_INFO CreateInfo)
 {
     UNREFERENCED_PARAMETER(Process);
 
     // CreateInfo 非空表示进程创建，这里只关心退出。
-    if (CreateInfo != NULL) {
+    if (CreateInfo != NULL)
+    {
         return;
     }
 
@@ -28,8 +26,10 @@ JiyuGuardMonitorInit(VOID)
     NTSTATUS status;
 
     status = PsSetCreateProcessNotifyRoutineEx(JiyuGuardProcessNotify, FALSE);
-    if (!NT_SUCCESS(status)) {
-        DbgPrint("JiyuGuard: PsSetCreateProcessNotifyRoutineEx failed 0x%08X\n", status);
+    if (!NT_SUCCESS(status))
+    {
+        DbgPrint("JiyuGuard: PsSetCreateProcessNotifyRoutineEx failed 0x%08X\n",
+                 status);
         return status;
     }
 
@@ -37,10 +37,10 @@ JiyuGuardMonitorInit(VOID)
     return STATUS_SUCCESS;
 }
 
-VOID
-JiyuGuardMonitorUninit(VOID)
+VOID JiyuGuardMonitorUninit(VOID)
 {
-    if (!g_monitor_active) {
+    if (!g_monitor_active)
+    {
         return;
     }
 

@@ -12,10 +12,10 @@
 #include "SettingHlp.h"
 #include "RegHlp.h"
 
-extern JTApp *currentApp;
-extern LoggerInternal * currentLogger;
+extern JTApp* currentApp;
+extern LoggerInternal* currentLogger;
 
-TrainerWorkerInternal * TrainerWorkerInternal::currentTrainerWorker = nullptr;
+TrainerWorkerInternal* TrainerWorkerInternal::currentTrainerWorker = nullptr;
 
 extern NtQuerySystemInformationFun NtQuerySystemInformation;
 
@@ -28,1375 +28,1681 @@ PSYSTEM_PROCESSES current_system_process = NULL;
 
 TrainerWorkerInternal::TrainerWorkerInternal()
 {
-	currentTrainerWorker = this;
+    currentTrainerWorker = this;
 
-	//For message box center
-	hMsgBoxHook = SetWindowsHookEx(
-		WH_CBT,        // Type of hook 
-		CBTProc,        // Hook procedure (see below)
-		NULL,         // Module handle. Must be NULL (see docs)
-		GetCurrentThreadId()  // Only install for THIS thread!!!
-	);
+    // For message box center
+    hMsgBoxHook =
+        SetWindowsHookEx(WH_CBT,              // Type of hook
+                         CBTProc,             // Hook procedure (see below)
+                         NULL,                // Module handle. Must be NULL (see docs)
+                         GetCurrentThreadId() // Only install for THIS thread!!!
+        );
 }
 TrainerWorkerInternal::~TrainerWorkerInternal()
 {
-	if (hDesktop) {
-		CloseDesktop(hDesktop);
-		hDesktop = NULL;
-	}
+    if (hDesktop)
+    {
+        CloseDesktop(hDesktop);
+        hDesktop = NULL;
+    }
 
-	UnhookWindowsHookEx(hMsgBoxHook);
+    UnhookWindowsHookEx(hMsgBoxHook);
 
-	StopInternal();
-	ClearProcess();
+    StopInternal();
+    ClearProcess();
 
-	currentTrainerWorker = nullptr;
+    currentTrainerWorker = nullptr;
 }
 
 void TrainerWorkerInternal::Init()
 {
-	hDesktop = OpenDesktop(L"Default", 0, FALSE, DESKTOP_ENUMERATE);
-	UpdateScreenSize();
+    hDesktop = OpenDesktop(L"Default", 0, FALSE, DESKTOP_ENUMERATE);
+    UpdateScreenSize();
 
-	if (LocateStudentMainLocation()) currentLogger->Log(L"已定位极域电子教室位置： %s", _StudentMainPath.c_str());
-	else currentLogger->LogWarn(L"无法定位极域电子教室位置");
+    if (LocateStudentMainLocation())
+        currentLogger->Log(L"已定位极域电子教室位置： %s", _StudentMainPath.c_str());
+    else
+        currentLogger->LogWarn(L"无法定位极域电子教室位置");
 
-	UpdateState();
-	UpdateStudentMainInfo(false);
+    UpdateState();
+    UpdateStudentMainInfo(false);
 
-	InitSettings();
+    InitSettings();
 }
 void TrainerWorkerInternal::InitSettings()
 {
-	SettingHlp*settings = currentApp->GetSettings();
-	setAutoIncludeFullWindow = settings->GetSettingBool(L"AutoIncludeFullWindow");
-	setCkInterval = currentApp->GetSettings()->GetSettingInt(L"CKInterval", 3100);
-	setAllowGbTop = settings->GetSettingBool(L"AllowGbTop", false);
-	if (setCkInterval < 1000 || setCkInterval > 10000) setCkInterval = 3000;
+    SettingHlp* settings = currentApp->GetSettings();
+    setAutoIncludeFullWindow = settings->GetSettingBool(L"AutoIncludeFullWindow");
+    setCkInterval = currentApp->GetSettings()->GetSettingInt(L"CKInterval", 3100);
+    setAllowGbTop = settings->GetSettingBool(L"AllowGbTop", false);
+    if (setCkInterval < 1000 || setCkInterval > 10000)
+        setCkInterval = 3000;
 
-	if (_StudentMainControlled)
-		SendMessageToVirus(L"hk:reset");
+    if (_StudentMainControlled)
+        SendMessageToVirus(L"hk:reset");
 }
 void TrainerWorkerInternal::UpdateScreenSize()
 {
-	screenWidth = GetSystemMetrics(SM_CXSCREEN);
-	screenHeight = GetSystemMetrics(SM_CYSCREEN);
+    screenWidth = GetSystemMetrics(SM_CXSCREEN);
+    screenHeight = GetSystemMetrics(SM_CYSCREEN);
 }
 
 void TrainerWorkerInternal::Start()
 {
-	if (!_Running) 
-	{
-		_Running = true;
+    if (!_Running)
+    {
+        _Running = true;
 
-		//Settings
-		
-		// 对应上游 TIMER_CK：按 CKInterval 定时重扫课堂窗口。间隔由界面的
-		// “自动看护间隔”经 JiyuClassroomSetInterval 下推，0 表示关掉定时重扫。
-		if (setCkInterval > 0)
-			SetTimer(hWndMain, TIMER_CK, (UINT)setCkInterval, TimerProc);
-		SetTimer(hWndMain, TIMER_RESET_PID, 2000, TimerProc);
+        // Settings
 
-		UpdateState();
+        // 对应上游 TIMER_CK：按 CKInterval 定时重扫课堂窗口。间隔由界面的
+        // “自动看护间隔”经 JiyuClassroomSetInterval 下推，0 表示关掉定时重扫。
+        if (setCkInterval > 0)
+            SetTimer(hWndMain, TIMER_CK, (UINT)setCkInterval, TimerProc);
+        SetTimer(hWndMain, TIMER_RESET_PID, 2000, TimerProc);
 
-	}
+        UpdateState();
+    }
 }
 void TrainerWorkerInternal::Stop()
 {
-	if (_Running) {
-		StopInternal();
-		UpdateState();
-	}
+    if (_Running)
+    {
+        StopInternal();
+        UpdateState();
+    }
 }
-void TrainerWorkerInternal::StopInternal() {
-	if (_Running) {
-		_Running = false;
-		KillTimer(hWndMain, TIMER_RESET_PID);
-		KillTimer(hWndMain, TIMER_CK);
-	}
+void TrainerWorkerInternal::StopInternal()
+{
+    if (_Running)
+    {
+        _Running = false;
+        KillTimer(hWndMain, TIMER_RESET_PID);
+        KillTimer(hWndMain, TIMER_CK);
+    }
 }
 
-void TrainerWorkerInternal::SetUpdateInfoCallback(TrainerWorkerCallback *callback)
+void TrainerWorkerInternal::SetUpdateInfoCallback(TrainerWorkerCallback* callback)
 {
-	if (callback) {
-		_Callback = callback;
-		hWndMain = callback->GetMainHWND();
-	}
+    if (callback)
+    {
+        _Callback = callback;
+        hWndMain = callback->GetMainHWND();
+    }
 }
 
 void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
 {
-	wstring act(buf);
-	vector<wstring> arr;
-	SplitString(act, arr, L":");
-	if (arr.size() >= 2)
-	{
-		if (arr[0] == L"hkb")
-		{
-			if (arr[1] == L"succ") {
-				_StudentMainControlled = true;
-				currentLogger->LogInfo(L"Receive ctl success message ");
-				if (_Callback) _Callback->OnBeforeSendStartConf();
-				UpdateState();
+    wstring act(buf);
+    vector<wstring> arr;
+    SplitString(act, arr, L":");
+    if (arr.size() >= 2)
+    {
+        if (arr[0] == L"hkb")
+        {
+            if (arr[1] == L"succ")
+            {
+                _StudentMainControlled = true;
+                currentLogger->LogInfo(L"Receive ctl success message ");
+                if (_Callback)
+                    _Callback->OnBeforeSendStartConf();
+                UpdateState();
 
-				//HS
-				WCHAR hs[64];
-				swprintf_s(hs, L"hs:%p", (void*)hWndMain);
-				SendMessageToVirus(hs);
-			}
-			else if (arr[1] == L"immck") {
-				currentLogger->LogInfo(L"Receive  immck message ");
-				RunCk();
-			}
-			else if (arr[1] == L"jyk") {
-				if (arr.size() >= 3) {
-					_StudentMainRunningLock = arr[2] == L"1";
-					UpdateState();
-				}
-			}
-			else if (arr[1] == L"algbtop") {
-				currentLogger->LogInfo(L"Receive allow gbTop message ");
-				_Callback->OnAllowGbTop();
-			}
-			else if (arr[1] == L"gbmfull") {
-				gbFullManual = true;
-				ManualFull(gbFullManual);
-			}
-			else if (arr[1] == L"gbmnofull") {
-				if (_FakeFull) FakeFull(false);
-				gbFullManual = false;
-				ManualFull(gbFullManual);
-			}
-			else if (arr[1] == L"gbuntop") ManualTop(false);
-			else if (arr[1] == L"gbtop") ManualTop(true);
-			else if (arr[1] == L"showhelp" && _Callback) _Callback->OnShowHelp();
-			else if (arr[1] == L"wtf") {
-				//插入了错误的目标，现在重置状态
-				DWORD pid = _wtol(arr[2].c_str());
-				AddFilterdPid(pid);
+                // HS
+                WCHAR hs[64];
+                swprintf_s(hs, L"hs:%p", (void*)hWndMain);
+                SendMessageToVirus(hs);
+            }
+            else if (arr[1] == L"immck")
+            {
+                currentLogger->LogInfo(L"Receive  immck message ");
+                RunCk();
+            }
+            else if (arr[1] == L"jyk")
+            {
+                if (arr.size() >= 3)
+                {
+                    _StudentMainRunningLock = arr[2] == L"1";
+                    UpdateState();
+                }
+            }
+            else if (arr[1] == L"algbtop")
+            {
+                currentLogger->LogInfo(L"Receive allow gbTop message ");
+                _Callback->OnAllowGbTop();
+            }
+            else if (arr[1] == L"gbmfull")
+            {
+                gbFullManual = true;
+                ManualFull(gbFullManual);
+            }
+            else if (arr[1] == L"gbmnofull")
+            {
+                if (_FakeFull)
+                    FakeFull(false);
+                gbFullManual = false;
+                ManualFull(gbFullManual);
+            }
+            else if (arr[1] == L"gbuntop")
+                ManualTop(false);
+            else if (arr[1] == L"gbtop")
+                ManualTop(true);
+            else if (arr[1] == L"showhelp" && _Callback)
+                _Callback->OnShowHelp();
+            else if (arr[1] == L"wtf")
+            {
+                // 插入了错误的目标，现在重置状态
+                DWORD pid = _wtol(arr[2].c_str());
+                AddFilterdPid(pid);
 
-				if (_StudentMainFileLocatedByProcess)
-					_StudentMainFileLocated = false;
-				_StudentMainPid = 0;
-				_StudentMainControlled = false;
+                if (_StudentMainFileLocatedByProcess)
+                    _StudentMainFileLocated = false;
+                _StudentMainPid = 0;
+                _StudentMainControlled = false;
 
-				currentLogger->Log(L"插入了奇怪的 StudentMain.exe");
+                currentLogger->Log(L"插入了奇怪的 StudentMain.exe");
 
-				UpdateState();
-				UpdateStudentMainInfo(false);
-			}
-			else if (arr[1] == L"quit") {
-				// 注入端已卸载：清掉受控状态，避免 Kill 继续发 ss2:0。
-				_StudentMainControlled = false;
-				_VirusInstalled = false;
-				UpdateState();
-			}
-		}
-		else if (arr[0] == L"wcd")
-		{
-			//wwcd
-			int wcdc = _wtoi(arr[1].c_str());
-			if (wcdc % 20 == 0)
-				currentLogger->LogInfo(L"Receive watch dog message %d ", wcdc);
-		}
-		else if (arr[0] == L"vback") {
-			wstring strBuff = arr[1];
-			if (arr.size() > 2) {
-				for (UINT i = 2; i < arr.size(); i++)
-					strBuff += L":" + arr[i];
-			}
-			currentLogger->Log(L"Receive virus echo : %s", strBuff.c_str());
-		}
-	}
+                UpdateState();
+                UpdateStudentMainInfo(false);
+            }
+            else if (arr[1] == L"quit")
+            {
+                // 注入端已卸载：清掉受控状态，避免 Kill 继续发 ss2:0。
+                _StudentMainControlled = false;
+                _VirusInstalled = false;
+                UpdateState();
+            }
+        }
+        else if (arr[0] == L"wcd")
+        {
+            // wwcd
+            int wcdc = _wtoi(arr[1].c_str());
+            if (wcdc % 20 == 0)
+                currentLogger->LogInfo(L"Receive watch dog message %d ", wcdc);
+        }
+        else if (arr[0] == L"vback")
+        {
+            wstring strBuff = arr[1];
+            if (arr.size() > 2)
+            {
+                for (UINT i = 2; i < arr.size(); i++)
+                    strBuff += L":" + arr[i];
+            }
+            currentLogger->Log(L"Receive virus echo : %s", strBuff.c_str());
+        }
+    }
 }
 void TrainerWorkerInternal::SendMessageToVirus(LPCWSTR buf)
 {
-	MsgCenterSendToVirus(buf, hWndMain);
+    MsgCenterSendToVirus(buf, hWndMain);
 }
 
 bool TrainerWorkerInternal::Kill(bool autoWork)
 {
-	if (_StudentMainPid <= 4) {
-		currentLogger->LogError(L"未找到极域主进程");
-		return false;
-	}
-	if (_StudentMainControlled){
-		bool vkill = autoWork;
-		if(!vkill){
-			MSGBOXPARAMSW mbp = { 0 };
-			mbp.hwndOwner = hWndMain;
-			mbp.lpszCaption = L"JiYuTrainer - 提示";
-			mbp.lpszText = L"您是否希望使用病毒进行爆破？";
-			mbp.cbSize = sizeof(MSGBOXPARAMSW);
-			mbp.dwStyle = MB_ICONEXCLAMATION | MB_TOPMOST | MB_YESNOCANCEL;
-			int drs = MessageBoxIndirect(&mbp);
-			if (drs == IDCANCEL) return false;
-			else if (drs == IDYES) vkill = true;
-		}
-		if (vkill) {
-			//Stop sginal
-			SendMessageToVirus(L"ss2:0");
-			return true;
-		}
-	}
+    if (_StudentMainPid <= 4)
+    {
+        currentLogger->LogError(L"未找到极域主进程");
+        return false;
+    }
+    if (_StudentMainControlled)
+    {
+        bool vkill = autoWork;
+        if (!vkill)
+        {
+            MSGBOXPARAMSW mbp = {0};
+            mbp.hwndOwner = hWndMain;
+            mbp.lpszCaption = L"JiYuTrainer - 提示";
+            mbp.lpszText = L"您是否希望使用病毒进行爆破？";
+            mbp.cbSize = sizeof(MSGBOXPARAMSW);
+            mbp.dwStyle = MB_ICONEXCLAMATION | MB_TOPMOST | MB_YESNOCANCEL;
+            int drs = MessageBoxIndirect(&mbp);
+            if (drs == IDCANCEL)
+                return false;
+            else if (drs == IDYES)
+                vkill = true;
+        }
+        if (vkill)
+        {
+            // Stop sginal
+            SendMessageToVirus(L"ss2:0");
+            return true;
+        }
+    }
 
-	HANDLE hProcess;
-	NTSTATUS status = MOpenProcessNt(_StudentMainPid, &hProcess);
-	if (!NT_SUCCESS(status)) {
-		if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE) {
-			_StudentMainPid = 0;
-			_StudentMainControlled = false;
-			UpdateState();
-			UpdateStudentMainInfo(!autoWork);
-			return true;
-		}
-		else {
-			currentLogger->LogError(L"打开进程错误：0x%08X，请手动结束", status);
-			return false;
-		}
-	}
-	status = MTerminateProcessNt(0, hProcess);
-	if (NT_SUCCESS(status)) {
-		_StudentMainPid = 0;
-		_StudentMainControlled = false;
-		UpdateState();
-		UpdateStudentMainInfo(!autoWork);
-		CloseHandle(hProcess);
-		return TRUE;
-	}
-	else {
-		if (status == STATUS_ACCESS_DENIED) goto FORCEKILL;
-		else if (status != STATUS_INVALID_CID && status != STATUS_INVALID_HANDLE) {
-			currentLogger->LogError(L"结束进程错误：0x%08X，请手动结束", status);
-			if (!autoWork)
-				MessageBox(hWndMain, L"无法结束极域电子教室，您需要使用其他工具手动结束", L"JiYuTrainer - 错误", MB_ICONERROR);;
-			CloseHandle(hProcess);
-			return false;
-		}
-		else if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE) {
-			_StudentMainPid = 0;
-			_StudentMainControlled = false;
-			UpdateState();
-			UpdateStudentMainInfo(!autoWork);
-			CloseHandle(hProcess);
-			return true;
-		}
-	}
+    HANDLE hProcess;
+    NTSTATUS status = MOpenProcessNt(_StudentMainPid, &hProcess);
+    if (!NT_SUCCESS(status))
+    {
+        if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE)
+        {
+            _StudentMainPid = 0;
+            _StudentMainControlled = false;
+            UpdateState();
+            UpdateStudentMainInfo(!autoWork);
+            return true;
+        }
+        else
+        {
+            currentLogger->LogError(L"打开进程错误：0x%08X，请手动结束", status);
+            return false;
+        }
+    }
+    status = MTerminateProcessNt(0, hProcess);
+    if (NT_SUCCESS(status))
+    {
+        _StudentMainPid = 0;
+        _StudentMainControlled = false;
+        UpdateState();
+        UpdateStudentMainInfo(!autoWork);
+        CloseHandle(hProcess);
+        return TRUE;
+    }
+    else
+    {
+        if (status == STATUS_ACCESS_DENIED)
+            goto FORCEKILL;
+        else if (status != STATUS_INVALID_CID && status != STATUS_INVALID_HANDLE)
+        {
+            currentLogger->LogError(L"结束进程错误：0x%08X，请手动结束", status);
+            if (!autoWork)
+                MessageBox(hWndMain,
+                           L"无法结束极域电子教室，您需要使用其他工具手动结束",
+                           L"JiYuTrainer - 错误", MB_ICONERROR);
+            ;
+            CloseHandle(hProcess);
+            return false;
+        }
+        else if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE)
+        {
+            _StudentMainPid = 0;
+            _StudentMainControlled = false;
+            UpdateState();
+            UpdateStudentMainInfo(!autoWork);
+            CloseHandle(hProcess);
+            return true;
+        }
+    }
 
 FORCEKILL:
-	// 旧的上游 JKRK 驱动层已删除；内核强杀由 Python 侧 DriverLoader.py
-	// 通过 JiyuGuard 设备完成，这里只记录用户态结束失败。
-	currentLogger->LogWarn(L"用户态结束学生端失败（PID %d），交由上层决定是否使用 JiyuGuard 驱动", _StudentMainPid);
-	CloseHandle(hProcess);
-	return false;
+    // 旧的上游 JKRK 驱动层已删除；内核强杀由 Python 侧 DriverLoader.py
+    // 通过 JiyuGuard 设备完成，这里只记录用户态结束失败。
+    currentLogger->LogWarn(
+        L"用户态结束学生端失败（PID %d），交由上层决定是否使用 JiyuGuard 驱动",
+        _StudentMainPid);
+    CloseHandle(hProcess);
+    return false;
 }
 bool TrainerWorkerInternal::KillStAuto()
 {
-	RunCk();
-	RunResetPid();
+    RunCk();
+    RunResetPid();
 
-	return Kill(true);
+    return Kill(true);
 }
 bool TrainerWorkerInternal::Rerun(bool autoWork)
 {
-	if (!_StudentMainFileLocated) {
-		currentLogger->LogWarn(L"未找到极域电子教室");
-		if (!autoWork && _Callback)
-			_Callback->OnSimpleMessageCallback(L"<h5>我们无法在此计算机上找到极域电子教室，您需要手动启动</h5>");
-		return false;
-	}
-	return  SysHlp::RunApplication(_StudentMainPath.c_str(), NULL);
+    if (!_StudentMainFileLocated)
+    {
+        currentLogger->LogWarn(L"未找到极域电子教室");
+        if (!autoWork && _Callback)
+            _Callback->OnSimpleMessageCallback(
+                L"<h5>我们无法在此计算机上找到极域电子教室，您需要手动启动</h5>");
+        return false;
+    }
+    return SysHlp::RunApplication(_StudentMainPath.c_str(), NULL);
 }
-void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op) 
+void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 {
-	switch (op)
-	{
-	case TrainerWorkerOpVirusBoom: {
-		MsgCenterSendToVirus(L"ss:0", hWndMain);
-		return nullptr;
-	}
-	case TrainerWorkerOpVirusQuit: {
-		MsgCenterSendToVirus((LPWSTR)L"hk:ckend", hWndMain);
-		return nullptr;
-	}
-	case TrainerWorkerOp1: {
-		WCHAR s[300]; swprintf_s(s, L"hk:path:%s", currentApp->GetFullPath());
-		MsgCenterSendToVirus(s, hWndMain);
-		swprintf_s(s, L"hk:inipath:%s", currentApp->GetPartFullPath(PART_INI));
-		MsgCenterSendToVirus(s, hWndMain);
-		break;
-	}
-	case TrainerWorkerOpForceUnLoadVirus: {
-		return (void*)UnLoadAllVirus();
-	}
-	case TrainerWorkerOp2: {
-		if (ReadTopDomanPassword(false))
-			return (LPVOID)_TopDomainPassword.c_str();
-		return nullptr;
-	}
-	case TrainerWorkerOp3: {
-		if (ReadTopDomanPassword(true)) 
-			return (LPVOID)_TopDomainPassword.c_str();
-		return nullptr;
-	}
-	case TrainerWorkerOp5: {
-		return (void*) UnLoadNetFilterDriver();
-	}
-	}
-	return nullptr;
+    switch (op)
+    {
+    case TrainerWorkerOpVirusBoom:
+    {
+        MsgCenterSendToVirus(L"ss:0", hWndMain);
+        return nullptr;
+    }
+    case TrainerWorkerOpVirusQuit:
+    {
+        MsgCenterSendToVirus((LPWSTR)L"hk:ckend", hWndMain);
+        return nullptr;
+    }
+    case TrainerWorkerOp1:
+    {
+        WCHAR s[300];
+        swprintf_s(s, L"hk:path:%s", currentApp->GetFullPath());
+        MsgCenterSendToVirus(s, hWndMain);
+        swprintf_s(s, L"hk:inipath:%s", currentApp->GetPartFullPath(PART_INI));
+        MsgCenterSendToVirus(s, hWndMain);
+        break;
+    }
+    case TrainerWorkerOpForceUnLoadVirus:
+    {
+        return (void*)UnLoadAllVirus();
+    }
+    case TrainerWorkerOp2:
+    {
+        if (ReadTopDomanPassword(false))
+            return (LPVOID)_TopDomainPassword.c_str();
+        return nullptr;
+    }
+    case TrainerWorkerOp3:
+    {
+        if (ReadTopDomanPassword(true))
+            return (LPVOID)_TopDomainPassword.c_str();
+        return nullptr;
+    }
+    case TrainerWorkerOp5:
+    {
+        return (void*)UnLoadNetFilterDriver();
+    }
+    }
+    return nullptr;
 }
 
 bool TrainerWorkerInternal::RunCk()
 {
-	_LastResolveWindowCount = 0;
-	_LastResoveBroadcastWindow = false;
-	_LastResoveBlackScreenWindow = false;
-	_FirstBlackScreenWindow = false;
-	// 上一次扫描留下的窗口句柄可能已经销毁；每轮枚举前清空，避免假全屏
-	// 操作野句柄。
-	_CurrentBroadcastWnd = nullptr;
-	_CurrentBlackScreenWnd = nullptr;
+    _LastResolveWindowCount = 0;
+    _LastResoveBroadcastWindow = false;
+    _LastResoveBlackScreenWindow = false;
+    _FirstBlackScreenWindow = false;
+    // 上一次扫描留下的窗口句柄可能已经销毁；每轮枚举前清空，避免假全屏
+    // 操作野句柄。
+    _CurrentBroadcastWnd = nullptr;
+    _CurrentBlackScreenWnd = nullptr;
 
-	EnumDesktopWindows(hDesktop, EnumWindowsProc, (LPARAM)this);
+    EnumDesktopWindows(hDesktop, EnumWindowsProc, (LPARAM)this);
 
-	MsgCenterSendHWNDS(hWndMain);
+    MsgCenterSendHWNDS(hWndMain);
 
-	_PendingWindowCount += _LastResolveWindowCount;
+    _PendingWindowCount += _LastResolveWindowCount;
 
-	return _LastResolveWindowCount > 0;
+    return _LastResolveWindowCount > 0;
 }
 int TrainerWorkerInternal::TakeWindowCount()
 {
-	int count = _PendingWindowCount;
-	_PendingWindowCount = 0;
-	return count;
+    int count = _PendingWindowCount;
+    _PendingWindowCount = 0;
+    return count;
 }
 void TrainerWorkerInternal::SetCheckInterval(int ms)
 {
-	if (ms < 0) ms = 0;
-	if (ms > 60000) ms = 60000;
-	setCkInterval = ms;
-	if (hWndMain != nullptr && _Running) {
-		KillTimer(hWndMain, TIMER_CK);
-		if (ms > 0)
-			SetTimer(hWndMain, TIMER_CK, (UINT)ms, TimerProc);
-	}
+    if (ms < 0)
+        ms = 0;
+    if (ms > 60000)
+        ms = 60000;
+    setCkInterval = ms;
+    if (hWndMain != nullptr && _Running)
+    {
+        KillTimer(hWndMain, TIMER_CK);
+        if (ms > 0)
+            SetTimer(hWndMain, TIMER_CK, (UINT)ms, TimerProc);
+    }
 }
 void TrainerWorkerInternal::AttachInjectedStudent(DWORD pid)
 {
-	if (pid <= 4) return;
-	_StudentMainPid = pid;
-	_StudentMainControlled = true;
-	_VirusInstalled = true;
-	// 下一次两秒探测让注入端重新上报锁定状态，和上游注入成功后的节奏一致。
-	_NextLoopGetCkStat = true;
-	UpdateState();
-	UpdateStudentMainInfo(false);
+    if (pid <= 4)
+        return;
+    _StudentMainPid = pid;
+    _StudentMainControlled = true;
+    _VirusInstalled = true;
+    // 下一次两秒探测让注入端重新上报锁定状态，和上游注入成功后的节奏一致。
+    _NextLoopGetCkStat = true;
+    UpdateState();
+    UpdateStudentMainInfo(false);
 }
 void TrainerWorkerInternal::DetachInjectedStudent()
 {
-	_StudentMainControlled = false;
-	_VirusInstalled = false;
-	_NextLoopGetCkStat = false;
-	UpdateState();
+    _StudentMainControlled = false;
+    _VirusInstalled = false;
+    _NextLoopGetCkStat = false;
+    UpdateState();
 }
 void TrainerWorkerInternal::RunResetPid()
 {
-	if (!FlushProcess()) {
-		// 进程快照拿不到时不要继续遍历旧/空缓冲，等下一个 2 秒周期重试。
-		return;
-	}
+    if (!FlushProcess())
+    {
+        // 进程快照拿不到时不要继续遍历旧/空缓冲，等下一个 2 秒周期重试。
+        return;
+    }
 
-	//CK GET STAT DELAY
-	if (_NextLoopGetCkStat) {
-		_NextLoopGetCkStat = false;
-		SendMessageToVirus(L"hk:ckstat");
-	}
+    // CK GET STAT DELAY
+    if (_NextLoopGetCkStat)
+    {
+        _NextLoopGetCkStat = false;
+        SendMessageToVirus(L"hk:ckstat");
+    }
 
-	//Find jiyu main process
-	DWORD newPid = 0;
-	if (LocateStudentMain(&newPid)) { //找到极域
+    // Find jiyu main process
+    DWORD newPid = 0;
+    if (LocateStudentMain(&newPid))
+    { // 找到极域
 
-		if (_StudentMainPid != newPid)
-		{
-			_StudentMainPid = newPid;
+        if (_StudentMainPid != newPid)
+        {
+            _StudentMainPid = newPid;
 
-			if (InstallVirus()) {
-				_VirusInstalled = true;
-				_NextLoopGetCkStat = true;
+            if (InstallVirus())
+            {
+                _VirusInstalled = true;
+                _NextLoopGetCkStat = true;
 
-				currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
-			}
-			else  currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败", newPid);
+                currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
+            }
+            else
+                currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败", newPid);
 
-			currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
+            currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
 
-			UpdateState();
-			UpdateStudentMainInfo(false);
-		}
-	}
-	else { //没有找到
+            UpdateState();
+            UpdateStudentMainInfo(false);
+        }
+    }
+    else
+    { // 没有找到
 
-		if (_StudentMainPid != 0)
-		{
-			_StudentMainPid = 0;
+        if (_StudentMainPid != 0)
+        {
+            _StudentMainPid = 0;
 
-			currentLogger->Log(L"极域主进程 StudentMain.exe 已退出", newPid);
+            currentLogger->Log(L"极域主进程 StudentMain.exe 已退出", newPid);
 
-			UpdateState();
-			UpdateStudentMainInfo(false);
-		}
+            UpdateState();
+            UpdateStudentMainInfo(false);
+        }
+    }
 
-	}
-
-	/*
-	newPid = 0;
-	if (LocateMasterHelper(&newPid)) {
-		if (_MasterHelperPid != newPid)
-		{
-			_MasterHelperPid = newPid;
-			if (InstallVirusForMaster()) currentLogger->Log(L"向 MasterHelper.exe [%d] 注入DLL成功", newPid);
-			else  currentLogger->LogError(L"向 MasterHelper.exe [%d] 注入DLL失败", newPid);
-		}
-	}
-	else {
-		_MasterHelperPid = 0;
-	}
-	*/
+    /*
+    newPid = 0;
+    if (LocateMasterHelper(&newPid)) {
+        if (_MasterHelperPid != newPid)
+        {
+            _MasterHelperPid = newPid;
+            if (InstallVirusForMaster()) currentLogger->Log(L"向 MasterHelper.exe [%d]
+    注入DLL成功", newPid); else  currentLogger->LogError(L"向 MasterHelper.exe [%d]
+    注入DLL失败", newPid);
+        }
+    }
+    else {
+        _MasterHelperPid = 0;
+    }
+    */
 }
 
 bool TrainerWorkerInternal::FlushProcess()
 {
-	ClearProcess();
+    ClearProcess();
 
-	DWORD dwSize = 0;
-	NTSTATUS status = NtQuerySystemInformation(SystemProcessInformation, NULL, 0, &dwSize);
-	if (status == STATUS_INFO_LENGTH_MISMATCH && dwSize > 0)
-	{
-		current_system_process = (PSYSTEM_PROCESSES)malloc(dwSize);
-		status = NtQuerySystemInformation(SystemProcessInformation, current_system_process, dwSize, 0);
-		if (!NT_SUCCESS(status)) {
-			currentLogger->LogError2(L"NtQuerySystemInformation failed ! 0x%08X", status);
-			ClearProcess();
-			return false;
-		}
-	}
+    DWORD dwSize = 0;
+    NTSTATUS status =
+        NtQuerySystemInformation(SystemProcessInformation, NULL, 0, &dwSize);
+    if (status == STATUS_INFO_LENGTH_MISMATCH && dwSize > 0)
+    {
+        current_system_process = (PSYSTEM_PROCESSES)malloc(dwSize);
+        status = NtQuerySystemInformation(SystemProcessInformation,
+                                          current_system_process, dwSize, 0);
+        if (!NT_SUCCESS(status))
+        {
+            currentLogger->LogError2(L"NtQuerySystemInformation failed ! 0x%08X",
+                                     status);
+            ClearProcess();
+            return false;
+        }
+    }
 
-	return true;
+    return true;
 }
 void TrainerWorkerInternal::ClearProcess()
 {
-	if (current_system_process) {
-		free(current_system_process);
-		current_system_process = NULL;
-	}
+    if (current_system_process)
+    {
+        free(current_system_process);
+        current_system_process = NULL;
+    }
 }
-bool TrainerWorkerInternal::FindProcess(LPCWSTR processName, DWORD * outPid)
+bool TrainerWorkerInternal::FindProcess(LPCWSTR processName, DWORD* outPid)
 {
-	return false;
+    return false;
 }
 bool TrainerWorkerInternal::KillProcess(DWORD pid, bool force)
 {
-	HANDLE hProcess;
-	NTSTATUS status = MOpenProcessNt(_StudentMainPid, &hProcess);
-	if (!NT_SUCCESS(status)) {
-		if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE) {
-			currentLogger->LogError2(L"找不到进程 [%d] ", pid);
-			return true;
-		}
-		else {
-			currentLogger->LogError2(L"打开进程 [%d] 错误：0x%08X，请手动结束", pid);
-			return false;
-		}
-	}
-	status = MTerminateProcessNt(0, hProcess);
-	if (NT_SUCCESS(status)) {
-		currentLogger->Log(L"进程 [%d] 结束成功", pid);
-		CloseHandle(hProcess);
-		return TRUE;
-	}
-	else {
-		if (status == STATUS_ACCESS_DENIED) {
-			if (force) goto FORCEKILL;
-			else currentLogger->LogError2(L"结束进程 [%d] 错误：拒绝访问。可尝试使用驱动结束", pid);
-			CloseHandle(hProcess);
-		}
-		else if (status != STATUS_INVALID_CID && status != STATUS_INVALID_HANDLE) {
-			currentLogger->LogError2(L"结束进程 [%d] 错误：0x%08X，请手动结束", pid);
-			CloseHandle(hProcess);
-			return false;
-		}
-		else if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE) {
-			currentLogger->LogError2(L"找不到进程 [%d] ", pid);
-			CloseHandle(hProcess);
-			return true;
-		}
-	}
+    HANDLE hProcess;
+    NTSTATUS status = MOpenProcessNt(_StudentMainPid, &hProcess);
+    if (!NT_SUCCESS(status))
+    {
+        if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE)
+        {
+            currentLogger->LogError2(L"找不到进程 [%d] ", pid);
+            return true;
+        }
+        else
+        {
+            currentLogger->LogError2(L"打开进程 [%d] 错误：0x%08X，请手动结束", pid);
+            return false;
+        }
+    }
+    status = MTerminateProcessNt(0, hProcess);
+    if (NT_SUCCESS(status))
+    {
+        currentLogger->Log(L"进程 [%d] 结束成功", pid);
+        CloseHandle(hProcess);
+        return TRUE;
+    }
+    else
+    {
+        if (status == STATUS_ACCESS_DENIED)
+        {
+            if (force)
+                goto FORCEKILL;
+            else
+                currentLogger->LogError2(
+                    L"结束进程 [%d] 错误：拒绝访问。可尝试使用驱动结束", pid);
+            CloseHandle(hProcess);
+        }
+        else if (status != STATUS_INVALID_CID && status != STATUS_INVALID_HANDLE)
+        {
+            currentLogger->LogError2(L"结束进程 [%d] 错误：0x%08X，请手动结束", pid);
+            CloseHandle(hProcess);
+            return false;
+        }
+        else if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE)
+        {
+            currentLogger->LogError2(L"找不到进程 [%d] ", pid);
+            CloseHandle(hProcess);
+            return true;
+        }
+    }
 FORCEKILL:
-	// 旧驱动层已删除；需要内核强杀时由上层 Python 用 JiyuGuard 设备处理。
-	currentLogger->LogWarn(L"用户态强制结束进程 [%d] 失败，交由上层决定是否使用 JiyuGuard 驱动", pid);
-	CloseHandle(hProcess);
-	return false;
+    // 旧驱动层已删除；需要内核强杀时由上层 Python 用 JiyuGuard 设备处理。
+    currentLogger->LogWarn(
+        L"用户态强制结束进程 [%d] 失败，交由上层决定是否使用 JiyuGuard 驱动", pid);
+    CloseHandle(hProcess);
+    return false;
 }
 bool TrainerWorkerInternal::ReadTopDomanPassword(BOOL forceKnock)
 {
-	_TopDomainPassword.clear();
+    _TopDomainPassword.clear();
 
-	HKEY hKey;
-	LRESULT lastError;
+    HKEY hKey;
+    LRESULT lastError;
 
-	if (forceKnock) goto READ_EX;
-	//普通注册表读取，适用于4.0版本
+    if (forceKnock)
+        goto READ_EX;
+    // 普通注册表读取，适用于4.0版本
 
-	WCHAR Data[32];
-	if (MRegReadKeyString64And32(HKEY_LOCAL_MACHINE,
-		L"SOFTWARE\\TopDomain\\e-Learning Class Standard\\1.00",
-		L"SOFTWARE\\Wow6432Node\\TopDomain\\e-Learning Class Standard\\1.00", L"UninstallPasswd", Data, 32)) {
-		
-		if (StrEqual(Data, L"Passwd[123456]")) goto READ_EX; //6.0以后读取不了了，都显示Passwd[123456]，用新的方法读取
-		else {
-			_TopDomainPassword = Data;
-			if (_TopDomainPassword.size() > 6) {
-				_TopDomainPassword = _TopDomainPassword.substr(6, _TopDomainPassword.size() - 6);
-			} else {
-				_TopDomainPassword.clear();
-			}
-			return true;
-		}
+    WCHAR Data[32];
+    if (MRegReadKeyString64And32(
+            HKEY_LOCAL_MACHINE, L"SOFTWARE\\TopDomain\\e-Learning Class Standard\\1.00",
+            L"SOFTWARE\\Wow6432Node\\TopDomain\\e-Learning Class Standard\\1.00",
+            L"UninstallPasswd", Data, 32))
+    {
 
-	}
-	else currentLogger->LogWarn2(L"MRegReadKeyString64And32 Failed : %s (%d)", PRINT_LAST_ERROR_STR);
+        if (StrEqual(Data, L"Passwd[123456]"))
+            goto READ_EX; // 6.0以后读取不了了，都显示Passwd[123456]，用新的方法读取
+        else
+        {
+            _TopDomainPassword = Data;
+            if (_TopDomainPassword.size() > 6)
+            {
+                _TopDomainPassword =
+                    _TopDomainPassword.substr(6, _TopDomainPassword.size() - 6);
+            }
+            else
+            {
+                _TopDomainPassword.clear();
+            }
+            return true;
+        }
+    }
+    else
+        currentLogger->LogWarn2(L"MRegReadKeyString64And32 Failed : %s (%d)",
+                                PRINT_LAST_ERROR_STR);
 
-	//HKEY_LOCAL_MACHINE\SOFTWARE\TopDomain\e-Learning Class\Student Knock1
+    // HKEY_LOCAL_MACHINE\SOFTWARE\TopDomain\e-Learning Class\Student Knock1
 READ_EX:
 
-	lastError = RegOpenKeyEx(HKEY_LOCAL_MACHINE, SysHlp::Is64BitOS() ?
-		L"SOFTWARE\\Wow6432Node\\TopDomain\\e-Learning Class\\Student" : 
-		L"SOFTWARE\\TopDomain\\e-Learning Class\\Student", 0, KEY_WOW64_64KEY | KEY_READ, &hKey);
-	if (lastError == ERROR_SUCCESS) {
+    lastError = RegOpenKeyEx(
+        HKEY_LOCAL_MACHINE,
+        SysHlp::Is64BitOS()
+            ? L"SOFTWARE\\Wow6432Node\\TopDomain\\e-Learning Class\\Student"
+            : L"SOFTWARE\\TopDomain\\e-Learning Class\\Student",
+        0, KEY_WOW64_64KEY | KEY_READ, &hKey);
+    if (lastError == ERROR_SUCCESS)
+    {
 
-		DWORD dwType = REG_BINARY;
-		BYTE Data[120];
-		DWORD cbData = 120;
-		lastError = RegQueryValueEx(hKey, L"Knock1", 0, &dwType, (LPBYTE)Data, &cbData);
-		if (lastError == ERROR_SUCCESS) {
+        DWORD dwType = REG_BINARY;
+        BYTE Data[120];
+        DWORD cbData = 120;
+        lastError = RegQueryValueEx(hKey, L"Knock1", 0, &dwType, (LPBYTE)Data, &cbData);
+        if (lastError == ERROR_SUCCESS)
+        {
 
-			RegCloseKey(hKey);
+            RegCloseKey(hKey);
 
-			WCHAR ss[34] = { 0 };
-			if (UnDecryptJiyuKnock(Data, cbData, ss)) {
-				_TopDomainPassword = ss;
-				return true;
-			}
-			else {
-				currentLogger->LogWarn2(L"UnDecryptJiyuKnock failed !");
-				return false;
-			}
-		}
-		else currentLogger->LogWarn2(L"RegQueryValueEx Failed : %d", lastError);
-		RegCloseKey(hKey);
-	}
-	else currentLogger->LogWarn2(L"RegOpenKeyEx Failed : %d", lastError);
-	return false;
+            WCHAR ss[34] = {0};
+            if (UnDecryptJiyuKnock(Data, cbData, ss))
+            {
+                _TopDomainPassword = ss;
+                return true;
+            }
+            else
+            {
+                currentLogger->LogWarn2(L"UnDecryptJiyuKnock failed !");
+                return false;
+            }
+        }
+        else
+            currentLogger->LogWarn2(L"RegQueryValueEx Failed : %d", lastError);
+        RegCloseKey(hKey);
+    }
+    else
+        currentLogger->LogWarn2(L"RegOpenKeyEx Failed : %d", lastError);
+    return false;
 }
-bool TrainerWorkerInternal::AppointStudentMainLocation(LPCWSTR fullPath) {
-	if (Path::GetFileName(fullPath) != L"StudentMain.exe" && Path::GetFileName(fullPath) != L"StudentMain64.exe")	return false;
-	if (Path::Exists(fullPath)) 
-	{
-		_StudentMainPath = fullPath;
-		_StudentMainFileLocated = true;
-		_StudentMainFileLocatedByProcess = false;
+bool TrainerWorkerInternal::AppointStudentMainLocation(LPCWSTR fullPath)
+{
+    if (Path::GetFileName(fullPath) != L"StudentMain.exe" &&
+        Path::GetFileName(fullPath) != L"StudentMain64.exe")
+        return false;
+    if (Path::Exists(fullPath))
+    {
+        _StudentMainPath = fullPath;
+        _StudentMainFileLocated = true;
+        _StudentMainFileLocatedByProcess = false;
 
-		currentApp->GetSettings()->SetSettingStr(L"StudentMainPath", fullPath);
-		currentLogger->Log(L"成功手动定位极域电子教室位置： %s", fullPath);
+        currentApp->GetSettings()->SetSettingStr(L"StudentMainPath", fullPath);
+        currentLogger->Log(L"成功手动定位极域电子教室位置： %s", fullPath);
 
-		UpdateStudentMainInfo(false);
-		return true;
-	}
-	return false;
+        UpdateStudentMainInfo(false);
+        return true;
+    }
+    return false;
 }
 bool TrainerWorkerInternal::LocateStudentMainLocation()
 {
-	//注册表查找 极域 路径
-	WCHAR Data[MAX_PATH];
-	if (MRegReadKeyString64And32(HKEY_LOCAL_MACHINE,
-		L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\e-Learning Class V6.0",
-		L"SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\e-Learning Class V6.0", 
-		L"DisplayIcon", Data, MAX_PATH)) {
+    // 注册表查找 极域 路径
+    WCHAR Data[MAX_PATH];
+    if (MRegReadKeyString64And32(HKEY_LOCAL_MACHINE,
+                                 L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninst"
+                                 L"all\\e-Learning Class V6.0",
+                                 L"SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVe"
+                                 L"rsion\\Uninstall\\e-Learning Class V6.0",
+                                 L"DisplayIcon", Data, MAX_PATH))
+    {
 
-		if (Path::Exists(Data)) {
-			_StudentMainPath = Data;
-			_StudentMainFileLocated = true;
-			return true;
-		}
-		else currentLogger->Log(L"读取注册表 [DisplayIcon] 获得了一个无效的极域电子教室路径 : %s", Data);
-	}
-	else currentLogger->LogWarn2(L"MRegReadKeyString64And32 Failed : %s (%d)", PRINT_LAST_ERROR_STR);
+        if (Path::Exists(Data))
+        {
+            _StudentMainPath = Data;
+            _StudentMainFileLocated = true;
+            return true;
+        }
+        else
+            currentLogger->Log(
+                L"读取注册表 [DisplayIcon] 获得了一个无效的极域电子教室路径 : %s",
+                Data);
+    }
+    else
+        currentLogger->LogWarn2(L"MRegReadKeyString64And32 Failed : %s (%d)",
+                                PRINT_LAST_ERROR_STR);
 
-	//读取用户指定的路径
-	wstring appointStudentMainPath  = currentApp->GetSettings()->GetSettingStr(L"StudentMainPath", L"", MAX_PATH);
-	if (!StrEmepty(appointStudentMainPath.c_str()) && Path::Exists(appointStudentMainPath)) {
-		wstring fileName = Path::GetFileName(appointStudentMainPath);
-		if (StrEqual(fileName.c_str(), L"StudentMain.exe")) {
-			_StudentMainPath = appointStudentMainPath;
-			_StudentMainFileLocated = true;
-			return true;
-		}
-	}
+    // 读取用户指定的路径
+    wstring appointStudentMainPath =
+        currentApp->GetSettings()->GetSettingStr(L"StudentMainPath", L"", MAX_PATH);
+    if (!StrEmepty(appointStudentMainPath.c_str()) &&
+        Path::Exists(appointStudentMainPath))
+    {
+        wstring fileName = Path::GetFileName(appointStudentMainPath);
+        if (StrEqual(fileName.c_str(), L"StudentMain.exe"))
+        {
+            _StudentMainPath = appointStudentMainPath;
+            _StudentMainFileLocated = true;
+            return true;
+        }
+    }
 
-	//直接尝试查找
-	LPCWSTR mabeInHere[6] = {
-		L"c:\\Program Files\\Mythware\\极域课堂管理系统软件V6.0 2016 豪华版\\StudentMain.exe",
-		L"C:\\Program Files\\Mythware\\e-Learning Class\\StudentMain.exe",
-		L"C:\\Program Files (x86)\\Mythware\\极域课堂管理系统软件V6.0 2016 豪华版\\StudentMain.exe",
-		L"C:\\Program Files (x86)\\Mythware\\e - Learning Class\\StudentMain.exe",
-		L"C:\\e-Learning Class\\StudentMain.exe",
-		L"c:\\极域课堂管理系统软件V6.0 2016 豪华版\\StudentMain.exe",
-	};
-	for (int i = 0; i < 6; i++) {
-		if (Path::Exists(mabeInHere[i])) {
-			_StudentMainPath = mabeInHere[i];
-			_StudentMainFileLocated = true;
-			_StudentMainFileLocatedByProcess = false;
-			return true;
-		}
-	}
+    // 直接尝试查找
+    LPCWSTR mabeInHere[6] = {
+        L"c:\\Program Files\\Mythware\\极域课堂管理系统软件V6.0 2016 "
+        L"豪华版\\StudentMain.exe",
+        L"C:\\Program Files\\Mythware\\e-Learning Class\\StudentMain.exe",
+        L"C:\\Program Files (x86)\\Mythware\\极域课堂管理系统软件V6.0 2016 "
+        L"豪华版\\StudentMain.exe",
+        L"C:\\Program Files (x86)\\Mythware\\e - Learning Class\\StudentMain.exe",
+        L"C:\\e-Learning Class\\StudentMain.exe",
+        L"c:\\极域课堂管理系统软件V6.0 2016 豪华版\\StudentMain.exe",
+    };
+    for (int i = 0; i < 6; i++)
+    {
+        if (Path::Exists(mabeInHere[i]))
+        {
+            _StudentMainPath = mabeInHere[i];
+            _StudentMainFileLocated = true;
+            _StudentMainFileLocatedByProcess = false;
+            return true;
+        }
+    }
 
-	return false;
+    return false;
 }
-bool TrainerWorkerInternal::LocateStudentMain(DWORD *outFirstPid)
+bool TrainerWorkerInternal::LocateStudentMain(DWORD* outFirstPid)
 {
-	if (current_system_process)
-	{
-		bool done = false;
-		for (PSYSTEM_PROCESSES p = current_system_process; !done; p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset)) {
-			if (p->ImageName.Length && (StrEqual(p->ImageName.Buffer, L"StudentMain.exe") || StrEqual(p->ImageName.Buffer, L"StudentMain64.exe")))
-			{
-				if (CheckPidFilterd((DWORD)p->ProcessId)) continue;
+    if (current_system_process)
+    {
+        bool done = false;
+        for (PSYSTEM_PROCESSES p = current_system_process; !done;
+             p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset))
+        {
+            if (p->ImageName.Length &&
+                (StrEqual(p->ImageName.Buffer, L"StudentMain.exe") ||
+                 StrEqual(p->ImageName.Buffer, L"StudentMain64.exe")))
+            {
+                if (CheckPidFilterd((DWORD)p->ProcessId))
+                    continue;
 
-				HANDLE hProcess;
-				if (NT_SUCCESS(MOpenProcessNt((DWORD)p->ProcessId, &hProcess))) {
-					WCHAR buffer[MAX_PATH];
-					if (MGetProcessFullPathEx(hProcess, buffer)) {
-						//检查exe相同目录下是否存在 LibTDMaster.dll 不存在则排除
-						PathRemoveFileSpec(buffer);
-						wcscat_s(buffer, L"\\LibTDMaster.dll");
-						if (!PathFileExists(buffer)) {
-							AddFilterdPid((DWORD)p->ProcessId);
-							currentLogger->Log(L"奇怪的 StudentMain.exe [%d]", (DWORD)p->ProcessId);
-							continue;
-						}
+                HANDLE hProcess;
+                if (NT_SUCCESS(MOpenProcessNt((DWORD)p->ProcessId, &hProcess)))
+                {
+                    WCHAR buffer[MAX_PATH];
+                    if (MGetProcessFullPathEx(hProcess, buffer))
+                    {
+                        // 检查exe相同目录下是否存在 LibTDMaster.dll 不存在则排除
+                        PathRemoveFileSpec(buffer);
+                        wcscat_s(buffer, L"\\LibTDMaster.dll");
+                        if (!PathFileExists(buffer))
+                        {
+                            AddFilterdPid((DWORD)p->ProcessId);
+                            currentLogger->Log(L"奇怪的 StudentMain.exe [%d]",
+                                               (DWORD)p->ProcessId);
+                            continue;
+                        }
 
-						//Exe 确定位置
-						if (!_StudentMainFileLocated) {
-							currentLogger->Log(L"通过进程 StudentMain.exe [%d] 定位到位置： %s", (DWORD)p->ProcessId, _StudentMainPath);
-							_StudentMainPath = buffer;
-							_StudentMainFileLocated = true;
-							_StudentMainFileLocatedByProcess = true;
-						}
-					}
-					CloseHandle(hProcess);
-				}
+                        // Exe 确定位置
+                        if (!_StudentMainFileLocated)
+                        {
+                            currentLogger->Log(
+                                L"通过进程 StudentMain.exe [%d] 定位到位置： %s",
+                                (DWORD)p->ProcessId, _StudentMainPath);
+                            _StudentMainPath = buffer;
+                            _StudentMainFileLocated = true;
+                            _StudentMainFileLocatedByProcess = true;
+                        }
+                    }
+                    CloseHandle(hProcess);
+                }
 
-				if (outFirstPid) *outFirstPid = (DWORD)p->ProcessId;
+                if (outFirstPid)
+                    *outFirstPid = (DWORD)p->ProcessId;
 
-				ClearFilterdPid();
-				return true;
-			}
-			done = p->NextEntryOffset == 0;
-		}
-		ClearFilterdPid();
-	}
-	return false;
+                ClearFilterdPid();
+                return true;
+            }
+            done = p->NextEntryOffset == 0;
+        }
+        ClearFilterdPid();
+    }
+    return false;
 }
-bool TrainerWorkerInternal::LocateMasterHelper(DWORD *outFirstPid)
+bool TrainerWorkerInternal::LocateMasterHelper(DWORD* outFirstPid)
 {
-	if (current_system_process)
-	{
-		bool done = false;
-		for (PSYSTEM_PROCESSES p = current_system_process; !done; p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset)) {
-			if (p->ImageName.Length && StrEqual(p->ImageName.Buffer, L"MasterHelper.exe"))
-			{
-				if (outFirstPid)*outFirstPid = (DWORD)p->ProcessId;
-				return true;
-			}
-			done = p->NextEntryOffset == 0;
-		}
-	}
-	return false;
+    if (current_system_process)
+    {
+        bool done = false;
+        for (PSYSTEM_PROCESSES p = current_system_process; !done;
+             p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset))
+        {
+            if (p->ImageName.Length &&
+                StrEqual(p->ImageName.Buffer, L"MasterHelper.exe"))
+            {
+                if (outFirstPid)
+                    *outFirstPid = (DWORD)p->ProcessId;
+                return true;
+            }
+            done = p->NextEntryOffset == 0;
+        }
+    }
+    return false;
 }
 bool TrainerWorkerInternal::CheckPidFilterd(DWORD pid)
 {
-	for (auto it = incorrectStudentMainPids.begin(); it != incorrectStudentMainPids.end(); it++) {
-		if ((*it).pid == pid)
-			return true;
-	}
-	return false;
+    for (auto it = incorrectStudentMainPids.begin();
+         it != incorrectStudentMainPids.end(); it++)
+    {
+        if ((*it).pid == pid)
+            return true;
+    }
+    return false;
 }
 void TrainerWorkerInternal::AddFilterdPid(DWORD pid)
 {
-	IncorrectStudentMainFilterData data;
-	data.checked = true;
-	data.pid = pid;
-	incorrectStudentMainPids.push_back(data);
+    IncorrectStudentMainFilterData data;
+    data.checked = true;
+    data.pid = pid;
+    incorrectStudentMainPids.push_back(data);
 }
 void TrainerWorkerInternal::ClearFilterdPid()
 {
-	if (current_system_process)
-	{
-		for (auto it = incorrectStudentMainPids.begin(); it != incorrectStudentMainPids.end(); it++) {
-			auto pid = (*it).pid;
-			bool founded = false;
-			bool done = false;
-			for (PSYSTEM_PROCESSES p = current_system_process; !done; p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset)) {
-				if ((DWORD)p->ProcessId == pid)
-				{
-					founded = true;
-					break;
-				}
-				done = p->NextEntryOffset == 0;
-			}
-			if (!founded) 
-				it = incorrectStudentMainPids.erase(it);
-		}
-	}
+    if (current_system_process)
+    {
+        for (auto it = incorrectStudentMainPids.begin();
+             it != incorrectStudentMainPids.end(); it++)
+        {
+            auto pid = (*it).pid;
+            bool founded = false;
+            bool done = false;
+            for (PSYSTEM_PROCESSES p = current_system_process; !done;
+                 p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset))
+            {
+                if ((DWORD)p->ProcessId == pid)
+                {
+                    founded = true;
+                    break;
+                }
+                done = p->NextEntryOffset == 0;
+            }
+            if (!founded)
+                it = incorrectStudentMainPids.erase(it);
+        }
+    }
 }
 
 
 void TrainerWorkerInternal::UpdateStudentMainInfo(bool byUser)
 {
-	if (_Callback)
-		_Callback->OnUpdateStudentMainInfo(_StudentMainPid > 4, _StudentMainPath.c_str(), _StudentMainPid, byUser);
+    if (_Callback)
+        _Callback->OnUpdateStudentMainInfo(
+            _StudentMainPid > 4, _StudentMainPath.c_str(), _StudentMainPid, byUser);
 }
 void TrainerWorkerInternal::UpdateState()
 {
-	if (_Callback) 
-	{
-		TrainerWorkerCallback::TrainerStatus status;
-		if (_StudentMainPid > 4) {
-			if (_StudentMainControlled) {
-				_StatusTextMain = L"已控制极域电子教室";
+    if (_Callback)
+    {
+        TrainerWorkerCallback::TrainerStatus status;
+        if (_StudentMainPid > 4)
+        {
+            if (_StudentMainControlled)
+            {
+                _StatusTextMain = L"已控制极域电子教室";
 
-				if (!_Running) {
-					_StatusTextMain += L" 但控制器未启动";
-					status = TrainerWorkerCallback::TrainerStatus::TrainerStatusStopped;
-				}
-				else if (_StudentMainRunningLock)
-				{
-					_StatusTextMore = L"已为您解锁极域电子教室<br/>您可以放心继续您的工作";
-					status = TrainerWorkerCallback::TrainerStatus::TrainerStatusControlledAndUnLocked;
-				}
-				else {
-					_StatusTextMore = L"您可以放心继续您的工作";
-					status = TrainerWorkerCallback::TrainerStatus::TrainerStatusControlled;
-				}
-			}
-			else {
-				_StatusTextMain = L"无法控制极域电子教室";
-				if (!_Running) {
-					_StatusTextMain = L"控制器未启动";
-					_StatusTextMore = L"您已手动停止控制器<br / >当前不会对极域做任何操作";
-					status = TrainerWorkerCallback::TrainerStatus::TrainerStatusStopped;
-				}
-				else if (_VirusInstalled) {
-					_StatusTextMore = L"毒已插入极域，但未正常运行<br / ><span style=\"color:#f41702\">您可能需要重新启动极域</span>";
-					status = TrainerWorkerCallback::TrainerStatus::TrainerStatusUnknowProblem;
-				}
-				else {
-					_StatusTextMore = L"向极域电子教室插入病毒失败<br / >错误详情请查看 <a id=\"link_log\">日志</a>";
-					status = TrainerWorkerCallback::TrainerStatus::TrainerStatusControllFailed;
-				}
-			}
-		}
-		else {
-			_StatusTextMain = L"极域电子教室未运行";
-			if (!_Running) {
-				_StatusTextMain = L"极域电子教室未运行 并且控制器未启动";
-				_StatusTextMore = L"您已手动停止控制器<br / >当前不会检测极域的运行";
-				status = TrainerWorkerCallback::TrainerStatus::TrainerStatusStopped;
-			}
-			else if (_StudentMainFileLocated) {
-				status = TrainerWorkerCallback::TrainerStatus::TrainerStatusNotRunning;
-				_StatusTextMore = L"已在此计算机上找到极域电子教室<br / >你可以点击 <b>下方按钮</b> 运行它";
-			}
-			else {
-				status = TrainerWorkerCallback::TrainerStatus::TrainerStatusNotFound;
-				_StatusTextMore = L"未在此计算机上找到极域电子教室";
-			}
-		}
+                if (!_Running)
+                {
+                    _StatusTextMain += L" 但控制器未启动";
+                    status = TrainerWorkerCallback::TrainerStatus::TrainerStatusStopped;
+                }
+                else if (_StudentMainRunningLock)
+                {
+                    _StatusTextMore =
+                        L"已为您解锁极域电子教室<br/>您可以放心继续您的工作";
+                    status = TrainerWorkerCallback::TrainerStatus::
+                        TrainerStatusControlledAndUnLocked;
+                }
+                else
+                {
+                    _StatusTextMore = L"您可以放心继续您的工作";
+                    status =
+                        TrainerWorkerCallback::TrainerStatus::TrainerStatusControlled;
+                }
+            }
+            else
+            {
+                _StatusTextMain = L"无法控制极域电子教室";
+                if (!_Running)
+                {
+                    _StatusTextMain = L"控制器未启动";
+                    _StatusTextMore =
+                        L"您已手动停止控制器<br / >当前不会对极域做任何操作";
+                    status = TrainerWorkerCallback::TrainerStatus::TrainerStatusStopped;
+                }
+                else if (_VirusInstalled)
+                {
+                    _StatusTextMore =
+                        L"毒已插入极域，但未正常运行<br / ><span "
+                        L"style=\"color:#f41702\">您可能需要重新启动极域</span>";
+                    status = TrainerWorkerCallback::TrainerStatus::
+                        TrainerStatusUnknowProblem;
+                }
+                else
+                {
+                    _StatusTextMore = L"向极域电子教室插入病毒失败<br / "
+                                      L">错误详情请查看 <a id=\"link_log\">日志</a>";
+                    status = TrainerWorkerCallback::TrainerStatus::
+                        TrainerStatusControllFailed;
+                }
+            }
+        }
+        else
+        {
+            _StatusTextMain = L"极域电子教室未运行";
+            if (!_Running)
+            {
+                _StatusTextMain = L"极域电子教室未运行 并且控制器未启动";
+                _StatusTextMore = L"您已手动停止控制器<br / >当前不会检测极域的运行";
+                status = TrainerWorkerCallback::TrainerStatus::TrainerStatusStopped;
+            }
+            else if (_StudentMainFileLocated)
+            {
+                status = TrainerWorkerCallback::TrainerStatus::TrainerStatusNotRunning;
+                _StatusTextMore = L"已在此计算机上找到极域电子教室<br / >你可以点击 "
+                                  L"<b>下方按钮</b> 运行它";
+            }
+            else
+            {
+                status = TrainerWorkerCallback::TrainerStatus::TrainerStatusNotFound;
+                _StatusTextMore = L"未在此计算机上找到极域电子教室";
+            }
+        }
 
-		_Callback->OnUpdateState(status, _StatusTextMain.c_str(), _StatusTextMore.c_str());
-	}
+        _Callback->OnUpdateState(status, _StatusTextMain.c_str(),
+                                 _StatusTextMore.c_str());
+    }
 }
 
 bool TrainerWorkerInternal::InstallVirus()
 {
-	// 宿主是 64 位，LoadLibraryW 地址也是 64 位；32 位学生端需要 Python
-	// 侧用 GuardX86 注入。这里只做一次提示，避免每 2 秒刷日志。
-	static DWORD warnedPid = 0;
-	HANDLE probe = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, _StudentMainPid);
-	if (probe != nullptr) {
-		BOOL wow64 = FALSE;
-		IsWow64Process(probe, &wow64);
-		CloseHandle(probe);
-		if (wow64) {
-			if (warnedPid != _StudentMainPid) {
-				warnedPid = _StudentMainPid;
-				currentLogger->LogWarn(L"学生端是 32 位进程，宿主不自动注入 x64 Hook DLL；请由 Python 侧使用 GuardX86");
-			}
-			return false;
-		}
-	}
-	if (warnedPid == _StudentMainPid) {
-		warnedPid = 0;
-	}
-	return InjectDll(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER));
+    // 宿主是 64 位，LoadLibraryW 地址也是 64 位；32 位学生端需要 Python
+    // 侧用 GuardX86 注入。这里只做一次提示，避免每 2 秒刷日志。
+    static DWORD warnedPid = 0;
+    HANDLE probe =
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, _StudentMainPid);
+    if (probe != nullptr)
+    {
+        BOOL wow64 = FALSE;
+        IsWow64Process(probe, &wow64);
+        CloseHandle(probe);
+        if (wow64)
+        {
+            if (warnedPid != _StudentMainPid)
+            {
+                warnedPid = _StudentMainPid;
+                currentLogger->LogWarn(L"学生端是 32 位进程，宿主不自动注入 x64 Hook "
+                                       L"DLL；请由 Python 侧使用 GuardX86");
+            }
+            return false;
+        }
+    }
+    if (warnedPid == _StudentMainPid)
+    {
+        warnedPid = 0;
+    }
+    return InjectDll(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER));
 }
 bool TrainerWorkerInternal::InstallVirusForMaster()
 {
-	return InjectDll(_MasterHelperPid, currentApp->GetPartFullPath(PART_HOOKER));
+    return InjectDll(_MasterHelperPid, currentApp->GetPartFullPath(PART_HOOKER));
 }
 bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 {
-	HANDLE hRemoteProcess;
-	//打开进程
-	NTSTATUS ntStatus = MOpenProcessNt(pid, &hRemoteProcess);
-	if (!NT_SUCCESS(ntStatus)) {
-		currentLogger->LogError2(L"注入病毒失败！打开进程失败：0x%08X", ntStatus);
-		return FALSE;
-	}
+    HANDLE hRemoteProcess;
+    // 打开进程
+    NTSTATUS ntStatus = MOpenProcessNt(pid, &hRemoteProcess);
+    if (!NT_SUCCESS(ntStatus))
+    {
+        currentLogger->LogError2(L"注入病毒失败！打开进程失败：0x%08X", ntStatus);
+        return FALSE;
+    }
 
-	wchar_t *pszLibFileRemote;
+    wchar_t* pszLibFileRemote;
 
-	//使用VirtualAllocEx函数在远程进程的内存地址空间分配DLL文件名空间
-	pszLibFileRemote = (wchar_t *)VirtualAllocEx(hRemoteProcess, NULL, sizeof(wchar_t) * (lstrlen(dllPath) + 1), MEM_COMMIT, PAGE_READWRITE);
-	if (pszLibFileRemote == nullptr) {
-		currentLogger->LogError2(L"注入失败：VirtualAllocEx 返回空，错误：%d", GetLastError());
-		CloseHandle(hRemoteProcess);
-		return false;
-	}
+    // 使用VirtualAllocEx函数在远程进程的内存地址空间分配DLL文件名空间
+    pszLibFileRemote = (wchar_t*)VirtualAllocEx(
+        hRemoteProcess, NULL, sizeof(wchar_t) * (lstrlen(dllPath) + 1), MEM_COMMIT,
+        PAGE_READWRITE);
+    if (pszLibFileRemote == nullptr)
+    {
+        currentLogger->LogError2(L"注入失败：VirtualAllocEx 返回空，错误：%d",
+                                 GetLastError());
+        CloseHandle(hRemoteProcess);
+        return false;
+    }
 
-	//使用WriteProcessMemory函数将DLL的路径名写入到远程进程的内存空间
-	if (!WriteProcessMemory(hRemoteProcess, pszLibFileRemote, (void *)dllPath, sizeof(wchar_t) * (lstrlen(dllPath) + 1), NULL)) {
-		currentLogger->LogError2(L"注入失败：WriteProcessMemory 错误：%d", GetLastError());
-		VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
-		CloseHandle(hRemoteProcess);
-		return false;
-	}
+    // 使用WriteProcessMemory函数将DLL的路径名写入到远程进程的内存空间
+    if (!WriteProcessMemory(hRemoteProcess, pszLibFileRemote, (void*)dllPath,
+                            sizeof(wchar_t) * (lstrlen(dllPath) + 1), NULL))
+    {
+        currentLogger->LogError2(L"注入失败：WriteProcessMemory 错误：%d",
+                                 GetLastError());
+        VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
+        CloseHandle(hRemoteProcess);
+        return false;
+    }
 
-	//##############################################################################
-		//计算LoadLibraryA的入口地址
-	PTHREAD_START_ROUTINE pfnStartAddr = (PTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandle(TEXT("Kernel32")), "LoadLibraryW");
-	//(关于GetModuleHandle函数和GetProcAddress函数)
+    // ##############################################################################
+    // 计算LoadLibraryA的入口地址
+    PTHREAD_START_ROUTINE pfnStartAddr = (PTHREAD_START_ROUTINE)GetProcAddress(
+        GetModuleHandle(TEXT("Kernel32")), "LoadLibraryW");
+    //(关于GetModuleHandle函数和GetProcAddress函数)
 
-	//启动远程线程LoadLibraryW，通过远程线程调用创建新的线程
-	HANDLE hRemoteThread;
-	if ((hRemoteThread = CreateRemoteThread(hRemoteProcess, NULL, 0, pfnStartAddr, pszLibFileRemote, 0, NULL)) == NULL)
-	{
-		currentLogger->LogError2(L"注入线程失败! 错误：CreateRemoteThread %d", GetLastError());
-		VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
-		CloseHandle(hRemoteProcess);
-		return FALSE;
-	}
+    // 启动远程线程LoadLibraryW，通过远程线程调用创建新的线程
+    HANDLE hRemoteThread;
+    if ((hRemoteThread = CreateRemoteThread(hRemoteProcess, NULL, 0, pfnStartAddr,
+                                            pszLibFileRemote, 0, NULL)) == NULL)
+    {
+        currentLogger->LogError2(L"注入线程失败! 错误：CreateRemoteThread %d",
+                                 GetLastError());
+        VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
+        CloseHandle(hRemoteProcess);
+        return FALSE;
+    }
 
-	// 等远程 LoadLibrary 结束再看退出码，避免把“线程创建成功”当成注入成功。
-	const DWORD waitResult = WaitForSingleObject(hRemoteThread, 5000);
-	DWORD exitCode = 0;
-	if (waitResult == WAIT_OBJECT_0)
-		GetExitCodeThread(hRemoteThread, &exitCode);
-	else
-		currentLogger->LogError(L"注入失败：等待远程 LoadLibraryW 超时");
+    // 等远程 LoadLibrary 结束再看退出码，避免把“线程创建成功”当成注入成功。
+    const DWORD waitResult = WaitForSingleObject(hRemoteThread, 5000);
+    DWORD exitCode = 0;
+    if (waitResult == WAIT_OBJECT_0)
+        GetExitCodeThread(hRemoteThread, &exitCode);
+    else
+        currentLogger->LogError(L"注入失败：等待远程 LoadLibraryW 超时");
 
-	// 释放句柄
+    // 释放句柄
 
-	VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
-	CloseHandle(hRemoteProcess);
-	CloseHandle(hRemoteThread);
+    VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
+    CloseHandle(hRemoteProcess);
+    CloseHandle(hRemoteThread);
 
-	if (waitResult != WAIT_OBJECT_0) return false;
-	if (exitCode == 0) {
-		currentLogger->LogError(L"注入失败：远程 LoadLibraryW 返回空");
-		return false;
-	}
-	return true;
+    if (waitResult != WAIT_OBJECT_0)
+        return false;
+    if (exitCode == 0)
+    {
+        currentLogger->LogError(L"注入失败：远程 LoadLibraryW 返回空");
+        return false;
+    }
+    return true;
 }
 // 远程线程退出码是 32 位，x64 下 HMODULE 可能高于 4GB；卸载前用模块快照
 // 按名字重新取一次真实基址，避免把截断后的句柄传给 FreeLibrary。
 static DWORD_PTR FindRemoteModuleBase(DWORD pid, LPCWSTR moduleName)
 {
-	HANDLE snapshot = CreateToolhelp32Snapshot(
-		TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-	if (snapshot == INVALID_HANDLE_VALUE)
-		return 0;
-	MODULEENTRY32W entry = {};
-	entry.dwSize = sizeof(entry);
-	DWORD_PTR result = 0;
-	if (Module32FirstW(snapshot, &entry)) {
-		do {
-			if (_wcsicmp(entry.szModule, moduleName) == 0) {
-				result = (DWORD_PTR)entry.modBaseAddr;
-				break;
-			}
-		} while (Module32NextW(snapshot, &entry));
-	}
-	CloseHandle(snapshot);
-	return result;
+    HANDLE snapshot =
+        CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snapshot == INVALID_HANDLE_VALUE)
+        return 0;
+    MODULEENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    DWORD_PTR result = 0;
+    if (Module32FirstW(snapshot, &entry))
+    {
+        do
+        {
+            if (_wcsicmp(entry.szModule, moduleName) == 0)
+            {
+                result = (DWORD_PTR)entry.modBaseAddr;
+                break;
+            }
+        } while (Module32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return result;
 }
 
 bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 {
-	HANDLE hProcess;
-	//打开进程
-	NTSTATUS ntStatus = MOpenProcessNt(pid, &hProcess);
-	if (!NT_SUCCESS(ntStatus)) {
-		currentLogger->LogError2(L"卸载病毒失败！打开进程失败：0x%08X", ntStatus);
-		return FALSE;
-	}
-	DWORD pszLibFileRemoteSize = sizeof(wchar_t) * (lstrlen(moduleName) + 1);
-	wchar_t *pszLibFileRemote;
-	//使用VirtualAllocEx函数在远程进程的内存地址空间分配DLL文件名空间
-	pszLibFileRemote = (wchar_t *)VirtualAllocEx(hProcess, NULL, pszLibFileRemoteSize, MEM_COMMIT, PAGE_READWRITE);
-	if (pszLibFileRemote == nullptr) {
-		currentLogger->LogError2(L"卸载病毒失败：VirtualAllocEx 错误：%d", GetLastError());
-		CloseHandle(hProcess);
-		return FALSE;
-	}
-	//使用WriteProcessMemory函数将DLL的路径名写入到远程进程的内存空间
-	if (!WriteProcessMemory(hProcess, pszLibFileRemote, (void *)moduleName, pszLibFileRemoteSize, NULL)) {
-		currentLogger->LogError2(L"卸载病毒失败：WriteProcessMemory 错误：%d", GetLastError());
-		VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
-		CloseHandle(hProcess);
-		return FALSE;
-	}
+    HANDLE hProcess;
+    // 打开进程
+    NTSTATUS ntStatus = MOpenProcessNt(pid, &hProcess);
+    if (!NT_SUCCESS(ntStatus))
+    {
+        currentLogger->LogError2(L"卸载病毒失败！打开进程失败：0x%08X", ntStatus);
+        return FALSE;
+    }
+    DWORD pszLibFileRemoteSize = sizeof(wchar_t) * (lstrlen(moduleName) + 1);
+    wchar_t* pszLibFileRemote;
+    // 使用VirtualAllocEx函数在远程进程的内存地址空间分配DLL文件名空间
+    pszLibFileRemote = (wchar_t*)VirtualAllocEx(hProcess, NULL, pszLibFileRemoteSize,
+                                                MEM_COMMIT, PAGE_READWRITE);
+    if (pszLibFileRemote == nullptr)
+    {
+        currentLogger->LogError2(L"卸载病毒失败：VirtualAllocEx 错误：%d",
+                                 GetLastError());
+        CloseHandle(hProcess);
+        return FALSE;
+    }
+    // 使用WriteProcessMemory函数将DLL的路径名写入到远程进程的内存空间
+    if (!WriteProcessMemory(hProcess, pszLibFileRemote, (void*)moduleName,
+                            pszLibFileRemoteSize, NULL))
+    {
+        currentLogger->LogError2(L"卸载病毒失败：WriteProcessMemory 错误：%d",
+                                 GetLastError());
+        VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
+        CloseHandle(hProcess);
+        return FALSE;
+    }
 
-	DWORD_PTR dwHandle = 0;
-	DWORD dwID = 0;
-	LPVOID pFunc = GetProcAddress(GetModuleHandle(TEXT("Kernel32")), "GetModuleHandleW");
-	HANDLE hThread = CreateRemoteThread(hProcess, NULL, 0, (LPTHREAD_START_ROUTINE)pFunc, pszLibFileRemote, 0, &dwID);
-	if (!hThread) {
-		currentLogger->LogError2(L"卸载病毒失败！创建远程线程失败：%d", GetLastError());
-		VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
-		CloseHandle(hProcess);
-		return FALSE;
-	}
+    DWORD_PTR dwHandle = 0;
+    DWORD dwID = 0;
+    LPVOID pFunc =
+        GetProcAddress(GetModuleHandle(TEXT("Kernel32")), "GetModuleHandleW");
+    HANDLE hThread = CreateRemoteThread(
+        hProcess, NULL, 0, (LPTHREAD_START_ROUTINE)pFunc, pszLibFileRemote, 0, &dwID);
+    if (!hThread)
+    {
+        currentLogger->LogError2(L"卸载病毒失败！创建远程线程失败：%d", GetLastError());
+        VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
+        CloseHandle(hProcess);
+        return FALSE;
+    }
 
-	// 等待GetModuleHandle运行完毕；超时就不要继续用未初始化的返回值。
-	if (WaitForSingleObject(hThread, 5000) != WAIT_OBJECT_0) {
-		currentLogger->LogError2(L"卸载病毒失败：GetModuleHandle 超时");
-		CloseHandle(hThread);
-		VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
-		CloseHandle(hProcess);
-		return FALSE;
-	}
-	// 获得GetModuleHandle的返回值（32 位退出码）；x64 再按模块名取完整基址。
-	DWORD exitCode32 = 0;
-	GetExitCodeThread(hThread, &exitCode32);
-	dwHandle = (DWORD_PTR)exitCode32;
-	const DWORD_PTR snapshotBase = FindRemoteModuleBase(pid, moduleName);
-	if (snapshotBase != 0)
-		dwHandle = snapshotBase;
-	// 释放目标进程中申请的空间
-	VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
-	CloseHandle(hThread);
-	if (dwHandle == 0) {
-		currentLogger->LogError2(L"卸载病毒失败：目标进程里找不到模块 %s", moduleName);
-		CloseHandle(hProcess);
-		return FALSE;
-	}
-	// 使目标进程调用FreeLibrary，卸载DLL
-	pFunc = GetProcAddress(GetModuleHandle(TEXT("Kernel32")), "FreeLibrary"); ;
-	hThread = CreateRemoteThread(hProcess, NULL, 0, (LPTHREAD_START_ROUTINE)pFunc, (LPVOID)dwHandle, 0, &dwID);
-	if (!hThread) {
-		currentLogger->LogError2(L"卸载病毒失败！创建远程线程失败：%d", GetLastError());
-		CloseHandle(hProcess);
-		return FALSE;
-	}
+    // 等待GetModuleHandle运行完毕；超时就不要继续用未初始化的返回值。
+    if (WaitForSingleObject(hThread, 5000) != WAIT_OBJECT_0)
+    {
+        currentLogger->LogError2(L"卸载病毒失败：GetModuleHandle 超时");
+        CloseHandle(hThread);
+        VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
+        CloseHandle(hProcess);
+        return FALSE;
+    }
+    // 获得GetModuleHandle的返回值（32 位退出码）；x64 再按模块名取完整基址。
+    DWORD exitCode32 = 0;
+    GetExitCodeThread(hThread, &exitCode32);
+    dwHandle = (DWORD_PTR)exitCode32;
+    const DWORD_PTR snapshotBase = FindRemoteModuleBase(pid, moduleName);
+    if (snapshotBase != 0)
+        dwHandle = snapshotBase;
+    // 释放目标进程中申请的空间
+    VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
+    CloseHandle(hThread);
+    if (dwHandle == 0)
+    {
+        currentLogger->LogError2(L"卸载病毒失败：目标进程里找不到模块 %s", moduleName);
+        CloseHandle(hProcess);
+        return FALSE;
+    }
+    // 使目标进程调用FreeLibrary，卸载DLL
+    pFunc = GetProcAddress(GetModuleHandle(TEXT("Kernel32")), "FreeLibrary");
+    ;
+    hThread = CreateRemoteThread(hProcess, NULL, 0, (LPTHREAD_START_ROUTINE)pFunc,
+                                 (LPVOID)dwHandle, 0, &dwID);
+    if (!hThread)
+    {
+        currentLogger->LogError2(L"卸载病毒失败！创建远程线程失败：%d", GetLastError());
+        CloseHandle(hProcess);
+        return FALSE;
+    }
 
-	// 等待FreeLibrary卸载完毕
-	const DWORD freeWait = WaitForSingleObject(hThread, 5000);
-	if (freeWait != WAIT_OBJECT_0) {
-		currentLogger->LogError2(L"卸载病毒失败：FreeLibrary 超时");
-		CloseHandle(hThread);
-		CloseHandle(hProcess);
-		return FALSE;
-	}
-	CloseHandle(hThread);
-	CloseHandle(hProcess);
+    // 等待FreeLibrary卸载完毕
+    const DWORD freeWait = WaitForSingleObject(hThread, 5000);
+    if (freeWait != WAIT_OBJECT_0)
+    {
+        currentLogger->LogError2(L"卸载病毒失败：FreeLibrary 超时");
+        CloseHandle(hThread);
+        CloseHandle(hProcess);
+        return FALSE;
+    }
+    CloseHandle(hThread);
+    CloseHandle(hProcess);
 
-	return true;
+    return true;
 }
 // 上游这里写死 L"NeoJiYuTrainerHooks.dll"；本项目的 Hook DLL 按位数命名
 // （GuardX64.dll / GuardX86.dll），所以从 PART_HOOKER 取文件名，其余不变。
 static LPCWSTR JiyuHookerModuleName()
 {
-	static WCHAR name[MAX_PATH] = { 0 };
-	if (name[0] == L'\0') {
-		LPCWSTR full = currentApp->GetPartFullPath(PART_HOOKER);
-		LPCWSTR base = full ? wcsrchr(full, L'\\') : nullptr;
-		wcsncpy_s(name, base ? base + 1 : (full ? full : L""), _TRUNCATE);
-	}
-	return name;
+    static WCHAR name[MAX_PATH] = {0};
+    if (name[0] == L'\0')
+    {
+        LPCWSTR full = currentApp->GetPartFullPath(PART_HOOKER);
+        LPCWSTR base = full ? wcsrchr(full, L'\\') : nullptr;
+        wcsncpy_s(name, base ? base + 1 : (full ? full : L""), _TRUNCATE);
+    }
+    return name;
 }
 
 bool TrainerWorkerInternal::UnLoadAllVirus()
 {
-	bool unloaded = false;
-	if (_MasterHelperPid > 4) {
-		if (UnInjectDll(_MasterHelperPid, JiyuHookerModuleName())) {
-			unloaded = true;
-			currentLogger->Log(L"已强制卸载 MasterHelper 病毒");
-		}
-		//KillProcess(_MasterHelperPid, false);
-	}
-	if (_StudentMainPid > 4)
-		if (UnInjectDll(_StudentMainPid, JiyuHookerModuleName())) {
-			unloaded = true;
-			currentLogger->Log(L"已强制卸载 StudentMain 病毒");
-		}
+    bool unloaded = false;
+    if (_MasterHelperPid > 4)
+    {
+        if (UnInjectDll(_MasterHelperPid, JiyuHookerModuleName()))
+        {
+            unloaded = true;
+            currentLogger->Log(L"已强制卸载 MasterHelper 病毒");
+        }
+        // KillProcess(_MasterHelperPid, false);
+    }
+    if (_StudentMainPid > 4)
+        if (UnInjectDll(_StudentMainPid, JiyuHookerModuleName()))
+        {
+            unloaded = true;
+            currentLogger->Log(L"已强制卸载 StudentMain 病毒");
+        }
 
-	return unloaded;
+    return unloaded;
 }
 bool TrainerWorkerInternal::UnLoadNetFilterDriver()
 {
-	// 原先复用上游 DriverLoader.cpp 的 MUnLoadDriverServiceWithMessage；
-	// 该文件连同 JKRK 旧驱动层一起删除，这里直接走 SCM 停止并删除服务，
-	// 再清掉残留注册表键。失败原因由调用方界面提示。
-	SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-	if (manager == nullptr) {
-		currentLogger->LogError(L"解除网络控制失败：打开服务管理器错误 %d", GetLastError());
-		return false;
-	}
-	bool deleted = false;
-	bool stopped = false;
-	SC_HANDLE service = OpenServiceW(
-		manager, L"TDNetFilter",
-		SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
-	if (service != nullptr) {
-		SERVICE_STATUS state = {};
-		stopped = ControlService(service, SERVICE_CONTROL_STOP, &state) != FALSE;
-		if (!stopped) {
-			const DWORD error = GetLastError();
-			if (error == ERROR_SERVICE_NOT_ACTIVE) stopped = true;
-			else currentLogger->LogError(L"停止 TDNetFilter 服务失败：错误 %d", error);
-		}
-		deleted = DeleteService(service) != FALSE;
-		CloseServiceHandle(service);
-	}
-	CloseServiceHandle(manager);
-	// DeleteService 只把服务标记为删除，注册表键会在最后句柄关闭后消失；
-	// 这里主动清理一次，避免服务管理器残留导致下次安装冲突。
-	if (RegDeleteTreeW(HKEY_LOCAL_MACHINE,
-	                   L"SYSTEM\\CurrentControlSet\\Services\\TDNetFilter") != ERROR_SUCCESS &&
-	    !deleted) {
-		currentLogger->LogError(L"删除 TDNetFilter 服务与注册表键均未成功");
-	}
-	if (!stopped) {
-		currentLogger->LogError(L"TDNetFilter 已标记删除但未能停止，请重启后确认");
-		return false;
-	}
-	currentLogger->Log(deleted ? L"已停止并删除 TDNetFilter 服务"
-	                           : L"已停止 TDNetFilter 服务，服务项仍保留");
-	return true;
+    // 原先复用上游 DriverLoader.cpp 的 MUnLoadDriverServiceWithMessage；
+    // 该文件连同 JKRK 旧驱动层一起删除，这里直接走 SCM 停止并删除服务，
+    // 再清掉残留注册表键。失败原因由调用方界面提示。
+    SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (manager == nullptr)
+    {
+        currentLogger->LogError(L"解除网络控制失败：打开服务管理器错误 %d",
+                                GetLastError());
+        return false;
+    }
+    bool deleted = false;
+    bool stopped = false;
+    SC_HANDLE service = OpenServiceW(manager, L"TDNetFilter",
+                                     SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
+    if (service != nullptr)
+    {
+        SERVICE_STATUS state = {};
+        stopped = ControlService(service, SERVICE_CONTROL_STOP, &state) != FALSE;
+        if (!stopped)
+        {
+            const DWORD error = GetLastError();
+            if (error == ERROR_SERVICE_NOT_ACTIVE)
+                stopped = true;
+            else
+                currentLogger->LogError(L"停止 TDNetFilter 服务失败：错误 %d", error);
+        }
+        deleted = DeleteService(service) != FALSE;
+        CloseServiceHandle(service);
+    }
+    CloseServiceHandle(manager);
+    // DeleteService 只把服务标记为删除，注册表键会在最后句柄关闭后消失；
+    // 这里主动清理一次，避免服务管理器残留导致下次安装冲突。
+    if (RegDeleteTreeW(HKEY_LOCAL_MACHINE,
+                       L"SYSTEM\\CurrentControlSet\\Services\\TDNetFilter") !=
+            ERROR_SUCCESS &&
+        !deleted)
+    {
+        currentLogger->LogError(L"删除 TDNetFilter 服务与注册表键均未成功");
+    }
+    if (!stopped)
+    {
+        currentLogger->LogError(L"TDNetFilter 已标记删除但未能停止，请重启后确认");
+        return false;
+    }
+    currentLogger->Log(deleted ? L"已停止并删除 TDNetFilter 服务"
+                               : L"已停止 TDNetFilter 服务，服务项仍保留");
+    return true;
 }
 bool TrainerWorkerInternal::SetFakeFull(bool fk)
 {
-	// 上游 SwitchFakeFull 只允许在极域锁屏/锁键时进入假全屏；这里改成
-	// 幂等的“设置”语义，界面重复点同一个状态不会来回翻转。
-	if (fk == _FakeFull) return _FakeFull;
-	if (fk && !_StudentMainRunningLock) return false;
-	_FakeFull = fk;
-	SendMessageToVirus(fk ? L"hk:fkfull:true" : L"hk:fkfull:false");
-	FakeFull(fk);
-	return _FakeFull;
+    // 上游 SwitchFakeFull 只允许在极域锁屏/锁键时进入假全屏；这里改成
+    // 幂等的“设置”语义，界面重复点同一个状态不会来回翻转。
+    if (fk == _FakeFull)
+        return _FakeFull;
+    if (fk && !_StudentMainRunningLock)
+        return false;
+    _FakeFull = fk;
+    SendMessageToVirus(fk ? L"hk:fkfull:true" : L"hk:fkfull:false");
+    FakeFull(fk);
+    return _FakeFull;
 }
 
 bool TrainerWorkerInternal::SwitchFakeFull()
 {
-	if (_FakeFull) { 
-		_FakeFull = false; 
-		SendMessageToVirus(L"hk:fkfull:false");
-		FakeFull(_FakeFull);
-	}
-	else if(_StudentMainRunningLock) { 
-		_FakeFull = true; 
-		SendMessageToVirus(L"hk:fkfull:true");
-		FakeFull(_FakeFull);
-	}
+    if (_FakeFull)
+    {
+        _FakeFull = false;
+        SendMessageToVirus(L"hk:fkfull:false");
+        FakeFull(_FakeFull);
+    }
+    else if (_StudentMainRunningLock)
+    {
+        _FakeFull = true;
+        SendMessageToVirus(L"hk:fkfull:true");
+        FakeFull(_FakeFull);
+    }
 
-	return _FakeFull;
+    return _FakeFull;
 }
-void TrainerWorkerInternal::FakeFull(bool fk) {
-	if (_CurrentBroadcastWnd)
-	{
-		if (fk) {
-			SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) | WS_EX_TOPMOST);
-			// 只清边框位，不按异或翻转：看护线程会反复执行，异或会让边框来回开关。
-			SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) & ~(WS_BORDER | WS_OVERLAPPEDWINDOW));
-			SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, screenWidth, screenHeight, SWP_SHOWWINDOW);
-			SendMessage(_CurrentBroadcastWnd, WM_SIZE, 0, MAKEWPARAM(screenWidth, screenHeight));
-			/*HWND jiYuGBDeskRdWnd = FindWindowExW(currentGbWnd, NULL, NULL, L"TDDesk Render Window");
-			if (jiYuGBDeskRdWnd != NULL) {
+void TrainerWorkerInternal::FakeFull(bool fk)
+{
+    if (_CurrentBroadcastWnd)
+    {
+        if (fk)
+        {
+            SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE,
+                          GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) |
+                              WS_EX_TOPMOST);
+            // 只清边框位，不按异或翻转：看护线程会反复执行，异或会让边框来回开关。
+            SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE,
+                          GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) &
+                              ~(WS_BORDER | WS_OVERLAPPEDWINDOW));
+            SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, screenWidth,
+                         screenHeight, SWP_SHOWWINDOW);
+            SendMessage(_CurrentBroadcastWnd, WM_SIZE, 0,
+                        MAKEWPARAM(screenWidth, screenHeight));
+            /*HWND jiYuGBDeskRdWnd = FindWindowExW(currentGbWnd, NULL, NULL, L"TDDesk
+            Render Window"); if (jiYuGBDeskRdWnd != NULL) {
 
-			}*/
-			_FakeBroadcastFull = true;
-			currentLogger->Log(L"调整广播窗口假装全屏状态");
-		}
-		else {
-			_FakeBroadcastFull = false;
-			FixWindow(_CurrentBroadcastWnd, (LPWSTR)L"屏幕广播");
-			int w = (int)((double)screenWidth * (3.0 / 4.0)), h = (int)((double)screenHeight * (double)(4.0 / 5.0));
-			SetWindowPos(_CurrentBroadcastWnd, 0, (screenWidth - w) / 2, (screenHeight - h) / 2, w, h, SWP_NOZORDER | SWP_SHOWWINDOW);
-			currentLogger->Log(L"取消广播窗口假装全屏状态");
-		}
-	}
-	if (_CurrentBlackScreenWnd) 
-	{
-		if (fk) {
-			SetWindowLong(_CurrentBlackScreenWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBlackScreenWnd, GWL_EXSTYLE) | WS_EX_TOPMOST);
-			SetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE, GetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE) & ~(WS_BORDER | WS_OVERLAPPEDWINDOW));
-			SetWindowPos(_CurrentBlackScreenWnd, HWND_TOPMOST, 0, 0, screenWidth, screenHeight, SWP_SHOWWINDOW);
-			SendMessage(_CurrentBlackScreenWnd, WM_SIZE, 0, MAKEWPARAM(screenWidth, screenHeight));
-			SendMessage(_CurrentBlackScreenWnd, WM_SIZE, 0, MAKEWPARAM(screenWidth, screenHeight));
-			_FakeBlackScreenFull = true;
-			currentLogger->Log(L"调整黑屏窗口假装全屏状态");
-		}
-		else {
-			_FakeBlackScreenFull = false;
-			FixWindow(_CurrentBlackScreenWnd, (LPWSTR)L"BlackScreen Window");
-			currentLogger->Log(L"取消黑屏窗口假装全屏状态");
-		}
-	}
-	if (!fk && !_CurrentBlackScreenWnd && !_CurrentBroadcastWnd && (_FakeBlackScreenFull || _FakeBroadcastFull)) {
-		_FakeBroadcastFull = false;
-		_FakeBlackScreenFull = false;
-	}
+            }*/
+            _FakeBroadcastFull = true;
+            currentLogger->Log(L"调整广播窗口假装全屏状态");
+        }
+        else
+        {
+            _FakeBroadcastFull = false;
+            FixWindow(_CurrentBroadcastWnd, (LPWSTR)L"屏幕广播");
+            int w = (int)((double)screenWidth * (3.0 / 4.0)),
+                h = (int)((double)screenHeight * (double)(4.0 / 5.0));
+            SetWindowPos(_CurrentBroadcastWnd, 0, (screenWidth - w) / 2,
+                         (screenHeight - h) / 2, w, h, SWP_NOZORDER | SWP_SHOWWINDOW);
+            currentLogger->Log(L"取消广播窗口假装全屏状态");
+        }
+    }
+    if (_CurrentBlackScreenWnd)
+    {
+        if (fk)
+        {
+            SetWindowLong(_CurrentBlackScreenWnd, GWL_EXSTYLE,
+                          GetWindowLong(_CurrentBlackScreenWnd, GWL_EXSTYLE) |
+                              WS_EX_TOPMOST);
+            SetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE,
+                          GetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE) &
+                              ~(WS_BORDER | WS_OVERLAPPEDWINDOW));
+            SetWindowPos(_CurrentBlackScreenWnd, HWND_TOPMOST, 0, 0, screenWidth,
+                         screenHeight, SWP_SHOWWINDOW);
+            SendMessage(_CurrentBlackScreenWnd, WM_SIZE, 0,
+                        MAKEWPARAM(screenWidth, screenHeight));
+            SendMessage(_CurrentBlackScreenWnd, WM_SIZE, 0,
+                        MAKEWPARAM(screenWidth, screenHeight));
+            _FakeBlackScreenFull = true;
+            currentLogger->Log(L"调整黑屏窗口假装全屏状态");
+        }
+        else
+        {
+            _FakeBlackScreenFull = false;
+            FixWindow(_CurrentBlackScreenWnd, (LPWSTR)L"BlackScreen Window");
+            currentLogger->Log(L"取消黑屏窗口假装全屏状态");
+        }
+    }
+    if (!fk && !_CurrentBlackScreenWnd && !_CurrentBroadcastWnd &&
+        (_FakeBlackScreenFull || _FakeBroadcastFull))
+    {
+        _FakeBroadcastFull = false;
+        _FakeBlackScreenFull = false;
+    }
 }
 void TrainerWorkerInternal::ManualFull(bool fk)
 {
-	currentLogger->Log(L"receive ManualFull %s", fk ? L"true" : L"false");
-	if (_CurrentBroadcastWnd) 
-	{
-		if (fk) {
-			SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) | WS_EX_TOPMOST);
-			SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE, (GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) & ~(WS_BORDER | WS_OVERLAPPEDWINDOW)) | WS_SYSMENU);
-			SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, screenWidth, screenHeight, SWP_SHOWWINDOW);
-			SendMessage(_CurrentBroadcastWnd, WM_SIZE, 0, MAKEWPARAM(screenWidth, screenHeight));
-		}
-		else {
-			FixWindow(_CurrentBroadcastWnd, (LPWSTR)L"屏幕广播");
-			int w = (int)((double)screenWidth * (3.0 / 4.0)), h = (int)((double)screenHeight * (double)(4.0 / 5.0));
-			SetWindowPos(_CurrentBroadcastWnd, 0, (screenWidth - w) / 2, (screenHeight - h) / 2, w, h, SWP_NOZORDER | SWP_SHOWWINDOW);
-		}
-	}
+    currentLogger->Log(L"receive ManualFull %s", fk ? L"true" : L"false");
+    if (_CurrentBroadcastWnd)
+    {
+        if (fk)
+        {
+            SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE,
+                          GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) |
+                              WS_EX_TOPMOST);
+            SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE,
+                          (GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) &
+                           ~(WS_BORDER | WS_OVERLAPPEDWINDOW)) |
+                              WS_SYSMENU);
+            SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, screenWidth,
+                         screenHeight, SWP_SHOWWINDOW);
+            SendMessage(_CurrentBroadcastWnd, WM_SIZE, 0,
+                        MAKEWPARAM(screenWidth, screenHeight));
+        }
+        else
+        {
+            FixWindow(_CurrentBroadcastWnd, (LPWSTR)L"屏幕广播");
+            int w = (int)((double)screenWidth * (3.0 / 4.0)),
+                h = (int)((double)screenHeight * (double)(4.0 / 5.0));
+            SetWindowPos(_CurrentBroadcastWnd, 0, (screenWidth - w) / 2,
+                         (screenHeight - h) / 2, w, h, SWP_NOZORDER | SWP_SHOWWINDOW);
+        }
+    }
 }
 void TrainerWorkerInternal::ManualTop(bool fk)
 {
-	currentLogger->Log(L"receive ManualTop %s", fk ? L"true" : L"false");
-	if (_CurrentBroadcastWnd)
-	{
-		if (fk) {
-			SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) | WS_EX_TOPMOST);
-			SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-		}
-		else {
-			SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) & ~WS_EX_TOPMOST);
-			SetWindowPos(_CurrentBroadcastWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-		}
-	}
+    currentLogger->Log(L"receive ManualTop %s", fk ? L"true" : L"false");
+    if (_CurrentBroadcastWnd)
+    {
+        if (fk)
+        {
+            SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE,
+                          GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) |
+                              WS_EX_TOPMOST);
+            SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        else
+        {
+            SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE,
+                          GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) &
+                              ~WS_EX_TOPMOST);
+            SetWindowPos(_CurrentBroadcastWnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                         SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
 }
-bool TrainerWorkerInternal::ChecIsJIYuWindow(HWND hWnd, LPDWORD outPid, LPDWORD outTid) {
-	if (_StudentMainPid == 0) return false;
-	DWORD pid = 0, tid = GetWindowThreadProcessId(hWnd, &pid);
-	if (outPid) *outPid = pid;
-	if (outTid) *outTid = tid;
-	return pid == _StudentMainPid;
+bool TrainerWorkerInternal::ChecIsJIYuWindow(HWND hWnd, LPDWORD outPid, LPDWORD outTid)
+{
+    if (_StudentMainPid == 0)
+        return false;
+    DWORD pid = 0, tid = GetWindowThreadProcessId(hWnd, &pid);
+    if (outPid)
+        *outPid = pid;
+    if (outTid)
+        *outTid = tid;
+    return pid == _StudentMainPid;
 }
-bool TrainerWorkerInternal::CheckIsTargetWindow(LPWSTR text, HWND hWnd) {
-	bool b = false;
-	
-	if (StrEqual(text, L"BlackScreen Window")) {
-		b = true;
-		_LastResoveBlackScreenWindow = true;
-		if (!_FirstBlackScreenWindow) {
-			_FirstBlackScreenWindow = true;
-			if (_Callback) _Callback->OnResolveBlackScreenWindow();
-		}
-		_CurrentBlackScreenWnd = hWnd;
-		if (_FakeBlackScreenFull) return false;
-	}
-	else if (CheckWindowTextIsGb(text)) {
-		b = true;
-		_LastResoveBroadcastWindow = true;
-		_CurrentBroadcastWnd = hWnd;
-		if (_FakeBroadcastFull) return false;
-	}
-	return b;
+bool TrainerWorkerInternal::CheckIsTargetWindow(LPWSTR text, HWND hWnd)
+{
+    bool b = false;
+
+    if (StrEqual(text, L"BlackScreen Window"))
+    {
+        b = true;
+        _LastResoveBlackScreenWindow = true;
+        if (!_FirstBlackScreenWindow)
+        {
+            _FirstBlackScreenWindow = true;
+            if (_Callback)
+                _Callback->OnResolveBlackScreenWindow();
+        }
+        _CurrentBlackScreenWnd = hWnd;
+        if (_FakeBlackScreenFull)
+            return false;
+    }
+    else if (CheckWindowTextIsGb(text))
+    {
+        b = true;
+        _LastResoveBroadcastWindow = true;
+        _CurrentBroadcastWnd = hWnd;
+        if (_FakeBroadcastFull)
+            return false;
+    }
+    return b;
 }
 void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
 {
-	_LastResolveWindowCount++;
+    _LastResolveWindowCount++;
 
-	LONG oldLong = GetWindowLong(hWnd, GWL_EXSTYLE);
+    LONG oldLong = GetWindowLong(hWnd, GWL_EXSTYLE);
 
-	if (StrEqual(text, L"BlackScreen Window"))
-	{
-		oldLong = GetWindowLong(hWnd, GWL_EXSTYLE);
-		{
-			// 黑屏窗固定成工具窗并隐藏：清掉任务栏按钮位，确保 NOACTIVATE 置位。
-			SetWindowLong(hWnd, GWL_EXSTYLE, (oldLong & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE);
-			SetWindowPos(hWnd, 0, 20, 20, 90, 150, SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
-			ShowWindow(hWnd, SW_HIDE);
-		}
-	}
-	//Un top
-	if (CheckWindowTextIsGb(text))
-	{
-		if (!setAllowGbTop && (oldLong & WS_EX_TOPMOST) == WS_EX_TOPMOST)
-		{
-			SetWindowLong(hWnd, GWL_EXSTYLE, oldLong & ~WS_EX_TOPMOST);
-			SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-		}
-		if (!gbFullManual)
-		{
-			//Set border and sizeable
-			SetWindowLong(hWnd, GWL_STYLE, GetWindowLong(hWnd, GWL_STYLE) | (WS_BORDER | WS_OVERLAPPEDWINDOW));
-		}
-	}
-	else if(setAutoIncludeFullWindow)
-	{
-		if ((oldLong & WS_EX_TOPMOST) == WS_EX_TOPMOST)
-		{
-			SetWindowLong(hWnd, GWL_EXSTYLE, oldLong & ~WS_EX_TOPMOST);
-			SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-		}
+    if (StrEqual(text, L"BlackScreen Window"))
+    {
+        oldLong = GetWindowLong(hWnd, GWL_EXSTYLE);
+        {
+            // 黑屏窗固定成工具窗并隐藏：清掉任务栏按钮位，确保 NOACTIVATE 置位。
+            SetWindowLong(hWnd, GWL_EXSTYLE,
+                          (oldLong & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE);
+            SetWindowPos(hWnd, 0, 20, 20, 90, 150,
+                         SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
+            ShowWindow(hWnd, SW_HIDE);
+        }
+    }
+    // Un top
+    if (CheckWindowTextIsGb(text))
+    {
+        if (!setAllowGbTop && (oldLong & WS_EX_TOPMOST) == WS_EX_TOPMOST)
+        {
+            SetWindowLong(hWnd, GWL_EXSTYLE, oldLong & ~WS_EX_TOPMOST);
+            SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        if (!gbFullManual)
+        {
+            // Set border and sizeable
+            SetWindowLong(hWnd, GWL_STYLE,
+                          GetWindowLong(hWnd, GWL_STYLE) |
+                              (WS_BORDER | WS_OVERLAPPEDWINDOW));
+        }
+    }
+    else if (setAutoIncludeFullWindow)
+    {
+        if ((oldLong & WS_EX_TOPMOST) == WS_EX_TOPMOST)
+        {
+            SetWindowLong(hWnd, GWL_EXSTYLE, oldLong & ~WS_EX_TOPMOST);
+            SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
 
-		//Set border and sizeable
-		SetWindowLong(hWnd, GWL_STYLE, GetWindowLong(hWnd, GWL_STYLE) | (WS_BORDER | WS_OVERLAPPEDWINDOW));
+        // Set border and sizeable
+        SetWindowLong(hWnd, GWL_STYLE,
+                      GetWindowLong(hWnd, GWL_STYLE) |
+                          (WS_BORDER | WS_OVERLAPPEDWINDOW));
+    }
 
-	}
-
-	SetWindowPos(hWnd, 0, 0, 0, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE | SWP_DRAWFRAME | SWP_NOACTIVATE);
+    SetWindowPos(hWnd, 0, 0, 0, 0, 0,
+                 SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE | SWP_DRAWFRAME |
+                     SWP_NOACTIVATE);
 }
-bool TrainerWorkerInternal::CheckWindowTextIsGb(const wchar_t* text) {
-	return StringHlp::StrContainsW(text, L"广播", nullptr) || StringHlp::StrContainsW(text, L"演示", nullptr)
-		|| StringHlp::StrContainsW(text, L"共享", nullptr) || StringHlp::StrContainsW(text, L"共享屏幕", nullptr)
-		|| StringHlp::StrEqualW(text, L"屏幕演播室窗口");
+bool TrainerWorkerInternal::CheckWindowTextIsGb(const wchar_t* text)
+{
+    return StringHlp::StrContainsW(text, L"广播", nullptr) ||
+           StringHlp::StrContainsW(text, L"演示", nullptr) ||
+           StringHlp::StrContainsW(text, L"共享", nullptr) ||
+           StringHlp::StrContainsW(text, L"共享屏幕", nullptr) ||
+           StringHlp::StrEqualW(text, L"屏幕演播室窗口");
 }
 
 BOOL CALLBACK TrainerWorkerInternal::EnumWindowsProc(HWND hWnd, LPARAM lParam)
 {
-	TrainerWorkerInternal *self =(TrainerWorkerInternal *)lParam;
-	if (IsWindowVisible(hWnd) && self->ChecIsJIYuWindow(hWnd, NULL, NULL)) {
-		WCHAR text[50];
-		GetWindowText(hWnd, text, 50);
-		if (StrEqual(text, L"JiYu Trainer Virus Window")) return TRUE;
+    TrainerWorkerInternal* self = (TrainerWorkerInternal*)lParam;
+    if (IsWindowVisible(hWnd) && self->ChecIsJIYuWindow(hWnd, NULL, NULL))
+    {
+        WCHAR text[50];
+        GetWindowText(hWnd, text, 50);
+        if (StrEqual(text, L"JiYu Trainer Virus Window"))
+            return TRUE;
 
-		RECT rc;
-		GetWindowRect(hWnd, &rc);
-		if (self->CheckIsTargetWindow(text, hWnd)) {
-			//JiYu window
-			MsgCenteAppendHWND(hWnd);
-			self->FixWindow(hWnd, text);
-		}
-		else if (self->setAutoIncludeFullWindow && rc.top == 0 && rc.left == 0 && rc.right == self->screenWidth && rc.bottom == self->screenHeight) {
-			//Full window
-			MsgCenteAppendHWND(hWnd);
-			self->FixWindow(hWnd, text);
-		}
-	}
-	return TRUE;
+        RECT rc;
+        GetWindowRect(hWnd, &rc);
+        if (self->CheckIsTargetWindow(text, hWnd))
+        {
+            // JiYu window
+            MsgCenteAppendHWND(hWnd);
+            self->FixWindow(hWnd, text);
+        }
+        else if (self->setAutoIncludeFullWindow && rc.top == 0 && rc.left == 0 &&
+                 rc.right == self->screenWidth && rc.bottom == self->screenHeight)
+        {
+            // Full window
+            MsgCenteAppendHWND(hWnd);
+            self->FixWindow(hWnd, text);
+        }
+    }
+    return TRUE;
 }
-VOID CALLBACK TrainerWorkerInternal::TimerProc(HWND hWnd, UINT message, UINT_PTR iTimerID, DWORD dwTime)
+VOID CALLBACK TrainerWorkerInternal::TimerProc(HWND hWnd, UINT message,
+                                               UINT_PTR iTimerID, DWORD dwTime)
 {
-	if (currentTrainerWorker != nullptr) 
-	{
-		if (iTimerID == TIMER_RESET_PID) {
-			currentTrainerWorker->RunResetPid();
-		}
-		else if (iTimerID == TIMER_CK) {
-			currentTrainerWorker->RunCk();
-		}
-	}
+    if (currentTrainerWorker != nullptr)
+    {
+        if (iTimerID == TIMER_RESET_PID)
+        {
+            currentTrainerWorker->RunResetPid();
+        }
+        else if (iTimerID == TIMER_CK)
+        {
+            currentTrainerWorker->RunCk();
+        }
+    }
 }
 LRESULT CALLBACK TrainerWorkerInternal::CBTProc(int nCode, WPARAM wParam, LPARAM lParam)
 {
-	if (nCode < 0)
-		return CallNextHookEx(currentTrainerWorker->hMsgBoxHook, nCode, wParam, lParam);
-	switch (nCode)
-	{
-	case HCBT_ACTIVATE: {
-		// 现在wParam中就是message box的句柄
-		HWND hWnd = (HWND)wParam;
-		HWND hWndOwner = GetWindow(hWnd, GW_OWNER);
+    if (nCode < 0)
+        return CallNextHookEx(currentTrainerWorker->hMsgBoxHook, nCode, wParam, lParam);
+    switch (nCode)
+    {
+    case HCBT_ACTIVATE:
+    {
+        // 现在wParam中就是message box的句柄
+        HWND hWnd = (HWND)wParam;
+        HWND hWndOwner = GetWindow(hWnd, GW_OWNER);
 
-		// 我们已经有了message box的句柄，在这里我们就可以定制message box了!
-		if (hWndOwner && hWndOwner  == currentTrainerWorker->hWndMain)
-		{
-			//窗口在父窗口居中
-			RECT rect; GetWindowRect(hWnd, &rect);
-			RECT rectParent; GetWindowRect(hWndOwner, &rectParent);
-			rect.left = ((rectParent.right - rectParent.left) - (rect.right - rect.left)) / 2 + rectParent.left;
-			rect.top = ((rectParent.bottom - rectParent.top) - (rect.bottom - rect.top)) / 2 + rectParent.top;
-			SetWindowPos(hWnd, 0, rect.left, rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-		}
-		return 0;
-	}
-	}
-	// Call the next hook, if there is one
-	return CallNextHookEx(currentTrainerWorker->hMsgBoxHook, nCode, wParam, lParam);
+        // 我们已经有了message box的句柄，在这里我们就可以定制message box了!
+        if (hWndOwner && hWndOwner == currentTrainerWorker->hWndMain)
+        {
+            // 窗口在父窗口居中
+            RECT rect;
+            GetWindowRect(hWnd, &rect);
+            RECT rectParent;
+            GetWindowRect(hWndOwner, &rectParent);
+            rect.left =
+                ((rectParent.right - rectParent.left) - (rect.right - rect.left)) / 2 +
+                rectParent.left;
+            rect.top =
+                ((rectParent.bottom - rectParent.top) - (rect.bottom - rect.top)) / 2 +
+                rectParent.top;
+            SetWindowPos(hWnd, 0, rect.left, rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        }
+        return 0;
+    }
+    }
+    // Call the next hook, if there is one
+    return CallNextHookEx(currentTrainerWorker->hMsgBoxHook, nCode, wParam, lParam);
 }
 
 bool UnDecryptJiyuKnock(BYTE* Data, DWORD cbData, WCHAR* ss)
 {
-	//反编译的代码
-	if (Data == nullptr || ss == nullptr || cbData < 8) {
-		return false;
-	}
-	__try {
-		DWORD v5; // esi
-		DWORD v6; // ecx
-		BYTE *v7; // eax
-		DWORD v8; // edx
-		BYTE *i;
-		v5 = cbData;
-		v6 = cbData >> 2;
-		v7 = Data;
-		if (cbData >> 2)
-		{
-			v8 = cbData >> 2;
-			do
-			{
-				*(DWORD *)v7 ^= 0x50434C45u;
-				v7 += 4;
-				--v8;
-			} while (v8);
-		}
-		for (i = Data; v6; --v6)
-		{
-			*(DWORD *)i ^= 0x454C4350u;
-			i += 4;
-		}
-		WORD v4[34] = { 0 };
-		const DWORD offset = Data[0];
-		if (offset >= cbData) {
-			return false;
-		}
-		BYTE* source = &Data[offset];
-		for (int index = 0; index < 32; ++index, source += 2) {
-			if (source + 1 >= Data + cbData) {
-				break;
-			}
-			v4[index] = *(WORD*)source;
-			if (v4[index] == 0) {
-				break;
-			}
-		}
-		v4[32] = 0;
+    // 反编译的代码
+    if (Data == nullptr || ss == nullptr || cbData < 8)
+    {
+        return false;
+    }
+    __try
+    {
+        DWORD v5; // esi
+        DWORD v6; // ecx
+        BYTE* v7; // eax
+        DWORD v8; // edx
+        BYTE* i;
+        v5 = cbData;
+        v6 = cbData >> 2;
+        v7 = Data;
+        if (cbData >> 2)
+        {
+            v8 = cbData >> 2;
+            do
+            {
+                *(DWORD*)v7 ^= 0x50434C45u;
+                v7 += 4;
+                --v8;
+            } while (v8);
+        }
+        for (i = Data; v6; --v6)
+        {
+            *(DWORD*)i ^= 0x454C4350u;
+            i += 4;
+        }
+        WORD v4[34] = {0};
+        const DWORD offset = Data[0];
+        if (offset >= cbData)
+        {
+            return false;
+        }
+        BYTE* source = &Data[offset];
+        for (int index = 0; index < 32; ++index, source += 2)
+        {
+            if (source + 1 >= Data + cbData)
+            {
+                break;
+            }
+            v4[index] = *(WORD*)source;
+            if (v4[index] == 0)
+            {
+                break;
+            }
+        }
+        v4[32] = 0;
 
-		for (int i = 0; i < 32; i++) ss[i] = v4[i];
-		return true;
-	}
-	__except (1) {
-		return false;
-	}
+        for (int i = 0; i < 32; i++)
+            ss[i] = v4[i];
+        return true;
+    }
+    __except (1)
+    {
+        return false;
+    }
 }

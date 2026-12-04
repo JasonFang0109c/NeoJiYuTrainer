@@ -1,0 +1,33 @@
+# C/C++ 统一排版（clang-format，版本以容器 `clang-format --version` 为准）。
+# 安装与用法见 Docs/Dev/Build.md「原生构建容器」，约定见 Docs/Dev/Style.md。
+# 覆盖仓库内全部 C/C++ 源码，包括第三方 Mhook 与 DisasmLib 裸源码。
+BasedOnStyle: Microsoft
+
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 88
+
+BreakBeforeBraces: Allman
+AccessModifierOffset: -4
+NamespaceIndentation: All
+IndentExternBlock: NoIndent
+FixNamespaceComments: false
+PointerAlignment: Left
+DerivePointerAlignment: false
+
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+
+AlignConsecutiveAssignments: None
+AlignConsecutiveDeclarations: None
+AlignConsecutiveMacros: None
+AlignEscapedNewlines: DontAlign
+
+# winsock2.h 必须先于 windows.h，包含顺序有语义，不能让工具重排。
+SortIncludes: Never
+IncludeBlocks: Preserve
+
+MaxEmptyLinesToKeep: 2
+SpaceBeforeParens: ControlStatements

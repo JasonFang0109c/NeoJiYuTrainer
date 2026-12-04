@@ -14,20 +14,21 @@ class JyUdpAttack
 public:
     // 上游 SendThread 的同步版本：一批报文发往多个地址，循环 loops 轮。
     static int SendBatch(const JiyuNetPayload* payloads, int payloadCount,
-                         const char* const* hosts, int hostCount, unsigned short port, int loops,
-                         int intervalMs, volatile LONG* cancel);
+                         const char* const* hosts, int hostCount, unsigned short port,
+                         int loops, int intervalMs, volatile LONG* cancel);
 
     // 带送达判定的发送：逻辑与 Python 侧 send_tracked 一致，逐目标建立连接
     // 套接字，收集 ICMP 端口不可达，再用回显与 ARP 缓存区分在线与不存在。
     static int SendTracked(const JiyuNetPayload* payloads, int payloadCount,
                            const char* const* hosts, int hostCount, unsigned short port,
                            int loops, int intervalMs, volatile LONG* cancel,
-                           JiyuNetDelivery* out, int capacity, JiyuNetRoundProgress progress,
-                           void* user);
+                           JiyuNetDelivery* out, int capacity,
+                           JiyuNetRoundProgress progress, void* user);
 
     // 上游 ScanNetworkIPThread 与 ScanNetworkIPSubTaskThread 的合并版本。
-    static int ScanNetworkIP(const wchar_t* localIp, const wchar_t* const* hosts, int hostCount,
-                             JiyuNetHost* out, int capacity, JiyuNetProgress progress, void* user,
+    static int ScanNetworkIP(const wchar_t* localIp, const wchar_t* const* hosts,
+                             int hostCount, JiyuNetHost* out, int capacity,
+                             JiyuNetProgress progress, void* user,
                              volatile LONG* cancel);
 };
 
