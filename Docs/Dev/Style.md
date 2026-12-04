@@ -114,6 +114,52 @@ self.table.blockSignals(True)
 - 待办写成 `# TODO(负责人): 具体动作`，负责人缺省时可省略括号。
 - 术语首次出现时写中文并附英文原词，例如“报文（DMOC）”。
 
+## C/C++ 原生代码
+
+原生代码的排版由容器内的 `clang-format` 完成，配置在根目录 [.clang-format](../../.clang-format)；工具装在 `jiyu-native` 镜像里，宿主机不需要额外安装。具体构建与容器用法见[原生构建容器](Build.md#原生构建容器)。
+
+规则与 Python 侧保持一致：
+
+- 4 空格缩进、行宽 88、不使用 Tab。
+- 大括号按 Allman 风格另起一行；指针与引用符号靠类型，例如 `const char* data`。
+- 不手工竖排对齐赋值、声明与宏。
+- 不自动排序 `#include`：`winsock2.h` 必须先于 `windows.h`，顺序本身有语义。
+- 只格式化本仓库自己编写的原生代码。`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/Mhook/`、`NeoJiYuTrainerHooks/DisasmLib/` 是照搬上游或第三方裸源码，通过同目录的 `.clang-format` 设置 `DisableFormat: true` 保持原样。
+- 格式化属于 `style` 改动，与功能改动分开提交；只格式化自己改过的文件，不要一次性重排整个目录，免得产生无法审阅的 diff。
+
+在容器内格式化单个文件或一组文件：
+
+```powershell
+docker exec jiyu-native clang-format -i C:\src\NeoJiYuTrainerNet\HttpServer.cpp
+docker exec jiyu-native cmd /c "clang-format -i C:\src\NeoJiYuTrainerNet\*.cpp C:\src\NeoJiYuTrainerNet\*.h"
+```
+
+提交前检查是否还有未格式化的自有代码：
+
+```powershell
+docker exec jiyu-native cmd /c "clang-format --dry-run --Werror C:\src\NeoJiYuTrainerNet\*.cpp C:\src\NeoJiYuTrainerNet\*.h"
+```
+
+### C/C++ 文档注释
+
+导出给 Python 或其它模块使用的 C 接口、公共结构体与跨进程协议使用 Doxygen 的 Javadoc 风格，正文用中文、标签用英文；内部实现继续使用现有的整行中文 `//` 注释，不强制加标签。
+
+- 写在声明上方，使用 `/** ... */`，首行 `@brief` 是一句以句号结尾的摘要。
+- 参数用 `@param`，返回值用 `@return`，异常或失败条件用 `@throws` 或 `@note`。
+- 成员说明写在成员上方；不使用行尾 `///<`，与 Python“注释写在上一行”的规则一致。
+- 只给调用方需要知道的契约写：单位、所有权、线程约束、失败返回值，不复述函数名。
+
+```c
+/**
+ * @brief 按报文容量把长文本拆成多条消息。
+ *
+ * @param content 待拆分文本，不能包含 NUL 字符。
+ * @return 每轮产出的消息片段，拼接后与原文本一致。
+ * @throws std::invalid_argument 文本包含 NUL 字符时抛出。
+ */
+std::vector<std::string> SplitMessage(const std::string& content);
+```
+
 ## 组件库资料
 
 界面组件来自 `qfluentwidgets`，只在新增或改动组件用法时查证，调整布局参数、文案或已有控件不必重新翻文档：

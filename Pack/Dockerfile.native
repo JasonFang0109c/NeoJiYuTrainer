@@ -11,6 +11,8 @@ SHELL ["powershell", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; $
 
 ARG VS_BUILDTOOLS_URL=https://aka.ms/vs/17/release/vs_buildtools.exe
 ARG WDK_VERSION=10.0.26100.6584
+# 固定排版工具版本，避免不同机器上 clang-format 的换行结果不一致。
+ARG CLANG_FORMAT_VERSION=18.1.8
 
 # VS Build Tools 提供 cl.exe 与 vcvarsall.bat；Windows 11 SDK 26100 提供 signtool.exe。
 # 安装器是 bootstrapper，Start-Process -Wait 可能提前返回，所以再轮询 vcvarsall.bat 等到真正装完。
@@ -31,6 +33,20 @@ RUN $installer = 'C:\vs_buildtools.exe'; `
             throw "VS Build Tools 安装超时，安装器退出码 $($process.ExitCode)" }; `
         Start-Sleep -Seconds 15 }; `
     Remove-Item $installer -Force -ErrorAction SilentlyContinue
+
+# C/C++ 排版工具：PyPI 的 clang-format wheel 内含 LLVM 官方 Windows x64 二进制，
+# 体积只有 1.4 MB，且版本可以固定；VS Build Tools 自带的 Clang 组件安装很慢，
+# 还会同时铺 x86/ARM64 三套目录，不适合只用来跑格式化的镜像。
+RUN $version = $env:CLANG_FORMAT_VERSION; `
+    $meta = Invoke-RestMethod ('https://pypi.org/pypi/clang-format/' + $version + '/json'); `
+    $wheel = $meta.urls | Where-Object { $_.filename -like '*win_amd64.whl' } | Select-Object -First 1; `
+    if (-not $wheel) { throw ('找不到 clang-format ' + $version + ' 的 win_amd64 wheel') }; `
+    Invoke-WebRequest -UseBasicParsing $wheel.url -OutFile 'C:\clang-format.whl'; `
+    Add-Type -AssemblyName System.IO.Compression.FileSystem; `
+    [System.IO.Compression.ZipFile]::ExtractToDirectory('C:\clang-format.whl', 'C:\clang-format'); `
+    Copy-Item 'C:\clang-format\clang_format\data\bin\clang-format.exe' 'C:\Windows\System32\clang-format.exe' -Force; `
+    Remove-Item 'C:\clang-format.whl' -Force; `
+    clang-format --version
 
 # WDK 走 NuGet 包解压到 C:\wdk：wdksetup.exe 在 Server Core 里静默安装不可靠，
 # 而包里的 c\ 目录正好是 Build.bat 需要的 km 头文件、共享头与 ntoskrnl.lib。

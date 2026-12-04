@@ -39,7 +39,7 @@ Docker 装好后执行 `docker compose up -d` 启动编译容器，准备方式�
 
 | 文件 | 作用 |
 | --- | --- |
-| `Pack/Dockerfile.native` | 编译器镜像 `jiyu/native-build:ltsc2022`：基于 `servercore:ltsc2022`，装 VS Build Tools（MSVC 14.44 与 Windows 11 SDK 10.0.26100）以及 WDK 10.0.26100（NuGet 包解压到 `C:\wdk`） |
+| `Pack/Dockerfile.native` | 编译器镜像 `jiyu/native-build:ltsc2022`：基于 `servercore:ltsc2022`，装 VS Build Tools（MSVC 14.44 与 Windows 11 SDK 10.0.26100）、固定版本的 `clang-format` 18.1.8（PyPI wheel，只用于排版）以及 WDK 10.0.26100（NuGet 包解压到 `C:\wdk`） |
 | `compose.yaml` | 固定容器名 `jiyu-native`、Hyper-V 隔离、6 GB 内存与 4 核，把仓库根挂到 `C:\src` |
 | `.dockerignore` | 只放行 `Pack/Dockerfile.native`，避免把 `.venv/`、`Output/`、`Build/` 传给 Docker |
 
@@ -58,13 +58,16 @@ docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Dockerfile
 docker compose up -d
 ```
 
-确认三件工具都在，三条都输出 `True` 才可用：
+确认工具都在，四条都输出 `True` 或版本号才可用：
 
 ```powershell
 docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat'"
 docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\wdk\c\Include\10.0.26100.0\km\ntifs.h'"
 docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x86\signtool.exe'"
+docker exec jiyu-native clang-format --version
 ```
+
+`clang-format` 用于 C/C++ 排版，配置与使用规则见[代码风格规范](Style.md#cc-原生代码)。它单独装在一层里，只改排版工具时重建镜像不会重装整个 VS Build Tools；版本固定为 `18.1.8`，避免不同机器上的换行结果不一致，实际版本以 `clang-format --version` 为准。
 
 镜像里没有 Python，它只负责编译，Python 侧代码始终在宿主机跑。改 Dockerfile 时注意两条，都是实际踩过的：
 

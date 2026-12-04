@@ -80,13 +80,9 @@ class FilesTests(OfflineCase):
             "NeoJiYuTrainer.System.Net.Native.file_server_create",
             return_value=_FakeNativeServer(),
         ):
-            server = files_service.FileTransferServer(
-                [(source, "payload.bin", 1000)]
-            )
+            server = files_service.FileTransferServer([(source, "payload.bin", 1000)])
         self.assertFalse(server.poll_native())
-        self.assertEqual(
-            server.error, "文件源在传送期间被截短，目标只收到部分内容"
-        )
+        self.assertEqual(server.error, "文件源在传送期间被截短，目标只收到部分内容")
         self.assertTrue(server.downloaded.is_set())
 
     def test_file_transfer_supports_multiple_targets(self):

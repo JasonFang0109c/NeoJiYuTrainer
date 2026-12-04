@@ -4,6 +4,11 @@
 // 名称与数值都不能改；结构一律按 1 字节对齐，与 ctypes 侧布局保持一致。
 #pragma once
 
+/**
+ * @file IoCtl.h
+ * @brief JiyuGuard 驱动的设备名、功能码与请求结构。
+ */
+
 #include <devioctl.h>
 
 #define JIYU_GUARD_DEVICE_NAME L"\\Device\\JiyuGuard"
@@ -57,15 +62,19 @@
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90d, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 #pragma pack(push, 1)
-typedef struct _JIYU_GUARD_KILL_REQUEST {
-    unsigned int process_id;
-    unsigned int exit_code;
+/** @brief 按进程号强杀的请求。 */
+typedef struct _JIYU_GUARD_KILL_REQUEST
+{
+    unsigned int process_id; /**< 目标进程号。 */
+    unsigned int exit_code;  /**< 强杀后使用的退出码。 */
 } JIYU_GUARD_KILL_REQUEST;
 
-typedef struct _JIYU_GUARD_STATUS {
-    unsigned int version;
-    unsigned int protected_count;
-    unsigned int callback_active;
-    unsigned int reserved;
+/** @brief 驱动运行状态。 */
+typedef struct _JIYU_GUARD_STATUS
+{
+    unsigned int version;         /**< 驱动协议版本。 */
+    unsigned int protected_count; /**< 当前受保护的进程数。 */
+    unsigned int callback_active; /**< 回调保护是否生效。 */
+    unsigned int reserved;        /**< 保留，必须为 0。 */
 } JIYU_GUARD_STATUS;
 #pragma pack(pop)

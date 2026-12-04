@@ -65,9 +65,8 @@ namespace
     void SendFileNotFound(SOCKET client)
     {
         const char body[] = "not found";
-        const char header[] =
-            "HTTP/1.0 404 Not Found\r\nContent-Type: text/plain\r\n"
-            "Content-Length: 9\r\nConnection: close\r\n\r\n";
+        const char header[] = "HTTP/1.0 404 Not Found\r\nContent-Type: text/plain\r\n"
+                              "Content-Length: 9\r\nConnection: close\r\n\r\n";
         SendAll(client, header, (int)strlen(header));
         SendAll(client, body, 9);
     }
@@ -131,12 +130,12 @@ namespace
         LeaveCriticalSection(&server->lock);
 
         char header[256] = {};
-        const int headerLength = sprintf_s(
-            header,
-            "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
-            "Content-Length: %d\r\nCache-Control: no-store\r\n"
-            "Connection: close\r\n\r\n",
-            (int)body.size());
+        const int headerLength =
+            sprintf_s(header,
+                      "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                      "Content-Length: %d\r\nCache-Control: no-store\r\n"
+                      "Connection: close\r\n\r\n",
+                      (int)body.size());
         if (SendAll(client, header, headerLength) &&
             SendAll(client, body.data(), (int)body.size()))
             InterlockedExchange(&server->served, 1);
@@ -166,8 +165,8 @@ namespace
         char method[8] = {};
         char requestPath[1024] = {};
         const bool isGet =
-            sscanf_s(request, "%7s %1023s", method, (unsigned)sizeof(method), requestPath,
-                     (unsigned)sizeof(requestPath)) == 2 &&
+            sscanf_s(request, "%7s %1023s", method, (unsigned)sizeof(method),
+                     requestPath, (unsigned)sizeof(requestPath)) == 2 &&
             strcmp(method, "GET") == 0;
         const bool pathOk =
             server->path.empty() || strcmp(requestPath, server->path.c_str()) == 0;
@@ -269,7 +268,8 @@ namespace
             return;
         }
         FILE* file = nullptr;
-        if (_wfopen_s(&file, server->paths[index].c_str(), L"rb") != 0 || file == nullptr)
+        if (_wfopen_s(&file, server->paths[index].c_str(), L"rb") != 0 ||
+            file == nullptr)
         {
             SendFileNotFound(client);
             return;
@@ -279,12 +279,12 @@ namespace
         const long long size = server->sizes[index];
         _fseeki64(file, 0, SEEK_SET);
         char header[320] = {};
-        const int headerLength = sprintf_s(
-            header,
-            "HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\n"
-            "Content-Length: %lld\r\nCache-Control: no-store\r\n"
-            "Content-Disposition: attachment\r\nConnection: close\r\n\r\n",
-            size);
+        const int headerLength =
+            sprintf_s(header,
+                      "HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                      "Content-Length: %lld\r\nCache-Control: no-store\r\n"
+                      "Content-Disposition: attachment\r\nConnection: close\r\n\r\n",
+                      size);
         InterlockedExchange(&server->requestedStage, 2);
         if (!SendAll(client, header, headerLength))
         {
@@ -382,13 +382,14 @@ namespace
         server->listener = INVALID_SOCKET;
         return 0;
     }
-}
+} // namespace
 
-extern "C" {
+extern "C"
+{
 
 void* __stdcall JiyuScriptServerStartEx(const char* bindHost, unsigned short port,
-                                       const void* body, int length, const char* path,
-                                       int* outPort)
+                                        const void* body, int length, const char* path,
+                                        int* outPort)
 {
     if (body == nullptr || length < 0 || outPort == nullptr)
         return nullptr;
@@ -583,8 +584,8 @@ int __stdcall JiyuFileServerGetStatus(void* handle, JiyuFileServerStatus* status
         return 0;
     status->requestedStage = server->requestedStage;
     status->servedCount = server->servedCount;
-    status->bytesSent =
-        (long long)InterlockedCompareExchange64((volatile LONG64*)&server->bytesSent, 0, 0);
+    status->bytesSent = (long long)InterlockedCompareExchange64(
+        (volatile LONG64*)&server->bytesSent, 0, 0);
     status->errorCode = server->errorCode;
     return 1;
 }
@@ -615,4 +616,4 @@ void __stdcall JiyuFileServerStop(void* handle)
     WSACleanup();
 }
 
-}  // extern "C"
+} // extern "C"

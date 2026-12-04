@@ -14,8 +14,8 @@ bool NetUtils::GetMacByIP(LPCWSTR ipAddr, ULONG srcIp, unsigned char* mac)
     if (InetPtonW(AF_INET, ipAddr, &s) != 1)
         return false;
 
-    const DWORD result = SendARP((IPAddr)s.s_addr, (IPAddr)srcIp, mac_address,
-                                 &mac_address_len);
+    const DWORD result =
+        SendARP((IPAddr)s.s_addr, (IPAddr)srcIp, mac_address, &mac_address_len);
     if (result != NO_ERROR || mac_address_len == 0 || mac_address_len > 6)
         return false;
 

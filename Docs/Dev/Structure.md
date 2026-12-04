@@ -22,6 +22,7 @@ NeoJiYuTrainer/
 |-- README.md                       # 项目介绍与文档导航
 |-- AGENTS.md                       # 仓库协作索引：阅读范围与硬性约束
 |-- .gitmessage                     # Conventional Commits 提交模板
+|-- .clang-format                   # C/C++ 排版配置（clang-format，容器内执行）
 |-- LICENSE                         # GNU General Public License v3.0
 |-- requirements.txt                # GUI 与构建依赖
 |-- requirements-dev.txt            # 本地开发工具
