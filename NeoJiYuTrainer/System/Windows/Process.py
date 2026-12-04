@@ -52,24 +52,6 @@ def process_rows(text):
     return rows
 
 
-def netstat_rows(text, protocol="UDP"):
-    """把 ``netstat -ano -p`` 的输出解析成 ``(本地地址, 进程号)``。
-
-    Args:
-        text: 命令的标准输出。
-        protocol: 只取该协议的行，例如 ``UDP`` 或 ``TCP``。
-
-    Returns:
-        list[tuple[str, str]]: 本地地址与进程号。
-    """
-    rows = []
-    for line in text.splitlines():
-        fields = line.split()
-        if len(fields) >= 4 and fields[0] == protocol:
-            rows.append((fields[1], fields[-1]))
-    return rows
-
-
 def _require_windows():
     """非 Windows 平台直接拒绝，避免 ctypes 在导入时失败。"""
     if sys.platform != "win32":

@@ -12,6 +12,7 @@ from unittest.mock import patch
 from NeoJiYuTrainer import __version__
 from NeoJiYuTrainer.__main__ import main
 from NeoJiYuTrainer.Features.Send.Cli import print_delivery
+from NeoJiYuTrainer.Start import Console as console
 from NeoJiYuTrainer.Start.Console import _show_cli_console
 from NeoJiYuTrainer.System.Net.Data import Delivery, DeliveryState, SendOutcome
 
@@ -110,6 +111,25 @@ for arguments in (['-h'], ['--version'], ['remote', 'message', '-h']):
         ):
             _show_cli_console()
         rebind.assert_not_called()
+
+    def test_console_stream_rebind_tolerates_value_error(self):
+        with (
+            patch("builtins.open", side_effect=ValueError("closefd")),
+            patch.object(console.sys, "stdin", None),
+            patch.object(console.sys, "stdout", None),
+            patch.object(console.sys, "stderr", None),
+        ):
+            console._rebind_console_streams()
+
+    def test_silence_streams_falls_back_when_devnull_is_unavailable(self):
+        with (
+            patch("builtins.open", side_effect=ValueError("closefd")),
+            patch.object(console.sys, "stdout", None),
+            patch.object(console.sys, "stderr", None),
+        ):
+            console._silence_streams()
+        self.assertIsNotNone(console.sys.stdout)
+        self.assertIsNotNone(console.sys.stderr)
 
     def test_console_helper_never_allocates_a_window(self):
         source = (

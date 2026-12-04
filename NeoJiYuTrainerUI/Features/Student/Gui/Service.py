@@ -3,6 +3,7 @@
 from functools import partial
 
 import NeoJiYuTrainer.Features.Student.Service as student_service
+from NeoJiYuTrainer.Features.Student.Data import STUDENT_PORT
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 
 
@@ -194,6 +195,21 @@ class StudentService:
                 "没有可结束的进程", "列表每 2 秒自动刷新，稍等一下再试", "警告"
             )
             return
+        # 只处理真身或占用 4705 的进程，同名冒牌进程不在默认结束范围内。
+        targets = [
+            item
+            for item in processes
+            if item.get("genuine") or STUDENT_PORT in (item.get("ports") or [])
+        ]
+        if not targets:
+            page.set_busy(False)
+            window._notify(
+                "没有可结束的真身进程",
+                "列表中的进程都没有 LibTDMaster.dll，也没有占用 4705",
+                "警告",
+            )
+            return
+        processes = targets
         names = "、".join(
             "PID %d %s" % (item["pid"], item["name"]) for item in processes
         )
@@ -286,19 +302,26 @@ class StudentService:
             self.window.logs.error("课堂助手", "退出前结束学生端失败", str(error))
             return False
 
-    def stop_local_student(self):
-        """先确认最新状态，再结束本机学生端进程。"""
+    def copy_student_port(self):
+        """把当前学生端 UDP 端口复制到剪贴板。"""
         window = self.window
-        if not window._claim_task("课堂助手", "结束学生端"):
-            return
-        window._probe_student_processes("stop")
+        port = str(window.connection_state.values.get("port", STUDENT_PORT))
+        page = window.pages["studentproc"]
+        if page.copy_text(port):
+            window.logs.info("课堂助手", "已复制学生端端口", port)
+            window._notify("已复制端口", "UDP %s" % port, "成功")
 
-    def start_local_student(self):
-        """先确认最新状态，再启动本机学生端。"""
+    def copy_row_path(self, path):
+        """把进程表格里的完整路径复制到剪贴板。"""
         window = self.window
-        if not window._claim_task("课堂助手", "启动学生端"):
+        text = str(path or "").strip()
+        if not text or text == "不可读（需要管理员权限）":
+            window._notify("无法复制路径", "该进程路径不可读，需要管理员权限", "警告")
             return
-        window._probe_student_processes("start")
+        page = window.pages["studentproc"]
+        if page.copy_text(text):
+            window.logs.info("课堂助手", "已复制学生端路径", text)
+            window._notify("已复制路径", text, "成功")
 
     def _start_student_finished(self, results):
         """启动结束后提示结果并刷新状态。"""

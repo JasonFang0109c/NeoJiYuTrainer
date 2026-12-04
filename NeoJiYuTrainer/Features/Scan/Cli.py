@@ -4,6 +4,7 @@ import signal
 
 from NeoJiYuTrainer.Features.Scan.Service import cancel_event, scan
 from NeoJiYuTrainer.Features.Scan.Service import complete_range as complete_scan_range
+from NeoJiYuTrainer.Features.Send.Cli import add_target
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 
 CATEGORY = "局域网扫描"
@@ -23,6 +24,7 @@ def register(commands, defaults):
     defaults["scan_start"] = None
     defaults["scan_end"] = None
     command.set_defaults(**defaults)
+    add_target(command, required=False)
     command.add_argument(
         "--start",
         dest="scan_start",
@@ -44,9 +46,9 @@ def _print_progress(done, total):
         cli_log.LOG.debug("扫描进度", CATEGORY, "%d/%d" % (done, total))
 
 
-def _complete_range(start, end):
+def _complete_range(start, end, target=None):
     """只给一端时补成同一 /24 的另一端，两端都缺时用本机网段。"""
-    return complete_scan_range(start, end)
+    return complete_scan_range(start, end, target)
 
 
 def run_scan_command(arguments):
@@ -58,7 +60,7 @@ def run_scan_command(arguments):
     log = cli_log.LOG
     start = getattr(arguments, "scan_start", None)
     end = getattr(arguments, "scan_end", None)
-    start, end = _complete_range(start, end)
+    start, end = _complete_range(start, end, getattr(arguments, "ip", None))
     print("扫描 %s - %s" % (start, end))
     cancel = cancel_event()
     previous = signal.getsignal(signal.SIGINT)
@@ -81,14 +83,14 @@ def run_scan_command(arguments):
         print("[+] %-15s %s" % (item["ip"], item["mac"]))
     if cancel.is_set():
         print(
-            "已取消：已扫描 %d 个地址，发现 %d 台在线主机"
-            % (result["total"], len(hosts))
+            "已取消：已扫描 %d/%d 个地址，发现 %d 台在线主机"
+            % (result.get("completed", 0), result["total"], len(hosts))
         )
         log.info(
             "已取消局域网扫描",
             CATEGORY,
-            "范围：%s-%s；地址数：%d；在线：%d"
-            % (start, end, result["total"], len(hosts)),
+            "范围：%s-%s；完成：%d/%d；在线：%d"
+            % (start, end, result.get("completed", 0), result["total"], len(hosts)),
         )
         return 130
     print("共扫描 %d 个地址，发现 %d 台在线主机" % (result["total"], len(hosts)))

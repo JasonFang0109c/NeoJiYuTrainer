@@ -3,7 +3,7 @@
 import inspect
 import json
 import threading
-from collections import deque
+from collections import Counter, deque
 from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime
@@ -207,25 +207,61 @@ class LogStore(QObject):
         with self._lock:
             if self._log_path is None:
                 return
-            # Windows 上被打开的文件无法整体替换，重写前先释放句柄。
             self._close_file()
-            temp_path = Path(str(self._log_path) + ".tmp")
+            self._write_blocks([entry.as_text() for entry in self.entries])
+
+    def _write_blocks(self, blocks, path=None):
+        """把日志块写入指定文件（默认当前日志），先写临时文件再替换。"""
+        target = Path(path or self._log_path)
+        temp_path = Path(str(target) + ".tmp")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            content = "\n".join(blocks) + ("\n" if blocks else "")
+            temp_path.write_text(content, encoding="utf-8")
             try:
-                self._log_path.parent.mkdir(parents=True, exist_ok=True)
-                text = "\n".join(entry.as_text() for entry in self.entries)
-                content = text + ("\n" if text else "")
-                temp_path.write_text(content, encoding="utf-8")
-                try:
-                    temp_path.replace(self._log_path)
-                except OSError:
-                    # 别的实例可能仍持有该文件的追加句柄，整体替换会失败；
-                    # 退回原地覆盖，追加句柄之后的写入依旧落在文件末尾。
-                    self._log_path.write_text(content, encoding="utf-8")
-                    temp_path.unlink(missing_ok=True)
-            except OSError as error:
-                self.storage_error = "运行日志更新失败：%s" % error
-                with suppress(OSError):
-                    temp_path.unlink(missing_ok=True)
+                temp_path.replace(target)
+            except OSError:
+                # 别的实例可能仍持有该文件的追加句柄，整体替换会失败；
+                # 退回原地覆盖，追加句柄之后的写入依旧落在文件末尾。
+                target.write_text(content, encoding="utf-8")
+                temp_path.unlink(missing_ok=True)
+        except OSError as error:
+            self.storage_error = "运行日志更新失败：%s" % error
+            with suppress(OSError):
+                temp_path.unlink(missing_ok=True)
+
+    def _remove_from_file(self, removed):
+        """从磁盘日志中只删除指定记录，保留内存窗口之外的旧记录。"""
+        if self._log_path is None:
+            return
+        self._close_file()
+        counts = Counter(entry.as_text() for entry in removed)
+        for path in (self._log_path, Path(str(self._log_path) + ".1")):
+            if not path.is_file():
+                continue
+            blocks = []
+            block = []
+            with path.open("r", encoding="utf-8", errors="replace") as handle:
+                for raw in handle:
+                    line = raw.rstrip("\n")
+                    if _LOG_HEADER_RE.match(line):
+                        if block:
+                            blocks.append("\n".join(block))
+                        block = [line]
+                    elif block:
+                        block.append(line)
+                    elif line.strip():
+                        block = [line]
+            if block:
+                blocks.append("\n".join(block))
+            kept = []
+            for text in blocks:
+                if counts[text] > 0:
+                    counts[text] -= 1
+                else:
+                    kept.append(text)
+            if kept != blocks:
+                self._write_blocks(kept, path)
 
     def _notify_changes(self):
         """请求在对象所属线程排空通知；调用方已在锁内登记变更。"""
@@ -365,7 +401,7 @@ class LogStore(QObject):
                 (entry for entry in self.entries if entry.uid not in selected),
                 maxlen=self.entries.maxlen,
             )
-            self._rewrite_file()
+            self._remove_from_file(removed)
             self._pending_notifications.append(("removed", removed))
         self._notify_changes()
         return removed
@@ -388,5 +424,8 @@ class LogStore(QObject):
             self.storage_error = ""
             if persist:
                 self._rewrite_file()
+                if self._log_path is not None:
+                    with suppress(OSError):
+                        Path(str(self._log_path) + ".1").unlink(missing_ok=True)
             self._pending_notifications.append(("cleared", None))
         self._notify_changes()

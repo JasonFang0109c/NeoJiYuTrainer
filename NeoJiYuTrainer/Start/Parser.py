@@ -50,10 +50,17 @@ COMMANDS = {
     "logs": {
         "tail": "查看运行日志",
         "export": "导出运行日志",
+        "clear": "清空运行日志",
+        "delete": "按条件删除运行日志",
     },
     "settings": {
         "show": "查看设置",
         "set": "修改设置",
+        "appearance": "修改外观与窗口行为",
+        "hotkey": "修改全局快捷键",
+        "log-level": "修改运行日志等级",
+        "driver": "安装、停止驱动或内核强杀",
+        "clear-data": "删除本地 Data 数据目录",
     },
 }
 

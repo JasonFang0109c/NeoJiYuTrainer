@@ -60,6 +60,11 @@ class GroupParserTests(unittest.TestCase):
             ).e,
             "b",
         )
+        device = parser.parse_args(
+            ["remote", "device", "-ip", "10.0.0.1", "--reboot", "-l", "3", "-t", "5"]
+        )
+        self.assertEqual(device.l, 3)
+        self.assertEqual(device.t, 5)
 
     def test_classroom_group_lists_stops_and_starts_student(self):
         parser = cli_parser.build_group_parser()
@@ -113,6 +118,26 @@ class GroupParserTests(unittest.TestCase):
         )
         self.assertEqual(setting.kill_mode, "kernel")
         self.assertEqual(setting.auto_guard, "on")
+        appearance = parser.parse_args(
+            ["settings", "appearance", "--accent", "orange", "--top-most", "on"]
+        )
+        self.assertEqual(appearance.accent, "orange")
+        self.assertEqual(appearance.top_most, "on")
+        hotkey = parser.parse_args(
+            ["settings", "hotkey", "--show-hide", "Ctrl+Alt+H", "--fake-full", ""]
+        )
+        self.assertEqual(hotkey.show_hide, "Ctrl+Alt+H")
+        self.assertEqual(hotkey.fake_full, "")
+        level = parser.parse_args(["settings", "log-level", "ERROR"])
+        self.assertEqual(level.level, "ERROR")
+        driver = parser.parse_args(["settings", "driver", "--kill", "1234"])
+        self.assertEqual(driver.kill, 1234)
+        clear_data = parser.parse_args(["settings", "clear-data", "--yes"])
+        self.assertTrue(clear_data.yes)
+        clear = parser.parse_args(["logs", "clear", "--yes"])
+        self.assertTrue(clear.yes)
+        delete = parser.parse_args(["logs", "delete", "--level", "ERROR", "--yes"])
+        self.assertEqual(delete.level, "ERROR")
 
     def test_legacy_flat_syntax_is_rejected(self):
         parser = cli_parser.build_group_parser()

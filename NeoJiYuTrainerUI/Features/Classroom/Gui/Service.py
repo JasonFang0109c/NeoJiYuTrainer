@@ -685,6 +685,7 @@ class ClassroomService:
         self._remote_allow_all = False
         self._guard = None
         self._guard_sessions = []
+        classroom.set_window_session(None)
         try:
             result = classroom.force_stop_guard(sessions)
         except Exception as error:

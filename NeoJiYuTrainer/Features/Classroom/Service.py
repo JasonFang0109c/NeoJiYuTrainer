@@ -149,6 +149,7 @@ def write_host_ini(data_dir=None):
     values = (
         ("AutoIncludeFullWindow", options["include_fullscreen"]),
         ("AllowGbTop", options["allow_top"]),
+        ("HideBlackScreen", options["hide_black_screen"]),
         ("CKInterval", interval),
     )
     lines = ["[JTSettings]"]
@@ -380,7 +381,9 @@ def set_topmost(enabled, data_dir=None):
     pid = student_pid()
     active = _require_session(pid)
     if Native.available() and Native.running():
-        Native.topmost(enabled)
+        actual = Native.topmost(enabled)
+        if enabled and not actual:
+            raise RuntimeError("没有可置顶的广播窗口，请先刷新课堂窗口")
     else:
         windows.dll_set_topmost(
             active,
@@ -433,19 +436,19 @@ def read_password(force=False):
     if not Native.available():
         return {
             "password": "",
-            "source": "knock" if force else "plain",
+            "source": "knock" if force else "auto",
             "error": Native.missing_message(),
         }
     text = Native.password(bool(force))
     if text:
         return {
             "password": text,
-            "source": "knock" if force else "plain",
+            "source": "knock" if force else "auto",
             "error": "",
         }
     return {
         "password": "",
-        "source": "knock" if force else "plain",
+        "source": "knock" if force else "auto",
         "error": "没有读到解锁密码",
     }
 
@@ -660,7 +663,10 @@ def guard_status(pid=None):
     if not target:
         return {"pid": 0, "loaded": False, "heartbeat": None}
     name = "GuardX86.dll" if guard.is_32bit(target) else "GuardX64.dll"
-    loaded = bool(guard._module_base(target, name))
+    try:
+        loaded = bool(guard._module_base(target, name))
+    except (OSError, RuntimeError):
+        loaded = False
     heartbeat = None
     if loaded:
         try:

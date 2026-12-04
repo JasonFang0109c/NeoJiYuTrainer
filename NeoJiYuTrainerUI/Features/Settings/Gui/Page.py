@@ -133,6 +133,7 @@ class SettingsPage(Page):
             themes.index(current) if current in themes else 2
         )
         self.theme_box.setMinimumWidth(180)
+        self.theme_box.setToolTip("颜色模式仅本次运行有效，重启后恢复浅色")
         self.theme_box.currentIndexChanged.connect(self._select_theme)
         theme_row.addWidget(self.theme_box)
         theme_card.body.addLayout(theme_row)
@@ -360,8 +361,8 @@ class SettingsPage(Page):
     ADVANCED_SWITCHES = (
         (
             "auto_force_kill",
-            "不客气模式",
-            "操作失败时直接清除极域相关进程，不建议使用",
+            "爆破时同时结束学生端",
+            "只在手动点“爆破注入端”时让注入端直接结束学生端，不会在后台自动触发",
         ),
         (
             "show_tray_icon",

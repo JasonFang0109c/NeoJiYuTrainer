@@ -145,6 +145,19 @@ def install(directory):
     return target
 
 
+def close():
+    """关闭 faulthandler 与 Fatal.log 句柄，供删除数据目录前调用。"""
+    global _fatal_stream, _fatal_dir
+    with contextlib.suppress(Exception):
+        faulthandler.disable()
+    stream = _fatal_stream
+    _fatal_stream = None
+    _fatal_dir = None
+    if stream is not None:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
 def _patch_excepthook():
     """在 ``sys.excepthook`` 链上追加崩溃报告。"""
     previous = sys.excepthook

@@ -55,13 +55,28 @@ def scan(start, end, progress=None, cancel=None):
         ValueError: 起止地址格式不对或不在同一网段。
     """
     runtime.debug("局域网扫描", "开始扫描", "范围：%s - %s" % (start, end))
-    result = scanner.scan(start, end, progress=progress, cancel=cancel)
+    progress_state = {"done": 0}
+
+    def track(done, total):
+        progress_state["done"] = int(done)
+        if progress is not None:
+            progress(done, total)
+
+    result = scanner.scan(start, end, progress=track, cancel=cancel)
     cancelled = bool(cancel is not None and cancel.is_set())
+    result["completed"] = (
+        progress_state["done"] if cancelled else int(result.get("total") or 0)
+    )
     runtime.debug(
         "局域网扫描",
         "扫描结束",
-        "地址：%d；在线：%d；取消：%s"
-        % (result["total"], len(result["hosts"]), "是" if cancelled else "否"),
+        "地址：%d；完成：%d；在线：%d；取消：%s"
+        % (
+            result["total"],
+            result["completed"],
+            len(result["hosts"]),
+            "是" if cancelled else "否",
+        ),
     )
     return result
 

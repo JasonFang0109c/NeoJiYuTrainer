@@ -99,7 +99,15 @@ class WindowService:
         window = self.window
         raw = window.settings.value(WINDOW_MATERIAL_SETTINGS_KEY, None)
         legacy = normalize_switch(window.settings.value(MICA_SETTINGS_KEY, None), None)
-        return normalize_window_material(raw, legacy)
+        material = normalize_window_material(raw, legacy)
+        if window_material_available(material):
+            return material
+        window.logs.warning(
+            "设置",
+            "当前系统不支持已保存的窗口材质，已回退纯色",
+            "材质：%s" % material,
+        )
+        return MATERIAL_SOLID
 
     def _load_theme_accent(self):
         """读取主题色设置，配置缺失或无法识别时用默认蓝色。"""
@@ -195,12 +203,16 @@ class WindowService:
         """
         window = self.window
         material = normalize_window_material(material)
+        if not window_material_available(material):
+            # 启动路径可能带着旧配置里的 mica/acrylic 进来，统一回退纯色，
+            # 避免 Windows 10 上把背景刷成透明却没有实际材质。
+            material = MATERIAL_SOLID
+        window.window_material = material
         dark_theme = isDarkTheme()
         # 主题切换会启动一段底色动画，动画终点按切换前的材质计算，可能在
         # 这里设好底色之后又把窗口刷回透明，必须先停掉再改色。
         window.backgroundColorAni.stop()
         # 云母与亚克力互斥，先统一关掉库的云母开关，避免系统 backdrop 叠在亚克力上。
-        window.blur_enabled = material != MATERIAL_SOLID
         window.setMicaEffectEnabled(False)
         if material == MATERIAL_SOLID:
             clear_material(window)
@@ -376,6 +388,7 @@ class WindowService:
                 % (window.settings.file_name(), window.settings.status()),
             )
             window.close_behavior = previous
+            window.pages["settings"].set_close_behavior(previous)
             window._notify("设置保存失败", "无法写入设置文件", "错误")
             return
         window.logs.info(

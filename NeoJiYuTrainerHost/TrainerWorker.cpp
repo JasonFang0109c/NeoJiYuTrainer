@@ -75,6 +75,7 @@ void TrainerWorkerInternal::InitSettings()
     setAutoIncludeFullWindow = settings->GetSettingBool(L"AutoIncludeFullWindow");
     setCkInterval = currentApp->GetSettings()->GetSettingInt(L"CKInterval", 3100);
     setAllowGbTop = settings->GetSettingBool(L"AllowGbTop", false);
+    setHideBlackScreen = settings->GetSettingBool(L"HideBlackScreen", true);
     if (setCkInterval < 1000 || setCkInterval > 10000)
         setCkInterval = 3000;
 
@@ -1317,6 +1318,8 @@ bool TrainerWorkerInternal::SetFakeFull(bool fk)
 {
     // 上游 SwitchFakeFull 只允许在极域锁屏/锁键时进入假全屏；这里改成
     // 幂等的“设置”语义，界面重复点同一个状态不会来回翻转。
+    if (fk && _CurrentBroadcastWnd == nullptr)
+        return false;
     if (fk == _FakeFull)
         return _FakeFull;
     if (fk && !_StudentMainRunningLock)
@@ -1516,9 +1519,12 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
             // 黑屏窗固定成工具窗并隐藏：清掉任务栏按钮位，确保 NOACTIVATE 置位。
             SetWindowLong(hWnd, GWL_EXSTYLE,
                           (oldLong & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE);
-            SetWindowPos(hWnd, 0, 20, 20, 90, 150,
-                         SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
-            ShowWindow(hWnd, SW_HIDE);
+            if (setHideBlackScreen)
+            {
+                SetWindowPos(hWnd, 0, 20, 20, 90, 150,
+                             SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
+                ShowWindow(hWnd, SW_HIDE);
+            }
         }
     }
     // Un top

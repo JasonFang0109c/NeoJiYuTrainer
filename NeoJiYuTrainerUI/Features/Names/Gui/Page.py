@@ -205,8 +205,11 @@ class AliasPage(Page):
                 action = "已修改备注「%s」" % name
         except (OSError, ValueError) as error:
             message = str(error)
-            self.name_input.setError("备注名" in message)
-            self.address_input.setError("IP" in message or "地址" in message)
+            name_error = "备注名" in message
+            self.name_input.setError(name_error)
+            self.address_input.setError(
+                not name_error and ("IP" in message or "地址" in message)
+            )
             self._set_status(message, error=True)
             self._log(
                 "warning",

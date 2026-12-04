@@ -560,3 +560,16 @@ class WindowsProcessTests(OfflineCase):
         self.assertTrue(outcome["success"])
         self.assertTrue(outcome["gone"])
         self.assertIn("已经退出", outcome["output"])
+
+    def test_spawn_treats_shell_execute_above_32_as_success(self):
+        with patch.object(student_service, "_shell_execute", return_value=42):
+            result = student_service._spawn(r"C:\Mythware\StudentMain.exe")
+        self.assertTrue(result["success"])
+        self.assertEqual(result["code"], 0)
+
+    def test_spawn_reports_shell_execute_error_code(self):
+        with patch.object(student_service, "_shell_execute", return_value=5):
+            result = student_service._spawn(r"C:\Mythware\StudentMain.exe")
+        self.assertFalse(result["success"])
+        self.assertEqual(result["code"], 5)
+        self.assertIn("错误码 5", result["output"])

@@ -51,15 +51,20 @@ def run_file_transfer(arguments):
         "路径：%s；端口：%s；发送端：%s；超时：%s 秒"
         % (paths, arguments.p, arguments.file_ip or "自动检测", arguments.file_timeout),
     )
-    result = transfer_file(
-        arguments.ip,
-        arguments.p,
-        paths[0],
-        listen_ip=arguments.file_ip,
-        timeout=arguments.file_timeout,
-        report=lambda message: cli_log.report(message, "文件传送"),
-        paths=paths,
-    )
+    try:
+        result = transfer_file(
+            arguments.ip,
+            arguments.p,
+            paths[0],
+            listen_ip=arguments.file_ip,
+            timeout=arguments.file_timeout,
+            report=lambda message: cli_log.report(message, "文件传送"),
+            paths=paths,
+        )
+    except KeyboardInterrupt:
+        print("已取消文件传送", flush=True)
+        log.info("文件传送已取消", "文件传送", "目标：%s" % arguments.ip)
+        return 130
     log.debug(
         "文件传送完成",
         "文件传送",

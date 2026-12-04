@@ -869,7 +869,12 @@ class GuardSession:
         """
         self.process = RemoteProcess(self.pid, self.inject_mode)
         module_name = Path(self.dll_path).name
-        self.module = _module_base(self.pid, module_name)
+        try:
+            self.module = _module_base(self.pid, module_name)
+        except (OSError, RuntimeError):
+            self.process.close()
+            self.process = None
+            raise
         if not self.module:
             self.process.close()
             self.process = None

@@ -25,6 +25,11 @@ from qfluentwidgets import (
 
 from NeoJiYuTrainer.Features.Classroom.Data import DEFAULT_GUARD_FLAGS
 from NeoJiYuTrainer.Features.Classroom.Service import student_pid
+from NeoJiYuTrainer.Features.Logs.Data import (
+    DEFAULT_LOG_LEVEL,
+    LOG_LEVELS,
+    normalize_log_level,
+)
 from NeoJiYuTrainer.Features.Settings.Data import (
     ANTIVIRUS_DRIVER_SETTINGS_KEY,
     AUTO_FORCE_KILL_SETTINGS_KEY,
@@ -34,6 +39,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     DEFAULT_CLOSE_BEHAVIOR,
     DEFAULT_HOTKEY_FAKE_FULL,
     DEFAULT_HOTKEY_SHOW_HIDE,
+    DEFAULT_THEME_ACCENT,
     DEFAULT_WINDOW_MATERIAL,
     DISABLE_DRIVER_SETTINGS_KEY,
     DISABLE_WATCHDOG_SETTINGS_KEY,
@@ -42,6 +48,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     INJECT_MASTER_HELPER_SETTINGS_KEY,
     INJECT_MODE_SETTINGS_KEY,
     INJECT_PROC_HELPER_SETTINGS_KEY,
+    LOG_LEVEL_SETTINGS_KEY,
     MATERIAL_SOLID,
     SELF_PROTECT_SETTINGS_KEY,
     SHOW_TRAY_ICON_SETTINGS_KEY,
@@ -51,6 +58,7 @@ from NeoJiYuTrainer.Features.Settings.Service import (
     advanced_options,
     portable_settings,
 )
+from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir, portable_log_path
 from NeoJiYuTrainer.System.Windows import AntiVirus as antivirus
 from NeoJiYuTrainer.System.Windows import Relaunch
@@ -198,7 +206,21 @@ class MainWindow(FluentWindow):
         self.connection_state = ConnectionState(alias_store, parent=self)
         self.alias_store = self.connection_state.aliases
         self.alias_store.changed.connect(self._aliases_changed)
-        self.logs = LogStore(self, log_path=portable_log_path(self.data_dir))
+        try:
+            saved_level = self.settings.value(LOG_LEVEL_SETTINGS_KEY, None)
+            log_level = (
+                None if saved_level is None else normalize_log_level(saved_level)
+            )
+        except ValueError:
+            log_level = None
+        if log_level is not None and log_level not in LOG_LEVELS:
+            # 正常版设置文件里如果残留 DEBUG，按界面可选等级回落，不恢复低等级日志。
+            log_level = None
+        self.logs = LogStore(
+            self,
+            log_path=portable_log_path(self.data_dir),
+            minimum_level=log_level,
+        )
         self._configure_file_logging()
         self.setWindowTitle(APP_NAME)
         # 组件库把三个窗口按钮顶对齐在 48 像素标题栏里，补上等分留白才居中。
@@ -207,7 +229,6 @@ class MainWindow(FluentWindow):
         )
         self.setWindowIcon(app_icon())
         self._setup_tray()
-        self.blur_enabled = False
         self.window_material = self._load_window_material()
         self.apply_window_material(self.window_material)
         self.theme_accent = self._load_theme_accent()
@@ -413,17 +434,37 @@ class MainWindow(FluentWindow):
         self._register_hotkeys()
         self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
 
+    def _apply_tray_setting(self, enabled):
+        """运行中切换系统托盘图标，并同步关闭行为。"""
+        self.enable_tray = bool(enabled)
+        if self.enable_tray:
+            if self.tray_icon is None:
+                self._setup_tray()
+            return
+        self._remove_tray()
+        self.close_behavior = CLOSE_BEHAVIOR_QUIT
+        self.pages["settings"].set_close_behavior(CLOSE_BEHAVIOR_QUIT)
+
     def _driver_action(self, action, pid=0):
         """处理设置页的内核驱动操作。"""
         try:
             if action == "start":
                 if not os.path.exists(str(self._driver_path())):
                     raise OSError("驱动文件不存在，请先构建原生组件")
-                self._driver_session = DriverSession()
-                self._driver_session.install()
-                self._driver_session.open()
-                self._driver_session.protect(os.getpid())
-                status = self._driver_session.status()
+                session = DriverSession()
+                try:
+                    session.install()
+                    session.open()
+                    session.protect(os.getpid())
+                except (OSError, ValueError):
+                    # 安装到一半失败时不要留下半初始化会话，否则后续自保护
+                    # 会误以为驱动已经启用。
+                    with contextlib.suppress(OSError):
+                        session.close()
+                        session.uninstall()
+                    raise
+                self._driver_session = session
+                status = session.status()
                 self.pages["settings"].set_driver_status(
                     "已启用，保护 %d 个进程，回调=%s"
                     % (status.protected_count, status.callback_active),
@@ -436,6 +477,9 @@ class MainWindow(FluentWindow):
                     self._driver_session.close()
                     self._driver_session.uninstall()
                     self._driver_session = None
+                else:
+                    # 本次没有创建会话时也要按服务真实状态尝试清理上次残留。
+                    DriverSession().uninstall()
                 self.pages["settings"].set_driver_status(
                     "已停止并卸载驱动服务。", False
                 )
@@ -526,10 +570,13 @@ class MainWindow(FluentWindow):
             self.logs.error(
                 "设置", "高级配置保存失败", str(result.get("message") or settings_key)
             )
+            self.pages["settings"].set_advanced(self.advanced)
             self._notify("设置保存失败", "无法写入设置文件", "错误")
             return
         self.advanced[key] = value
         self.logs.info("设置", "高级配置已更新", "%s：%s" % (settings_key, value))
+        if key == "show_tray_icon":
+            self._apply_tray_setting(bool(value))
         if key == "top_most":
             self.setWindowFlag(Qt.WindowStaysOnTopHint, bool(value))
             self.show()
@@ -884,15 +931,9 @@ class MainWindow(FluentWindow):
     def toggle_local_student(self):
         return self._student_service.toggle_local_student()
 
-    def start_local_student(self):
-        return self._student_service.start_local_student()
-
     @Slot(object)
     def _start_student_finished(self, results):
         return self._student_service._start_student_finished(results)
-
-    def stop_local_student(self):
-        return self._student_service.stop_local_student()
 
     def _stop_student_finished(self, results):
         return self._student_service._stop_student_finished(results)
@@ -1040,6 +1081,8 @@ class MainWindow(FluentWindow):
                     or resolved == Path.cwd().resolve()
                 ):
                     raise OSError("拒绝删除非数据目录路径：%s" % resolved)
+                # Fatal.log 由 faulthandler 长期持有，Windows 上不关句柄删不掉。
+                Crash.close()
                 shutil.rmtree(resolved)
         except OSError as error:
             self.logs.log_path = log_path
@@ -1056,8 +1099,17 @@ class MainWindow(FluentWindow):
         self.connection_state.reset()
         self.logs.clear(persist=False)
         self.settings = portable_settings(self.data_dir)
+        self.advanced = advanced_options(self.data_dir)
         self.close_behavior = DEFAULT_CLOSE_BEHAVIOR
         self.first_close_prompt_shown = False
+        self.show_hide_hotkey = DEFAULT_HOTKEY_SHOW_HIDE
+        self.fake_full_hotkey = DEFAULT_HOTKEY_FAKE_FULL
+        self.theme_accent = DEFAULT_THEME_ACCENT
+        self._window_service.apply_theme_accent(self.theme_accent)
+        self.pages["settings"].set_theme_accent(self.theme_accent)
+        self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
+        self.pages["settings"].set_advanced(self.advanced)
+        self._register_hotkeys()
         # 设置文件已删除，窗口材质与窗口位置一并回到默认状态。
         self.window_material = DEFAULT_WINDOW_MATERIAL
         self.apply_window_material(self.window_material)
@@ -1067,12 +1119,13 @@ class MainWindow(FluentWindow):
         self.pages["settings"].set_close_behavior(DEFAULT_CLOSE_BEHAVIOR)
         if self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable():
             self._setup_tray()
-        self.logs.info(
+        self.logs.warning(
             "关于",
             "本地数据已清除",
             "目录：%s；关闭行为已恢复默认托盘模式；本次运行文件日志暂停"
             % self.data_dir,
         )
+        self.logs.set_level(DEFAULT_LOG_LEVEL)
         self._notify("数据已清除", "已删除 Data 文件夹并恢复默认设置", "成功")
 
     @Slot()

@@ -182,9 +182,14 @@ public:
         FakeFull(fk);
     }
     bool SetFakeFull(bool fk);
-    void ApplyTopmost(bool fk)
+    bool ApplyTopmost(bool fk)
     {
+        if (_CurrentBroadcastWnd == nullptr)
+        {
+            return false;
+        }
         ManualTop(fk);
+        return true;
     }
     // 对应上游 TIMER_CK 触发的那次 RunCk，界面点“立即修复”也走这里。
     bool ResolveWindows()
@@ -232,6 +237,7 @@ private:
 
     bool setAllowGbTop = false;
     bool setAutoIncludeFullWindow = false;
+    bool setHideBlackScreen = true;
     int setCkInterval = 3100;
     int screenWidth, screenHeight;
     bool gbFullManual = false;

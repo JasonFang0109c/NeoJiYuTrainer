@@ -86,7 +86,7 @@ def run_from_cmd(arguments):
         group = getattr(arguments, "group", "")
         command = getattr(arguments, "command", "")
         if group == "classroom":
-            if command == "student":
+            if command in ("student", "endstudent"):
                 return student_cli.run_student_command(arguments)
             return classroom_cli.run_command(arguments)
         if group == "names":
@@ -152,4 +152,6 @@ def main(argv=None):
         return code
     finally:
         runtime.set_sink(None)
+        if cli_log.LOG.storage_error:
+            print("[-] %s" % cli_log.LOG.storage_error, file=sys.stderr)
         cli_log.configure(None)

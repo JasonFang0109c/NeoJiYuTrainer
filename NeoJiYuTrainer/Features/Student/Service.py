@@ -273,6 +273,15 @@ def _kernel_outcome(pid, creation, report, fallback=None):
             "forced": True,
             "gone": True,
         }
+    if not requested:
+        return {
+            "pid": pid,
+            "code": 1,
+            "output": "内核驱动不可用，未发出强杀请求",
+            "success": False,
+            "forced": False,
+            "gone": False,
+        }
     return {
         "pid": pid,
         "code": 0 if gone else 1,
@@ -350,7 +359,25 @@ def _terminate(entry, report=None):
     # 后两种在失败时按阶梯继续往下走，保证结果尽力而为。
     mode = kill_mode()
     if mode == KILL_MODE_KERNEL:
-        outcome = _kernel_outcome(pid, creation, report)
+        kernel_outcome = _kernel_outcome(pid, creation, report)
+        kernel_outcome["pid"] = pid
+        if kernel_outcome.get("success"):
+            return kernel_outcome
+        # 驱动缺失/被拦截时不能只报“已请求”，继续走用户态尽力结束。
+        outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
+        if not outcome.get("success"):
+            nt_outcome = nt_terminate_process(pid, creation, 1, FORCED_TIMEOUT)
+            if nt_outcome.get("success"):
+                outcome = nt_outcome
+        if outcome.get("success"):
+            outcome["output"] = "内核强杀未成功（%s），已改用用户态结束" % (
+                kernel_outcome.get("output") or "驱动不可用"
+            )
+        else:
+            outcome["output"] = "%s；用户态结束也失败：%s" % (
+                kernel_outcome.get("output") or "驱动不可用",
+                outcome.get("output") or "未知原因",
+            )
         outcome["pid"] = pid
         return outcome
     outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
@@ -462,7 +489,14 @@ def stop_student_processes(pids=None, report=None, guardian=True):
     """
     everything = find_student_processes()
     if pids is None:
-        targets = everything
+        # 只默认结束真身或占用 4705 的进程；同名冒牌进程需要 --pid 显式指定。
+        targets = [
+            item
+            for item in everything
+            if item.get("genuine") or STUDENT_PORT in item.get("ports", ())
+        ]
+        if not targets:
+            raise RuntimeError("本机没有可结束的学生端真身进程")
     else:
         wanted = []
         for value in pids:
@@ -647,7 +681,7 @@ def _shell_execute(path):
     双击一致，也避免当前进程退出时把它一起带走。
 
     Returns:
-        int: 0 表示成功，其它值为 ``ShellExecuteW`` 返回的错误码。
+        int: 大于 32 表示成功；0 到 32 是 ``ShellExecuteW`` 的错误码。
     """
     import ctypes
     from ctypes import wintypes
@@ -662,7 +696,9 @@ def _shell_execute(path):
         ctypes.c_int,
     ]
     shell32.ShellExecuteW.restype = ctypes.c_void_p
-    value = shell32.ShellExecuteW(None, "open", str(path), None, None, 1)
+    value = shell32.ShellExecuteW(
+        None, "open", str(path), None, str(Path(path).parent), 1
+    )
     return int(value or 0)
 
 
@@ -670,7 +706,8 @@ def _spawn(exe_path):
     """以独立进程启动学生端，返回启动结果。"""
     if sys.platform == "win32":
         error = _shell_execute(exe_path)
-        if error == 0:
+        # ShellExecuteW 的返回值大于 32 才表示成功，0~32 是错误码。
+        if int(error or 0) > 32:
             return {
                 "path": str(exe_path),
                 "pid": 0,

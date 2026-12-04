@@ -41,6 +41,14 @@ class RuntimeTests(unittest.TestCase):
         Runtime.set_sink(None)
         Runtime.info("测试", "dropped")
 
+    def test_sink_decides_threshold_instead_of_static_level(self):
+        received = []
+        Runtime.set_sink(lambda level, *args: received.append(level))
+        # 正常版构建的静态阈值是 WARNING，但界面把等级调到 INFO 后，
+        # 核心模块的 INFO 记录仍应交给接收方。
+        Runtime.info("测试", "visible")
+        self.assertEqual(received, ["INFO"])
+
 
 class CliLogTests(unittest.TestCase):
     def tearDown(self):

@@ -81,7 +81,12 @@ class FileService:
         """后台展开完成：并入列表并按同步版本的规则提示结果。"""
         window = self.window
         page = window.pages["file"]
-        count, size = page.add_entries(entries)
+        try:
+            count, size = page.add_entries(entries)
+        except ValueError as error:
+            window.logs.error(CATEGORIES["file"], "无法添加待传送文件", str(error))
+            window._notify("无法添加文件", str(error), "错误")
+            return
         if not count:
             window.logs.info(
                 CATEGORIES["file"],
@@ -221,7 +226,7 @@ class FileService:
                 label,
                 files_service.format_size(result["size"]),
             )
-        page.footer.set_status(message)
+        page.footer.set_result(message)
         window.logs.info(
             CATEGORIES["file"],
             message,
@@ -234,7 +239,7 @@ class FileService:
         window = self.window
         page = window.pages["file"]
         page.reset_progress()
-        page.footer.set_status(message)
+        page.footer.set_result(message)
         window._report_failure(
             CATEGORIES["file"], message, details, ("传送已取消", "文件传送失败")
         )

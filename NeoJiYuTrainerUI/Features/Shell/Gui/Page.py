@@ -7,6 +7,7 @@ from qfluentwidgets import BodyLabel, CaptionLabel, PlainTextEdit, PushButton
 from qfluentwidgets import FluentIcon as FIF
 
 import NeoJiYuTrainer.Features.Shell.Service as shell_service
+from NeoJiYuTrainer.System.Net.Targets import get_ip
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     SectionCard,
     TargetControls,
@@ -96,15 +97,22 @@ class ShellPage(Page):
 
     # ---- 目标 -------------------------------------------------------------
 
-    def target_host(self):
-        """返回当前共享目标的解析结果，没填时为空字符串。"""
+    def _single_target(self):
+        """解析目标并确认只有一个地址，返回 (host, error)。"""
         value = self.state.values["target"].strip()
         if not value:
-            return ""
+            return "", "请先填写目标设备"
         try:
-            return self.state.resolve_target(value)
-        except ValueError:
-            return ""
+            hosts = get_ip(self.state.resolve_target(value))
+        except ValueError as error:
+            return "", str(error)
+        if len(hosts) != 1:
+            return "", "反弹终端一次只能连接一个目标地址"
+        return hosts[0], ""
+
+    def target_host(self):
+        """返回当前共享目标的解析结果，没填时为空字符串。"""
+        return self._single_target()[0]
 
     def udp_port(self):
         """返回共享状态里的学生端 UDP 端口。"""
@@ -117,7 +125,10 @@ class ShellPage(Page):
         if self.server is not None:
             self.stop_listen()
             return
-        host = self.target_host()
+        host, error = self._single_target()
+        if error:
+            self.status.setText(error)
+            return
         server = shell_service.ShellServer(port=0, local_ip=None, target=host or None)
         try:
             server.start()
@@ -160,11 +171,11 @@ class ShellPage(Page):
         if self.server is None:
             self.status.setText("请先开始监听")
             return
-        host = self.target_host()
-        if not host:
+        host, error = self._single_target()
+        if error:
             self.targets.target_input.setError(True)
             self.targets.target_input.segments[-1].setFocus()
-            self.status.setText("请先填写目标设备")
+            self.status.setText(error)
             return
         # 目标可能刚被改过，让回调地址按新目标重新挑选出口网卡。
         self.server.target = host

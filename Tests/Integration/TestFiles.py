@@ -85,6 +85,39 @@ class FilesTests(OfflineCase):
         self.assertEqual(server.error, "文件源在传送期间被截短，目标只收到部分内容")
         self.assertTrue(server.downloaded.is_set())
 
+    def test_native_completion_overrides_earlier_retry_error(self):
+        # curl --retry 成功后 served_count 已完整，之前的瞬时错误码不应再判失败。
+        directory = self.test_root / "retry-success"
+        directory.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        source = directory / "payload.bin"
+        source.write_bytes(b"x" * 1000)
+
+        class _FakeNativeServer:
+            port = 12345
+
+            @staticmethod
+            def status():
+                return {
+                    "requested_stage": 2,
+                    "bytes": 1000,
+                    "error": 2,
+                    "served_count": 1,
+                }
+
+            @staticmethod
+            def close():
+                pass
+
+        with patch(
+            "NeoJiYuTrainer.System.Net.Native.file_server_create",
+            return_value=_FakeNativeServer(),
+        ):
+            server = files_service.FileTransferServer([(source, "payload.bin", 1000)])
+        self.assertFalse(server.poll_native())
+        self.assertEqual(server.error, "")
+        self.assertTrue(server.downloaded.is_set())
+
     def test_file_transfer_supports_multiple_targets(self):
         self.network_guard.stop()
         self.addCleanup(self.network_guard.start)
@@ -203,12 +236,28 @@ class FilesTests(OfflineCase):
                 [directory / "包", directory / "单.txt", directory / "包" / "a.txt"]
             )
             relatives = [relative for _, relative, _ in items]
-            self.assertEqual(relatives, ["包/a.txt", "包/子目录/b.bin", "单.txt"])
-            self.assertEqual([size for _, _, size in items], [1, 2, 1])
+            self.assertEqual(
+                relatives, ["包/a.txt", "包/子目录/b.bin", "单.txt", "a.txt"]
+            )
+            self.assertEqual([size for _, _, size in items], [1, 2, 1, 1])
             with self.assertRaisesRegex(ValueError, "文件夹中没有可传送的文件"):
                 empty = directory / "空"
                 empty.mkdir()
                 files_service.collect_transfer_items([empty])
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_collect_transfer_items_rejects_conflicting_target_paths(self):
+        directory = self.test_root / "conflict"
+        shutil.rmtree(directory, ignore_errors=True)
+        try:
+            for name in ("A", "B"):
+                (directory / name).mkdir(parents=True)
+                (directory / name / "同名.txt").write_text(name, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "同一个目标路径"):
+                files_service.collect_transfer_items(
+                    [directory / "A" / "同名.txt", directory / "B" / "同名.txt"]
+                )
         finally:
             shutil.rmtree(directory, ignore_errors=True)
 

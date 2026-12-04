@@ -1,37 +1,121 @@
-"""设置命令行：查看与修改影响 CLI 行为的 core/app、core/classroom 配置。
+"""设置命令行：查看与修改 CLI 与 GUI 共用的配置。
 
-外观（主题、材质、窗口位置）不在 CLI 暴露，仍由 GUI 管理。设置写入与
-GUI 共用同一份 ``settings.json``。
+外观、快捷键、日志等级与驱动操作与图形界面使用同一份 ``settings.json``；
+设置写入后由 GUI 下次启动时生效，驱动操作则立即执行。
 """
 
 from __future__ import annotations
 
 import json
+import os
+import shutil
+from contextlib import suppress
+from pathlib import Path
 
 from NeoJiYuTrainer.Features.Classroom import Service as classroom
+from NeoJiYuTrainer.Features.Classroom.Data import (
+    INTERVAL_RANGE,
+    SETTINGS_ALLOW_RUN,
+    SETTINGS_ALLOW_TOP,
+    SETTINGS_AUTO_REPAIR,
+    SETTINGS_BAND_ALL_RUN,
+    SETTINGS_GUARD_FLAGS,
+    SETTINGS_HIDE_BLACK_SCREEN,
+    SETTINGS_HIDE_CONTROL_WINDOW,
+    SETTINGS_INCLUDE_FULLSCREEN,
+    SETTINGS_INTERVAL,
+)
+from NeoJiYuTrainer.Features.Logs.Data import (
+    DEFAULT_LOG_LEVEL,
+    LOG_LEVELS,
+    normalize_log_level,
+)
 from NeoJiYuTrainer.Features.Settings.Data import (
+    ANTIVIRUS_DRIVER_SETTINGS_KEY,
     AUTO_FORCE_KILL_SETTINGS_KEY,
     AUTO_GUARD_SETTINGS_KEY,
+    CLOSE_BEHAVIOR_SETTINGS_KEY,
+    DEFAULT_CLOSE_BEHAVIOR,
+    DEFAULT_HOTKEY_FAKE_FULL,
+    DEFAULT_HOTKEY_SHOW_HIDE,
+    DEFAULT_THEME_ACCENT,
+    DEFAULT_TOP_MOST,
+    DEFAULT_WINDOW_MATERIAL,
     DISABLE_DRIVER_SETTINGS_KEY,
     DISABLE_WATCHDOG_SETTINGS_KEY,
+    HOTKEY_FAKE_FULL_SETTINGS_KEY,
+    HOTKEY_SHOW_HIDE_SETTINGS_KEY,
+    INJECT_MASTER_HELPER_SETTINGS_KEY,
     INJECT_MODE_NT_CREATE_THREAD,
     INJECT_MODE_QUEUE_APC,
     INJECT_MODE_REMOTE_THREAD,
     INJECT_MODE_SETTINGS_KEY,
+    INJECT_PROC_HELPER_SETTINGS_KEY,
     KILL_MODE_KERNEL,
     KILL_MODE_NT,
     KILL_MODE_SETTINGS_KEY,
     KILL_MODE_TERMINATE,
+    LOG_LEVEL_SETTINGS_KEY,
     SELF_PROTECT_SETTINGS_KEY,
+    SHOW_TRAY_ICON_SETTINGS_KEY,
+    THEME_ACCENT_SETTINGS_KEY,
+    THEME_ACCENTS,
+    TOP_MOST_SETTINGS_KEY,
+    WINDOW_MATERIAL_SETTINGS_KEY,
+    WINDOW_MATERIALS,
+    normalize_close_behavior,
+    normalize_inject_mode,
+    normalize_kill_mode,
+    normalize_theme_accent,
+    normalize_window_material,
 )
 from NeoJiYuTrainer.Features.Settings.Service import (
     advanced_options,
+    portable_settings,
     save_advanced_option,
 )
+from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
+from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
+from NeoJiYuTrainer.Shared.Paths import portable_data_dir
+from NeoJiYuTrainer.System.Windows.DriverLoader import (
+    DriverSession,
+    default_driver_path,
+    driver_policy_note,
+)
+from NeoJiYuTrainer.System.Windows.Hotkey import parse_hotkey
 
 CATEGORY = "设置"
-ALLOWED_PREFIXES = ("core/app/", "core/classroom/")
+BOOL_KEYS = frozenset(
+    (
+        DISABLE_DRIVER_SETTINGS_KEY,
+        SELF_PROTECT_SETTINGS_KEY,
+        AUTO_FORCE_KILL_SETTINGS_KEY,
+        SHOW_TRAY_ICON_SETTINGS_KEY,
+        DISABLE_WATCHDOG_SETTINGS_KEY,
+        INJECT_MASTER_HELPER_SETTINGS_KEY,
+        INJECT_PROC_HELPER_SETTINGS_KEY,
+        ANTIVIRUS_DRIVER_SETTINGS_KEY,
+        AUTO_GUARD_SETTINGS_KEY,
+        SETTINGS_AUTO_REPAIR,
+        SETTINGS_ALLOW_TOP,
+        SETTINGS_INCLUDE_FULLSCREEN,
+        SETTINGS_HIDE_BLACK_SCREEN,
+        SETTINGS_HIDE_CONTROL_WINDOW,
+        SETTINGS_ALLOW_RUN,
+        SETTINGS_BAND_ALL_RUN,
+    )
+)
+INT_KEYS = frozenset((SETTINGS_INTERVAL, SETTINGS_GUARD_FLAGS))
+KNOWN_KEYS = frozenset(
+    BOOL_KEYS
+    | INT_KEYS
+    | {
+        KILL_MODE_SETTINGS_KEY,
+        INJECT_MODE_SETTINGS_KEY,
+        LOG_LEVEL_SETTINGS_KEY,
+    }
+)
 KILL_MODE_ALIASES = {
     "terminate": KILL_MODE_TERMINATE,
     "nt": KILL_MODE_NT,
@@ -76,36 +160,286 @@ def register(commands, defaults):
     for name, text in (
         ("auto-guard", "启动时自动启用课堂防护"),
         ("disable-watchdog", "禁用防护心跳"),
-        ("auto-force-kill", "自动强杀"),
+        ("auto-force-kill", "爆破注入端时同时结束学生端"),
         ("disable-driver", "禁用内核驱动"),
         ("self-protect", "驱动层自我保护"),
     ):
         setter.add_argument("--" + name, choices=("on", "off"), help=text)
 
+    appearance = commands.add_parser("appearance", help="修改窗口外观与窗口行为")
+    appearance.set_defaults(**dict(defaults))
+    appearance.add_argument("--accent", choices=THEME_ACCENTS, help="主题色")
+    appearance.add_argument("--material", choices=WINDOW_MATERIALS, help="窗口材质")
+    appearance.add_argument(
+        "--close-behavior", choices=("tray", "quit"), help="关闭窗口行为"
+    )
+    appearance.add_argument(
+        "--top-most", choices=("on", "off"), help="主窗口是否始终置顶"
+    )
+
+    hotkey = commands.add_parser("hotkey", help="修改全局快捷键")
+    hotkey.set_defaults(**dict(defaults))
+    hotkey.add_argument("--show-hide", help="快速显示/隐藏窗口，留空表示禁用")
+    hotkey.add_argument("--fake-full", help="紧急全屏，留空表示禁用")
+
+    log_level = commands.add_parser("log-level", help="修改运行日志等级")
+    log_level.set_defaults(**dict(defaults))
+    log_level.add_argument("level", choices=tuple(str(level) for level in LOG_LEVELS))
+
+    driver = commands.add_parser("driver", help="安装、停止驱动或内核强杀")
+    driver.set_defaults(**dict(defaults))
+    driver_actions = driver.add_mutually_exclusive_group(required=True)
+    driver_actions.add_argument("--start", action="store_true", help="安装并启用驱动")
+    driver_actions.add_argument("--stop", action="store_true", help="停止并卸载驱动")
+    driver_actions.add_argument("--kill", type=int, metavar="PID", help="内核强杀进程")
+
+    clear_data = commands.add_parser("clear-data", help="删除本地 Data 数据目录")
+    clear_data.set_defaults(**dict(defaults))
+    clear_data.add_argument("--yes", action="store_true", help="确认删除，不能撤销")
+
+
+def _save_option(key, value):
+    """保存一项设置并打印结果，返回是否成功。"""
+    result = save_advanced_option(key, value)
+    if not result["ok"]:
+        print("[-] %s：%s" % (key, result["message"]))
+        return False
+    cli_log.LOG.info("修改设置", CATEGORY, "%s = %s" % (key, value))
+    print("%s = %s" % (key, value))
+    return True
+
+
+def _run_appearance(arguments):
+    """保存外观与窗口行为设置，GUI 下次启动时生效。"""
+    updates = []
+    if arguments.accent:
+        updates.append(
+            (THEME_ACCENT_SETTINGS_KEY, normalize_theme_accent(arguments.accent))
+        )
+    if arguments.material:
+        updates.append(
+            (
+                WINDOW_MATERIAL_SETTINGS_KEY,
+                normalize_window_material(arguments.material),
+            )
+        )
+    if arguments.close_behavior:
+        updates.append(
+            (
+                CLOSE_BEHAVIOR_SETTINGS_KEY,
+                normalize_close_behavior(arguments.close_behavior),
+            )
+        )
+    if arguments.top_most is not None:
+        updates.append((TOP_MOST_SETTINGS_KEY, arguments.top_most == "on"))
+    if not updates:
+        print("settings appearance 至少需要一个外观选项")
+        return 1
+    for key, value in updates:
+        if not _save_option(key, value):
+            return 1
+    return 0
+
+
+def _run_hotkey(arguments):
+    """保存全局快捷键；空字符串表示禁用。"""
+    updates = []
+    for attr, key in (
+        ("show_hide", HOTKEY_SHOW_HIDE_SETTINGS_KEY),
+        ("fake_full", HOTKEY_FAKE_FULL_SETTINGS_KEY),
+    ):
+        text = getattr(arguments, attr)
+        if text is None:
+            continue
+        text = str(text).strip()
+        if text and parse_hotkey(text) is None:
+            print("[-] 快捷键格式无效：%s；示例：Ctrl+Alt+D" % text)
+            return 1
+        updates.append((key, text))
+    if not updates:
+        print("settings hotkey 至少需要 --show-hide 或 --fake-full")
+        return 1
+    for key, value in updates:
+        if not _save_option(key, value):
+            return 1
+    print("快捷键已保存，GUI 下次启动时生效")
+    return 0
+
+
+def _run_log_level(arguments):
+    """保存运行日志等级。"""
+    if FORCED_LEVEL:
+        print("调试版固定记录 %s 及以上，不能修改日志等级" % FORCED_LEVEL)
+        return 1
+    try:
+        value = str(normalize_log_level(arguments.level))
+    except ValueError as error:
+        print("[-] %s" % error)
+        return 1
+    if not _save_option(LOG_LEVEL_SETTINGS_KEY, value):
+        return 1
+    print("运行日志等级已保存，GUI 下次启动时生效")
+    return 0
+
+
+def _run_driver(arguments):
+    """安装/停止驱动或执行内核强杀。"""
+    try:
+        if arguments.start:
+            path = default_driver_path()
+            if not path.is_file():
+                raise OSError("驱动文件不存在：%s" % path)
+            session = DriverSession()
+            session.install()
+            session.open()
+            session.protect(os.getpid())
+            status = session.status()
+            session.close()
+            print(
+                "已启用驱动：保护 %d 个进程，回调=%s"
+                % (status.protected_count, status.callback_active)
+            )
+        elif arguments.stop:
+            DriverSession().uninstall()
+            print("已停止并卸载驱动服务")
+        else:
+            pid = int(arguments.kill)
+            if pid <= 0:
+                raise ValueError("PID 必须大于 0")
+            session = DriverSession()
+            session.open()
+            session.kill(pid)
+            session.close()
+            print("已通过驱动强杀 PID %d" % pid)
+    except (OSError, ValueError) as error:
+        note = driver_policy_note()
+        print("[-] %s%s" % (error, "（%s）" % note if note else ""))
+        return 1
+    return 0
+
+
+def _run_clear_data(arguments):
+    """删除本地 Data 目录，对应 GUI 设置页的“清除数据”。"""
+    target = portable_data_dir()
+    if not target.exists():
+        print("数据目录不存在：%s" % target)
+        return 0
+    resolved = target.resolve()
+    if resolved == Path(resolved.anchor) or resolved == Path.cwd().resolve():
+        print("[-] 拒绝删除非数据目录路径：%s" % resolved)
+        return 1
+    if not arguments.yes:
+        print("将删除数据目录：%s" % resolved)
+        print("设备备注、设置与运行日志都会丢失，此操作不能撤销；确认请加 --yes")
+        return 1
+    # Windows 上已打开的日志句柄会阻止删除，先关掉命令行日志；之后不再写日志。
+    with suppress(OSError):
+        cli_log.LOG.close()
+    Crash.close()
+    try:
+        shutil.rmtree(resolved)
+    except OSError as error:
+        print("[-] 清除数据失败：%s" % error)
+        return 1
+    print("已清除数据目录：%s" % resolved)
+    return 0
+
+
+def _normalize_set_value(key, raw):
+    """按设置键校验并规范化通用 set 的值。"""
+    if key == KILL_MODE_SETTINGS_KEY:
+        text = str(raw).strip()
+        return normalize_kill_mode(KILL_MODE_ALIASES.get(text.casefold(), text))
+    if key == INJECT_MODE_SETTINGS_KEY:
+        text = str(raw).strip()
+        return normalize_inject_mode(INJECT_MODE_ALIASES.get(text.casefold(), text))
+    if key == LOG_LEVEL_SETTINGS_KEY:
+        level = normalize_log_level(raw)
+        if level not in LOG_LEVELS:
+            raise ValueError("正常版本只支持 INFO、WARNING、ERROR")
+        return str(level)
+    value = _parse_value(raw)
+    if key in BOOL_KEYS:
+        if not isinstance(value, bool):
+            raise ValueError("%s 需要 on/off（或 true/false）" % key)
+        return value
+    if key in INT_KEYS:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("%s 需要整数" % key)
+        if key == SETTINGS_INTERVAL:
+            if not INTERVAL_RANGE[0] <= value <= INTERVAL_RANGE[1]:
+                raise ValueError("看护间隔必须在 %d-%d 秒之间" % INTERVAL_RANGE)
+        elif not 0 <= value <= 15:
+            raise ValueError("guard_flags 必须在 0-15 之间")
+        return value
+    raise ValueError("未知设置键：%s" % key)
+
 
 def run_command(arguments):
     """执行设置查看或修改。"""
     if arguments.command == "show":
+        store = portable_settings()
+        advanced = advanced_options()
+        advanced.pop("top_most", None)
         values = {
-            "advanced": advanced_options(),
+            "advanced": advanced,
             "classroom": classroom.load_options(),
+            "log_level": FORCED_LEVEL
+            or store.value(LOG_LEVEL_SETTINGS_KEY, str(DEFAULT_LOG_LEVEL)),
+            "gui": {
+                "theme/accent": store.value(
+                    THEME_ACCENT_SETTINGS_KEY, DEFAULT_THEME_ACCENT
+                ),
+                "window/material": store.value(
+                    WINDOW_MATERIAL_SETTINGS_KEY, DEFAULT_WINDOW_MATERIAL
+                ),
+                "window/close_behavior": store.value(
+                    CLOSE_BEHAVIOR_SETTINGS_KEY, DEFAULT_CLOSE_BEHAVIOR
+                ),
+                "window/top_most": store.value(TOP_MOST_SETTINGS_KEY, DEFAULT_TOP_MOST),
+                "hotkey/show_hide": store.value(
+                    HOTKEY_SHOW_HIDE_SETTINGS_KEY, DEFAULT_HOTKEY_SHOW_HIDE
+                ),
+                "hotkey/fake_full": store.value(
+                    HOTKEY_FAKE_FULL_SETTINGS_KEY, DEFAULT_HOTKEY_FAKE_FULL
+                ),
+            },
         }
         if arguments.json:
             _print_json(values)
             return 0
         for name, value in values["advanced"].items():
+            if name == "top_most":
+                continue
             print("%-28s %s" % ("core/app/" + name, value))
         for name, value in values["classroom"].items():
             print("%-28s %s" % ("core/classroom/" + name, value))
+        print("%-28s %s" % (LOG_LEVEL_SETTINGS_KEY, values["log_level"]))
+        for name, value in values["gui"].items():
+            print("%-28s %s" % ("gui/" + name, value))
         return 0
+    if arguments.command == "clear-data":
+        return _run_clear_data(arguments)
+    if arguments.command == "appearance":
+        return _run_appearance(arguments)
+    if arguments.command == "hotkey":
+        return _run_hotkey(arguments)
+    if arguments.command == "log-level":
+        return _run_log_level(arguments)
+    if arguments.command == "driver":
+        return _run_driver(arguments)
 
     updates = []
     if arguments.key:
-        if not any(arguments.key.startswith(prefix) for prefix in ALLOWED_PREFIXES):
-            raise RuntimeError("只允许修改 core/app/ 与 core/classroom/ 下的设置")
+        if arguments.key not in KNOWN_KEYS:
+            raise RuntimeError(
+                "未知设置键：%s；可先用 settings show 查看可用键" % arguments.key
+            )
         if arguments.value is None:
             raise RuntimeError("settings set 需要同时提供键和值")
-        updates.append((arguments.key, _parse_value(arguments.value)))
+        updates.append(
+            (arguments.key, _normalize_set_value(arguments.key, arguments.value))
+        )
     for attr, key in (
         ("kill_mode", KILL_MODE_SETTINGS_KEY),
         ("inject_mode", INJECT_MODE_SETTINGS_KEY),

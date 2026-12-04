@@ -170,9 +170,7 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
     case WM_APP + 7:
         return (g_hostWorker && g_hostWorker->SetFakeFull(wParam != 0)) ? 1 : 0;
     case WM_APP + 8:
-        if (g_hostWorker)
-            g_hostWorker->ApplyTopmost(wParam != 0);
-        return 1;
+        return (g_hostWorker && g_hostWorker->ApplyTopmost(wParam != 0)) ? 1 : 0;
     case WM_APP + 9:
     {
         if (!g_hostWorker)

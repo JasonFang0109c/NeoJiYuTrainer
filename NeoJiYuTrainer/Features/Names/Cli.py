@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 from NeoJiYuTrainer.Features.Names.Service import DeviceAliasService
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
@@ -48,6 +49,10 @@ def run_command(arguments):
     """执行设备备注子命令。"""
     service = DeviceAliasService()
     command = arguments.command
+    if service.load_error:
+        print("[-] %s" % service.load_error, file=sys.stderr)
+        if service.readonly:
+            return 1
     if command == "list":
         items = [
             {"name": name, "address": address} for name, address in service.items()

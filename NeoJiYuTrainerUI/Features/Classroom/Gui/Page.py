@@ -665,7 +665,13 @@ class ClassroomPasswordPage(ClassroomPane):
         if password:
             self.password_label.setText(password)
             self.password_label.setStyleSheet("color: %s;" % tone_color("ok").name())
-            source = "注册表明文" if result.get("source") == "plain" else "Knock1 解密"
+            source = (
+                "注册表明文"
+                if result.get("source") == "plain"
+                else "注册表（明文或 Knock1 自动）"
+                if result.get("source") == "auto"
+                else "Knock1 解密"
+            )
             self.password_detail.setText("来源：%s；只读，不修改注册表。" % source)
             self.copy_password_button.setEnabled(True)
         else:

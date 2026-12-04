@@ -45,8 +45,8 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `classroom guard` | 课堂防护 | 启动/停止/查看防护，调整四个防护位与 BandAllRunOp，爆破注入端或解除 TDNetFilter |
 | `classroom password` | 破解极域的密码 | 读取学生端保存的解锁/卸载密码，必要时强制按 Knock1 解密 |
 | `names list/add/update/remove/resolve` | 设备备注 | 管理备注名；`remote` 各命令的 `-ip` 也可直接写备注名 |
-| `logs tail/export` | 运行日志 | 只读查看日志末尾，或按等级/分类/关键词导出 |
-| `settings show/set` | 设置 | 查看或修改影响 CLI 的 `core/app` 与 `core/classroom` 配置 |
+| `logs tail/export/clear/delete` | 运行日志 | 查看 / 导出日志，清空日志或按等级、分类、关键词删除记录 |
+| `settings show/set/appearance/hotkey/log-level/driver/clear-data` | 设置 | 查看与修改 `core`/`gui` 配置、外观、快捷键、日志等级，安装/停止驱动或内核强杀，以及清除本地数据 |
 
 ### 常见疑问
 
@@ -61,7 +61,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | --- | --- |
 | `JiYuTrainer` | 课堂助手、课堂防护与广播窗口右键菜单所依据的窗口处理规则、反监视/防控制 Hook 思路、远程命令确认流程和内核强杀思路；命令行通过 `classroom window/guard/password` 使用这些能力 |
 | `Jiyu_udp_attack` | 文本消息（`remote message`）、远程命令（`remote command`）、重启与关机（`remote device`）的报文结构 |
-| 本程序新增 | 注销（`remote device --logoff`）、蓝屏（`remote device --bluescreen`）、文件传送（`remote file`）、反弹终端（`remote shell`）、局域网扫描（`remote scan`）、课堂助手全部子命令、设备备注、日志查看/导出与设置修改 |
+| 本程序新增 | 注销（`remote device --logoff`）、蓝屏（`remote device --bluescreen`）、文件传送（`remote file`）、反弹终端（`remote shell`）、局域网扫描（`remote scan`）、课堂助手全部子命令、设备备注、日志查看/导出/删除/清空与设置修改 |
 
 来源的 `-e r` / `-e s` 是重发一份固定模板，本程序照旧重发同一份模板；来源的 `-e nc` 依赖外网脚本与 `powercat`，本程序的 `remote shell` 自己起脚本服务。
 
@@ -144,8 +144,8 @@ start /wait NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Hello"
 | `classroom guard` | `classroom guard --start`、`classroom guard --status`、`classroom guard --block-terminate on` |
 | `classroom password` | `classroom password`、`classroom password --force-knock` |
 | `names` | `names list`、`names add 讲台机 192.168.1.10`、`names resolve 讲台机` |
-| `logs` | `logs tail -n 50 --level ERROR`、`logs export --file out.log` |
-| `settings` | `settings show --json`、`settings set --kill-mode kernel` |
+| `logs` | `logs tail -n 50 --level ERROR`、`logs export --file out.log`、`logs clear --yes` |
+| `settings` | `settings show --json`、`settings set --kill-mode kernel`、`settings driver --start` |
 | `remote message` | `remote message -ip 192.168.1.10 -msg "下课了"` |
 | `remote file` | `remote file -ip 192.168.1.10 --file 报告.pdf` |
 | `remote device` | `remote device -ip 192.168.1.10 --shutdown` |
@@ -203,6 +203,8 @@ start /wait NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Hello"
 | `--shutdown` | 开关 | — | 关闭目标电脑，重发来源项目里那份固定的关机报文 |
 | `--logoff` | 开关 | — | 注销目标当前登录用户，通过远程命令执行 `shutdown /l` |
 | `--bluescreen` | 开关 | — | 触发目标蓝屏，通过远程命令启用关机特权并调用 `NtRaiseHardError` |
+| `-l N` | 整数 | `1` | 发送轮数，与文本消息、远程命令一致 |
+| `-t N` | 秒（可小数） | `22` | 两轮之间的等待秒数，仅多轮发送时生效 |
 
 debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出载荷做法与报文条数。
 
@@ -218,8 +220,11 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | --- | --- | --- | --- |
 | `-ip ADDRESS` | 地址 | 无 | 目标地址，与其它 `remote` 子命令共用同一套参数 |
 | `-p PORT` | 整数 | `4705` | 目标学生端 UDP 端口，连接命令通过它下发 |
+| `--keep-listening` | 开关 | 关 | 目标断开后继续监听等待重新连回，Ctrl+C 结束 |
+| `--retry-command N` | 整数 | `1` | 连接命令最多下发几次，UDP 丢包时可重试 |
+| `--retry-interval SECONDS` | 秒 | `2` | 两次重发连接命令之间的等待时间 |
 
-子命令本身就会启动反弹终端：先在本机随机空闲端口启动 TCP 终端监听和仅提供启动脚本的临时 HTTP 服务，再通过远程命令让目标下载脚本并连回来，连上后逐条输入命令。本机回连地址按目标地址自动挑选出口网卡，监听端口由系统分配，两者都不再提供单独开关；连接命令要挤进单条远程命令的 163 个 UTF-16 单元里，因此地址与端口都由程序自己挑选。目标是窗口化的 EXE 时，程序会把标准输入重新绑定到控制台，交互与在源码里运行一致。
+子命令本身就会启动反弹终端：先在本机随机空闲端口启动 TCP 终端监听和仅提供启动脚本的临时 HTTP 服务，再通过远程命令让目标下载脚本并连回来，连上后逐条输入命令。本机回连地址按目标地址自动挑选出口网卡，监听端口由系统分配，两者都不再提供单独开关；连接命令要挤进单条远程命令的 163 个 UTF-16 单元里，因此地址与端口都由程序自己挑选。默认下发一次连接命令，目标断开后结束；加 `--keep-listening` 可在断开后继续监听，`--retry-command` 可在 UDP 丢包时重发连接命令。目标是窗口化的 EXE 时，程序会把标准输入重新绑定到控制台，交互与在源码里运行一致。
 
 ### remote scan（局域网扫描）
 
@@ -227,8 +232,9 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | --- | --- | --- | --- |
 | `--start ADDRESS` | 地址 | 无 | 起始地址，例如 `192.168.1.1`；不写时按本机地址补全前三段、末段从 1 开始 |
 | `--end ADDRESS` | 地址 | 无 | 结束地址，例如 `192.168.1.254`；不写时末段到 254。与 `--start` 前三段必须相同 |
+| `-ip ADDRESS` | 地址 | 无 | 可选目标地址或备注名：起止地址都不写时按这块网卡的 /24 推导扫描范围 |
 
-扫描用 ARP 请求逐台询问，只有同处一个网段、能通过二层直接回应的主机才会出现在结果里，跨路由的网段扫不出来。每台主机结果形如 `[+] 192.168.1.10 AA-BB-CC-DD-EE-FF`，末尾打印扫描总数与在线台数；扫描期间每 16 台打印一次进度。只做查询，不改动目标。
+扫描用 ARP 请求逐台询问，只有同处一个网段、能通过二层直接回应的主机才会出现在结果里，跨路由的网段扫不出来。给了 `-ip` 而没给起止地址时，会按目标所在网卡推导整个 `/24`；每台主机结果形如 `[+] 192.168.1.10 AA-BB-CC-DD-EE-FF`，末尾打印扫描总数与在线台数；扫描期间每 16 台打印一次进度。只做查询，不改动目标。
 
 ### classroom student（启停学生端）
 
@@ -312,8 +318,11 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--category NAME` | 字符串 | 全部 | 按功能分类过滤，例如 `重放攻击`、`课堂防护` |
 | `--grep TEXT` | 字符串 | 无 | 关键词过滤 |
 | `--file PATH` | 路径 | 必填 | `logs export` 的导出目标 |
+| `--yes` | 开关 | 关 | `logs clear` / `logs delete` 的确认开关 |
 
-只读：删除与清空仍留给图形界面，避免命令行误删用户数据。
+删除与清空是不可撤销操作，必须显式加 `--yes`；`logs delete` 还要求至少给出
+`--level`、`--category`、`--grep` 之一，避免误删全部记录。要清空全部日志请用
+`logs clear --yes`。
 
 ### settings（设置）
 
@@ -328,8 +337,22 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--auto-force-kill on/off` | 选项 | 不改 | 自动强杀 |
 | `--disable-driver on/off` | 选项 | 不改 | 禁用内核驱动 |
 | `--self-protect on/off` | 选项 | 不改 | 驱动层自我保护 |
+| `--accent system/blue/orange` | 选项 | 不改 | 主题色，GUI 下次启动生效 |
+| `--material mica/acrylic/solid` | 选项 | 不改 | 窗口材质，GUI 下次启动生效 |
+| `--close-behavior tray/quit` | 选项 | 不改 | 关闭窗口时托盘还是退出 |
+| `--top-most on/off` | 选项 | 不改 | 主窗口是否始终置顶 |
+| `--show-hide TEXT` | 字符串 | 不改 | 快速显示/隐藏全局热键，留空表示禁用 |
+| `--fake-full TEXT` | 字符串 | 不改 | 紧急全屏全局热键，留空表示禁用 |
+| `LEVEL` | 选项 | 不改 | `settings log-level`，GUI 运行日志等级 |
+| `--start/--stop/--kill PID` | 选项 | 无 | `settings driver` 安装启用、停止卸载或内核强杀 |
+| `--yes` | 开关 | 关 | `settings clear-data` 的确认开关，会删除整个 Data 目录 |
 
-外观（主题、材质、窗口位置）不在命令行开放，仍由图形界面管理。设置写入与 GUI 共用同一份 `settings.json`。
+设置写入与 GUI 共用同一份 `settings.json`。外观、快捷键与日志等级在命令行
+写入后由 GUI 下次启动生效；驱动操作与清除数据会立即执行，需要管理员权限或
+显式 `--yes`。`settings clear-data` 会删除整个 Data 目录，不能撤销；GUI 的
+“卸载软件”会停止当前进程里的防护与驱动并在退出后删除 EXE，属于 GUI 生命周期
+操作，命令行不提供，仍请在 GUI 设置页执行。主题深浅模式（浅色/深色/跟随系统）
+本身不持久化，仍由 GUI 当前会话控制。
 
 ### 从旧命令迁移
 
@@ -544,7 +567,7 @@ CLI 模式按目标逐个启动本机 HTTP 文件服务，向目标发送随机�
 
 CLI 模式也会写运行日志，文件是数据目录下 `Log/Cli.log`，与 GUI 的 `Log/Runtime.log` 分开，两个模式可以同时运行、各写各的文件。数据目录与 GUI 相同：EXE 所在目录下的 `data`，源码运行时位于项目根目录。
 
-- 没有等级开关，按构建变体的默认等级写入：正常版本写 `WARNING` 与 `ERROR`（图形界面里调低到 `INFO` 只影响界面自身的日志，命令行始终按默认等级落盘），`NeoJiYuTrainer_Debug.exe` 从 `DEBUG` 起记录。调试版本除了参数摘要，还会记录发送目标与轮次、UDP 送达判定、本机出口地址、文件服务的下载字节与重试、反弹终端连回/断开、扫描进度、课堂防护注入与卸载、驱动 `sc.exe` 返回码等细节；正常版本只保留警告与错误。启动参数摘要不包含消息或命令正文，但其他调试日志可能包含命令内容或文件路径，请谨慎保存和分享。
+- 没有针对 `Cli.log` 的等级开关，按构建变体的默认等级写入：正常版本写 `WARNING` 与 `ERROR`（图形界面里调低到 `INFO` 只影响界面自身的日志，命令行始终按默认等级落盘），`NeoJiYuTrainer_Debug.exe` 从 `DEBUG` 起记录。`settings log-level` 修改的是 GUI 的 `Runtime.log` 阈值，由 GUI 下次启动生效。调试版本除了参数摘要，还会记录发送目标与轮次、UDP 送达判定、本机出口地址、文件服务的下载字节与重试、反弹终端连回/断开、扫描进度、课堂防护注入与卸载、驱动 `sc.exe` 返回码等细节；正常版本只保留警告与错误。启动参数摘要不包含消息或命令正文，但其他调试日志可能包含命令内容或文件路径，请谨慎保存和分享。
 - 只查帮助或版本号（`-h`、`--help`、`-V`、`--version`，包括子命令帮助）不会创建数据目录，也不写日志：旧日志迁移也推迟到真正开始执行命令之后，这类调用没有副作用，不留下空目录与只有一行的日志文件。
 - 格式与 GUI 日志一致，可以直接用同一个查看器阅读：`2026-11-04 13:29:10.527 [10440] [MainThread] DEBUG   NeoJiYuTrainer.Start.Cli.log_arguments:31 - [命令行] 命令行参数`，多行内容以缩进续行写入。
 - 文件在本次运行期间保持打开，每条记录写入后刷新文件缓冲，命令结束时关闭句柄。单个文件超过 5 MB 后改名为 `Cli.log.1`，只保留一个备份，长期运行不会无限占盘。

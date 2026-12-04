@@ -1,14 +1,18 @@
-"""运行日志命令行：查看末尾与导出，不修改日志。
+"""运行日志命令行：查看、导出、删除与清空日志。
 
-只读命令对应图形界面“运行日志”页的查看与导出；删除/清空仍留在 GUI，
-避免命令行误删用户数据。日志格式与 ``Shared/Logs`` 一致。
+对应图形界面“运行日志”页的查看、导出、删除选中与清空操作。删除和清空是
+不可撤销的文件操作，命令行必须显式加 ``--yes`` 才会执行；日志仍按界面与
+命令行各自的文件分开处理。
 """
 
 from __future__ import annotations
 
+import sys
 from collections import deque
+from contextlib import suppress
 from pathlib import Path
 
+from NeoJiYuTrainer.Features.Logs.Data import LOG_HEADER_RE
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Paths import portable_cli_log_path, portable_log_path
 
@@ -22,7 +26,7 @@ def _log_path(source):
 
 
 def _matches(line, level, category, grep):
-    """按等级、分类与关键词过滤一行日志。"""
+    """按等级、分类与关键词过滤一条日志的头部。"""
     if level and (" %-7s " % level) not in line:
         return False
     if category and ("[%s]" % category) not in line:
@@ -30,8 +34,45 @@ def _matches(line, level, category, grep):
     return not (grep and grep.casefold() not in line.casefold())
 
 
+def _iter_blocks(handle):
+    """把日志文件切成“头部 + 续行”的块，避免过滤时丢掉多行详情。"""
+    block = []
+    for raw in handle:
+        line = raw.rstrip("\n")
+        if LOG_HEADER_RE.match(line):
+            if block:
+                yield block
+            block = [line]
+        elif block:
+            block.append(line)
+        elif line.strip():
+            # 旧日志或手工追加的内容没有标准头部，也当成独立块处理。
+            block = [line]
+    if block:
+        yield block
+
+
+def _matching_blocks(path, level, category, grep):
+    """按条件产出匹配的日志块。"""
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        for block in _iter_blocks(handle):
+            if _matches(block[0], level, category, grep):
+                yield block
+
+
+def _write_blocks(path, blocks):
+    """把日志块写回文件；保持每条记录之间一个换行。"""
+    text = "\n".join("\n".join(block) for block in blocks)
+    path.write_text(text + ("\n" if blocks else ""), encoding="utf-8")
+
+
+def _print_blocks(blocks):
+    for block in blocks:
+        print("\n".join(block))
+
+
 def register(commands, defaults):
-    """注册 logs tail/export。"""
+    """注册 logs 分组的全部子命令。"""
     tail = commands.add_parser("tail", help="查看日志末尾")
     tail.set_defaults(**dict(defaults))
     tail.add_argument("-n", "--lines", dest="limit", type=int, default=50, help="行数")
@@ -48,37 +89,134 @@ def register(commands, defaults):
     export.add_argument("--category", help="只导出指定功能分类")
     export.add_argument("--grep", help="关键词过滤")
 
+    clear = commands.add_parser("clear", help="清空日志文件")
+    clear.set_defaults(**dict(defaults))
+    clear.add_argument("--source", choices=("runtime", "cli"), default="runtime")
+    clear.add_argument("--yes", action="store_true", help="确认清空，不能撤销")
+
+    delete = commands.add_parser("delete", help="按条件删除日志记录")
+    delete.set_defaults(**dict(defaults))
+    delete.add_argument("--source", choices=("runtime", "cli"), default="runtime")
+    delete.add_argument("--level", choices=LEVELS, help="只删除指定等级")
+    delete.add_argument("--category", help="只删除指定功能分类")
+    delete.add_argument("--grep", help="只删除包含关键词的记录")
+    delete.add_argument("--yes", action="store_true", help="确认删除，不能撤销")
+
+
+def _run_tail(path, arguments):
+    limit = max(1, int(arguments.limit))
+    blocks = deque(
+        _matching_blocks(path, arguments.level, arguments.category, arguments.grep),
+        maxlen=limit,
+    )
+    _print_blocks(blocks)
+    cli_log.LOG.debug(
+        "查看日志",
+        CATEGORY,
+        "文件：%s；条数：%d；等级：%s；分类：%s"
+        % (
+            path,
+            len(blocks),
+            arguments.level or "全部",
+            arguments.category or "全部",
+        ),
+    )
+    return 0
+
+
+def _run_export(path, arguments):
+    blocks = list(
+        _matching_blocks(path, arguments.level, arguments.category, arguments.grep)
+    )
+    target = Path(arguments.file).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _write_blocks(target, blocks)
+    print("已导出 %d 条到 %s" % (len(blocks), target))
+    cli_log.LOG.info("导出日志", CATEGORY, "目标：%s；条数：%d" % (target, len(blocks)))
+    return 0
+
+
+def _run_clear(path, arguments):
+    if not arguments.yes:
+        print("将清空日志文件：%s" % path)
+        print("此操作不能撤销；确认请加 --yes")
+        return 1
+    _write_blocks(path, [])
+    backup = Path(str(path) + ".1")
+    with suppress(OSError):
+        backup.unlink(missing_ok=True)
+    print("已清空日志文件：%s" % path)
+    return 0
+
+
+def _delete_in_file(path, arguments):
+    """按条件删除一个日志文件里的匹配块，返回删除数量。"""
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        blocks = list(_iter_blocks(handle))
+    removed = [
+        block
+        for block in blocks
+        if _matches(block[0], arguments.level, arguments.category, arguments.grep)
+    ]
+    if not removed:
+        return 0
+    kept = [
+        block
+        for block in blocks
+        if not _matches(block[0], arguments.level, arguments.category, arguments.grep)
+    ]
+    _write_blocks(path, kept)
+    return len(removed)
+
+
+def _run_delete(path, arguments):
+    if not any((arguments.level, arguments.category, arguments.grep)):
+        print("logs delete 至少需要 --level、--category 或 --grep 之一")
+        print("要清空全部日志请使用 logs clear --yes")
+        return 1
+    files = [
+        candidate for candidate in (path, Path(str(path) + ".1")) if candidate.is_file()
+    ]
+    if not arguments.yes:
+        total = sum(
+            sum(
+                1
+                for _ in _matching_blocks(
+                    candidate,
+                    arguments.level,
+                    arguments.category,
+                    arguments.grep,
+                )
+            )
+            for candidate in files
+        )
+        if not total:
+            print("没有匹配的日志记录")
+            return 0
+        print("将删除 %d 条日志记录，此操作不能撤销" % total)
+        print("确认请加 --yes")
+        return 1
+    removed = sum(_delete_in_file(candidate, arguments) for candidate in files)
+    if not removed:
+        print("没有匹配的日志记录")
+        return 0
+    print("已删除 %d 条日志记录：%s" % (removed, path))
+    return 0
+
 
 def run_command(arguments):
-    """执行日志查看或导出。"""
+    """执行日志查看、导出、删除或清空。"""
     path = _log_path(arguments.source)
     if not path.is_file():
         print("[-] 日志文件不存在：%s" % path)
         return 1
-    limit = max(1, int(arguments.limit)) if arguments.command == "tail" else None
-    lines = deque(maxlen=limit)
-    with path.open("r", encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            if _matches(line, arguments.level, arguments.category, arguments.grep):
-                lines.append(line.rstrip("\n"))
     if arguments.command == "tail":
-        for line in lines:
-            print(line)
-        cli_log.LOG.debug(
-            "查看日志",
-            CATEGORY,
-            "文件：%s；行数：%d；等级：%s；分类：%s"
-            % (
-                path,
-                len(lines),
-                arguments.level or "全部",
-                arguments.category or "全部",
-            ),
-        )
-        return 0
-    target = Path(arguments.file).expanduser()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
-    print("已导出 %d 行到 %s" % (len(lines), target))
-    cli_log.LOG.info("导出日志", CATEGORY, "目标：%s；行数：%d" % (target, len(lines)))
-    return 0
+        return _run_tail(path, arguments)
+    if arguments.command == "export":
+        return _run_export(path, arguments)
+    if arguments.command == "clear":
+        return _run_clear(path, arguments)
+    if arguments.command == "delete":
+        return _run_delete(path, arguments)
+    print("[-] 未知日志命令：%s" % arguments.command, file=sys.stderr)
+    return 1

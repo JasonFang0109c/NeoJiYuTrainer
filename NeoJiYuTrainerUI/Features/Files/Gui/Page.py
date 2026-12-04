@@ -114,7 +114,6 @@ class FilePage(Page):
         self.tree.setColumnWidth(2, 220)
         self.tree.hoverItemChanged.connect(self._hover_item_changed)
         self.tree.itemChanged.connect(self._item_changed)
-        self.tree.itemClicked.connect(self._item_clicked)
         self.tree.itemExpanded.connect(lambda item: self._sync_ancestors(item))
         self.tree.itemCollapsed.connect(lambda item: self._sync_ancestors(item))
         self.tree.itemExpanded.connect(lambda item: header.position_checkbox())
@@ -146,12 +145,18 @@ class FilePage(Page):
         """把已展开的 (路径, 相对路径, 大小) 条目并入列表，重复项忽略。"""
         current = list(self.items)
         states = self._check_states()
-        existing = {relative.casefold() for _, relative, _ in current}
+        existing = {relative.casefold(): str(path) for path, relative, _ in current}
         added = []
         for path, relative, size in entries:
-            if relative.casefold() in existing:
+            key = relative.casefold()
+            previous = existing.get(key)
+            if previous is not None:
+                if previous != str(path):
+                    raise ValueError(
+                        "两个不同的文件会传到同一个目标路径：%s" % relative
+                    )
                 continue
-            existing.add(relative.casefold())
+            existing[key] = str(path)
             current.append((path, relative, size))
             added.append((path, relative, size))
         if not added:
@@ -404,13 +409,6 @@ class FilePage(Page):
         while parent is not None:
             self._sync_folder_state(parent)
             parent = parent.parent()
-
-    def _item_clicked(self, item, column):
-        if column != 0:
-            # 只有第 0 列会改复选状态；点击名称/大小不需要重算勾选统计。
-            return
-        # 复选状态变化由 itemChanged -> _item_changed 统一更新统计；
-        # 行点击本身不改变勾选，不需要再排队一次全树遍历。
 
     def _item_changed(self, item, column):
         if self._syncing or column != 0:
