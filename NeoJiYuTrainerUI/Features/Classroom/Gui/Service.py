@@ -464,7 +464,7 @@ class ClassroomService:
         self.window.logs.debug(CATEGORY, message)
 
     def cancel_guard_action(self):
-        """请求停止处理剩余防护会话；当前远程调用仍会等自身超时。"""
+        """请求停止处理剩余防护会话；正在等待的远程调用会被立即中断。"""
         event = self._guard_cancel
         if event is None or event.is_set():
             return
