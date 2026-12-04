@@ -3,6 +3,7 @@
 import os
 import socket
 import sys
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -21,6 +22,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INTERVAL,
 )
+from NeoJiYuTrainerUI.Features.Classroom.Gui import Service as classroom_ui_service
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
     ClassroomGuardPage,
     ClassroomPasswordPage,
@@ -313,6 +315,41 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertEqual(self.password_page.password_label.text(), "123456")
         self.views.set_snapshot(_snapshot([_window()]))
         self.assertEqual(self.page.table.rowCount(), 1)
+
+
+class GuardTaskTests(unittest.TestCase):
+    """课堂防护后台动作的进度与取消路径。"""
+
+    class _Session:
+        def __init__(self):
+            self.denied = 0
+            self.stopped = 0
+
+        def deny_remote_all(self):
+            self.denied += 1
+
+        def stop(self):
+            self.stopped += 1
+
+    def test_stop_task_reports_progress_for_each_session(self):
+        sessions = [self._Session(), self._Session()]
+        messages = []
+        result = classroom_ui_service._guard_stop_task(sessions, report=messages.append)
+        self.assertTrue(result["guard_stopped"])
+        self.assertFalse(result["cancelled"])
+        self.assertEqual(result["done"], 2)
+        self.assertEqual([item.stopped for item in sessions], [1, 1])
+        self.assertIn("1/2", messages[0])
+        self.assertIn("2/2", messages[1])
+
+    def test_stop_task_stops_before_next_session_after_cancel(self):
+        event = threading.Event()
+        event.set()
+        sessions = [self._Session(), self._Session()]
+        result = classroom_ui_service._guard_stop_task(sessions, cancel_event=event)
+        self.assertTrue(result["cancelled"])
+        self.assertEqual(result["done"], 0)
+        self.assertEqual([item.stopped for item in sessions], [0, 0])
 
 
 if __name__ == "__main__":

@@ -1148,7 +1148,7 @@ class MainWindow(FluentWindow):
         self.logs.info("设置", "开始卸载软件")
         if self._classroom_service.guard_active:
             with contextlib.suppress(Exception):
-                self._classroom_service.stop_guard()
+                self._classroom_service.stop_guard(blocking=True)
         if self._driver_session is not None:
             with contextlib.suppress(Exception):
                 self._driver_session.unprotect(os.getpid())

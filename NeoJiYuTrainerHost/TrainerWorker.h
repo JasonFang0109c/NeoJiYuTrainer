@@ -89,25 +89,9 @@ public:
     {
         return false;
     }
-    virtual DWORD GetStudentMainPid()
-    {
-        return 0;
-    }
     virtual void* RunOperation(TrainerWorkerOp op)
     {
         return nullptr;
-    }
-    virtual bool SwitchFakeFull()
-    {
-        return false;
-    }
-    virtual bool FindProcess(LPCWSTR processName, DWORD* outPid)
-    {
-        return false;
-    }
-    virtual bool KillProcess(DWORD pid, bool force)
-    {
-        return false;
     }
 
     virtual bool Kill(bool autoWork = false)
