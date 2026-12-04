@@ -328,7 +328,7 @@ class GuardTaskTests(unittest.TestCase):
         def deny_remote_all(self):
             self.denied += 1
 
-        def stop(self):
+        def stop(self, cancel_event=None):
             self.stopped += 1
 
     def test_stop_task_reports_progress_for_each_session(self):

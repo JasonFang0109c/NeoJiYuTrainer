@@ -59,65 +59,6 @@ public:
         return NULL;
     }
 };
-class TrainerWorker
-{
-public:
-    TrainerWorker()
-    {
-    }
-    virtual ~TrainerWorker()
-    {
-    }
-
-    virtual void Init()
-    {
-    }
-    virtual void UpdateScreenSize()
-    {
-    }
-    virtual void InitSettings()
-    {
-    }
-
-    virtual void Start()
-    {
-    }
-    virtual void Stop()
-    {
-    }
-    virtual bool Running()
-    {
-        return false;
-    }
-    virtual void* RunOperation(TrainerWorkerOp op)
-    {
-        return nullptr;
-    }
-
-    virtual bool Kill(bool autoWork = false)
-    {
-        return false;
-    }
-    virtual bool Rerun(bool autoWork = false)
-    {
-        return false;
-    }
-
-    virtual void SetUpdateInfoCallback(TrainerWorkerCallback* callback)
-    {
-    }
-    virtual void HandleMessageFromVirus(LPCWSTR buf)
-    {
-    }
-    virtual void SendMessageToVirus(LPCWSTR buf)
-    {
-    }
-    virtual bool AppointStudentMainLocation(LPCWSTR fullPath)
-    {
-        return false;
-    }
-};
-
 #ifdef JTEXPORT
 
 struct IncorrectStudentMainFilterData
@@ -126,7 +67,7 @@ struct IncorrectStudentMainFilterData
     bool checked;
 };
 
-class TrainerWorkerInternal : public TrainerWorker
+class TrainerWorkerInternal
 {
 public:
     TrainerWorkerInternal();

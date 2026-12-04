@@ -61,29 +61,43 @@ def _guard_start_task(flags, data_dir, report=None):
     return classroom.start_guard(flags, data_dir)
 
 
+def _guard_progress(action, index, total, started):
+    """生成“第 X/Y 条 + 百分比 + 预计剩余”的进度文本。"""
+    completed = max(0, index - 1)
+    percent = 0 if total <= 0 else completed * 100 // total
+    elapsed = time.monotonic() - started
+    text = "%s %d/%d（%d%%" % (action, index, total, percent)
+    if completed > 0 and total > completed:
+        eta = elapsed / completed * (total - completed)
+        text += "，预计剩余 %.1f 秒" % eta
+    return text + "）…"
+
+
 def _guard_stop_task(sessions, report=None, cancel_event=None):
     """后台任务包装：逐条停止并卸载课堂防护。"""
     total = len(sessions)
+    started = time.monotonic()
     for index, item in enumerate(sessions, 1):
         if cancel_event is not None and cancel_event.is_set():
             return {"guard_stopped": True, "cancelled": True, "done": index - 1}
         if report:
-            report("正在停止防护会话 %d/%d…" % (index, total))
+            report(_guard_progress("正在停止防护会话", index, total, started))
         item.deny_remote_all()
-        item.stop()
+        item.stop(cancel_event)
     return {"guard_stopped": True, "cancelled": False, "done": total}
 
 
 def _guard_boom_task(sessions, report=None, cancel_event=None):
     """后台任务包装：逐条通知注入端退出。"""
     total = len(sessions)
+    started = time.monotonic()
     boomed = 0
     for index, item in enumerate(sessions, 1):
         if cancel_event is not None and cancel_event.is_set():
             return {"boomed": boomed, "cancelled": True, "done": index - 1}
         if report:
-            report("正在通知注入端 %d/%d…" % (index, total))
-        if item.boom():
+            report(_guard_progress("正在通知注入端", index, total, started))
+        if item.boom(cancel_event):
             boomed += 1
     return {"boomed": boomed, "cancelled": False, "done": total}
 
@@ -91,14 +105,15 @@ def _guard_boom_task(sessions, report=None, cancel_event=None):
 def _guard_force_stop_task(sessions, report=None, cancel_event=None):
     """后台任务包装：逐条爆破并强制卸载注入端。"""
     total = len(sessions)
+    started = time.monotonic()
     boomed = 0
     stopped = 0
     for index, item in enumerate(sessions, 1):
         if cancel_event is not None and cancel_event.is_set():
             break
         if report:
-            report("正在强制卸载会话 %d/%d…" % (index, total))
-        if item.force_stop():
+            report(_guard_progress("正在强制卸载会话", index, total, started))
+        if item.force_stop(cancel_event):
             boomed += 1
         stopped += 1
     return {

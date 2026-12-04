@@ -9,6 +9,7 @@ import contextlib
 import ctypes
 import struct
 import sys
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,7 @@ PAGE_READWRITE = 0x04
 FILE_MAP_WRITE = 0x0002
 FILE_MAP_READ = 0x0004
 WAIT_TIMEOUT = 0x00000102
+WAIT_FAILED = 0xFFFFFFFF
 TH32CS_SNAPMODULE = 0x00000008
 TH32CS_SNAPMODULE32 = 0x00000010
 TH32CS_SNAPTHREAD = 0x00000004
@@ -612,6 +614,7 @@ class RemoteProcess:
     def __init__(self, pid, inject_mode=None):
         self.pid = int(pid)
         self.inject_mode = normalize_inject_mode(inject_mode)
+        self.cancel_event = None
         self.handle = _kernel32().OpenProcess(
             PROCESS_CREATE_THREAD
             | PROCESS_VM_OPERATION
@@ -642,8 +645,17 @@ class RemoteProcess:
         退出码只有 32 位，不能承载 x64 模块基址，只能在判断成败时用。
         """
         kernel32 = _kernel32()
-        if kernel32.WaitForSingleObject(thread, REMOTE_TIMEOUT_MS) == WAIT_TIMEOUT:
-            raise RuntimeError("远程线程执行超时")
+        deadline = time.monotonic() + REMOTE_TIMEOUT_MS / 1000.0
+        while True:
+            result = kernel32.WaitForSingleObject(thread, 100)
+            if result != WAIT_TIMEOUT:
+                break
+            if self.cancel_event is not None and self.cancel_event.is_set():
+                raise RuntimeError("操作已取消")
+            if time.monotonic() >= deadline:
+                raise RuntimeError("远程线程执行超时")
+        if result == WAIT_FAILED:
+            raise ctypes.WinError(ctypes.get_last_error())
         code = wintypes.DWORD()
         if not kernel32.GetExitCodeThread(thread, ctypes.byref(code)):
             raise ctypes.WinError(ctypes.get_last_error())
@@ -954,15 +966,23 @@ class GuardSession:
             return None
         return self.heartbeat.read()
 
-    def boom(self):
+    def _set_cancel_event(self, cancel_event):
+        """把取消事件交给远程调用；None 表示不取消。"""
+        if self.process is not None:
+            self.process.cancel_event = cancel_event
+
+    def boom(self, cancel_event=None):
         """让注入的 DLL 走失联自杀路径（模拟与桌面端失去联系）。"""
+        self._set_cancel_event(cancel_event)
+        if cancel_event is not None and cancel_event.is_set():
+            return False
         if self.process is None or not self.module:
             return False
         return bool(
             self.process.call_export(self.module, self.dll_path, "JiyuGuardBoom")
         )
 
-    def force_stop(self):
+    def force_stop(self, cancel_event=None):
         """强制卸载：先让 DLL 自杀退出，再卸钩子并释放模块。
 
         与 :meth:`stop` 的差别是每一步都单独吞掉异常。目标进程卡死、DLL
@@ -972,16 +992,19 @@ class GuardSession:
         Returns:
             bool: 爆破是否成功通知到 DLL；卸载本身不返回结果。
         """
+        self._set_cancel_event(cancel_event)
+        cancelled = cancel_event is not None and cancel_event.is_set()
         boomed = False
-        with contextlib.suppress(Exception):
-            boomed = self.boom()
-        if self.process is not None and self.module:
+        if not cancelled:
+            with contextlib.suppress(Exception):
+                boomed = self.boom(cancel_event)
+        if not cancelled and self.process is not None and self.module:
             with contextlib.suppress(Exception):
                 self.process.call_export(
                     self.module, self.dll_path, "JiyuGuardUninstall"
                 )
         with contextlib.suppress(Exception):
-            self.stop()
+            self.stop(cancel_event)
         return boomed
 
     def poll_remote(self):
@@ -1016,15 +1039,17 @@ class GuardSession:
         self.channel = None
         runtime.info("课堂防护", "已释放防护会话（未卸载 DLL）", "PID：%d" % self.pid)
 
-    def stop(self):
+    def stop(self, cancel_event=None):
         """卸载钩子、释放 DLL 与共享内存；可重复调用。"""
+        self._set_cancel_event(cancel_event)
+        cancelled = cancel_event is not None and cancel_event.is_set()
         if self.heartbeat is not None:
             self.heartbeat.close()
             self.heartbeat = None
         if self.remote is not None:
             with contextlib.suppress(Exception):
                 self.remote.deny_all()
-        if self.process is not None and self.module:
+        if not cancelled and self.process is not None and self.module:
             with contextlib.suppress(Exception):
                 self.process.call_export(
                     self.module, self.dll_path, "JiyuGuardUninstall"
