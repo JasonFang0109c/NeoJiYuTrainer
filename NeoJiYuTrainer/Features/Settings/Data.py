@@ -96,6 +96,9 @@ AUTO_GUARD_SETTINGS_KEY = "core/app/auto_guard"
 
 DEFAULT_AUTO_GUARD = True
 
+# 运行日志写入阈值；GUI 与命令行共用，默认 INFO。
+LOG_LEVEL_SETTINGS_KEY = "core/app/log_level"
+
 INJECT_MASTER_HELPER_SETTINGS_KEY = "core/app/inject_master_helper"
 
 DEFAULT_INJECT_MASTER_HELPER = False

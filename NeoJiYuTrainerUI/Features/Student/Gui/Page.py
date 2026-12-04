@@ -1,6 +1,6 @@
 """启停学生端页：自动识别本机极域学生端，按状态启动或结束。"""
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QTableWidgetItem
 from qfluentwidgets import BodyLabel, CaptionLabel, PushButton, setFont
@@ -230,6 +230,9 @@ class StudentProcessPage(Page):
             for column, value in enumerate(values):
                 cell = QTableWidgetItem(value)
                 cell.setToolTip(value)
+                if column == 3:
+                    # 显示文本会附加“不可读”或“LibTDMaster”说明，复制时要用原始路径。
+                    cell.setData(Qt.UserRole, item.get("path") or "")
                 if column == 2 and STUDENT_PORT in (item.get("ports") or []):
                     # 4705 被占用就是本页存在的理由，单独标出来。
                     cell.setForeground(tone_color("error"))
@@ -274,7 +277,11 @@ class StudentProcessPage(Page):
                 self._port_probe_summary(),
             )
         else:
-            decoys = [item for item in self.processes if not item.get("genuine")]
+            decoys = [
+                item
+                for item in self.processes
+                if item.get("path") and not item.get("genuine")
+            ]
             if self.port_owner:
                 text = "学生端正在运行（PID %d），已独占 %d 端口" % (
                     self.port_owner,
@@ -320,4 +327,6 @@ class StudentProcessPage(Page):
         item = self.table.item(row, 3)
         if item is not None:
             self.table.selectRow(row)
-            self.rowPathRequested.emit(item.text().split("（", 1)[0])
+            path = item.data(Qt.UserRole)
+            if path:
+                self.rowPathRequested.emit(str(path))

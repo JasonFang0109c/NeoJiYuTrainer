@@ -91,7 +91,7 @@ def _rebind_console_streams():
         if getattr(sys, name) is not None:
             continue
         # 控制台可能已断开，重新打开失败时保持空流即可，不影响后续逻辑。
-        with suppress(OSError):
+        with suppress(OSError, ValueError):
             setattr(
                 sys,
                 name,
@@ -102,7 +102,6 @@ def _rebind_console_streams():
                     encoding=_console_encoding(),
                     errors="replace",
                     buffering=1,
-                    closefd=False,
                 ),
             )
 
@@ -113,10 +112,16 @@ def _silence_streams():
 
     for name in ("stdout", "stderr"):
         if getattr(sys, name) is None:
-            # 空流要一直保留到进程结束，交给解释器关闭。
-            stream = open(  # noqa: SIM115
-                os.devnull, "w", encoding="utf-8", closefd=False
-            )
+            # 空流要一直保留到进程结束，交给解释器关闭；devnull 不可用时
+            # 退回内存流，保证 print 不会因为流为 None 再次失败。
+            try:
+                stream = open(  # noqa: SIM115
+                    os.devnull, "w", encoding="utf-8"
+                )
+            except (OSError, ValueError):
+                import io
+
+                stream = io.StringIO()
             setattr(sys, name, stream)
 
 

@@ -1,15 +1,14 @@
 """核心模块的轻量日志出口。
 
 网络、文件、终端、扫描等业务代码不直接依赖界面或命令行日志对象：这里只
-保存一个回调，界面启动后把它接到 ``LogStore``，命令行接到 ``CliLog``。没有
-接收方时调用开销只有一次阈值判断，发布版默认阈值下 ``DEBUG`` 直接返回。
+保存一个回调，界面启动后把它接到 ``LogStore``，命令行接到 ``CliLog``。阈值
+由接收方决定：界面可以按设置页动态调整，命令行按构建变体固定；没有接收方
+时直接返回。
 """
 
 import sys
 import threading
 from contextlib import suppress
-
-from NeoJiYuTrainer.Shared.Logs.Levels import allows
 
 _sink = None
 _lock = threading.Lock()
@@ -45,8 +44,6 @@ def emit(level, category, message, details="", skip=2):
         details: 附加上下文。
         skip: 计算调用位置时跳过的栈帧数。
     """
-    if not allows(level):
-        return
     sink = _sink
     if sink is None:
         return

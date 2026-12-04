@@ -6,6 +6,7 @@
 
 import contextlib
 import ctypes
+import threading
 import time
 from functools import partial
 
@@ -60,6 +61,76 @@ def _guard_start_task(flags, data_dir, report=None):
     return classroom.start_guard(flags, data_dir)
 
 
+def _guard_progress(action, index, total, started):
+    """生成“第 X/Y 条 + 百分比 + 预计剩余”的进度文本。"""
+    completed = max(0, index - 1)
+    percent = 0 if total <= 0 else completed * 100 // total
+    elapsed = time.monotonic() - started
+    text = "%s %d/%d（%d%%" % (action, index, total, percent)
+    if completed > 0 and total > completed:
+        eta = elapsed / completed * (total - completed)
+        text += "，预计剩余 %.1f 秒" % eta
+    return text + "）…"
+
+
+def _guard_stop_task(sessions, report=None, cancel_event=None):
+    """后台任务包装：逐条停止并卸载课堂防护。"""
+    total = len(sessions)
+    started = time.monotonic()
+    for index, item in enumerate(sessions, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            return {"guard_stopped": True, "cancelled": True, "done": index - 1}
+        if report:
+            report(_guard_progress("正在停止防护会话", index, total, started))
+        item.deny_remote_all()
+        item.stop(cancel_event)
+    return {"guard_stopped": True, "cancelled": False, "done": total}
+
+
+def _guard_boom_task(sessions, report=None, cancel_event=None):
+    """后台任务包装：逐条通知注入端退出。"""
+    total = len(sessions)
+    started = time.monotonic()
+    boomed = 0
+    for index, item in enumerate(sessions, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            return {"boomed": boomed, "cancelled": True, "done": index - 1}
+        if report:
+            report(_guard_progress("正在通知注入端", index, total, started))
+        if item.boom(cancel_event):
+            boomed += 1
+    return {"boomed": boomed, "cancelled": False, "done": total}
+
+
+def _guard_force_stop_task(sessions, report=None, cancel_event=None):
+    """后台任务包装：逐条爆破并强制卸载注入端。"""
+    total = len(sessions)
+    started = time.monotonic()
+    boomed = 0
+    stopped = 0
+    for index, item in enumerate(sessions, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        if report:
+            report(_guard_progress("正在强制卸载会话", index, total, started))
+        if item.force_stop(cancel_event):
+            boomed += 1
+        stopped += 1
+    return {
+        "guard_forced": True,
+        "boomed": boomed,
+        "stopped": stopped,
+        "cancelled": cancel_event is not None and cancel_event.is_set(),
+    }
+
+
+def _netfilter_task(report=None, cancel_event=None):
+    """后台任务包装：解除极域网络过滤驱动。"""
+    if report:
+        report("正在停止并删除 TDNetFilter 服务…")
+    return {"netfilter": classroom.uninstall_net_filter()}
+
+
 class ClassroomService:
     """组织课堂助手页的轮询、动作与设置持久化。"""
 
@@ -74,6 +145,7 @@ class ClassroomService:
         self.options = classroom.load_options(window.data_dir)
         self._probe = None
         self._action = None
+        self._guard_cancel = None
         self._quit = False
         self._fake_full = False
         self._topmost = False
@@ -126,6 +198,7 @@ class ClassroomService:
             page.guardBoomRequested.connect(self.boom_guard)
             page.guardForceStopRequested.connect(self.force_stop_guard)
             page.netFilterRequested.connect(self.uninstall_net_filter)
+            page.guardCancelRequested.connect(self.cancel_guard_action)
         # 只有课堂窗口页负责轮询：它一显示就开始扫描，切走就停。
         views.window.activated.connect(self._start_polling)
         views.window.deactivated.connect(self._stop_polling)
@@ -245,6 +318,7 @@ class ClassroomService:
             return
         self.page.set_busy(True)
         worker.setObjectName("classroom-action")
+        worker.progress.connect(self._action_progress)
         worker.completed.connect(self._action_done)
         worker.failed.connect(self._action_failed)
         worker.finished.connect(lambda w=worker: self._action_finished(w))
@@ -287,9 +361,57 @@ class ClassroomService:
             )
         )
 
+    def _clear_guard_runtime(self):
+        """动作线程完成后清理本进程持有的防护会话与定时器。"""
+        self._guard = None
+        self._guard_sessions = []
+        classroom.set_window_session(None)
+        self._remote_timer.stop()
+        self._heartbeat_timer.stop()
+        self._remote_allow_all = False
+        classroom.Native.detach()
+        self._stop_classroom_host()
+        if self.page is not None:
+            self.page.set_guard_state(False)
+
     def _action_done(self, result):
         """动作完成：更新按钮状态、写日志并刷新列表。"""
         if self._quit or self.page is None:
+            return
+        if result.get("guard_forced") or result.get("guard_stopped"):
+            self._clear_guard_runtime()
+            if result.get("guard_forced"):
+                message = "注入端已强制卸载（爆破 %d 条，处理 %d 条）" % (
+                    result.get("boomed", 0),
+                    result.get("stopped", 0),
+                )
+            else:
+                message = "课堂防护已停止"
+            if result.get("cancelled"):
+                message += "（已取消剩余会话）"
+            self.page.set_busy(False)
+            self.window.logs.info(CATEGORY, message)
+            self.window._notify("课堂助手", message, "成功")
+            self.refresh()
+            return
+        if "boomed" in result:
+            message = "已通知注入端退出（%d 条会话）" % result.get("boomed", 0)
+            if result.get("cancelled"):
+                message += "，已取消剩余会话"
+            self.page.set_busy(False)
+            self.window.logs.info(CATEGORY, message)
+            self.window._notify("课堂助手", message, "成功")
+            return
+        if "netfilter" in result:
+            payload = result.get("netfilter") or {}
+            self.page.set_busy(False)
+            message = payload.get("message") or "操作完成"
+            if payload.get("ok"):
+                self.window.logs.info(CATEGORY, "卸载网络过滤驱动", message)
+                self.window._notify("课堂助手", message, "成功")
+            else:
+                self.window.logs.warning(CATEGORY, "卸载网络过滤驱动失败", message)
+                self.window._notify("课堂助手", message, "警告")
             return
         if "repaired" in result:
             if result["repaired"]:
@@ -332,6 +454,24 @@ class ClassroomService:
         """动作线程结束后释放引用；finished 已表示线程真正停止。"""
         if self._action is worker:
             self._action = None
+            self._guard_cancel = None
+
+    def _action_progress(self, message):
+        """把后台动作的阶段写到课堂防护页。"""
+        if self._quit or self.page is None:
+            return
+        self.page.set_action_status(message)
+        self.window.logs.debug(CATEGORY, message)
+
+    def cancel_guard_action(self):
+        """请求停止处理剩余防护会话；正在等待的远程调用会被立即中断。"""
+        event = self._guard_cancel
+        if event is None or event.is_set():
+            return
+        event.set()
+        if self.page is not None:
+            self.page.set_action_status("正在取消，等待当前会话返回…")
+        self.window.logs.info(CATEGORY, "已请求取消课堂防护操作")
 
     def apply_guard(self, flags):
         """启用课堂防护；已启用时只更新策略位。"""
@@ -621,33 +761,45 @@ class ClassroomService:
             self.page.set_guard_state(False)
         return True
 
-    def stop_guard(self):
-        """停止课堂防护并卸载 DLL。"""
-        if self._guard is None:
+    def stop_guard(self, blocking=False):
+        """停止课堂防护并卸载 DLL；``blocking`` 供卸载流程同步使用。"""
+        if self._guard is None or self._action is not None or self.page is None:
             return
-        session = self._guard_sessions or ([self._guard] if self._guard else [])
+        sessions = self._guard_sessions or ([self._guard] if self._guard else [])
         self._guard = None
         self._guard_sessions = []
         classroom.set_window_session(None)
         self._remote_timer.stop()
+        self._heartbeat_timer.stop()
         self._remote_allow_all = False
-        try:
-            for item in session:
-                item.deny_remote_all()
-            classroom.stop_guard(session)
-        except Exception as error:
-            self.window.logs.error(CATEGORY, "停止课堂防护失败", str(error))
-            self.window._notify("课堂助手", "停止课堂防护失败", "错误")
-        else:
-            self.window.logs.info(CATEGORY, "已停止课堂防护", "")
-            self.window._notify("课堂助手", "课堂防护已停止", "成功")
-        classroom.Native.detach()
-        self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
+        if blocking:
+            try:
+                for item in sessions:
+                    item.deny_remote_all()
+                classroom.stop_guard(sessions)
+            except Exception as error:
+                self.window.logs.error(CATEGORY, "停止课堂防护失败", str(error))
+            classroom.Native.detach()
+            self._stop_classroom_host()
+            return
+        cancel_event = threading.Event()
+        self._guard_cancel = cancel_event
+        self._run_action(
+            TaskWorker(
+                _guard_stop_task,
+                sessions,
+                cancel_event=cancel_event,
+                logs=self.window.logs,
+                category=CATEGORY,
+            )
+        )
 
     def boom_guard(self):
         """通知注入端走失联自杀路径，对应来源调试台的 ``ss``。"""
+        if self._action is not None or self.page is None:
+            return
         sessions = self._guard_sessions or ([self._guard] if self._guard else [])
         if not sessions:
             return
@@ -658,17 +810,22 @@ class ClassroomService:
             "爆破注入端",
         ):
             return
-        try:
-            count = classroom.boom_guard(sessions)
-        except Exception as error:
-            self.window.logs.error(CATEGORY, "爆破注入端失败", str(error))
-            self.window._notify("课堂助手", "爆破注入端失败", "错误")
-            return
-        self.window.logs.info(CATEGORY, "已通知注入端退出", "会话 %d 条" % count)
-        self.window._notify("课堂助手", "已通知注入端退出", "成功")
+        cancel_event = threading.Event()
+        self._guard_cancel = cancel_event
+        self._run_action(
+            TaskWorker(
+                _guard_boom_task,
+                sessions,
+                cancel_event=cancel_event,
+                logs=self.window.logs,
+                category=CATEGORY,
+            )
+        )
 
     def force_stop_guard(self):
         """先爆破再强制卸载，对应来源调试台的 ``uj``。"""
+        if self._action is not None or self.page is None:
+            return
         sessions = self._guard_sessions or ([self._guard] if self._guard else [])
         if not sessions:
             return
@@ -680,33 +837,30 @@ class ClassroomService:
             "强制卸载",
         ):
             return
+        self._guard = None
+        self._guard_sessions = []
+        classroom.set_window_session(None)
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
         self._remote_allow_all = False
-        self._guard = None
-        self._guard_sessions = []
-        try:
-            result = classroom.force_stop_guard(sessions)
-        except Exception as error:
-            self.window.logs.error(CATEGORY, "强制卸载注入端失败", str(error))
-            self.window._notify("课堂助手", "强制卸载注入端失败", "错误")
-            if self.page is not None:
-                self.page.set_guard_state(False)
-            return
-        self.window.logs.info(
-            CATEGORY,
-            "已强制卸载注入端",
-            "爆破 %d 条，处理 %d 条"
-            % (result.get("boomed", 0), result.get("stopped", 0)),
-        )
-        self.window._notify("课堂助手", "注入端已强制卸载", "成功")
-        classroom.Native.detach()
-        self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
+        cancel_event = threading.Event()
+        self._guard_cancel = cancel_event
+        self._run_action(
+            TaskWorker(
+                _guard_force_stop_task,
+                sessions,
+                cancel_event=cancel_event,
+                logs=self.window.logs,
+                category=CATEGORY,
+            )
+        )
 
     def uninstall_net_filter(self):
         """卸载极域网络过滤驱动（TDNetFilter），上游会先做风险确认。"""
+        if self._action is not None or self.page is None:
+            return
         if not self.window._confirm(
             "解除网络控制",
             "会停止并删除极域安装的 TDNetFilter 网络过滤驱动，可能影响极域的"
@@ -715,20 +869,16 @@ class ClassroomService:
             "解除网络控制",
         ):
             return
-        self.page.set_busy(True)
-        try:
-            result = classroom.uninstall_net_filter()
-        except Exception as error:
-            self._action_failed(str(error), "")
-            return
-        self.page.set_busy(False)
-        message = result.get("message") or "操作完成"
-        if result.get("ok"):
-            self.window.logs.info(CATEGORY, "卸载网络过滤驱动", message)
-            self.window._notify("课堂助手", message, "成功")
-        else:
-            self.window.logs.warning(CATEGORY, "卸载网络过滤驱动失败", message)
-            self.window._notify("课堂助手", message, "警告")
+        cancel_event = threading.Event()
+        self._guard_cancel = cancel_event
+        self._run_action(
+            TaskWorker(
+                _netfilter_task,
+                cancel_event=cancel_event,
+                logs=self.window.logs,
+                category=CATEGORY,
+            )
+        )
 
     # ---- 密码 -------------------------------------------------------------
 

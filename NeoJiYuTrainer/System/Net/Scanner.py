@@ -38,7 +38,11 @@ def expand_range(start, end):
         raise ValueError("起止地址的前三段必须相同，一次只扫一个网段")
     first_octet = int(first) & 0xFF
     last_octet = int(last) & 0xFF
-    if not FIRST_OCTET <= first_octet <= last_octet <= LAST_OCTET:
+    if first_octet > last_octet:
+        raise ValueError("起始地址不能大于结束地址")
+    if not FIRST_OCTET <= first_octet <= LAST_OCTET or not (
+        FIRST_OCTET <= last_octet <= LAST_OCTET
+    ):
         raise ValueError(
             "末段请填 %d-%d，网络地址与广播地址不参与扫描" % (FIRST_OCTET, LAST_OCTET)
         )

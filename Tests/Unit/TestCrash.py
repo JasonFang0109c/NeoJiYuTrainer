@@ -1,6 +1,7 @@
 """崩溃报告的行为测试。"""
 
 import faulthandler
+import shutil
 import sys
 import tempfile
 import threading
@@ -52,6 +53,12 @@ class CrashTests(unittest.TestCase):
         text = reports[0].read_text(encoding="utf-8")
         self.assertIn("未捕获异常", text)
         self.assertIn("RuntimeError: boom", text)
+
+    def test_close_releases_fatal_log_for_deletion(self):
+        Crash.install(self.data)
+        Crash.close()
+        shutil.rmtree(self.data)
+        self.assertFalse(self.data.exists())
 
     def test_pending_report_round_trip(self):
         Crash.install(self.data)

@@ -315,7 +315,7 @@ class ClassroomServiceTests(OfflineCase):
         ):
             self.assertEqual(
                 classroom.read_password(),
-                {"password": "native-pass", "source": "plain", "error": ""},
+                {"password": "native-pass", "source": "auto", "error": ""},
             )
 
     def test_read_password_reports_missing_dll(self):
@@ -325,7 +325,7 @@ class ClassroomServiceTests(OfflineCase):
         ):
             self.assertEqual(
                 classroom.read_password(),
-                {"password": "", "source": "plain", "error": "缺少组件"},
+                {"password": "", "source": "auto", "error": "缺少组件"},
             )
 
     def test_uninstall_net_filter_reports_without_host(self):
@@ -423,3 +423,18 @@ class ClassroomServiceTests(OfflineCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_guard_status_reports_not_loaded_when_module_missing(self):
+        with (
+            patch.object(classroom, "student_pid", return_value=1234),
+            patch.object(classroom.guard, "is_32bit", return_value=False),
+            patch.object(
+                classroom.guard,
+                "_module_base",
+                side_effect=RuntimeError("目标进程未加载 GuardX64.dll"),
+            ),
+        ):
+            status = classroom.guard_status()
+        self.assertEqual(status["pid"], 1234)
+        self.assertFalse(status["loaded"])
+        self.assertIsNone(status["heartbeat"])

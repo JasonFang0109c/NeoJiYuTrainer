@@ -53,6 +53,9 @@ class DevicePage(NetworkPage):
         self.body.addWidget(self.preview, 1)
 
         state.changed.connect(self._on_target_changed)
+        # 备注地址被原地修改时 target 文本不变，state.changed 不会触发；
+        # 预览表必须跟着备注数据一起刷新，否则地址栏与下表会不一致。
+        state.aliases.changed.connect(self.update_preview)
         self.action_box.currentIndexChanged.connect(self._update_action)
         self.update_preview()
 

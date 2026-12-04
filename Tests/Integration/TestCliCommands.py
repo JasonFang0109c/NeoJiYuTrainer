@@ -34,6 +34,14 @@ class CliCommandsTests(OfflineCase):
                     self.assertEqual(cli.run_from_cmd(arguments), 7)
                 runner.assert_called_once_with(arguments)
 
+    def test_endstudent_alias_dispatches_to_student_handler(self):
+        arguments = SimpleNamespace(group="classroom", command="endstudent", ip=None)
+        with patch.object(
+            cli.student_cli, "run_student_command", return_value=4
+        ) as run:
+            self.assertEqual(cli.run_from_cmd(arguments), 4)
+        run.assert_called_once_with(arguments)
+
     def test_cli_resolves_device_alias_before_dispatch(self):
         arguments = SimpleNamespace(group="names", command="list", ip="讲台机")
         alias = SimpleNamespace(resolve=lambda value: "10.0.0.5")
@@ -50,6 +58,7 @@ class CliCommandsTests(OfflineCase):
             port=50000,
             http_port=50001,
             command=lambda: "connect",
+            callback_host=lambda: "127.0.0.1",
             start=lambda: None,
             close=lambda: None,
         )

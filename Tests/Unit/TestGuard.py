@@ -2,6 +2,7 @@
 
 import struct
 import sys
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -270,6 +271,22 @@ class InjectModeTests(unittest.TestCase):
             process.inject_mode = guard.INJECT_REMOTE_THREAD
             self.assertEqual(process._thread(0x1000, None), 1)
         self.assertEqual(calls, ["native", "remote"])
+
+    def test_wait_thread_stops_polling_after_cancel(self):
+        process = self._process(guard.INJECT_REMOTE_THREAD)
+        process.cancel_event = threading.Event()
+        process.cancel_event.set()
+
+        class _Kernel:
+            @staticmethod
+            def WaitForSingleObject(thread, timeout):
+                return guard.WAIT_TIMEOUT
+
+        with (
+            patch.object(guard, "_kernel32", return_value=_Kernel()),
+            self.assertRaisesRegex(RuntimeError, "已取消"),
+        ):
+            process._wait_thread(0x700)
 
     def test_load_library_uses_apc_path_in_apc_mode(self):
         process = self._process(guard.INJECT_QUEUE_APC)

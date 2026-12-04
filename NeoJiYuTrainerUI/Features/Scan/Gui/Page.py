@@ -125,12 +125,13 @@ class ScanPage(Page):
             )
         return result
 
-    def set_hosts(self, hosts, total=0):
+    def set_hosts(self, hosts, total=0, completed=None):
         """用扫描结果重建列表，并更新数量提示。
 
         Args:
             hosts: ``{"ip", "mac"}`` 列表。
             total: 本次扫描的地址数量；为 0 时只显示在线台数。
+            completed: 实际完成的地址数；取消时小于 total，None 表示全部完成。
         """
         self.table.setUpdatesEnabled(False)
         try:
@@ -145,7 +146,11 @@ class ScanPage(Page):
         self._on_selection_changed()
         parts = ["发现 %d 台在线" % len(hosts)]
         if total:
-            parts.append("扫描 %d 个地址" % total)
+            scanned = total if completed is None else max(0, min(int(completed), total))
+            if scanned < total:
+                parts.append("扫描 %d/%d 个地址" % (scanned, total))
+            else:
+                parts.append("扫描 %d 个地址" % total)
         self.count_label.setText("、".join(parts))
         self.count_label.setStyleSheet(
             "color: %s;" % tone_color("ok" if hosts else "neutral").name()

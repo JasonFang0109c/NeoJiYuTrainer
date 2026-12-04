@@ -51,5 +51,12 @@ class MessageService:
         )
         if filename:
             window._save_text(filename, window.pages["message"].editor.toPlainText())
+            page = window.pages["message"]
+            page.set_filename(
+                page.filename.fontMetrics().elidedText(
+                    Path(filename).name, Qt.ElideMiddle, 300
+                )
+            )
+            page.filename.setToolTip(filename)
         else:
             window.logs.info("应用", "用户取消了消息保存")

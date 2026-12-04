@@ -720,6 +720,7 @@ class TaskFooter(QWidget):
         self.ring.setStrokeWidth(2)
         self.ring.hide()
         self._busy = False
+        self._keep_status = False
         self.status = CaptionLabel("", self)
         self.status.hide()
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -749,6 +750,8 @@ class TaskFooter(QWidget):
         """按忙碌状态切换按钮可用性与进度环。"""
         self.send_button.setEnabled(not busy or queueable)
         self.cancel_button.setEnabled(busy and cancellable)
+        if busy:
+            self.log_button.setVisible(False)
         self._busy = bool(busy)
         self.ring.setVisible(busy)
         # 隐藏页面的进度环不必运行动画，切回时 showEvent 再启动。
@@ -770,11 +773,21 @@ class TaskFooter(QWidget):
 
     def set_status(self, text=""):
         """显示状态文字，空文本时隐藏该行。"""
+        self._keep_status = False
+        self.log_button.setVisible(False)
         self.status.setText(text)
         self.status.setVisible(bool(text))
 
+    def set_result(self, text):
+        """显示任务最终结果，并在忙碌状态解除后继续保留。"""
+        self.set_status(text)
+        self._keep_status = bool(text)
+        self.log_button.setVisible(bool(text))
+
     def finish_status(self):
-        """任务结束后清空状态文字。"""
+        """任务结束后清空进度文字；最终结果由 ``set_result`` 保留。"""
+        if self._keep_status:
+            return
         self.status.hide()
 
 

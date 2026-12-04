@@ -164,6 +164,7 @@ def collect_transfer_items(paths):
         paths = [paths]
     items = []
     seen = set()
+    targets = {}
     for raw in paths:
         if raw is None or not str(raw).strip():
             raise ValueError("请选择要传送的文件")
@@ -198,7 +199,12 @@ def collect_transfer_items(paths):
                 size = candidate.stat().st_size
             except OSError as error:
                 raise ValueError("无法读取文件：%s" % error) from error
-            key = str(resolved).casefold()
+            relative_key = relative.casefold()
+            previous = targets.get(relative_key)
+            if previous is not None and previous != resolved:
+                raise ValueError("两个不同的文件会传到同一个目标路径：%s" % relative)
+            targets[relative_key] = resolved
+            key = (str(resolved).casefold(), relative_key)
             if key in seen:
                 continue
             seen.add(key)
@@ -323,6 +329,12 @@ class FileTransferServer(HostedHttpServer):
             self.mark_requested("file" if status["requested_stage"] >= 2 else "script")
         if status["bytes"] > 0:
             self.report_progress(status["bytes"])
+        if status["served_count"] >= len(self.items):
+            # 目标可能在瞬时中断后按 curl --retry 重试并完整取回；
+            # 完成计数优先于之前的错误码，避免把成功判成失败。
+            self.report_progress(self.total_size)
+            self.downloaded.set()
+            return False
         if status["error"]:
             messages = {
                 1: "目标下载中断：响应头写入失败",
@@ -335,10 +347,6 @@ class FileTransferServer(HostedHttpServer):
                     "目标下载中断：原生文件服务错误码 %d" % status["error"],
                 )
             )
-            return False
-        if status["served_count"] >= len(self.items):
-            self.report_progress(self.total_size)
-            self.downloaded.set()
             return False
         return True
 
@@ -414,7 +422,7 @@ class FileTransferServer(HostedHttpServer):
         sent = 0
         try:
             with source.open("rb") as stream:
-                while sent < size:
+                while sent < size and not self._closed:
                     # 只发送打开时记录的字节数：源文件在传送期间被追加时
                     # 不会超出 Content-Length，被截短时按失败处理。
                     chunk = stream.read(min(1024 * 1024, size - sent))
@@ -428,6 +436,9 @@ class FileTransferServer(HostedHttpServer):
                 "文件传送", "目标下载中断", "文件：%s；原因：%s" % (source.name, error)
             )
             self.fail("目标下载中断：%s" % error)
+            return
+        if self._closed:
+            # 取消/超时后停止继续发送，不再把剩余文件写完整。
             return
         if sent == size:
             runtime.debug(
@@ -560,6 +571,7 @@ def normalize_transfer_items(items):
     """校验并规范化 (绝对路径, 目标相对路径) 传送条目。"""
     normalized = []
     seen = set()
+    targets = {}
     for entry in items:
         raw_path, relative = entry[0], entry[1]
         path = Path(raw_path).expanduser()
@@ -575,7 +587,12 @@ def normalize_transfer_items(items):
         relative = str(relative).replace("\\", "/").strip("/")
         if not relative:
             raise ValueError("文件相对路径无效：%s" % relative)
-        key = (str(resolved).casefold(), relative.casefold())
+        relative_key = relative.casefold()
+        previous = targets.get(relative_key)
+        if previous is not None and previous != resolved:
+            raise ValueError("两个不同的文件会传到同一个目标路径：%s" % relative)
+        targets[relative_key] = resolved
+        key = (str(resolved).casefold(), relative_key)
         if key in seen:
             continue
         seen.add(key)

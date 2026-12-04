@@ -1,6 +1,6 @@
 """设备操作的参数注册与报文适配。"""
 
-from NeoJiYuTrainer.Features.Send.Cli import add_port, add_target
+from NeoJiYuTrainer.Features.Send.Cli import add_loop, add_port, add_target
 from NeoJiYuTrainer.Packets.BlueScreen import blue_screen_packets
 from NeoJiYuTrainer.Packets.Codec import pkg_sendlist
 from NeoJiYuTrainer.Packets.Constants import LOGOFF_COMMAND, basicCMD
@@ -12,6 +12,7 @@ def register(commands, defaults):
     device.set_defaults(**dict(defaults))
     add_target(device)
     add_port(device)
+    add_loop(device)
     device_actions = device.add_mutually_exclusive_group(required=True)
     device_actions.add_argument(
         "--reboot",

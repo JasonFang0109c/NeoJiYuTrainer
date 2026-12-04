@@ -75,6 +75,7 @@ void TrainerWorkerInternal::InitSettings()
     setAutoIncludeFullWindow = settings->GetSettingBool(L"AutoIncludeFullWindow");
     setCkInterval = currentApp->GetSettings()->GetSettingInt(L"CKInterval", 3100);
     setAllowGbTop = settings->GetSettingBool(L"AllowGbTop", false);
+    setHideBlackScreen = settings->GetSettingBool(L"HideBlackScreen", true);
     if (setCkInterval < 1000 || setCkInterval > 10000)
         setCkInterval = 3000;
 
@@ -332,13 +333,6 @@ FORCEKILL:
     CloseHandle(hProcess);
     return false;
 }
-bool TrainerWorkerInternal::KillStAuto()
-{
-    RunCk();
-    RunResetPid();
-
-    return Kill(true);
-}
 bool TrainerWorkerInternal::Rerun(bool autoWork)
 {
     if (!_StudentMainFileLocated)
@@ -509,22 +503,6 @@ void TrainerWorkerInternal::RunResetPid()
             UpdateStudentMainInfo(false);
         }
     }
-
-    /*
-    newPid = 0;
-    if (LocateMasterHelper(&newPid)) {
-        if (_MasterHelperPid != newPid)
-        {
-            _MasterHelperPid = newPid;
-            if (InstallVirusForMaster()) currentLogger->Log(L"向 MasterHelper.exe [%d]
-    注入DLL成功", newPid); else  currentLogger->LogError(L"向 MasterHelper.exe [%d]
-    注入DLL失败", newPid);
-        }
-    }
-    else {
-        _MasterHelperPid = 0;
-    }
-    */
 }
 
 bool TrainerWorkerInternal::FlushProcess()
@@ -557,65 +535,6 @@ void TrainerWorkerInternal::ClearProcess()
         free(current_system_process);
         current_system_process = NULL;
     }
-}
-bool TrainerWorkerInternal::FindProcess(LPCWSTR processName, DWORD* outPid)
-{
-    return false;
-}
-bool TrainerWorkerInternal::KillProcess(DWORD pid, bool force)
-{
-    HANDLE hProcess;
-    NTSTATUS status = MOpenProcessNt(_StudentMainPid, &hProcess);
-    if (!NT_SUCCESS(status))
-    {
-        if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE)
-        {
-            currentLogger->LogError2(L"找不到进程 [%d] ", pid);
-            return true;
-        }
-        else
-        {
-            currentLogger->LogError2(L"打开进程 [%d] 错误：0x%08X，请手动结束", pid);
-            return false;
-        }
-    }
-    status = MTerminateProcessNt(0, hProcess);
-    if (NT_SUCCESS(status))
-    {
-        currentLogger->Log(L"进程 [%d] 结束成功", pid);
-        CloseHandle(hProcess);
-        return TRUE;
-    }
-    else
-    {
-        if (status == STATUS_ACCESS_DENIED)
-        {
-            if (force)
-                goto FORCEKILL;
-            else
-                currentLogger->LogError2(
-                    L"结束进程 [%d] 错误：拒绝访问。可尝试使用驱动结束", pid);
-            CloseHandle(hProcess);
-        }
-        else if (status != STATUS_INVALID_CID && status != STATUS_INVALID_HANDLE)
-        {
-            currentLogger->LogError2(L"结束进程 [%d] 错误：0x%08X，请手动结束", pid);
-            CloseHandle(hProcess);
-            return false;
-        }
-        else if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE)
-        {
-            currentLogger->LogError2(L"找不到进程 [%d] ", pid);
-            CloseHandle(hProcess);
-            return true;
-        }
-    }
-FORCEKILL:
-    // 旧驱动层已删除；需要内核强杀时由上层 Python 用 JiyuGuard 设备处理。
-    currentLogger->LogWarn(
-        L"用户态强制结束进程 [%d] 失败，交由上层决定是否使用 JiyuGuard 驱动", pid);
-    CloseHandle(hProcess);
-    return false;
 }
 bool TrainerWorkerInternal::ReadTopDomanPassword(BOOL forceKnock)
 {
@@ -840,26 +759,6 @@ bool TrainerWorkerInternal::LocateStudentMain(DWORD* outFirstPid)
     }
     return false;
 }
-bool TrainerWorkerInternal::LocateMasterHelper(DWORD* outFirstPid)
-{
-    if (current_system_process)
-    {
-        bool done = false;
-        for (PSYSTEM_PROCESSES p = current_system_process; !done;
-             p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset))
-        {
-            if (p->ImageName.Length &&
-                StrEqual(p->ImageName.Buffer, L"MasterHelper.exe"))
-            {
-                if (outFirstPid)
-                    *outFirstPid = (DWORD)p->ProcessId;
-                return true;
-            }
-            done = p->NextEntryOffset == 0;
-        }
-    }
-    return false;
-}
 bool TrainerWorkerInternal::CheckPidFilterd(DWORD pid)
 {
     for (auto it = incorrectStudentMainPids.begin();
@@ -1022,10 +921,6 @@ bool TrainerWorkerInternal::InstallVirus()
         warnedPid = 0;
     }
     return InjectDll(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER));
-}
-bool TrainerWorkerInternal::InstallVirusForMaster()
-{
-    return InjectDll(_MasterHelperPid, currentApp->GetPartFullPath(PART_HOOKER));
 }
 bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 {
@@ -1317,6 +1212,8 @@ bool TrainerWorkerInternal::SetFakeFull(bool fk)
 {
     // 上游 SwitchFakeFull 只允许在极域锁屏/锁键时进入假全屏；这里改成
     // 幂等的“设置”语义，界面重复点同一个状态不会来回翻转。
+    if (fk && _CurrentBroadcastWnd == nullptr)
+        return false;
     if (fk == _FakeFull)
         return _FakeFull;
     if (fk && !_StudentMainRunningLock)
@@ -1327,23 +1224,6 @@ bool TrainerWorkerInternal::SetFakeFull(bool fk)
     return _FakeFull;
 }
 
-bool TrainerWorkerInternal::SwitchFakeFull()
-{
-    if (_FakeFull)
-    {
-        _FakeFull = false;
-        SendMessageToVirus(L"hk:fkfull:false");
-        FakeFull(_FakeFull);
-    }
-    else if (_StudentMainRunningLock)
-    {
-        _FakeFull = true;
-        SendMessageToVirus(L"hk:fkfull:true");
-        FakeFull(_FakeFull);
-    }
-
-    return _FakeFull;
-}
 void TrainerWorkerInternal::FakeFull(bool fk)
 {
     if (_CurrentBroadcastWnd)
@@ -1516,9 +1396,12 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
             // 黑屏窗固定成工具窗并隐藏：清掉任务栏按钮位，确保 NOACTIVATE 置位。
             SetWindowLong(hWnd, GWL_EXSTYLE,
                           (oldLong & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE);
-            SetWindowPos(hWnd, 0, 20, 20, 90, 150,
-                         SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
-            ShowWindow(hWnd, SW_HIDE);
+            if (setHideBlackScreen)
+            {
+                SetWindowPos(hWnd, 0, 20, 20, 90, 150,
+                             SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
+                ShowWindow(hWnd, SW_HIDE);
+            }
         }
     }
     // Un top

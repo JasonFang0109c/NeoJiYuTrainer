@@ -60,6 +60,7 @@ namespace
     extern "C" __declspec(dllexport) void JiyuGuardUninstall();
 
     void ReadPolicy();
+    void ApplyPolicySwitches();
     void LoadWhitelist();
     void AddTrackedWindow(HWND window);
     void AddCanSizeWindow(HWND window);
@@ -1860,6 +1861,34 @@ namespace
                      SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
     }
 
+    void ApplyPolicySwitches()
+    {
+        HWND window = g_guard_hwnd;
+        if (window == nullptr || !IsWindow(window))
+        {
+            return;
+        }
+        if (HasReservedFlag(JIYU_GUARD_RESERVED_NO_VIRUS_WINDOW))
+        {
+            ShowWindow(window, SW_HIDE);
+        }
+        else if (!IsWindowVisible(window))
+        {
+            // 之前因策略隐藏或滑出屏幕，策略关闭后拉回屏幕中央。
+            SetWindowPos(window, 0, (ScreenWidth() - 360) / 2, 24, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            ShowWindow(window, SW_SHOWNOACTIVATE);
+        }
+        if (HasReservedFlag(JIYU_GUARD_RESERVED_DISABLE_WATCHDOG))
+        {
+            KillTimer(window, kGuardTimerWatchDog);
+        }
+        else
+        {
+            SetTimer(window, kGuardTimerWatchDog, 6666, nullptr);
+        }
+    }
+
     void LayoutGuardControls(HWND window, int width)
     {
         const int margin = ScaleGuard(18);
@@ -2275,6 +2304,7 @@ namespace
             UnmapViewOfFile(policy);
         }
         CloseHandle(mapping);
+        ApplyPolicySwitches();
     }
 
     bool EnsureRemoteChannel()

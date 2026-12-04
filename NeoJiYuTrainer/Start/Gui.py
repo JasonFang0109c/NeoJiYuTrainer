@@ -12,6 +12,7 @@ from PySide6.QtCore import (
     QLocale,
     QObject,
     Qt,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import QColor, QFont, QFontDatabase
@@ -139,6 +140,31 @@ class SingleInstance(QObject):
             QLocalServer.removeServer(self.key)
             if not server.listen(self.key):
                 self._log("error", "单实例服务启动失败", "单实例标识：%s" % self.key)
+                return False
+        server.newConnection.connect(self._handle_connection)
+        self.server = server
+        self.primary = True
+        self._log("debug", "单实例服务已启动", "单实例标识：%s" % self.key)
+        return True
+
+    def acquire_later(self, retries=40, interval=250):
+        """崩溃重启时延迟监听：不通知旧实例，等它释放管道后再成为主实例。"""
+        if retries <= 0:
+            self._log("error", "单实例服务启动失败", "单实例标识：%s" % self.key)
+            return False
+        if self._listen():
+            return True
+        QTimer.singleShot(interval, lambda: self.acquire_later(retries - 1, interval))
+        return True
+
+    def _listen(self):
+        """只尝试监听，不通知已有实例。"""
+        server = QLocalServer(self)
+        server.setSocketOptions(QLocalServer.SocketOption.OtherAccessOption)
+        if not server.listen(self.key):
+            QLocalServer.removeServer(self.key)
+            if not server.listen(self.key):
+                server.deleteLater()
                 return False
         server.newConnection.connect(self._handle_connection)
         self.server = server
@@ -371,7 +397,11 @@ def main(notice=None, skip_single_instance=False):
     application = QApplication(sys.argv)
     configure_application(application)
     instance = None
-    if not skip_single_instance:
+    if skip_single_instance:
+        # -r1 由崩溃/失联恢复拉起；旧进程可能还没释放同名管道，先异步监听。
+        instance = SingleInstance(parent=application)
+        instance.acquire_later()
+    else:
         instance = SingleInstance(parent=application)
         if not instance.acquire():
             # 已有实例在跑属于正常退出；服务端起不来要留下失败退出码。

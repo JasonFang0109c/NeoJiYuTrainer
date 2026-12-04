@@ -21,6 +21,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_BAND_ALL_RUN,
+    SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_BLACK_SCREEN,
     SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INCLUDE_FULLSCREEN,
@@ -193,6 +194,35 @@ def _window_command(arguments, data_dir):
 def _guard_command(arguments, data_dir):
     """课堂防护页的启停、策略、状态、爆破与网络控制。"""
     _apply_policy_settings(arguments, data_dir)
+    flags = _flags_from_args(arguments, data_dir)
+    flags_given = arguments.flags is not None or any(
+        value is not None
+        for value in (
+            arguments.allow_monitor,
+            arguments.allow_control,
+            arguments.block_close,
+            arguments.block_terminate,
+        )
+    )
+    if flags_given:
+        result = classroom.save_option(SETTINGS_GUARD_FLAGS, flags, data_dir)
+        if not result["ok"]:
+            raise RuntimeError(result["message"] or "防护位保存失败")
+        # 已经注入时立即下发，和 GUI 切换开关的行为一致。
+        if not (
+            arguments.start
+            or arguments.stop
+            or arguments.boom
+            or arguments.force_stop
+            or arguments.unload_netfilter
+        ):
+            status = classroom.guard_status()
+            if status.get("loaded"):
+                session = classroom.attach_guard(status.get("pid"), data_dir)
+                try:
+                    session.update(flags, classroom.guard_extend(data_dir))
+                finally:
+                    session.detach()
     if arguments.unload_netfilter:
         result = classroom.uninstall_net_filter()
         print(result["message"])

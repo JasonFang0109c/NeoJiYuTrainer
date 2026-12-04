@@ -5,6 +5,7 @@
 ``gui/window/close_behavior``。
 """
 
+import shutil
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared import Config as config
@@ -107,6 +108,8 @@ class SettingsStore:
         self.message = ""
         self._status = STATUS_NO_ERROR
         self._data = {}
+        self._load_failed = False
+        self._backup_path = None
         self.exists = False
         self.load()
 
@@ -127,6 +130,8 @@ class SettingsStore:
         self.exists = self.path.exists()
         self.message = ""
         self._status = STATUS_NO_ERROR
+        self._load_failed = False
+        self._backup_path = None
         shared = self._shared()
         shared.clear()
         self._data = shared
@@ -135,9 +140,25 @@ class SettingsStore:
         except ValueError as error:
             self._status = STATUS_FORMAT_ERROR
             self.message = "配置文件读取失败：%s" % error
+            self._remember_broken_file()
         except OSError as error:
             self._status = STATUS_ACCESS_ERROR
             self.message = "配置文件读取失败：%s" % error
+            self._remember_broken_file()
+
+    def _remember_broken_file(self):
+        """读取失败时备份原文件；备份失败则拒绝后续保存，避免覆盖用户数据。"""
+        if not self.path.is_file():
+            return
+        self._load_failed = True
+        backup = self.path.with_name(self.path.name + ".bad")
+        try:
+            shutil.copyfile(self.path, backup)
+        except OSError as error:
+            self.message += "；原文备份失败：%s" % error
+            return
+        self._backup_path = backup
+        self.message += "；原文已备份到 %s" % backup
 
     def value(self, key, default=None):
         """按 ``a/b/c`` 形式的键路径取值，缺失时返回默认值。"""
@@ -162,6 +183,10 @@ class SettingsStore:
 
     def sync(self):
         """把内存中的配置写回文件，失败时只更新状态与原因。"""
+        if self._load_failed and self._backup_path is None:
+            self._status = STATUS_ACCESS_ERROR
+            self.message = "配置文件读取失败且无法备份原文，已拒绝覆盖：%s" % self.path
+            return
         self.message = ""
         self._status = STATUS_NO_ERROR
         # 即使某些分组暂时为空也保留 core 与 gui，方便用户直接编辑文件；

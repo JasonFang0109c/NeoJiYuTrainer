@@ -87,7 +87,7 @@ class SendWorker(_LoggingWorker):
 class ProbeWorker(_LoggingWorker):
     """在后台线程执行一次无参查询，把结果或异常交给界面。
 
-    进程枚举要拉起 tasklist 与 netstat，放在界面线程会卡住绘制，这里统一挪到线程里。
+    进程枚举失败时会退回 tasklist，放在界面线程会卡住绘制，这里统一挪到线程里。
 
     Attributes:
         function: 要执行的查询函数，调用时不带参数。

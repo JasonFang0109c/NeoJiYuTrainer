@@ -28,7 +28,7 @@ class MessagePage(NetworkPage):
             FIF.SAVE, "保存消息正文", self.content_card, self._request_save
         )
         self.clear_button = tool_button(
-            FIF.DELETE, "清空消息", self.content_card, lambda: self.editor.clear()
+            FIF.DELETE, "清空消息", self.content_card, self._clear_message
         )
         for button in [self.import_button, self.save_button, self.clear_button]:
             row.addWidget(button)
@@ -63,6 +63,11 @@ class MessagePage(NetworkPage):
 
     def _request_import(self):
         self.importRequested.emit()
+
+    def _clear_message(self):
+        """清空正文并隐藏已经过期的来源/保存位置。"""
+        self.editor.clear()
+        self.set_filename("")
 
     def _request_save(self):
         self.saveRequested.emit()

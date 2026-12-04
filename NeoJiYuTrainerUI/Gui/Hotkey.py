@@ -9,6 +9,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from NeoJiYuTrainer.System.Windows.Hotkey import (
+    MOD_WIN,
     WM_HOTKEY,
     host_available,
     host_decode,
@@ -198,7 +199,9 @@ class HotkeyManager(QObject):
         parsed = parse_hotkey(text)
         if parsed is None:
             return False
-        if host_available():
+        if host_available() and not (parsed.modifiers & MOD_WIN):
+            # 上游 16 位热键编码没有 Win 修饰位，含 Win 的组合直接走 user32，
+            # 否则 pack_code 会把 Win 静默丢掉，变成裸按键热键。
             decoded = host_decode(pack_code(parsed.modifiers, parsed.virtual_key))
             if decoded is not None:
                 hotkey_id = self._free_host_id()

@@ -137,12 +137,18 @@ class GuiService:
                 if options.extra in commands
                 else ""
             )
-            content = "目标：%s\nUDP 端口：%d\n设备数量：%d\n操作：%s%s" % (
-                target_text,
-                options.port,
-                len(hosts),
-                action,
-                method,
+            content = (
+                "目标：%s\nUDP 端口：%d\n设备数量：%d\n操作：%s%s\n"
+                "发送：%d 轮，间隔 %.3g 秒"
+                % (
+                    target_text,
+                    options.port,
+                    len(hosts),
+                    action,
+                    method,
+                    options.loops,
+                    options.interval,
+                )
             )
             if not window._confirm("确认%s" % action, content):
                 window.logs.info(
@@ -155,12 +161,15 @@ class GuiService:
         if kind == "command":
             content = (
                 "目标：%s\nUDP 端口：%d\n设备数量：%d\n"
-                "执行方式：SYSTEM 计划任务\n命令：%s"
+                "执行方式：SYSTEM 计划任务\n命令：%s\n"
+                "发送：%d 轮，间隔 %.3g 秒"
                 % (
                     target_text,
                     options.port,
                     len(hosts),
                     options.command.strip(),
+                    options.loops,
+                    options.interval,
                 )
             )
             if not window._confirm("确认以 SYSTEM 执行", content):
@@ -264,7 +273,7 @@ class GuiService:
         else:
             message = "已发送 %d 个报文：%d 台均未发现异常" % (outcome.sent, total)
             details = "成功率按网络反馈判定：没有收到 ICMP 不可达即视为送达。"
-        window.pages[window.active_kind].footer.set_status(message)
+        window.pages[window.active_kind].footer.set_result(message)
         details = "%s；耗时：%.3f 秒" % (
             details,
             time.monotonic() - window.active_started_at,
@@ -281,7 +290,7 @@ class GuiService:
 
     def _send_failed(self, message, details=""):
         window = self.window
-        window.pages[window.active_kind].footer.set_status(message)
+        window.pages[window.active_kind].footer.set_result(message)
         window._report_failure(
             CATEGORIES[window.active_kind],
             message,

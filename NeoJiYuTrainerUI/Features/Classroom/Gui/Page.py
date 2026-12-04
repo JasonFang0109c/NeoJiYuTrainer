@@ -84,6 +84,7 @@ class ClassroomPane(Page):
     guardBoomRequested = Signal()
     guardForceStopRequested = Signal()
     netFilterRequested = Signal()
+    guardCancelRequested = Signal()
     # 标签页被切换显示时才轮询，隐藏后不再占用后台线程。
     activated = Signal()
     deactivated = Signal()
@@ -534,6 +535,14 @@ class ClassroomGuardPage(ClassroomPane):
         )
         self.netfilter_button.clicked.connect(self.netFilterRequested.emit)
         recovery.addWidget(self.netfilter_button)
+        self.guard_cancel_button = PushButton(FIF.CANCEL_MEDIUM, "取消当前操作", card)
+        self.guard_cancel_button.setMinimumHeight(34)
+        self.guard_cancel_button.setToolTip(
+            "当前会话结束后停止处理剩余会话；已经发往目标的调用会等待自身超时"
+        )
+        self.guard_cancel_button.hide()
+        self.guard_cancel_button.clicked.connect(self.guardCancelRequested.emit)
+        recovery.addWidget(self.guard_cancel_button)
         recovery.addStretch()
         card.body.addLayout(recovery)
         return card
@@ -602,7 +611,10 @@ class ClassroomGuardPage(ClassroomPane):
             self.guard_stop_button.setEnabled(False)
             self.guard_boom_button.setEnabled(False)
             self.guard_force_stop_button.setEnabled(False)
+            self.guard_cancel_button.show()
+            self.guard_cancel_button.setEnabled(True)
             return
+        self.guard_cancel_button.hide()
         self.guard_start_button.setEnabled(not self.guard_enabled)
         self.guard_stop_button.setEnabled(self.guard_enabled)
         self.guard_boom_button.setEnabled(self.guard_enabled)
@@ -665,7 +677,13 @@ class ClassroomPasswordPage(ClassroomPane):
         if password:
             self.password_label.setText(password)
             self.password_label.setStyleSheet("color: %s;" % tone_color("ok").name())
-            source = "注册表明文" if result.get("source") == "plain" else "Knock1 解密"
+            source = (
+                "注册表明文"
+                if result.get("source") == "plain"
+                else "注册表（明文或 Knock1 自动）"
+                if result.get("source") == "auto"
+                else "Knock1 解密"
+            )
             self.password_detail.setText("来源：%s；只读，不修改注册表。" % source)
             self.copy_password_button.setEnabled(True)
         else:
@@ -739,6 +757,10 @@ class ClassroomViews:
     def set_guard_state(self, enabled, flags=0, pid=0):
         """刷新课堂防护页的启用状态。"""
         self.guard.set_guard_state(enabled, flags, pid)
+
+    def set_action_status(self, text):
+        """在课堂防护页显示当前后台动作的进度。"""
+        self.guard.guard_status.setText(text)
 
     def set_password(self, result):
         """把读取结果显示到解锁密码页。"""

@@ -3538,7 +3538,8 @@ class UsageNoticeTests(unittest.TestCase):
         ):
             application_class.return_value.exec.return_value = 0
             self.assertEqual(startup.main(notice="crash", skip_single_instance=True), 0)
-        instance_class.assert_not_called()
+        instance_class.assert_called_once()
+        instance_class.return_value.acquire_later.assert_called_once_with()
         window_class.return_value.show.assert_called_once_with()
 
     def test_startup_shows_splash_before_event_loop(self):

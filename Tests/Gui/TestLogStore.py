@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QObject, Slot
 from PySide6.QtWidgets import QApplication
 
-from NeoJiYuTrainer.Features.Logs.Data import LogEntry
+from NeoJiYuTrainer.Features.Logs.Data import LOG_HEADER_RE, LogEntry, LogLevel
 from NeoJiYuTrainerUI.Features.Logs.Gui.Data import LogStore
 
 
@@ -283,6 +283,33 @@ class LogStoreConcurrencyTests(unittest.TestCase):
         self.assertEqual(entry.thread_id, thread_id)
         self.assertEqual(entry.thread_name, "location-writer")
         self.assertEqual(entry.logger_name, f"{__name__}.{type(self).__qualname__}")
+
+    def test_remove_keeps_older_records_outside_memory_window(self):
+        self.store.close()
+        entries = [
+            LogEntry(
+                "2026-01-01 00:00:00.%03d" % (index % 1000),
+                "测试",
+                LogLevel.INFO,
+                "m%d" % index,
+            )
+            for index in range(2500)
+        ]
+        self.log_path.write_text(
+            "\n".join(entry.as_text() for entry in entries) + "\n",
+            encoding="utf-8",
+        )
+        store = LogStore(log_path=self.log_path, limit=2000, minimum_level="INFO")
+        self.addCleanup(store.close)
+        self.assertEqual(len(store.entries), 2000)
+        store.remove_entries([store.entries[0].uid])
+        text = self.log_path.read_text(encoding="utf-8")
+        self.assertIn("m0", text)
+        self.assertEqual(
+            len([line for line in text.splitlines() if LOG_HEADER_RE.match(line)]),
+            2499,
+        )
+        self.assertEqual(len(store.entries), 1999)
 
 
 if __name__ == "__main__":

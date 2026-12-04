@@ -17,7 +17,6 @@ from pathlib import Path
 from NeoJiYuTrainer.Shared.Logs.Levels import allows, normalize
 from NeoJiYuTrainer.Shared.Logs.Rotation import rotate_if_needed
 
-LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 DEFAULT_CATEGORY = "命令行"
 
 
@@ -45,11 +44,6 @@ class CliLog:
     def path(self):
         """返回日志文件路径。"""
         return self._path
-
-    @property
-    def enabled(self):
-        """返回是否配置了日志文件。"""
-        return self._path is not None
 
     def close(self):
         """关闭写入句柄并释放文件占用。"""

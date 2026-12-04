@@ -93,6 +93,11 @@ class DeviceAliasService:
         """返回 (备注名, 地址) 列表，供下拉框与表格使用。"""
         return list(self._aliases.items())
 
+    @property
+    def readonly(self):
+        """配置整体损坏时为 True，此时拒绝写回原文件。"""
+        return self._readonly
+
     def _find_name(self, name):
         """按不区分大小写的方式查找已存在的备注名。"""
         key = str(name).strip().casefold()
@@ -122,7 +127,8 @@ class DeviceAliasService:
         """写入设置文件；读取阶段出错时拒绝写入，避免覆盖原数据。"""
         if self._readonly:
             raise OSError(
-                "%s；为避免覆盖原数据，请先修复或清除该配置项" % self.load_error
+                "%s；为避免覆盖原数据，请先修复或清除该配置项"
+                % (self.load_error or "设备备注配置不可写")
             )
         self._settings.set_value(self.SETTINGS_KEY, dict(aliases))
         self._settings.sync()
@@ -193,6 +199,8 @@ class DeviceAliasService:
         else:
             self._aliases = {}
             self.load_error = ""
+            # 数据目录已被删除，不存在覆盖损坏原文件的风险。
+            self._readonly = False
         for name in previous_names:
             self.removed(name)
         self.changed()

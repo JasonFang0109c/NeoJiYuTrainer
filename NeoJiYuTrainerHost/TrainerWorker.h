@@ -59,81 +59,6 @@ public:
         return NULL;
     }
 };
-class TrainerWorker
-{
-public:
-    TrainerWorker()
-    {
-    }
-    virtual ~TrainerWorker()
-    {
-    }
-
-    virtual void Init()
-    {
-    }
-    virtual void UpdateScreenSize()
-    {
-    }
-    virtual void InitSettings()
-    {
-    }
-
-    virtual void Start()
-    {
-    }
-    virtual void Stop()
-    {
-    }
-    virtual bool Running()
-    {
-        return false;
-    }
-    virtual DWORD GetStudentMainPid()
-    {
-        return 0;
-    }
-    virtual void* RunOperation(TrainerWorkerOp op)
-    {
-        return nullptr;
-    }
-    virtual bool SwitchFakeFull()
-    {
-        return false;
-    }
-    virtual bool FindProcess(LPCWSTR processName, DWORD* outPid)
-    {
-        return false;
-    }
-    virtual bool KillProcess(DWORD pid, bool force)
-    {
-        return false;
-    }
-
-    virtual bool Kill(bool autoWork = false)
-    {
-        return false;
-    }
-    virtual bool Rerun(bool autoWork = false)
-    {
-        return false;
-    }
-
-    virtual void SetUpdateInfoCallback(TrainerWorkerCallback* callback)
-    {
-    }
-    virtual void HandleMessageFromVirus(LPCWSTR buf)
-    {
-    }
-    virtual void SendMessageToVirus(LPCWSTR buf)
-    {
-    }
-    virtual bool AppointStudentMainLocation(LPCWSTR fullPath)
-    {
-        return false;
-    }
-};
-
 #ifdef JTEXPORT
 
 struct IncorrectStudentMainFilterData
@@ -142,7 +67,7 @@ struct IncorrectStudentMainFilterData
     bool checked;
 };
 
-class TrainerWorkerInternal : public TrainerWorker
+class TrainerWorkerInternal
 {
 public:
     TrainerWorkerInternal();
@@ -166,25 +91,20 @@ public:
     void HandleMessageFromVirus(LPCWSTR buf);
     void SendMessageToVirus(LPCWSTR buf);
     bool AppointStudentMainLocation(LPCWSTR fullPath);
-    DWORD GetStudentMainPid()
-    {
-        return _StudentMainPid;
-    }
-
     bool Kill(bool autoWork = false);
-    bool KillStAuto();
     bool Rerun(bool autoWork = false);
 
     // 本项目新增的访问器：上游由界面直接调用下面这几个私有实现，
     // 主程序换成 Python 后需要一个公开入口，实现本身没有改动。
-    void ApplyFakeFull(bool fk)
-    {
-        FakeFull(fk);
-    }
     bool SetFakeFull(bool fk);
-    void ApplyTopmost(bool fk)
+    bool ApplyTopmost(bool fk)
     {
+        if (_CurrentBroadcastWnd == nullptr)
+        {
+            return false;
+        }
         ManualTop(fk);
+        return true;
     }
     // 对应上游 TIMER_CK 触发的那次 RunCk，界面点“立即修复”也走这里。
     bool ResolveWindows()
@@ -232,6 +152,7 @@ private:
 
     bool setAllowGbTop = false;
     bool setAutoIncludeFullWindow = false;
+    bool setHideBlackScreen = true;
     int setCkInterval = 3100;
     int screenWidth, screenHeight;
     bool gbFullManual = false;
@@ -254,13 +175,9 @@ private:
 
     bool FlushProcess();
     void ClearProcess();
-    bool FindProcess(LPCWSTR processName, DWORD* outPid);
-    bool KillProcess(DWORD pid, bool force);
-
     bool ReadTopDomanPassword(BOOL forceKnock);
     bool LocateStudentMainLocation();
     bool LocateStudentMain(DWORD* outFirstPid);
-    bool LocateMasterHelper(DWORD* outFirstPid);
     bool CheckPidFilterd(DWORD pid);
     void AddFilterdPid(DWORD pid);
     void ClearFilterdPid();
@@ -273,7 +190,6 @@ private:
     /*Virus*/
 
     bool InstallVirus();
-    bool InstallVirusForMaster();
     bool InjectDll(DWORD pid, LPCWSTR dllPath);
     bool UnInjectDll(DWORD pid, LPCWSTR moduleName);
     bool UnLoadAllVirus();
@@ -281,7 +197,6 @@ private:
 
     /*Window resolver*/
 
-    bool SwitchFakeFull();
     void FakeFull(bool fk);
     void ManualFull(bool fk);
     void ManualTop(bool fk);
@@ -294,7 +209,6 @@ private:
 
     static BOOL CALLBACK EnumWindowsProc(HWND hWnd, LPARAM lParam);
     static VOID CALLBACK TimerProc(HWND, UINT, UINT_PTR, DWORD);
-    static VOID CALLBACK MsgBoxCallback(LPHELPINFO lpHelpInfo);
     static LRESULT CALLBACK CBTProc(int nCode, WPARAM wParam, LPARAM lParam);
 };
 

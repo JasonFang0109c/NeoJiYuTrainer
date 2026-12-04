@@ -69,6 +69,8 @@ _LOG_HEADER_RE = re.compile(
     r"(?P<logger>[^:\s]+):(?P<line>\d+) - \[(?P<category>[^\]]*)\] "
     r"(?P<message>.*)$"
 )
+# 日志文件按块读取时用同一个头部判定：续行以四空格缩进，属于上一条记录。
+LOG_HEADER_RE = _LOG_HEADER_RE
 
 
 def normalize_log_level(level):

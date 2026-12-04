@@ -5,7 +5,9 @@ import threading
 from PySide6.QtWidgets import QFileDialog
 
 from NeoJiYuTrainer.Features.Logs.Data import LogLevel, normalize_log_level
+from NeoJiYuTrainer.Features.Settings.Data import LOG_LEVEL_SETTINGS_KEY
 from NeoJiYuTrainer.Shared.BuildInfo import version_text
+from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
 from NeoJiYuTrainerUI.Gui.Window.Data import APP_NAME
 
 
@@ -72,3 +74,11 @@ class LogService:
             "原等级：%s；新等级：%s" % (previous, normalized),
         )
         window.logs.set_level(normalized)
+        window.settings.set_value(LOG_LEVEL_SETTINGS_KEY, str(normalized))
+        window.settings.sync()
+        if window.settings.status() != STATUS_NO_ERROR:
+            # 写盘失败时恢复内存阈值，避免本次运行与下次启动的日志等级不一致。
+            window.logs.set_level(previous)
+            window.logs.error(
+                "运行日志", "运行日志等级保存失败", str(window.settings.message)
+            )
