@@ -1,7 +1,6 @@
 # C/C++ 统一排版（clang-format，版本以容器 `clang-format --version` 为准）。
 # 安装与用法见 Docs/Dev/Build.md「原生构建容器」，约定见 Docs/Dev/Style.md。
-# 覆盖第一方原生代码（含照搬上游后继续维护的 Host）；Mhook、DisasmLib
-# 这类第三方裸源码由子目录的 DisableFormat 配置排除，保持原样。
+# 覆盖仓库内全部 C/C++ 源码，包括第三方 Mhook 与 DisasmLib 裸源码。
 BasedOnStyle: Microsoft
 
 IndentWidth: 4
