@@ -1,11 +1,12 @@
 // 课堂防护 DLL 与 Python 注入端共用的策略结构，必须保持 16 字节定长。
 #pragma once
 
-#define JIYU_GUARD_POLICY_MAGIC 0x3150474Au  // 'JGP1'
+#define JIYU_GUARD_POLICY_MAGIC 0x3150474Au // 'JGP1'
 #define JIYU_GUARD_POLICY_VERSION 1u
 
 // 策略位与 NeoJiYuTrainer/Features/Classroom/Data.py 的 GUARD_* 常量一一对应。
-enum JiyuGuardFlags {
+enum JiyuGuardFlags
+{
     JIYU_GUARD_ANTI_MONITOR = 1u << 0,
     JIYU_GUARD_ANTI_CONTROL = 1u << 1,
     JIYU_GUARD_BLOCK_CLOSE = 1u << 2,
@@ -15,7 +16,8 @@ enum JiyuGuardFlags {
 // reserved 字段的位含义（不占用结构体空间，仍为 16 字节）。
 // 对齐上游 NeoJiYuTrainerHooks.cpp 的三个全局开关：forceKill / doNotShowVirusWindow
 // / forceDisableWatchDog（上游第 88 行），并补一个"自动失联自杀"位。
-enum JiyuGuardReservedFlags {
+enum JiyuGuardReservedFlags
+{
     JIYU_GUARD_RESERVED_FORCE_KILL = 1u << 0,
     JIYU_GUARD_RESERVED_NO_VIRUS_WINDOW = 1u << 1,
     JIYU_GUARD_RESERVED_DISABLE_WATCHDOG = 1u << 2,
@@ -27,7 +29,8 @@ enum JiyuGuardReservedFlags {
 };
 
 #pragma pack(push, 1)
-struct JiyuGuardPolicy {
+struct JiyuGuardPolicy
+{
     unsigned int magic;
     unsigned int version;
     unsigned int flags;

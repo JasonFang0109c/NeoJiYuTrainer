@@ -16,32 +16,38 @@ static const wchar_t kGuardWindowTitle[] = L"NeoJiYuTrainer Guard Window";
 static HWND g_hostWindow = nullptr;
 static HANDLE g_hostReady = nullptr;
 static TrainerWorkerInternal* g_hostWorker = nullptr;
-static WCHAR g_hostPassword[512] = { 0 };
+static WCHAR g_hostPassword[512] = {0};
 static volatile LONG g_hostPid = 0;
 
 class JiyuHostCallback : public TrainerWorkerCallback
 {
 public:
-	void OnUpdateStudentMainInfo(bool running, LPCWSTR fullPath, DWORD pid, bool byuser) override
-	{
-		InterlockedExchange(&g_hostPid, (LONG)pid);
-	}
-	void OnAllowGbTop() override
-	{
-		// 上游 MainWindow::OnAllowGbTop 无询问，直接把 AllowGbTop 置真并保存。
-		if (g_hostWorker != nullptr) {
-			g_hostWorker->SetAllowGbTop(true);
-		}
-		if (currentApp != nullptr && currentApp->GetSettings() != nullptr) {
-			currentApp->GetSettings()->SetSettingBool(L"AllowGbTop", true);
-		}
-	}
-	void OnShowHelp() override
-	{
-		ShellExecuteW(nullptr, L"open", L"https://github.com/imengyu/JiYuTrainer",
-		              nullptr, nullptr, SW_SHOWNORMAL);
-	}
-	HWND GetMainHWND() override { return g_hostWindow; }
+    void OnUpdateStudentMainInfo(bool running, LPCWSTR fullPath, DWORD pid,
+                                 bool byuser) override
+    {
+        InterlockedExchange(&g_hostPid, (LONG)pid);
+    }
+    void OnAllowGbTop() override
+    {
+        // 上游 MainWindow::OnAllowGbTop 无询问，直接把 AllowGbTop 置真并保存。
+        if (g_hostWorker != nullptr)
+        {
+            g_hostWorker->SetAllowGbTop(true);
+        }
+        if (currentApp != nullptr && currentApp->GetSettings() != nullptr)
+        {
+            currentApp->GetSettings()->SetSettingBool(L"AllowGbTop", true);
+        }
+    }
+    void OnShowHelp() override
+    {
+        ShellExecuteW(nullptr, L"open", L"https://github.com/imengyu/JiYuTrainer",
+                      nullptr, nullptr, SW_SHOWNORMAL);
+    }
+    HWND GetMainHWND() override
+    {
+        return g_hostWindow;
+    }
 };
 
 static JiyuHostCallback g_hostCallback;
@@ -52,315 +58,365 @@ static HWND g_hotkeyWindow = nullptr;
 static HANDLE g_hotkeyReady = nullptr;
 static volatile LONG g_hotkeyMask = 0;
 
-static LRESULT CALLBACK JiyuHotkeyProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+static LRESULT CALLBACK JiyuHotkeyProc(HWND hWnd, UINT msg, WPARAM wParam,
+                                       LPARAM lParam)
 {
-	if (msg == WM_HOTKEY) {
-		// 低 16 位存热键 id，按位记录下来等界面来取。
-		InterlockedOr(&g_hotkeyMask, 1L << (((int)wParam) & 0x0F));
-		return 0;
-	}
-	if (msg == WM_APP + 1) {
-		// RegisterHotKey 只允许在窗口所属线程调用，这里代界面线程注册。
-		return RegisterHotKey(hWnd, (int)wParam, LOWORD(lParam), HIWORD(lParam)) ? 1 : 0;
-	}
-	if (msg == WM_APP + 2) {
-		return UnregisterHotKey(hWnd, (int)wParam) ? 1 : 0;
-	}
-	return DefWindowProcW(hWnd, msg, wParam, lParam);
+    if (msg == WM_HOTKEY)
+    {
+        // 低 16 位存热键 id，按位记录下来等界面来取。
+        InterlockedOr(&g_hotkeyMask, 1L << (((int)wParam) & 0x0F));
+        return 0;
+    }
+    if (msg == WM_APP + 1)
+    {
+        // RegisterHotKey 只允许在窗口所属线程调用，这里代界面线程注册。
+        return RegisterHotKey(hWnd, (int)wParam, LOWORD(lParam), HIWORD(lParam)) ? 1
+                                                                                 : 0;
+    }
+    if (msg == WM_APP + 2)
+    {
+        return UnregisterHotKey(hWnd, (int)wParam) ? 1 : 0;
+    }
+    return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
 static DWORD WINAPI JiyuHotkeyThread(LPVOID)
 {
-	WNDCLASSEXW wc = { sizeof(wc) };
-	wc.lpfnWndProc = JiyuHotkeyProc;
-	wc.hInstance = GetModuleHandleW(nullptr);
-	wc.lpszClassName = L"NeoJiYuTrainerHotkeyHost";
-	RegisterClassExW(&wc);
-	g_hotkeyWindow = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0,
-	                                  HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
-	if (g_hotkeyWindow == nullptr) {
-		SetEvent(g_hotkeyReady);
-		return 0;
-	}
-	SetEvent(g_hotkeyReady);
-	MSG msg;
-	while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-		TranslateMessage(&msg);
-		DispatchMessageW(&msg);
-	}
-	return 0;
+    WNDCLASSEXW wc = {sizeof(wc)};
+    wc.lpfnWndProc = JiyuHotkeyProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"NeoJiYuTrainerHotkeyHost";
+    RegisterClassExW(&wc);
+    g_hotkeyWindow = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0,
+                                     HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    if (g_hotkeyWindow == nullptr)
+    {
+        SetEvent(g_hotkeyReady);
+        return 0;
+    }
+    SetEvent(g_hotkeyReady);
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0)
+    {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
 }
 
 bool JiyuHotkeyEnsureWindow(void)
 {
-	if (g_hotkeyWindow != nullptr) return true;
-	if (g_hotkeyReady == nullptr) {
-		g_hotkeyReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-		if (g_hotkeyReady == nullptr) return false;
-		CreateThread(nullptr, 0, JiyuHotkeyThread, nullptr, 0, nullptr);
-	}
-	WaitForSingleObject(g_hotkeyReady, 3000);
-	return g_hotkeyWindow != nullptr;
+    if (g_hotkeyWindow != nullptr)
+        return true;
+    if (g_hotkeyReady == nullptr)
+    {
+        g_hotkeyReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (g_hotkeyReady == nullptr)
+            return false;
+        CreateThread(nullptr, 0, JiyuHotkeyThread, nullptr, 0, nullptr);
+    }
+    WaitForSingleObject(g_hotkeyReady, 3000);
+    return g_hotkeyWindow != nullptr;
 }
 
 int JiyuHotkeyRegisterHost(int id, unsigned int modifiers, unsigned int key)
 {
-	if (!JiyuHotkeyEnsureWindow()) return 0;
-	return (int)SendMessageW(g_hotkeyWindow, WM_APP + 1, (WPARAM)id,
-	                         MAKEWPARAM(modifiers, key));
+    if (!JiyuHotkeyEnsureWindow())
+        return 0;
+    return (int)SendMessageW(g_hotkeyWindow, WM_APP + 1, (WPARAM)id,
+                             MAKEWPARAM(modifiers, key));
 }
 
 int JiyuHotkeyUnregisterHost(int id)
 {
-	if (g_hotkeyWindow == nullptr) return 0;
-	return (int)SendMessageW(g_hotkeyWindow, WM_APP + 2, (WPARAM)id, 0);
+    if (g_hotkeyWindow == nullptr)
+        return 0;
+    return (int)SendMessageW(g_hotkeyWindow, WM_APP + 2, (WPARAM)id, 0);
 }
 
 int JiyuHotkeyTakeMask(void)
 {
-	return (int)InterlockedExchange(&g_hotkeyMask, 0);
+    return (int)InterlockedExchange(&g_hotkeyMask, 0);
 }
 
 static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-	switch (msg) {
-	case WM_APP + 1:
-		if (g_hostWorker) g_hostWorker->Init();
-		return 1;
-	case WM_APP + 2:
-		if (g_hostWorker) g_hostWorker->Start();
-		return 1;
-	case WM_APP + 3:
-		if (g_hostWorker) g_hostWorker->Stop();
-		return 1;
-	case WM_APP + 4:
-		return (g_hostWorker && g_hostWorker->Kill(true)) ? 1 : 0;
-	case WM_APP + 5:
-		return (g_hostWorker && g_hostWorker->Rerun(true)) ? 1 : 0;
-	case WM_APP + 6:
-		return (g_hostWorker && g_hostWorker->ResolveWindows()) ? 1 : 0;
-	case WM_APP + 15:
-		if (g_hostWorker) g_hostWorker->SetCheckInterval((int)lParam);
-		return 1;
-	case WM_APP + 16:
-		return g_hostWorker ? g_hostWorker->TakeWindowCount() : 0;
-	case WM_APP + 7:
-		return (g_hostWorker && g_hostWorker->SetFakeFull(wParam != 0)) ? 1 : 0;
-	case WM_APP + 8:
-		if (g_hostWorker) g_hostWorker->ApplyTopmost(wParam != 0);
-		return 1;
-	case WM_APP + 9: {
-		if (!g_hostWorker) return 0;
-		void* value = g_hostWorker->RunOperation(wParam ? TrainerWorkerOp3 : TrainerWorkerOp2);
-		if (value == nullptr) return 0;
-		wcsncpy_s(g_hostPassword, (LPCWSTR)value, _TRUNCATE);
-		return 1;
-	}
-	case WM_APP + 10:
-		return (g_hostWorker && g_hostWorker->AppointStudentMainLocation((LPCWSTR)lParam)) ? 1 : 0;
-	case WM_APP + 11:
-		return (g_hostWorker && g_hostWorker->RunOperation(TrainerWorkerOpForceUnLoadVirus)) ? 1 : 0;
-	case WM_APP + 12:
-		return (g_hostWorker && g_hostWorker->RunOperation(TrainerWorkerOp5)) ? 1 : 0;
-	case WM_APP + 13:
-		PostQuitMessage(0);
-		return 1;
-	case WM_APP + 14:
-		return (g_hostWorker && g_hostWorker->Running()) ? 1 : 0;
-	case WM_APP + 17:
-		// 注入完成后由 Python 调用：把主程序路径与 INI 路径告诉注入端，
-		// 对应上游 RunOperation(TrainerWorkerOp1) 的 hk:path / hk:inipath。
-		if (g_hostWorker) g_hostWorker->RunOperation(TrainerWorkerOp1);
-		return 1;
-	case WM_APP + 18:
-		// Python 已经用自己的注入方式装好 Hook DLL，这里只登记 PID，
-		// 避免宿主的两秒探测再注入一次。
-		if (g_hostWorker) g_hostWorker->AttachInjectedStudent((DWORD)wParam);
-		return 1;
-	case WM_APP + 19:
-		if (g_hostWorker) g_hostWorker->DetachInjectedStudent();
-		return 1;
-	case WM_APP + 20:
-		if (g_hostWorker) g_hostWorker->ReloadSettings();
-		return 1;
-	case WM_COPYDATA: {
-		// 上游注入端用 WM_COPYDATA 发 hkb:succ、hkb:jyk、hkb:gbmfull 等文本，
-		// 这里恢复这条通道；共享内存仍然保留给策略与窗口快照。
-		PCOPYDATASTRUCT data = (PCOPYDATASTRUCT)lParam;
-		if (data != nullptr && data->lpData != nullptr &&
-		    data->cbData >= sizeof(WCHAR) && g_hostWorker != nullptr) {
-			std::wstring text((LPCWSTR)data->lpData, data->cbData / sizeof(WCHAR));
-			const size_t end = text.find(L'\0');
-			if (end != std::wstring::npos) text.resize(end);
-			g_hostWorker->HandleMessageFromVirus(text.c_str());
-		}
-		return TRUE;
-	}
-	default:
-		return DefWindowProcW(hWnd, msg, wParam, lParam);
-	}
+    switch (msg)
+    {
+    case WM_APP + 1:
+        if (g_hostWorker)
+            g_hostWorker->Init();
+        return 1;
+    case WM_APP + 2:
+        if (g_hostWorker)
+            g_hostWorker->Start();
+        return 1;
+    case WM_APP + 3:
+        if (g_hostWorker)
+            g_hostWorker->Stop();
+        return 1;
+    case WM_APP + 4:
+        return (g_hostWorker && g_hostWorker->Kill(true)) ? 1 : 0;
+    case WM_APP + 5:
+        return (g_hostWorker && g_hostWorker->Rerun(true)) ? 1 : 0;
+    case WM_APP + 6:
+        return (g_hostWorker && g_hostWorker->ResolveWindows()) ? 1 : 0;
+    case WM_APP + 15:
+        if (g_hostWorker)
+            g_hostWorker->SetCheckInterval((int)lParam);
+        return 1;
+    case WM_APP + 16:
+        return g_hostWorker ? g_hostWorker->TakeWindowCount() : 0;
+    case WM_APP + 7:
+        return (g_hostWorker && g_hostWorker->SetFakeFull(wParam != 0)) ? 1 : 0;
+    case WM_APP + 8:
+        if (g_hostWorker)
+            g_hostWorker->ApplyTopmost(wParam != 0);
+        return 1;
+    case WM_APP + 9:
+    {
+        if (!g_hostWorker)
+            return 0;
+        void* value =
+            g_hostWorker->RunOperation(wParam ? TrainerWorkerOp3 : TrainerWorkerOp2);
+        if (value == nullptr)
+            return 0;
+        wcsncpy_s(g_hostPassword, (LPCWSTR)value, _TRUNCATE);
+        return 1;
+    }
+    case WM_APP + 10:
+        return (g_hostWorker &&
+                g_hostWorker->AppointStudentMainLocation((LPCWSTR)lParam))
+                   ? 1
+                   : 0;
+    case WM_APP + 11:
+        return (g_hostWorker &&
+                g_hostWorker->RunOperation(TrainerWorkerOpForceUnLoadVirus))
+                   ? 1
+                   : 0;
+    case WM_APP + 12:
+        return (g_hostWorker && g_hostWorker->RunOperation(TrainerWorkerOp5)) ? 1 : 0;
+    case WM_APP + 13:
+        PostQuitMessage(0);
+        return 1;
+    case WM_APP + 14:
+        return (g_hostWorker && g_hostWorker->Running()) ? 1 : 0;
+    case WM_APP + 17:
+        // 注入完成后由 Python 调用：把主程序路径与 INI 路径告诉注入端，
+        // 对应上游 RunOperation(TrainerWorkerOp1) 的 hk:path / hk:inipath。
+        if (g_hostWorker)
+            g_hostWorker->RunOperation(TrainerWorkerOp1);
+        return 1;
+    case WM_APP + 18:
+        // Python 已经用自己的注入方式装好 Hook DLL，这里只登记 PID，
+        // 避免宿主的两秒探测再注入一次。
+        if (g_hostWorker)
+            g_hostWorker->AttachInjectedStudent((DWORD)wParam);
+        return 1;
+    case WM_APP + 19:
+        if (g_hostWorker)
+            g_hostWorker->DetachInjectedStudent();
+        return 1;
+    case WM_APP + 20:
+        if (g_hostWorker)
+            g_hostWorker->ReloadSettings();
+        return 1;
+    case WM_COPYDATA:
+    {
+        // 上游注入端用 WM_COPYDATA 发 hkb:succ、hkb:jyk、hkb:gbmfull 等文本，
+        // 这里恢复这条通道；共享内存仍然保留给策略与窗口快照。
+        PCOPYDATASTRUCT data = (PCOPYDATASTRUCT)lParam;
+        if (data != nullptr && data->lpData != nullptr &&
+            data->cbData >= sizeof(WCHAR) && g_hostWorker != nullptr)
+        {
+            std::wstring text((LPCWSTR)data->lpData, data->cbData / sizeof(WCHAR));
+            const size_t end = text.find(L'\0');
+            if (end != std::wstring::npos)
+                text.resize(end);
+            g_hostWorker->HandleMessageFromVirus(text.c_str());
+        }
+        return TRUE;
+    }
+    default:
+        return DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
 }
 
 static DWORD WINAPI JiyuHostThread(LPVOID)
 {
-	WNDCLASSEXW wc = { 0 };
-	wc.cbSize = sizeof(wc);
-	wc.lpfnWndProc = JiyuHostProc;
-	wc.hInstance = GetModuleHandleW(nullptr);
-	wc.lpszClassName = L"NeoJiYuTrainerHostWindow";
-	RegisterClassExW(&wc);
+    WNDCLASSEXW wc = {0};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = JiyuHostProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"NeoJiYuTrainerHostWindow";
+    RegisterClassExW(&wc);
 
-	g_hostWindow = CreateWindowExW(0, wc.lpszClassName, kHostWindowTitle, WS_OVERLAPPED,
-		0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+    g_hostWindow = CreateWindowExW(0, wc.lpszClassName, kHostWindowTitle, WS_OVERLAPPED,
+                                   0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
 
-	g_hostWorker = new TrainerWorkerInternal();
-	g_hostWorker->SetUpdateInfoCallback(&g_hostCallback);
-	SetEvent(g_hostReady);
+    g_hostWorker = new TrainerWorkerInternal();
+    g_hostWorker->SetUpdateInfoCallback(&g_hostCallback);
+    SetEvent(g_hostReady);
 
-	MSG msg;
-	while (GetMessageW(&msg, nullptr, 0, 0)) {
-		TranslateMessage(&msg);
-		DispatchMessageW(&msg);
-	}
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0))
+    {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
 
-	delete g_hostWorker;
-	g_hostWorker = nullptr;
-	// 线程退出后必须复位窗口句柄，否则 HostReady 仍为真，密码/修复/网络
-	// 控制会静默失败且不再回退 DLL。
-	g_hostWindow = nullptr;
-	return 0;
+    delete g_hostWorker;
+    g_hostWorker = nullptr;
+    // 线程退出后必须复位窗口句柄，否则 HostReady 仍为真，密码/修复/网络
+    // 控制会静默失败且不再回退 DLL。
+    g_hostWindow = nullptr;
+    return 0;
 }
 
 void JTAppInternal::StartHostWorker()
 {
-	if (g_hostWindow != nullptr && IsWindow(g_hostWindow)) {
-		return;
-	}
-	if (g_hostWindow != nullptr && !IsWindow(g_hostWindow)) {
-		g_hostWindow = nullptr;
-		g_hostWorker = nullptr;
-	}
-	g_hostReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-	HANDLE thread = CreateThread(nullptr, 0, JiyuHostThread, nullptr, 0, nullptr);
-	if (thread != nullptr) {
-		WaitForSingleObject(g_hostReady, 5000);
-		CloseHandle(thread);
-	}
-	CloseHandle(g_hostReady);
-	g_hostReady = nullptr;
+    if (g_hostWindow != nullptr && IsWindow(g_hostWindow))
+    {
+        return;
+    }
+    if (g_hostWindow != nullptr && !IsWindow(g_hostWindow))
+    {
+        g_hostWindow = nullptr;
+        g_hostWorker = nullptr;
+    }
+    g_hostReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE thread = CreateThread(nullptr, 0, JiyuHostThread, nullptr, 0, nullptr);
+    if (thread != nullptr)
+    {
+        WaitForSingleObject(g_hostReady, 5000);
+        CloseHandle(thread);
+    }
+    CloseHandle(g_hostReady);
+    g_hostReady = nullptr;
 }
 
 // 由 JiYuApi.cpp 的课堂助手导出调用：把请求转给宿主线程执行。
 bool JiyuTrainerHostReady(void)
 {
-	return g_hostWindow != nullptr && IsWindow(g_hostWindow) && g_hostWorker != nullptr;
+    return g_hostWindow != nullptr && IsWindow(g_hostWindow) && g_hostWorker != nullptr;
 }
 
 LRESULT JiyuTrainerHostCall(UINT msg, WPARAM wParam, LPARAM lParam)
 {
-	if (g_hostWindow == nullptr || !IsWindow(g_hostWindow)) {
-		return 0;
-	}
-	return SendMessageW(g_hostWindow, msg, wParam, lParam);
+    if (g_hostWindow == nullptr || !IsWindow(g_hostWindow))
+    {
+        return 0;
+    }
+    return SendMessageW(g_hostWindow, msg, wParam, lParam);
 }
 
 LPCWSTR JiyuTrainerHostPassword()
 {
-	return g_hostPassword;
+    return g_hostPassword;
 }
 
 long JiyuTrainerHostStudentPid()
 {
-	return (long)g_hostPid;
+    return (long)g_hostPid;
 }
 
 void JiyuTrainerStopHostWorker()
 {
-	if (g_hostWindow != nullptr && IsWindow(g_hostWindow)) {
-		SendMessageW(g_hostWindow, WM_APP + 13, 0, 0);
-	}
+    if (g_hostWindow != nullptr && IsWindow(g_hostWindow))
+    {
+        SendMessageW(g_hostWindow, WM_APP + 13, 0, 0);
+    }
 }
 
-JTApp * currentApp = nullptr;
-LoggerInternal * currentLogger = nullptr;
+JTApp* currentApp = nullptr;
+LoggerInternal* currentLogger = nullptr;
 
 static std::wstring JoinPath(const std::wstring& dir, LPCWSTR name)
 {
-	std::wstring path = dir;
-	if (!path.empty() && path.back() != L'\\') {
-		path.push_back(L'\\');
-	}
-	path.append(name);
-	return path;
+    std::wstring path = dir;
+    if (!path.empty() && path.back() != L'\\')
+    {
+        path.push_back(L'\\');
+    }
+    path.append(name);
+    return path;
 }
 
 JTAppInternal::JTAppInternal()
-	: worker(nullptr), appLogger(nullptr), appSetting(nullptr)
+    : worker(nullptr), appLogger(nullptr), appSetting(nullptr)
 {
-	WCHAR module[MAX_PATH] = { 0 };
-	if (GetModuleFileNameW(nullptr, module, MAX_PATH) != 0) {
-		fullPath.assign(module);
-	}
-	const size_t slash = fullPath.find_last_of(L'\\');
-	fullDir = slash == std::wstring::npos ? std::wstring() : fullPath.substr(0, slash);
-	RefreshPaths();
+    WCHAR module[MAX_PATH] = {0};
+    if (GetModuleFileNameW(nullptr, module, MAX_PATH) != 0)
+    {
+        fullPath.assign(module);
+    }
+    const size_t slash = fullPath.find_last_of(L'\\');
+    fullDir = slash == std::wstring::npos ? std::wstring() : fullPath.substr(0, slash);
+    RefreshPaths();
 }
 
 void JTAppInternal::SetDataDir(LPCWSTR dir)
 {
-	if (dir != nullptr && dir[0] != L'\0') {
-		fullDir.assign(dir);
-	} else {
-		RefreshPaths();
-	}
-	RefreshPaths();
+    if (dir != nullptr && dir[0] != L'\0')
+    {
+        fullDir.assign(dir);
+    }
+    else
+    {
+        RefreshPaths();
+    }
+    RefreshPaths();
 
-	// Logger 不负责建目录；Host.log 放在 Data/Log 下，先保证目录存在。
-	const std::wstring logDir = JoinPath(fullDir, L"Log");
-	CreateDirectoryW(logDir.c_str(), nullptr);
+    // Logger 不负责建目录；Host.log 放在 Data/Log 下，先保证目录存在。
+    const std::wstring logDir = JoinPath(fullDir, L"Log");
+    CreateDirectoryW(logDir.c_str(), nullptr);
 
-	if (appSetting != nullptr) {
-		delete appSetting;
-		appSetting = nullptr;
-	}
-	appSetting = new SettingHlpInternal(partIni.c_str());
+    if (appSetting != nullptr)
+    {
+        delete appSetting;
+        appSetting = nullptr;
+    }
+    appSetting = new SettingHlpInternal(partIni.c_str());
 
-	if (appLogger != nullptr) {
-		appLogger->SetLogOutPut(LogOutPutFile);
-		appLogger->SetLogOutPutFile(partLog.c_str());
-		appLogger->LogInfo(L"原生日志已启用：%s", partLog.c_str());
-	}
+    if (appLogger != nullptr)
+    {
+        appLogger->SetLogOutPut(LogOutPutFile);
+        appLogger->SetLogOutPutFile(partLog.c_str());
+        appLogger->LogInfo(L"原生日志已启用：%s", partLog.c_str());
+    }
 }
 
 void JTAppInternal::SetHookerPath(LPCWSTR path)
 {
-	if (path != nullptr && path[0] != L'\0') {
-		partHooker.assign(path);
-	}
+    if (path != nullptr && path[0] != L'\0')
+    {
+        partHooker.assign(path);
+    }
 }
 
 void JTAppInternal::RefreshPaths()
 {
-	partIni = JoinPath(fullDir, L"NeoJiYuTrainer.ini");
-	partLog = JoinPath(fullDir, L"Log\\Host.log");
-	partHooker = JoinPath(fullDir, L"NeoJiYuTrainerHooks.dll");
-	partDriver = JoinPath(fullDir, L"JiYuGuardDriver.sys");
+    partIni = JoinPath(fullDir, L"NeoJiYuTrainer.ini");
+    partLog = JoinPath(fullDir, L"Log\\Host.log");
+    partHooker = JoinPath(fullDir, L"NeoJiYuTrainerHooks.dll");
+    partDriver = JoinPath(fullDir, L"JiYuGuardDriver.sys");
 }
 
 LPCWSTR JTAppInternal::GetPartFullPath(int partId)
 {
-	switch (partId) {
-	case PART_INI:
-		return partIni.c_str();
-	case PART_LOG:
-		return partLog.c_str();
-	case PART_HOOKER:
-		return partHooker.c_str();
-	case PART_DRIVER:
-		return partDriver.c_str();
-	default:
-		return fullPath.c_str();
-	}
+    switch (partId)
+    {
+    case PART_INI:
+        return partIni.c_str();
+    case PART_LOG:
+        return partLog.c_str();
+    case PART_HOOKER:
+        return partHooker.c_str();
+    case PART_DRIVER:
+        return partDriver.c_str();
+    default:
+        return fullPath.c_str();
+    }
 }
 
 // 由 JiYuApi.cpp 的课堂助手导出使用：把请求转给宿主线程，取密码与 PID。
@@ -372,52 +428,58 @@ void JiyuTrainerStopHostWorker();
 // 由 JiYuApi.cpp 在初始化时调用一次。
 void JiyuTrainerCreateHost()
 {
-	if (currentApp != nullptr) {
-		return;
-	}
-	JTAppInternal* host = new JTAppInternal();
-	currentApp = host;
+    if (currentApp != nullptr)
+    {
+        return;
+    }
+    JTAppInternal* host = new JTAppInternal();
+    currentApp = host;
 
-	LoggerInternal* logger = new LoggerInternal();
-	// 记录全部级别（T/I/W/E），包括上游大量使用的 Log()/Log2() 定位日志；
-	// 文件输出由 SetDataDir 配置，未配置前只走调试输出。
-	logger->SetLogLevel(LogLevelText);
-	host->SetLogger(logger);
-	currentLogger = logger;
+    LoggerInternal* logger = new LoggerInternal();
+    // 记录全部级别（T/I/W/E），包括上游大量使用的 Log()/Log2() 定位日志；
+    // 文件输出由 SetDataDir 配置，未配置前只走调试输出。
+    logger->SetLogLevel(LogLevelText);
+    host->SetLogger(logger);
+    currentLogger = logger;
 }
 
 void JiyuTrainerSetDataDir(LPCWSTR dir)
 {
-	if (currentApp == nullptr) {
-		JiyuTrainerCreateHost();
-	}
-	static_cast<JTAppInternal*>(currentApp)->SetDataDir(dir);
+    if (currentApp == nullptr)
+    {
+        JiyuTrainerCreateHost();
+    }
+    static_cast<JTAppInternal*>(currentApp)->SetDataDir(dir);
 }
 
 void JiyuTrainerApplyHookerPath(LPCWSTR path)
 {
-	if (currentApp == nullptr) {
-		JiyuTrainerCreateHost();
-	}
-	static_cast<JTAppInternal*>(currentApp)->SetHookerPath(path);
+    if (currentApp == nullptr)
+    {
+        JiyuTrainerCreateHost();
+    }
+    static_cast<JTAppInternal*>(currentApp)->SetHookerPath(path);
 }
 
 void JiyuTrainerStartClassroom()
 {
-	if (currentApp == nullptr) {
-		JiyuTrainerCreateHost();
-	}
-	static_cast<JTAppInternal*>(currentApp)->StartHostWorker();
+    if (currentApp == nullptr)
+    {
+        JiyuTrainerCreateHost();
+    }
+    static_cast<JTAppInternal*>(currentApp)->StartHostWorker();
 }
 
 void JiyuTrainerDestroyHost()
 {
-	if (currentApp != nullptr) {
-		delete currentApp;
-		currentApp = nullptr;
-	}
-	if (currentLogger != nullptr) {
-		delete currentLogger;
-		currentLogger = nullptr;
-	}
+    if (currentApp != nullptr)
+    {
+        delete currentApp;
+        currentApp = nullptr;
+    }
+    if (currentLogger != nullptr)
+    {
+        delete currentLogger;
+        currentLogger = nullptr;
+    }
 }

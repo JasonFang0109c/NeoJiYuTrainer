@@ -1,3 +1,0 @@
-# 照搬上游的用户态代码，保持原始排版，便于与上游逐文件对照。
-DisableFormat: true
-SortIncludes: Never

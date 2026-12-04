@@ -4,34 +4,34 @@
 #ifndef _versionhelpers_H_INCLUDED_
 #define _versionhelpers_H_INCLUDED_
 
-//#include <winapifamily.h>
+// #include <winapifamily.h>
 
 #ifndef ___XP_BUILD
-#define WINAPI_PARTITION_DESKTOP   (WINAPI_FAMILY == WINAPI_FAMILY_DESKTOP_APP)
+#define WINAPI_PARTITION_DESKTOP (WINAPI_FAMILY == WINAPI_FAMILY_DESKTOP_APP)
 #define WINAPI_FAMILY WINAPI_FAMILY_DESKTOP_APP
-#define WINAPI_FAMILY_PARTITION(Partitions)     (Partitions)
+#define WINAPI_FAMILY_PARTITION(Partitions) (Partitions)
 
-#define _WIN32_WINNT_NT4                    0x0400
-#define _WIN32_WINNT_WIN2K                  0x0500
-#define _WIN32_WINNT_WINXP                  0x0501
-#define _WIN32_WINNT_WS03                   0x0502
-#define _WIN32_WINNT_WIN6                   0x0600
-#define _WIN32_WINNT_VISTA                  0x0600
-#define _WIN32_WINNT_WS08                   0x0600
-#define _WIN32_WINNT_LONGHORN               0x0600
-#define _WIN32_WINNT_WIN7                   0x0601
-#define _WIN32_WINNT_WIN8                   0x0602
+#define _WIN32_WINNT_NT4 0x0400
+#define _WIN32_WINNT_WIN2K 0x0500
+#define _WIN32_WINNT_WINXP 0x0501
+#define _WIN32_WINNT_WS03 0x0502
+#define _WIN32_WINNT_WIN6 0x0600
+#define _WIN32_WINNT_VISTA 0x0600
+#define _WIN32_WINNT_WS08 0x0600
+#define _WIN32_WINNT_LONGHORN 0x0600
+#define _WIN32_WINNT_WIN7 0x0601
+#define _WIN32_WINNT_WIN8 0x0602
 #endif
 
 #ifdef _MSC_VER
 #pragma once
-#endif  // _MSC_VER
+#endif // _MSC_VER
 
 #pragma region Application Family
 
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 
-#include <specstrings.h>    // for _In_, etc.
+#include <specstrings.h> // for _In_, etc.
 
 #if !defined(__midl) && !defined(SORTPP_PASS)
 
@@ -41,136 +41,153 @@
 
 #define VERSIONHELPERAPI inline bool
 
-#else  // __cplusplus
+#else // __cplusplus
 
 #define VERSIONHELPERAPI FORCEINLINE BOOL
 
 #endif // __cplusplus
 
-#define _WIN32_WINNT_WINBLUE                0x0603
-#define _WIN32_WINNT_WIN10                  0x0A00
+#define _WIN32_WINNT_WINBLUE 0x0603
+#define _WIN32_WINNT_WIN10 0x0A00
 
 typedef long(NTAPI* fnRtlGetVersion)(PRTL_OSVERSIONINFOW lpVersionInformation);
 
 VERSIONHELPERAPI
-IsWindowsVersionOrGreater(WORD wMajorVersion, WORD wMinorVersion, WORD wServicePackMajor)
+IsWindowsVersionOrGreater(WORD wMajorVersion, WORD wMinorVersion,
+                          WORD wServicePackMajor)
 {
-	/*OSVERSIONINFOEXW osvi = { sizeof(osvi), 0, 0, 0, 0, {0}, 0, 0 };
-	DWORDLONG        const dwlConditionMask = VerSetConditionMask(
-	VerSetConditionMask(
-	VerSetConditionMask(
-	0, VER_MAJORVERSION, VER_GREATER_EQUAL),
-	VER_MINORVERSION, VER_GREATER_EQUAL),
-	VER_SERVICEPACKMAJOR, VER_GREATER_EQUAL);
-	osvi.dwMajorVersion = wMajorVersion;
-	osvi.dwMinorVersion = wMinorVersion;
-	osvi.wServicePackMajor = wServicePackMajor;
-	return VerifyVersionInfoW(&osvi, VER_MAJORVERSION | VER_MINORVERSION | VER_SERVICEPACKMAJOR, dwlConditionMask) != FALSE;*/
+    /*OSVERSIONINFOEXW osvi = { sizeof(osvi), 0, 0, 0, 0, {0}, 0, 0 };
+    DWORDLONG        const dwlConditionMask = VerSetConditionMask(
+    VerSetConditionMask(
+    VerSetConditionMask(
+    0, VER_MAJORVERSION, VER_GREATER_EQUAL),
+    VER_MINORVERSION, VER_GREATER_EQUAL),
+    VER_SERVICEPACKMAJOR, VER_GREATER_EQUAL);
+    osvi.dwMajorVersion = wMajorVersion;
+    osvi.dwMinorVersion = wMinorVersion;
+    osvi.wServicePackMajor = wServicePackMajor;
+    return VerifyVersionInfoW(&osvi, VER_MAJORVERSION | VER_MINORVERSION |
+    VER_SERVICEPACKMAJOR, dwlConditionMask) != FALSE;*/
 
-	RTL_OSVERSIONINFOEXW verInfo = { 0 };
-	verInfo.dwOSVersionInfoSize = sizeof(verInfo);
+    RTL_OSVERSIONINFOEXW verInfo = {0};
+    verInfo.dwOSVersionInfoSize = sizeof(verInfo);
 
-	static auto RtlGetVersion = (fnRtlGetVersion)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    static auto RtlGetVersion = (fnRtlGetVersion)GetProcAddress(
+        GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
 
-	if (RtlGetVersion != 0 && RtlGetVersion((PRTL_OSVERSIONINFOW)&verInfo) == 0)
-	{
-		if (verInfo.dwMajorVersion > wMajorVersion)
-			return true;
-		else if (verInfo.dwMajorVersion < wMajorVersion)
-			return false;
+    if (RtlGetVersion != 0 && RtlGetVersion((PRTL_OSVERSIONINFOW)&verInfo) == 0)
+    {
+        if (verInfo.dwMajorVersion > wMajorVersion)
+            return true;
+        else if (verInfo.dwMajorVersion < wMajorVersion)
+            return false;
 
-		if (verInfo.dwMinorVersion > wMinorVersion)
-			return true;
-		else if (verInfo.dwMinorVersion < wMinorVersion)
-			return false;
+        if (verInfo.dwMinorVersion > wMinorVersion)
+            return true;
+        else if (verInfo.dwMinorVersion < wMinorVersion)
+            return false;
 
-		if (verInfo.wServicePackMajor >= wServicePackMajor)
-			return true;
-	}
+        if (verInfo.wServicePackMajor >= wServicePackMajor)
+            return true;
+    }
 
-	return false;
+    return false;
 }
 
 VERSIONHELPERAPI
 IsWindowsXPOrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WINXP), LOBYTE(_WIN32_WINNT_WINXP), 0);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WINXP),
+                                     LOBYTE(_WIN32_WINNT_WINXP), 0);
 }
 
 VERSIONHELPERAPI
 IsWindowsXPSP1OrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WINXP), LOBYTE(_WIN32_WINNT_WINXP), 1);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WINXP),
+                                     LOBYTE(_WIN32_WINNT_WINXP), 1);
 }
 
 VERSIONHELPERAPI
 IsWindowsXPSP2OrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WINXP), LOBYTE(_WIN32_WINNT_WINXP), 2);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WINXP),
+                                     LOBYTE(_WIN32_WINNT_WINXP), 2);
 }
 
 VERSIONHELPERAPI
 IsWindowsXPSP3OrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WINXP), LOBYTE(_WIN32_WINNT_WINXP), 3);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WINXP),
+                                     LOBYTE(_WIN32_WINNT_WINXP), 3);
 }
 
 VERSIONHELPERAPI
 IsWindowsVistaOrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_VISTA), LOBYTE(_WIN32_WINNT_VISTA), 0);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_VISTA),
+                                     LOBYTE(_WIN32_WINNT_VISTA), 0);
 }
 
 VERSIONHELPERAPI
 IsWindowsVistaSP1OrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_VISTA), LOBYTE(_WIN32_WINNT_VISTA), 1);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_VISTA),
+                                     LOBYTE(_WIN32_WINNT_VISTA), 1);
 }
 
 VERSIONHELPERAPI
 IsWindowsVistaSP2OrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_VISTA), LOBYTE(_WIN32_WINNT_VISTA), 2);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_VISTA),
+                                     LOBYTE(_WIN32_WINNT_VISTA), 2);
 }
 
 VERSIONHELPERAPI
 IsWindows7OrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WIN7), LOBYTE(_WIN32_WINNT_WIN7), 0);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WIN7),
+                                     LOBYTE(_WIN32_WINNT_WIN7), 0);
 }
 
 VERSIONHELPERAPI
 IsWindows7SP1OrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WIN7), LOBYTE(_WIN32_WINNT_WIN7), 1);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WIN7),
+                                     LOBYTE(_WIN32_WINNT_WIN7), 1);
 }
 
 VERSIONHELPERAPI
 IsWindows8OrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WIN8), LOBYTE(_WIN32_WINNT_WIN8), 0);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WIN8),
+                                     LOBYTE(_WIN32_WINNT_WIN8), 0);
 }
 
 VERSIONHELPERAPI
 IsWindows8Point1OrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WINBLUE), LOBYTE(_WIN32_WINNT_WINBLUE), 0);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WINBLUE),
+                                     LOBYTE(_WIN32_WINNT_WINBLUE), 0);
 }
 
 VERSIONHELPERAPI
 IsWindows10OrGreater()
 {
-	return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WIN10), LOBYTE(_WIN32_WINNT_WIN10), 0);
+    return IsWindowsVersionOrGreater(HIBYTE(_WIN32_WINNT_WIN10),
+                                     LOBYTE(_WIN32_WINNT_WIN10), 0);
 }
 
 
 VERSIONHELPERAPI
 IsWindowsServer()
 {
-	OSVERSIONINFOEXW osvi = { sizeof(osvi), 0, 0, 0, 0,{ 0 }, 0, 0, 0, VER_NT_WORKSTATION };
-	DWORDLONG        const dwlConditionMask = VerSetConditionMask(0, VER_PRODUCT_TYPE, VER_EQUAL);
+    OSVERSIONINFOEXW osvi = {sizeof(osvi), 0, 0, 0, 0,
+                             {0},          0, 0, 0, VER_NT_WORKSTATION};
+    DWORDLONG const dwlConditionMask =
+        VerSetConditionMask(0, VER_PRODUCT_TYPE, VER_EQUAL);
 
-	return !VerifyVersionInfoW(&osvi, VER_PRODUCT_TYPE, dwlConditionMask);
+    return !VerifyVersionInfoW(&osvi, VER_PRODUCT_TYPE, dwlConditionMask);
 }
 
 #endif // NTDDI_VERSION

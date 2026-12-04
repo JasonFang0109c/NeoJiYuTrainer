@@ -27,19 +27,17 @@
 
 // 未导出例程原型：这些函数在 WDK 头里没有声明，统一按内核真实调用约定自己声明，
 // 使用前一律判空，拿不到就走 ZwTerminateProcess 回退，绝不空指针调用。
-typedef NTSTATUS (NTAPI *JIYU_PSP_TERMINATE_THREAD)(
-    _In_ PETHREAD Thread,
-    _In_ NTSTATUS ExitStatus,
-    _In_ BOOLEAN DirectTerminate);
+typedef NTSTATUS(NTAPI* JIYU_PSP_TERMINATE_THREAD)(_In_ PETHREAD Thread,
+                                                   _In_ NTSTATUS ExitStatus,
+                                                   _In_ BOOLEAN DirectTerminate);
 
 // PspExitThread 只接收退出码，用于 APC 让线程在内核里自行退出。
-typedef VOID (NTAPI *JIYU_PSP_EXIT_THREAD)(_In_ NTSTATUS ExitStatus);
+typedef VOID(NTAPI* JIYU_PSP_EXIT_THREAD)(_In_ NTSTATUS ExitStatus);
 
-typedef NTSTATUS (NTAPI *JIYU_PS_SUSPEND_PROCESS)(_In_ PEPROCESS Process);
+typedef NTSTATUS(NTAPI* JIYU_PS_SUSPEND_PROCESS)(_In_ PEPROCESS Process);
 
-typedef PETHREAD (NTAPI *JIYU_PS_NEXT_PROCESS_THREAD)(
-    _In_ PEPROCESS Process,
-    _In_opt_ PETHREAD Thread);
+typedef PETHREAD(NTAPI* JIYU_PS_NEXT_PROCESS_THREAD)(_In_ PEPROCESS Process,
+                                                     _In_opt_ PETHREAD Thread);
 
 // 由 UnExp.c 在驱动加载时填充，未解析到时保持 NULL。
 extern JIYU_PSP_TERMINATE_THREAD g_JiyuGuardTerminateThread;
@@ -50,4 +48,3 @@ extern JIYU_PS_NEXT_PROCESS_THREAD g_JiyuGuardNextProcessThread;
 
 // Driver.c
 NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode);
-

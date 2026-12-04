@@ -6,12 +6,13 @@
 
 #include <windows.h>
 
-#define JIYU_GUARD_REMOTE_MAGIC 0x3152474Au  // 'JGR1'
+#define JIYU_GUARD_REMOTE_MAGIC 0x3152474Au // 'JGR1'
 #define JIYU_GUARD_REMOTE_VERSION 2u
 #define JIYU_GUARD_REMOTE_SLOTS 32u
 #define JIYU_GUARD_REMOTE_COMMAND_CHARS 1024u
 
-enum JiyuGuardRemoteState {
+enum JiyuGuardRemoteState
+{
     JIYU_GUARD_REMOTE_EMPTY = 0,
     JIYU_GUARD_REMOTE_PENDING = 1,
     JIYU_GUARD_REMOTE_ALLOW = 2,
@@ -22,14 +23,16 @@ enum JiyuGuardRemoteState {
 };
 
 #pragma pack(push, 1)
-struct JiyuGuardRemoteHeader {
+struct JiyuGuardRemoteHeader
+{
     unsigned int magic;
     unsigned int version;
     unsigned int slots;
     unsigned int reserved;
 };
 
-struct JiyuGuardRemoteEntry {
+struct JiyuGuardRemoteEntry
+{
     volatile LONG state;
     unsigned int process_id;
     unsigned int command_length;
@@ -43,7 +46,8 @@ struct JiyuGuardRemoteEntry {
 };
 #pragma pack(pop)
 
-inline unsigned int JiyuGuardRemoteSize() {
+inline unsigned int JiyuGuardRemoteSize()
+{
     return static_cast<unsigned int>(sizeof(JiyuGuardRemoteHeader) +
                                      sizeof(JiyuGuardRemoteEntry) *
                                          JIYU_GUARD_REMOTE_SLOTS);
@@ -56,13 +60,14 @@ inline unsigned int JiyuGuardRemoteSize() {
 // Python 侧轮询 counter 是否在变，即可判断 DLL 是否还活着。
 // reserved 由 Python 写：0 正常，1 已判定失联（DLL 看到 1 且在 forceKill 位
 // 有效时自杀，见 JiyuGuardBoom）。
-#define JIYU_GUARD_HEARTBEAT_MAGIC 0x3148474Au  // 'JGH1'
+#define JIYU_GUARD_HEARTBEAT_MAGIC 0x3148474Au // 'JGH1'
 #define JIYU_GUARD_HEARTBEAT_VERSION 1u
 #define JIYU_GUARD_HEARTBEAT_OK 0u
 #define JIYU_GUARD_HEARTBEAT_LOST 1u
 
 #pragma pack(push, 1)
-struct JiyuGuardHeartbeat {
+struct JiyuGuardHeartbeat
+{
     unsigned int magic;
     unsigned int version;
     volatile LONG counter;

@@ -29,3213 +29,3842 @@
 #include "Policy.h"
 #include "Remote.h"
 
-namespace {
+namespace
+{
 
-// ---------------------------------------------------------------------------
-// 全局状态
-// ---------------------------------------------------------------------------
+    // ---------------------------------------------------------------------------
+    // 全局状态
+    // ---------------------------------------------------------------------------
 
-volatile LONG g_flags = 0;
-volatile LONG g_allow_all_session = 0;
-volatile LONG g_locked = 0;
-volatile LONG g_is_gb_founded = 0;
-HWND g_fake_desktop = nullptr;
-bool g_installed = false;
-HMODULE g_module = nullptr;
-DWORD g_current_pid = 0;
+    volatile LONG g_flags = 0;
+    volatile LONG g_allow_all_session = 0;
+    volatile LONG g_locked = 0;
+    volatile LONG g_is_gb_founded = 0;
+    HWND g_fake_desktop = nullptr;
+    bool g_installed = false;
+    HMODULE g_module = nullptr;
+    DWORD g_current_pid = 0;
 
-// 上游协议：宿主的窗口标题是 "NeoJiYuTrainer Main Window"，注入端的状态窗口
-// 标题是 "NeoJiYuTrainer Guard Window"，双方用 FindWindow + WM_COPYDATA 互发
-// hk:/hkb:/hs:/hw: 文本。共享内存继续承担策略与窗口快照，消息通道只补回
-// 上游那几条控制指令，避免两条链路各说各话。
-HWND g_host_hwnd = nullptr;
-std::wstring g_main_exe_path;
-std::wstring g_host_ini_path;
-volatile LONG g_allow_fake_full = 0;
-volatile LONG g_host_seen = 0;
-volatile LONG g_disconnect_handled = 0;
-extern HWND g_guard_hwnd;
+    // 上游协议：宿主的窗口标题是 "NeoJiYuTrainer Main Window"，注入端的状态窗口
+    // 标题是 "NeoJiYuTrainer Guard Window"，双方用 FindWindow + WM_COPYDATA 互发
+    // hk:/hkb:/hs:/hw: 文本。共享内存继续承担策略与窗口快照，消息通道只补回
+    // 上游那几条控制指令，避免两条链路各说各话。
+    HWND g_host_hwnd = nullptr;
+    std::wstring g_main_exe_path;
+    std::wstring g_host_ini_path;
+    volatile LONG g_allow_fake_full = 0;
+    volatile LONG g_host_seen = 0;
+    volatile LONG g_disconnect_handled = 0;
+    extern HWND g_guard_hwnd;
 
-extern "C" __declspec(dllexport) void JiyuGuardUninstall();
+    extern "C" __declspec(dllexport) void JiyuGuardUninstall();
 
-void ReadPolicy();
-void LoadWhitelist();
-void AddTrackedWindow(HWND window);
-void AddCanSizeWindow(HWND window);
-void UnlockKeyboardWithLibTDMaster();
-void GuardLog(const wchar_t* text);
+    void ReadPolicy();
+    void LoadWhitelist();
+    void AddTrackedWindow(HWND window);
+    void AddCanSizeWindow(HWND window);
+    void UnlockKeyboardWithLibTDMaster();
+    void GuardLog(const wchar_t* text);
 
-HWND FindHostWindow() {
-    if (g_host_hwnd != nullptr && IsWindow(g_host_hwnd)) {
+    HWND FindHostWindow()
+    {
+        if (g_host_hwnd != nullptr && IsWindow(g_host_hwnd))
+        {
+            return g_host_hwnd;
+        }
+        g_host_hwnd = FindWindowW(nullptr, L"NeoJiYuTrainer Main Window");
         return g_host_hwnd;
     }
-    g_host_hwnd = FindWindowW(nullptr, L"NeoJiYuTrainer Main Window");
-    return g_host_hwnd;
-}
 
-bool SendHostMessage(const wchar_t* text) {
-    if (text == nullptr) {
-        return false;
-    }
-    HWND host = FindHostWindow();
-    if (host == nullptr) {
-        return false;
-    }
-    COPYDATASTRUCT data = {};
-    data.dwData = 0;
-    data.cbData = static_cast<DWORD>(sizeof(wchar_t) * (wcslen(text) + 1));
-    data.lpData = const_cast<wchar_t*>(text);
-    SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(g_guard_hwnd),
-                        reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG | SMTO_NORMAL,
-                        500, nullptr);
-    InterlockedExchange(&g_host_seen, 1);
-    InterlockedExchange(&g_disconnect_handled, 0);
-    return true;
-}
-
-void HandleHostMessage(const std::wstring& text) {
-    if (text.rfind(L"hs:", 0) == 0) {
-        g_host_hwnd = reinterpret_cast<HWND>(
-            static_cast<LONG_PTR>(wcstoull(text.c_str() + 3, nullptr, 16)));
+    bool SendHostMessage(const wchar_t* text)
+    {
+        if (text == nullptr)
+        {
+            return false;
+        }
+        HWND host = FindHostWindow();
+        if (host == nullptr)
+        {
+            return false;
+        }
+        COPYDATASTRUCT data = {};
+        data.dwData = 0;
+        data.cbData = static_cast<DWORD>(sizeof(wchar_t) * (wcslen(text) + 1));
+        data.lpData = const_cast<wchar_t*>(text);
+        SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(g_guard_hwnd),
+                            reinterpret_cast<LPARAM>(&data),
+                            SMTO_ABORTIFHUNG | SMTO_NORMAL, 500, nullptr);
         InterlockedExchange(&g_host_seen, 1);
-        return;
+        InterlockedExchange(&g_disconnect_handled, 0);
+        return true;
     }
-    if (text.rfind(L"hw:", 0) == 0 || text.rfind(L"hwf:", 0) == 0) {
-        const wchar_t* value = text.c_str() + (text[2] == L':' ? 3 : 4);
-        HWND window = reinterpret_cast<HWND>(
-            static_cast<LONG_PTR>(wcstoull(value, nullptr, 16)));
-        if (IsWindow(window)) {
-            AddTrackedWindow(window);
-            AddCanSizeWindow(window);
-            AddGuardMenuWindow(window);
+
+    void HandleHostMessage(const std::wstring& text)
+    {
+        if (text.rfind(L"hs:", 0) == 0)
+        {
+            g_host_hwnd = reinterpret_cast<HWND>(
+                static_cast<LONG_PTR>(wcstoull(text.c_str() + 3, nullptr, 16)));
+            InterlockedExchange(&g_host_seen, 1);
+            return;
         }
-        return;
-    }
-    if (text.rfind(L"ss2", 0) == 0) {
-        // 上游 Kill 的受控分支：让注入端在进程内自杀，绕过外部保护。
-        ExitProcess(0);
-    }
-    if (text == L"ss:0") {
-        ExitProcess(0);
-    }
-    if (text.rfind(L"hk:", 0) != 0) {
-        return;
-    }
-    const std::wstring command = text.substr(3);
-    if (command.rfind(L"path:", 0) == 0) {
-        g_main_exe_path = command.substr(5);
-        return;
-    }
-    if (command.rfind(L"inipath:", 0) == 0) {
-        g_host_ini_path = command.substr(8);
-        ReadPolicy();
-        LoadWhitelist();
-        return;
-    }
-    if (command == L"reset") {
-        ReadPolicy();
-        LoadWhitelist();
-        SendHostMessage(L"hkb:succ");
-        return;
-    }
-    if (command == L"ckstat") {
-        UnlockKeyboardWithLibTDMaster();
-        return;
-    }
-    if (command == L"ckend") {
-        JiyuGuardUninstall();
-        return;
-    }
-    if (command.rfind(L"fkfull:", 0) == 0) {
-        const bool enabled = command.substr(7) == L"true";
-        InterlockedExchange(&g_jiyu_fake_full, enabled ? 1 : 0);
-        InterlockedExchange(&g_allow_fake_full, enabled ? 1 : 0);
-    }
-}
-
-int g_screen_width = 0;
-int g_screen_height = 0;
-
-CRITICAL_SECTION g_window_lock;
-bool g_window_lock_ready = false;
-std::list<HWND> g_windows;
-std::list<HWND> g_can_size_windows;
-HANDLE g_scan_thread = nullptr;
-volatile LONG g_scan_stop = 0;
-
-CRITICAL_SECTION g_whitelist_lock;
-bool g_whitelist_lock_ready = false;
-std::vector<std::wstring> g_whitelist;
-
-HANDLE g_device_tdkeybd = INVALID_HANDLE_VALUE;
-HANDLE g_device_tdprochook = INVALID_HANDLE_VALUE;
-HANDLE g_device_tdnetfilter = INVALID_HANDLE_VALUE;
-
-using GetDesktopWindowFn = HWND(WINAPI*)();
-using GetWindowDCFn = HDC(WINAPI*)(HWND);
-using CreateDCWFn = HDC(WINAPI*)(LPCWSTR, LPCWSTR, LPCWSTR, const DEVMODEW*);
-using DwmEnableCompositionFn = HRESULT(WINAPI*)(UINT);
-using SetWindowsHookExWFn = HHOOK(WINAPI*)(int, HOOKPROC, HINSTANCE, DWORD);
-using SetWindowsHookExAFn = HHOOK(WINAPI*)(int, HOOKPROC, HINSTANCE, DWORD);
-using CallNextHookExFn = LRESULT(WINAPI*)(HHOOK, int, WPARAM, LPARAM);
-using UnhookWindowsHookExFn = BOOL(WINAPI*)(HHOOK);
-using SendInputFn = UINT(WINAPI*)(UINT, LPINPUT, int);
-using MouseEventFn = void(WINAPI*)(DWORD, DWORD, DWORD, DWORD, ULONG_PTR);
-using TerminateProcessFn = BOOL(WINAPI*)(HANDLE, UINT);
-using PostMessageWFn = BOOL(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
-using SendMessageWFn = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
-using CreateProcessWFn = BOOL(WINAPI*)(
-    LPCWSTR, LPWSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD,
-    LPVOID, LPCWSTR, LPSTARTUPINFOW, LPPROCESS_INFORMATION);
-using CreateProcessAFn = BOOL(WINAPI*)(
-    LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD,
-    LPVOID, LPCSTR, LPSTARTUPINFOA, LPPROCESS_INFORMATION);
-using WinExecFn = UINT(WINAPI*)(LPCSTR, UINT);
-using SetForegroundWindowFn = BOOL(WINAPI*)(HWND);
-using SetWindowPosFn = BOOL(WINAPI*)(HWND, HWND, int, int, int, int, UINT);
-using DeferWindowPosFn = HDWP(WINAPI*)(HDWP, HWND, HWND, int, int, int, int, UINT);
-using MoveWindowFn = BOOL(WINAPI*)(HWND, int, int, int, int, BOOL);
-using ShowWindowFn = BOOL(WINAPI*)(HWND, int);
-using SetWindowLongWFn = LONG(WINAPI*)(HWND, int, LONG);
-using SetWindowLongAFn = LONG(WINAPI*)(HWND, int, LONG);
-using SetClassLongWFn = DWORD(WINAPI*)(HWND, int, LONG);
-using SetClassLongAFn = DWORD(WINAPI*)(HWND, int, LONG);
-using BringWindowToTopFn = BOOL(WINAPI*)(HWND);
-using CreateFileWFn = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES,
-                                      DWORD, DWORD, HANDLE);
-using CreateFileAFn = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES,
-                                      DWORD, DWORD, HANDLE);
-using DeviceIoControlFn = BOOL(WINAPI*)(HANDLE, DWORD, LPVOID, DWORD, LPVOID,
-                                        DWORD, LPDWORD, LPOVERLAPPED);
-using ExitWindowsExFn = BOOL(WINAPI*)(UINT, DWORD);
-using GetForegroundWindowFn = HWND(WINAPI*)();
-using EnableMenuItemFn = BOOL(WINAPI*)(HMENU, UINT, UINT);
-using OpenInputDesktopFn = HDESK(WINAPI*)(DWORD, BOOL, ACCESS_MASK);
-using OpenDesktopAFn = HDESK(WINAPI*)(LPCSTR, DWORD, BOOL, ACCESS_MASK);
-using ChangeDisplaySettingsWFn = LONG(WINAPI*)(DEVMODEW*, DWORD);
-using EncodeToJPEGBufferFn = int(__cdecl*)(int, int, int, int, int, DWORD*, int, int, int);
-using FilterConnectCommunicationPortFn = HRESULT(WINAPI*)(
-    LPCWSTR, DWORD, LPCVOID, WORD, LPSECURITY_ATTRIBUTES, HANDLE*);
-
-GetDesktopWindowFn TrueGetDesktopWindow = nullptr;
-GetWindowDCFn TrueGetWindowDC = nullptr;
-CreateDCWFn TrueCreateDCW = nullptr;
-DwmEnableCompositionFn TrueDwmEnableComposition = nullptr;
-SetWindowsHookExWFn TrueSetWindowsHookExW = nullptr;
-SetWindowsHookExAFn TrueSetWindowsHookExA = nullptr;
-CallNextHookExFn TrueCallNextHookEx = nullptr;
-UnhookWindowsHookExFn TrueUnhookWindowsHookEx = nullptr;
-SendInputFn TrueSendInput = nullptr;
-MouseEventFn TrueMouseEvent = nullptr;
-TerminateProcessFn TrueTerminateProcess = nullptr;
-PostMessageWFn TruePostMessageW = nullptr;
-SendMessageWFn TrueSendMessageW = nullptr;
-CreateProcessWFn TrueCreateProcessW = nullptr;
-CreateProcessAFn TrueCreateProcessA = nullptr;
-WinExecFn TrueWinExec = nullptr;
-SetForegroundWindowFn TrueSetForegroundWindow = nullptr;
-SetWindowPosFn TrueSetWindowPos = nullptr;
-DeferWindowPosFn TrueDeferWindowPos = nullptr;
-MoveWindowFn TrueMoveWindow = nullptr;
-ShowWindowFn TrueShowWindow = nullptr;
-SetWindowLongWFn TrueSetWindowLongW = nullptr;
-SetWindowLongAFn TrueSetWindowLongA = nullptr;
-SetClassLongWFn TrueSetClassLongW = nullptr;
-SetClassLongAFn TrueSetClassLongA = nullptr;
-BringWindowToTopFn TrueBringWindowToTop = nullptr;
-CreateFileWFn TrueCreateFileW = nullptr;
-CreateFileAFn TrueCreateFileA = nullptr;
-DeviceIoControlFn TrueDeviceIoControl = nullptr;
-ExitWindowsExFn TrueExitWindowsEx = nullptr;
-GetForegroundWindowFn TrueGetForegroundWindow = nullptr;
-EnableMenuItemFn TrueEnableMenuItem = nullptr;
-OpenInputDesktopFn TrueOpenInputDesktop = nullptr;
-OpenDesktopAFn TrueOpenDesktopA = nullptr;
-ChangeDisplaySettingsWFn TrueChangeDisplaySettingsW = nullptr;
-EncodeToJPEGBufferFn TrueEncodeToJPEGBuffer = nullptr;
-FilterConnectCommunicationPortFn TrueFilterConnectCommunicationPort = nullptr;
-
-HMODULE g_libjpeg_module = nullptr;
-HMODULE g_fltlib_module = nullptr;
-
-HHOOK g_mouse_hook = nullptr;
-HHOOK g_keyboard_hook = nullptr;
-HOOKPROC g_saved_mouse_proc = nullptr;
-HOOKPROC g_saved_keyboard_proc = nullptr;
-
-HANDLE g_remote_mapping = nullptr;
-JiyuGuardRemoteHeader* g_remote_header = nullptr;
-JiyuGuardRemoteEntry* g_remote_entries = nullptr;
-volatile LONG g_remote_generation = 0;
-
-// 伪句柄：极域拿到的不是真实 HHOOK，真正 hook 由本 DLL 持有。
-const ULONG_PTR kPseudoMouseHook = 0x0001;
-const ULONG_PTR kPseudoKeyboardHook = 0x0002;
-
-// ---------------------------------------------------------------------------
-// 基础工具
-// ---------------------------------------------------------------------------
-
-bool HasFlag(unsigned int flag) {
-    return (static_cast<unsigned int>(g_flags) & flag) != 0;
-}
-
-bool SessionAllowsAll() {
-    return InterlockedCompareExchange(&g_allow_all_session, 0, 0) != 0;
-}
-
-std::wstring ToLowerString(const std::wstring& text) {
-    std::wstring result(text);
-    for (wchar_t& ch : result) {
-        ch = static_cast<wchar_t>(towlower(ch));
-    }
-    return result;
-}
-
-bool ContainsText(const std::wstring& text, const wchar_t* needle) {
-    return text.find(needle) != std::wstring::npos;
-}
-
-bool EqualsNoCase(const wchar_t* left, const wchar_t* right) {
-    return left != nullptr && right != nullptr && _wcsicmp(left, right) == 0;
-}
-
-std::wstring TrimString(const std::wstring& text) {
-    const size_t first = text.find_first_not_of(L" \t\r\n");
-    if (first == std::wstring::npos) {
-        return std::wstring();
-    }
-    const size_t last = text.find_last_not_of(L" \t\r\n");
-    return text.substr(first, last - first + 1);
-}
-
-int ScreenWidth() {
-    if (g_screen_width <= 0) {
-        g_screen_width = GetSystemMetrics(SM_CXSCREEN);
-    }
-    return g_screen_width;
-}
-
-int ScreenHeight() {
-    if (g_screen_height <= 0) {
-        g_screen_height = GetSystemMetrics(SM_CYSCREEN);
-    }
-    return g_screen_height;
-}
-
-std::wstring GetWindowTitle(HWND window) {
-    if (window == nullptr || !IsWindow(window)) {
-        return std::wstring();
-    }
-    if (GetWindowTextLengthW(window) <= 0) {
-        return std::wstring();
-    }
-    wchar_t buffer[512] = {};
-    DWORD_PTR copied = 0;
-    SendMessageTimeoutW(window, WM_GETTEXT,
-                        static_cast<WPARAM>(_countof(buffer)),
-                        reinterpret_cast<LPARAM>(buffer),
-                        SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &copied);
-    return std::wstring(buffer);
-}
-
-bool IsBroadcastTitle(const std::wstring& raw_title) {
-    if (raw_title.empty()) {
-        return false;
-    }
-    const std::wstring title = ToLowerString(raw_title);
-    return ContainsText(title, L"广播") || ContainsText(title, L"演示") ||
-           ContainsText(title, L"共享") || ContainsText(title, L"共享屏幕") ||
-           _wcsicmp(raw_title.c_str(), L"屏幕演播室窗口") == 0;
-}
-
-bool IsBlackScreenTitle(const std::wstring& raw_title) {
-    return _wcsicmp(raw_title.c_str(), L"BlackScreen Window") == 0;
-}
-
-bool WindowIsBroadcastOrBlack(HWND window) {
-    const std::wstring title = GetWindowTitle(window);
-    if (title.empty()) {
-        return false;
-    }
-    return IsBroadcastTitle(title) || IsBlackScreenTitle(title);
-}
-
-void SetLockState(HWND window, bool locked) {
-    if (window == nullptr) {
-        return;
-    }
-    if (!WindowIsBroadcastOrBlack(window)) {
-        return;
-    }
-    if (locked) {
-        if (InterlockedCompareExchange(&g_locked, 1, 0) == 0) {
-            if (IsBroadcastTitle(GetWindowTitle(window))) {
-                InterlockedExchange(&g_is_gb_founded, 1);
+        if (text.rfind(L"hw:", 0) == 0 || text.rfind(L"hwf:", 0) == 0)
+        {
+            const wchar_t* value = text.c_str() + (text[2] == L':' ? 3 : 4);
+            HWND window = reinterpret_cast<HWND>(
+                static_cast<LONG_PTR>(wcstoull(value, nullptr, 16)));
+            if (IsWindow(window))
+            {
+                AddTrackedWindow(window);
+                AddCanSizeWindow(window);
+                AddGuardMenuWindow(window);
             }
-            SendHostMessage(L"hkb:jyk:1");
+            return;
         }
-    } else {
-        if (InterlockedCompareExchange(&g_locked, 0, 1) == 1) {
-            if (IsBroadcastTitle(GetWindowTitle(window))) {
-                InterlockedExchange(&g_is_gb_founded, 0);
+        if (text.rfind(L"ss2", 0) == 0)
+        {
+            // 上游 Kill 的受控分支：让注入端在进程内自杀，绕过外部保护。
+            ExitProcess(0);
+        }
+        if (text == L"ss:0")
+        {
+            ExitProcess(0);
+        }
+        if (text.rfind(L"hk:", 0) != 0)
+        {
+            return;
+        }
+        const std::wstring command = text.substr(3);
+        if (command.rfind(L"path:", 0) == 0)
+        {
+            g_main_exe_path = command.substr(5);
+            return;
+        }
+        if (command.rfind(L"inipath:", 0) == 0)
+        {
+            g_host_ini_path = command.substr(8);
+            ReadPolicy();
+            LoadWhitelist();
+            return;
+        }
+        if (command == L"reset")
+        {
+            ReadPolicy();
+            LoadWhitelist();
+            SendHostMessage(L"hkb:succ");
+            return;
+        }
+        if (command == L"ckstat")
+        {
+            UnlockKeyboardWithLibTDMaster();
+            return;
+        }
+        if (command == L"ckend")
+        {
+            JiyuGuardUninstall();
+            return;
+        }
+        if (command.rfind(L"fkfull:", 0) == 0)
+        {
+            const bool enabled = command.substr(7) == L"true";
+            InterlockedExchange(&g_jiyu_fake_full, enabled ? 1 : 0);
+            InterlockedExchange(&g_allow_fake_full, enabled ? 1 : 0);
+        }
+    }
+
+    int g_screen_width = 0;
+    int g_screen_height = 0;
+
+    CRITICAL_SECTION g_window_lock;
+    bool g_window_lock_ready = false;
+    std::list<HWND> g_windows;
+    std::list<HWND> g_can_size_windows;
+    HANDLE g_scan_thread = nullptr;
+    volatile LONG g_scan_stop = 0;
+
+    CRITICAL_SECTION g_whitelist_lock;
+    bool g_whitelist_lock_ready = false;
+    std::vector<std::wstring> g_whitelist;
+
+    HANDLE g_device_tdkeybd = INVALID_HANDLE_VALUE;
+    HANDLE g_device_tdprochook = INVALID_HANDLE_VALUE;
+    HANDLE g_device_tdnetfilter = INVALID_HANDLE_VALUE;
+
+    using GetDesktopWindowFn = HWND(WINAPI*)();
+    using GetWindowDCFn = HDC(WINAPI*)(HWND);
+    using CreateDCWFn = HDC(WINAPI*)(LPCWSTR, LPCWSTR, LPCWSTR, const DEVMODEW*);
+    using DwmEnableCompositionFn = HRESULT(WINAPI*)(UINT);
+    using SetWindowsHookExWFn = HHOOK(WINAPI*)(int, HOOKPROC, HINSTANCE, DWORD);
+    using SetWindowsHookExAFn = HHOOK(WINAPI*)(int, HOOKPROC, HINSTANCE, DWORD);
+    using CallNextHookExFn = LRESULT(WINAPI*)(HHOOK, int, WPARAM, LPARAM);
+    using UnhookWindowsHookExFn = BOOL(WINAPI*)(HHOOK);
+    using SendInputFn = UINT(WINAPI*)(UINT, LPINPUT, int);
+    using MouseEventFn = void(WINAPI*)(DWORD, DWORD, DWORD, DWORD, ULONG_PTR);
+    using TerminateProcessFn = BOOL(WINAPI*)(HANDLE, UINT);
+    using PostMessageWFn = BOOL(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
+    using SendMessageWFn = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
+    using CreateProcessWFn = BOOL(WINAPI*)(LPCWSTR, LPWSTR, LPSECURITY_ATTRIBUTES,
+                                           LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID,
+                                           LPCWSTR, LPSTARTUPINFOW,
+                                           LPPROCESS_INFORMATION);
+    using CreateProcessAFn = BOOL(WINAPI*)(LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES,
+                                           LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID,
+                                           LPCSTR, LPSTARTUPINFOA,
+                                           LPPROCESS_INFORMATION);
+    using WinExecFn = UINT(WINAPI*)(LPCSTR, UINT);
+    using SetForegroundWindowFn = BOOL(WINAPI*)(HWND);
+    using SetWindowPosFn = BOOL(WINAPI*)(HWND, HWND, int, int, int, int, UINT);
+    using DeferWindowPosFn = HDWP(WINAPI*)(HDWP, HWND, HWND, int, int, int, int, UINT);
+    using MoveWindowFn = BOOL(WINAPI*)(HWND, int, int, int, int, BOOL);
+    using ShowWindowFn = BOOL(WINAPI*)(HWND, int);
+    using SetWindowLongWFn = LONG(WINAPI*)(HWND, int, LONG);
+    using SetWindowLongAFn = LONG(WINAPI*)(HWND, int, LONG);
+    using SetClassLongWFn = DWORD(WINAPI*)(HWND, int, LONG);
+    using SetClassLongAFn = DWORD(WINAPI*)(HWND, int, LONG);
+    using BringWindowToTopFn = BOOL(WINAPI*)(HWND);
+    using CreateFileWFn = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES,
+                                          DWORD, DWORD, HANDLE);
+    using CreateFileAFn = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES,
+                                          DWORD, DWORD, HANDLE);
+    using DeviceIoControlFn = BOOL(WINAPI*)(HANDLE, DWORD, LPVOID, DWORD, LPVOID, DWORD,
+                                            LPDWORD, LPOVERLAPPED);
+    using ExitWindowsExFn = BOOL(WINAPI*)(UINT, DWORD);
+    using GetForegroundWindowFn = HWND(WINAPI*)();
+    using EnableMenuItemFn = BOOL(WINAPI*)(HMENU, UINT, UINT);
+    using OpenInputDesktopFn = HDESK(WINAPI*)(DWORD, BOOL, ACCESS_MASK);
+    using OpenDesktopAFn = HDESK(WINAPI*)(LPCSTR, DWORD, BOOL, ACCESS_MASK);
+    using ChangeDisplaySettingsWFn = LONG(WINAPI*)(DEVMODEW*, DWORD);
+    using EncodeToJPEGBufferFn = int(__cdecl*)(int, int, int, int, int, DWORD*, int,
+                                               int, int);
+    using FilterConnectCommunicationPortFn = HRESULT(WINAPI*)(LPCWSTR, DWORD, LPCVOID,
+                                                              WORD,
+                                                              LPSECURITY_ATTRIBUTES,
+                                                              HANDLE*);
+
+    GetDesktopWindowFn TrueGetDesktopWindow = nullptr;
+    GetWindowDCFn TrueGetWindowDC = nullptr;
+    CreateDCWFn TrueCreateDCW = nullptr;
+    DwmEnableCompositionFn TrueDwmEnableComposition = nullptr;
+    SetWindowsHookExWFn TrueSetWindowsHookExW = nullptr;
+    SetWindowsHookExAFn TrueSetWindowsHookExA = nullptr;
+    CallNextHookExFn TrueCallNextHookEx = nullptr;
+    UnhookWindowsHookExFn TrueUnhookWindowsHookEx = nullptr;
+    SendInputFn TrueSendInput = nullptr;
+    MouseEventFn TrueMouseEvent = nullptr;
+    TerminateProcessFn TrueTerminateProcess = nullptr;
+    PostMessageWFn TruePostMessageW = nullptr;
+    SendMessageWFn TrueSendMessageW = nullptr;
+    CreateProcessWFn TrueCreateProcessW = nullptr;
+    CreateProcessAFn TrueCreateProcessA = nullptr;
+    WinExecFn TrueWinExec = nullptr;
+    SetForegroundWindowFn TrueSetForegroundWindow = nullptr;
+    SetWindowPosFn TrueSetWindowPos = nullptr;
+    DeferWindowPosFn TrueDeferWindowPos = nullptr;
+    MoveWindowFn TrueMoveWindow = nullptr;
+    ShowWindowFn TrueShowWindow = nullptr;
+    SetWindowLongWFn TrueSetWindowLongW = nullptr;
+    SetWindowLongAFn TrueSetWindowLongA = nullptr;
+    SetClassLongWFn TrueSetClassLongW = nullptr;
+    SetClassLongAFn TrueSetClassLongA = nullptr;
+    BringWindowToTopFn TrueBringWindowToTop = nullptr;
+    CreateFileWFn TrueCreateFileW = nullptr;
+    CreateFileAFn TrueCreateFileA = nullptr;
+    DeviceIoControlFn TrueDeviceIoControl = nullptr;
+    ExitWindowsExFn TrueExitWindowsEx = nullptr;
+    GetForegroundWindowFn TrueGetForegroundWindow = nullptr;
+    EnableMenuItemFn TrueEnableMenuItem = nullptr;
+    OpenInputDesktopFn TrueOpenInputDesktop = nullptr;
+    OpenDesktopAFn TrueOpenDesktopA = nullptr;
+    ChangeDisplaySettingsWFn TrueChangeDisplaySettingsW = nullptr;
+    EncodeToJPEGBufferFn TrueEncodeToJPEGBuffer = nullptr;
+    FilterConnectCommunicationPortFn TrueFilterConnectCommunicationPort = nullptr;
+
+    HMODULE g_libjpeg_module = nullptr;
+    HMODULE g_fltlib_module = nullptr;
+
+    HHOOK g_mouse_hook = nullptr;
+    HHOOK g_keyboard_hook = nullptr;
+    HOOKPROC g_saved_mouse_proc = nullptr;
+    HOOKPROC g_saved_keyboard_proc = nullptr;
+
+    HANDLE g_remote_mapping = nullptr;
+    JiyuGuardRemoteHeader* g_remote_header = nullptr;
+    JiyuGuardRemoteEntry* g_remote_entries = nullptr;
+    volatile LONG g_remote_generation = 0;
+
+    // 伪句柄：极域拿到的不是真实 HHOOK，真正 hook 由本 DLL 持有。
+    const ULONG_PTR kPseudoMouseHook = 0x0001;
+    const ULONG_PTR kPseudoKeyboardHook = 0x0002;
+
+    // ---------------------------------------------------------------------------
+    // 基础工具
+    // ---------------------------------------------------------------------------
+
+    bool HasFlag(unsigned int flag)
+    {
+        return (static_cast<unsigned int>(g_flags) & flag) != 0;
+    }
+
+    bool SessionAllowsAll()
+    {
+        return InterlockedCompareExchange(&g_allow_all_session, 0, 0) != 0;
+    }
+
+    std::wstring ToLowerString(const std::wstring& text)
+    {
+        std::wstring result(text);
+        for (wchar_t& ch : result)
+        {
+            ch = static_cast<wchar_t>(towlower(ch));
+        }
+        return result;
+    }
+
+    bool ContainsText(const std::wstring& text, const wchar_t* needle)
+    {
+        return text.find(needle) != std::wstring::npos;
+    }
+
+    bool EqualsNoCase(const wchar_t* left, const wchar_t* right)
+    {
+        return left != nullptr && right != nullptr && _wcsicmp(left, right) == 0;
+    }
+
+    std::wstring TrimString(const std::wstring& text)
+    {
+        const size_t first = text.find_first_not_of(L" \t\r\n");
+        if (first == std::wstring::npos)
+        {
+            return std::wstring();
+        }
+        const size_t last = text.find_last_not_of(L" \t\r\n");
+        return text.substr(first, last - first + 1);
+    }
+
+    int ScreenWidth()
+    {
+        if (g_screen_width <= 0)
+        {
+            g_screen_width = GetSystemMetrics(SM_CXSCREEN);
+        }
+        return g_screen_width;
+    }
+
+    int ScreenHeight()
+    {
+        if (g_screen_height <= 0)
+        {
+            g_screen_height = GetSystemMetrics(SM_CYSCREEN);
+        }
+        return g_screen_height;
+    }
+
+    std::wstring GetWindowTitle(HWND window)
+    {
+        if (window == nullptr || !IsWindow(window))
+        {
+            return std::wstring();
+        }
+        if (GetWindowTextLengthW(window) <= 0)
+        {
+            return std::wstring();
+        }
+        wchar_t buffer[512] = {};
+        DWORD_PTR copied = 0;
+        SendMessageTimeoutW(window, WM_GETTEXT, static_cast<WPARAM>(_countof(buffer)),
+                            reinterpret_cast<LPARAM>(buffer),
+                            SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &copied);
+        return std::wstring(buffer);
+    }
+
+    bool IsBroadcastTitle(const std::wstring& raw_title)
+    {
+        if (raw_title.empty())
+        {
+            return false;
+        }
+        const std::wstring title = ToLowerString(raw_title);
+        return ContainsText(title, L"广播") || ContainsText(title, L"演示") ||
+               ContainsText(title, L"共享") || ContainsText(title, L"共享屏幕") ||
+               _wcsicmp(raw_title.c_str(), L"屏幕演播室窗口") == 0;
+    }
+
+    bool IsBlackScreenTitle(const std::wstring& raw_title)
+    {
+        return _wcsicmp(raw_title.c_str(), L"BlackScreen Window") == 0;
+    }
+
+    bool WindowIsBroadcastOrBlack(HWND window)
+    {
+        const std::wstring title = GetWindowTitle(window);
+        if (title.empty())
+        {
+            return false;
+        }
+        return IsBroadcastTitle(title) || IsBlackScreenTitle(title);
+    }
+
+    void SetLockState(HWND window, bool locked)
+    {
+        if (window == nullptr)
+        {
+            return;
+        }
+        if (!WindowIsBroadcastOrBlack(window))
+        {
+            return;
+        }
+        if (locked)
+        {
+            if (InterlockedCompareExchange(&g_locked, 1, 0) == 0)
+            {
+                if (IsBroadcastTitle(GetWindowTitle(window)))
+                {
+                    InterlockedExchange(&g_is_gb_founded, 1);
+                }
+                SendHostMessage(L"hkb:jyk:1");
             }
-            SendHostMessage(L"hkb:jyk:0");
+        }
+        else
+        {
+            if (InterlockedCompareExchange(&g_locked, 0, 1) == 1)
+            {
+                if (IsBroadcastTitle(GetWindowTitle(window)))
+                {
+                    InterlockedExchange(&g_is_gb_founded, 0);
+                }
+                SendHostMessage(L"hkb:jyk:0");
+            }
         }
     }
-}
 
-// ---------------------------------------------------------------------------
-// 窗口扫描：EnumWindows 只遍历顶层窗口，广播子窗口需要 EnumChildWindows 补上。
-// ---------------------------------------------------------------------------
+    // ---------------------------------------------------------------------------
+    // 窗口扫描：EnumWindows 只遍历顶层窗口，广播子窗口需要 EnumChildWindows 补上。
+    // ---------------------------------------------------------------------------
 
-bool IsTrackedWindow(HWND window) {
-    if (!g_window_lock_ready) {
-        return false;
-    }
-    EnterCriticalSection(&g_window_lock);
-    const bool found =
-        std::find(g_windows.begin(), g_windows.end(), window) != g_windows.end();
-    LeaveCriticalSection(&g_window_lock);
-    return found;
-}
-
-bool IsCanSizeWindow(HWND window) {
-    if (!g_window_lock_ready) {
-        return false;
-    }
-    EnterCriticalSection(&g_window_lock);
-    const bool found = std::find(g_can_size_windows.begin(),
-                                 g_can_size_windows.end(),
-                                 window) != g_can_size_windows.end();
-    LeaveCriticalSection(&g_window_lock);
-    return found;
-}
-
-void AddTrackedWindow(HWND window) {
-    if (window == nullptr || !g_window_lock_ready) {
-        return;
-    }
-    EnterCriticalSection(&g_window_lock);
-    if (std::find(g_windows.begin(), g_windows.end(), window) == g_windows.end()) {
-        g_windows.push_back(window);
-    }
-    LeaveCriticalSection(&g_window_lock);
-}
-
-void AddCanSizeWindow(HWND window) {
-    if (window == nullptr || !g_window_lock_ready) {
-        return;
-    }
-    EnterCriticalSection(&g_window_lock);
-    if (std::find(g_can_size_windows.begin(), g_can_size_windows.end(), window) ==
-        g_can_size_windows.end()) {
-        g_can_size_windows.push_back(window);
-    }
-    LeaveCriticalSection(&g_window_lock);
-}
-
-void RemoveCanSizeWindow(HWND window) {
-    if (!g_window_lock_ready) {
-        return;
-    }
-    EnterCriticalSection(&g_window_lock);
-    g_can_size_windows.remove(window);
-    LeaveCriticalSection(&g_window_lock);
-}
-
-bool IsIllegalWindow(HWND window) {
-    // 与上游 VIsInIllegalWindows 一致，只查扫描线程维护的名单；窗口标题
-    // 读取要走 SendMessageTimeoutW，不能在高频的窗口定位路径里反复做。
-    return IsTrackedWindow(window);
-}
-
-BOOL CALLBACK CollectChildWindow(HWND window, LPARAM param) {
-    auto* found = reinterpret_cast<std::vector<HWND>*>(param);
-    if (WindowIsBroadcastOrBlack(window)) {
-        found->push_back(window);
-    }
-    return TRUE;
-}
-
-BOOL CALLBACK CollectTopWindow(HWND window, LPARAM param) {
-    DWORD process_id = 0;
-    GetWindowThreadProcessId(window, &process_id);
-    if (process_id != g_current_pid) {
-        return TRUE;
-    }
-    auto* found = reinterpret_cast<std::vector<HWND>*>(param);
-    if (WindowIsBroadcastOrBlack(window)) {
-        found->push_back(window);
-    }
-    EnumChildWindows(window, CollectChildWindow, param);
-    return TRUE;
-}
-
-void RefreshTrackedWindows() {
-    if (!g_window_lock_ready) {
-        return;
-    }
-    std::vector<HWND> found;
-    EnumWindows(CollectTopWindow, reinterpret_cast<LPARAM>(&found));
-
-    EnterCriticalSection(&g_window_lock);
-    for (auto it = g_windows.begin(); it != g_windows.end();) {
-        if (!IsWindow(*it)) {
-            it = g_windows.erase(it);
-        } else {
-            ++it;
+    bool IsTrackedWindow(HWND window)
+    {
+        if (!g_window_lock_ready)
+        {
+            return false;
         }
+        EnterCriticalSection(&g_window_lock);
+        const bool found =
+            std::find(g_windows.begin(), g_windows.end(), window) != g_windows.end();
+        LeaveCriticalSection(&g_window_lock);
+        return found;
     }
-    for (auto it = g_can_size_windows.begin(); it != g_can_size_windows.end();) {
-        if (!IsWindow(*it)) {
-            it = g_can_size_windows.erase(it);
-        } else {
-            ++it;
+
+    bool IsCanSizeWindow(HWND window)
+    {
+        if (!g_window_lock_ready)
+        {
+            return false;
         }
+        EnterCriticalSection(&g_window_lock);
+        const bool found =
+            std::find(g_can_size_windows.begin(), g_can_size_windows.end(), window) !=
+            g_can_size_windows.end();
+        LeaveCriticalSection(&g_window_lock);
+        return found;
     }
-    for (HWND window : found) {
-        if (std::find(g_windows.begin(), g_windows.end(), window) == g_windows.end()) {
+
+    void AddTrackedWindow(HWND window)
+    {
+        if (window == nullptr || !g_window_lock_ready)
+        {
+            return;
+        }
+        EnterCriticalSection(&g_window_lock);
+        if (std::find(g_windows.begin(), g_windows.end(), window) == g_windows.end())
+        {
             g_windows.push_back(window);
         }
-        // 对应上游窗口子类里的 WM_SHOWWINDOW(FALSE)：隐藏过的广播窗口进入
-        // “可改尺寸”名单，下一次全屏定位时去掉 SWP_NOZORDER 并补 WM_SIZE。
-        if (!IsWindowVisible(window)) {
-            if (std::find(g_can_size_windows.begin(), g_can_size_windows.end(),
-                          window) == g_can_size_windows.end()) {
-                g_can_size_windows.push_back(window);
-            }
-        } else {
-            g_can_size_windows.remove(window);
-        }
+        LeaveCriticalSection(&g_window_lock);
     }
-    LeaveCriticalSection(&g_window_lock);
-}
 
-DWORD WINAPI WindowScanThread(LPVOID parameter) {
-    (void)parameter;
-    while (InterlockedCompareExchange(&g_scan_stop, 0, 0) == 0) {
-        g_screen_width = GetSystemMetrics(SM_CXSCREEN);
-        g_screen_height = GetSystemMetrics(SM_CYSCREEN);
-        RefreshTrackedWindows();
-        for (int tick = 0; tick < 7; ++tick) {
-            if (InterlockedCompareExchange(&g_scan_stop, 0, 0) != 0) {
+    void AddCanSizeWindow(HWND window)
+    {
+        if (window == nullptr || !g_window_lock_ready)
+        {
+            return;
+        }
+        EnterCriticalSection(&g_window_lock);
+        if (std::find(g_can_size_windows.begin(), g_can_size_windows.end(), window) ==
+            g_can_size_windows.end())
+        {
+            g_can_size_windows.push_back(window);
+        }
+        LeaveCriticalSection(&g_window_lock);
+    }
+
+    void RemoveCanSizeWindow(HWND window)
+    {
+        if (!g_window_lock_ready)
+        {
+            return;
+        }
+        EnterCriticalSection(&g_window_lock);
+        g_can_size_windows.remove(window);
+        LeaveCriticalSection(&g_window_lock);
+    }
+
+    bool IsIllegalWindow(HWND window)
+    {
+        // 与上游 VIsInIllegalWindows 一致，只查扫描线程维护的名单；窗口标题
+        // 读取要走 SendMessageTimeoutW，不能在高频的窗口定位路径里反复做。
+        return IsTrackedWindow(window);
+    }
+
+    BOOL CALLBACK CollectChildWindow(HWND window, LPARAM param)
+    {
+        auto* found = reinterpret_cast<std::vector<HWND>*>(param);
+        if (WindowIsBroadcastOrBlack(window))
+        {
+            found->push_back(window);
+        }
+        return TRUE;
+    }
+
+    BOOL CALLBACK CollectTopWindow(HWND window, LPARAM param)
+    {
+        DWORD process_id = 0;
+        GetWindowThreadProcessId(window, &process_id);
+        if (process_id != g_current_pid)
+        {
+            return TRUE;
+        }
+        auto* found = reinterpret_cast<std::vector<HWND>*>(param);
+        if (WindowIsBroadcastOrBlack(window))
+        {
+            found->push_back(window);
+        }
+        EnumChildWindows(window, CollectChildWindow, param);
+        return TRUE;
+    }
+
+    void RefreshTrackedWindows()
+    {
+        if (!g_window_lock_ready)
+        {
+            return;
+        }
+        std::vector<HWND> found;
+        EnumWindows(CollectTopWindow, reinterpret_cast<LPARAM>(&found));
+
+        EnterCriticalSection(&g_window_lock);
+        for (auto it = g_windows.begin(); it != g_windows.end();)
+        {
+            if (!IsWindow(*it))
+            {
+                it = g_windows.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+        for (auto it = g_can_size_windows.begin(); it != g_can_size_windows.end();)
+        {
+            if (!IsWindow(*it))
+            {
+                it = g_can_size_windows.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+        for (HWND window : found)
+        {
+            if (std::find(g_windows.begin(), g_windows.end(), window) ==
+                g_windows.end())
+            {
+                g_windows.push_back(window);
+            }
+            // 对应上游窗口子类里的 WM_SHOWWINDOW(FALSE)：隐藏过的广播窗口进入
+            // “可改尺寸”名单，下一次全屏定位时去掉 SWP_NOZORDER 并补 WM_SIZE。
+            if (!IsWindowVisible(window))
+            {
+                if (std::find(g_can_size_windows.begin(), g_can_size_windows.end(),
+                              window) == g_can_size_windows.end())
+                {
+                    g_can_size_windows.push_back(window);
+                }
+            }
+            else
+            {
+                g_can_size_windows.remove(window);
+            }
+        }
+        LeaveCriticalSection(&g_window_lock);
+    }
+
+    DWORD WINAPI WindowScanThread(LPVOID parameter)
+    {
+        (void)parameter;
+        while (InterlockedCompareExchange(&g_scan_stop, 0, 0) == 0)
+        {
+            g_screen_width = GetSystemMetrics(SM_CXSCREEN);
+            g_screen_height = GetSystemMetrics(SM_CYSCREEN);
+            RefreshTrackedWindows();
+            for (int tick = 0; tick < 7; ++tick)
+            {
+                if (InterlockedCompareExchange(&g_scan_stop, 0, 0) != 0)
+                {
+                    break;
+                }
+                Sleep(100);
+            }
+        }
+        return 0;
+    }
+
+    // ---------------------------------------------------------------------------
+    // 运行白名单：DLL 同目录 JiYuKillerOpWhiteList.txt，UTF-8，每行一条。
+    // ---------------------------------------------------------------------------
+
+    std::wstring ModuleDirectory()
+    {
+        wchar_t path[MAX_PATH] = {};
+        HMODULE module = g_module != nullptr ? g_module : GetModuleHandleW(nullptr);
+        const DWORD length = GetModuleFileNameW(module, path, _countof(path));
+        std::wstring directory(path, length);
+        const size_t slash = directory.find_last_of(L"\\/");
+        if (slash != std::wstring::npos)
+        {
+            directory.erase(slash);
+        }
+        return directory;
+    }
+
+    std::wstring WhitelistPath()
+    {
+        // 上游把白名单放在主程序 EXE 同目录；注入端自己的模块目录在 PyInstaller
+        // 单文件里是临时解包目录，退出即删，所以优先用 hk:path 给的主程序目录。
+        if (!g_main_exe_path.empty())
+        {
+            const size_t slash = g_main_exe_path.find_last_of(L"\\/");
+            if (slash != std::wstring::npos)
+            {
+                return g_main_exe_path.substr(0, slash) +
+                       L"\\JiYuKillerOpWhiteList.txt";
+            }
+        }
+        return ModuleDirectory() + L"\\JiYuKillerOpWhiteList.txt";
+    }
+
+    std::string ReadAllBytes(const std::wstring& path)
+    {
+        HANDLE file =
+            CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            return std::string();
+        }
+        LARGE_INTEGER size = {};
+        if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0 ||
+            size.QuadPart > 4 * 1024 * 1024)
+        {
+            CloseHandle(file);
+            return std::string();
+        }
+        std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
+        DWORD read = 0;
+        if (!ReadFile(file, &bytes[0], static_cast<DWORD>(bytes.size()), &read,
+                      nullptr))
+        {
+            CloseHandle(file);
+            return std::string();
+        }
+        bytes.resize(read);
+        CloseHandle(file);
+        return bytes;
+    }
+
+    std::wstring Utf8ToWide(const std::string& bytes)
+    {
+        if (bytes.empty())
+        {
+            return std::wstring();
+        }
+        int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(),
+                                         static_cast<int>(bytes.size()), nullptr, 0);
+        UINT code_page = CP_UTF8;
+        DWORD flags = MB_ERR_INVALID_CHARS;
+        if (length <= 0)
+        {
+            code_page = CP_ACP;
+            flags = 0;
+            length = MultiByteToWideChar(code_page, flags, bytes.data(),
+                                         static_cast<int>(bytes.size()), nullptr, 0);
+        }
+        if (length <= 0)
+        {
+            return std::wstring();
+        }
+        std::wstring text(static_cast<size_t>(length), L'\0');
+        MultiByteToWideChar(code_page, flags, bytes.data(),
+                            static_cast<int>(bytes.size()), &text[0], length);
+        return text;
+    }
+
+    std::string WideToUtf8(const std::wstring& text)
+    {
+        if (text.empty())
+        {
+            return std::string();
+        }
+        const int length =
+            WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                nullptr, 0, nullptr, nullptr);
+        if (length <= 0)
+        {
+            return std::string();
+        }
+        std::string bytes(static_cast<size_t>(length), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                            &bytes[0], length, nullptr, nullptr);
+        return bytes;
+    }
+
+    std::wstring NormalizePath(const std::wstring& path)
+    {
+        if (path.empty())
+        {
+            return std::wstring();
+        }
+        wchar_t buffer[MAX_PATH * 2] = {};
+        const DWORD length =
+            GetFullPathNameW(path.c_str(), _countof(buffer), buffer, nullptr);
+        if (length > 0 && length < _countof(buffer))
+        {
+            return std::wstring(buffer, length);
+        }
+        return path;
+    }
+
+    void LoadWhitelist()
+    {
+        if (!g_whitelist_lock_ready)
+        {
+            return;
+        }
+        std::vector<std::wstring> loaded;
+        const std::string bytes = ReadAllBytes(WhitelistPath());
+        std::wstring text = Utf8ToWide(bytes);
+        if (!text.empty() && text[0] == 0xFEFF)
+        {
+            text.erase(0, 1);
+        }
+        size_t start = 0;
+        while (start <= text.size())
+        {
+            const size_t end = text.find(L'\n', start);
+            const std::wstring line = TrimString(text.substr(
+                start, end == std::wstring::npos ? std::wstring::npos : end - start));
+            if (!line.empty() && line[0] != L'#')
+            {
+                const std::wstring lower = ToLowerString(line);
+                if (std::find(loaded.begin(), loaded.end(), lower) == loaded.end())
+                {
+                    loaded.push_back(lower);
+                }
+            }
+            if (end == std::wstring::npos)
+            {
                 break;
             }
-            Sleep(100);
+            start = end + 1;
         }
+        EnterCriticalSection(&g_whitelist_lock);
+        g_whitelist.swap(loaded);
+        LeaveCriticalSection(&g_whitelist_lock);
     }
-    return 0;
-}
 
-// ---------------------------------------------------------------------------
-// 运行白名单：DLL 同目录 JiYuKillerOpWhiteList.txt，UTF-8，每行一条。
-// ---------------------------------------------------------------------------
-
-std::wstring ModuleDirectory() {
-    wchar_t path[MAX_PATH] = {};
-    HMODULE module = g_module != nullptr ? g_module : GetModuleHandleW(nullptr);
-    const DWORD length = GetModuleFileNameW(module, path, _countof(path));
-    std::wstring directory(path, length);
-    const size_t slash = directory.find_last_of(L"\\/");
-    if (slash != std::wstring::npos) {
-        directory.erase(slash);
-    }
-    return directory;
-}
-
-std::wstring WhitelistPath() {
-    // 上游把白名单放在主程序 EXE 同目录；注入端自己的模块目录在 PyInstaller
-    // 单文件里是临时解包目录，退出即删，所以优先用 hk:path 给的主程序目录。
-    if (!g_main_exe_path.empty()) {
-        const size_t slash = g_main_exe_path.find_last_of(L"\\/");
-        if (slash != std::wstring::npos) {
-            return g_main_exe_path.substr(0, slash) +
-                   L"\\JiYuKillerOpWhiteList.txt";
+    bool IsWhitelisted(const std::wstring& path)
+    {
+        if (!g_whitelist_lock_ready || path.empty())
+        {
+            return false;
         }
-    }
-    return ModuleDirectory() + L"\\JiYuKillerOpWhiteList.txt";
-}
-
-std::string ReadAllBytes(const std::wstring& path) {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return std::string();
-    }
-    LARGE_INTEGER size = {};
-    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0 ||
-        size.QuadPart > 4 * 1024 * 1024) {
-        CloseHandle(file);
-        return std::string();
-    }
-    std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
-    DWORD read = 0;
-    if (!ReadFile(file, &bytes[0], static_cast<DWORD>(bytes.size()), &read, nullptr)) {
-        CloseHandle(file);
-        return std::string();
-    }
-    bytes.resize(read);
-    CloseHandle(file);
-    return bytes;
-}
-
-std::wstring Utf8ToWide(const std::string& bytes) {
-    if (bytes.empty()) {
-        return std::wstring();
-    }
-    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(),
-                                     static_cast<int>(bytes.size()), nullptr, 0);
-    UINT code_page = CP_UTF8;
-    DWORD flags = MB_ERR_INVALID_CHARS;
-    if (length <= 0) {
-        code_page = CP_ACP;
-        flags = 0;
-        length = MultiByteToWideChar(code_page, flags, bytes.data(),
-                                     static_cast<int>(bytes.size()), nullptr, 0);
-    }
-    if (length <= 0) {
-        return std::wstring();
-    }
-    std::wstring text(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(code_page, flags, bytes.data(),
-                        static_cast<int>(bytes.size()), &text[0], length);
-    return text;
-}
-
-std::string WideToUtf8(const std::wstring& text) {
-    if (text.empty()) {
-        return std::string();
-    }
-    const int length = WideCharToMultiByte(CP_UTF8, 0, text.data(),
-                                           static_cast<int>(text.size()), nullptr,
-                                           0, nullptr, nullptr);
-    if (length <= 0) {
-        return std::string();
-    }
-    std::string bytes(static_cast<size_t>(length), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
-                        &bytes[0], length, nullptr, nullptr);
-    return bytes;
-}
-
-std::wstring NormalizePath(const std::wstring& path) {
-    if (path.empty()) {
-        return std::wstring();
-    }
-    wchar_t buffer[MAX_PATH * 2] = {};
-    const DWORD length = GetFullPathNameW(path.c_str(), _countof(buffer), buffer,
-                                          nullptr);
-    if (length > 0 && length < _countof(buffer)) {
-        return std::wstring(buffer, length);
-    }
-    return path;
-}
-
-void LoadWhitelist() {
-    if (!g_whitelist_lock_ready) {
-        return;
-    }
-    std::vector<std::wstring> loaded;
-    const std::string bytes = ReadAllBytes(WhitelistPath());
-    std::wstring text = Utf8ToWide(bytes);
-    if (!text.empty() && text[0] == 0xFEFF) {
-        text.erase(0, 1);
-    }
-    size_t start = 0;
-    while (start <= text.size()) {
-        const size_t end = text.find(L'\n', start);
-        const std::wstring line = TrimString(
-            text.substr(start, end == std::wstring::npos ? std::wstring::npos
-                                                         : end - start));
-        if (!line.empty() && line[0] != L'#') {
-            const std::wstring lower = ToLowerString(line);
-            if (std::find(loaded.begin(), loaded.end(), lower) == loaded.end()) {
-                loaded.push_back(lower);
+        const std::wstring normalized = ToLowerString(NormalizePath(path));
+        const std::wstring raw = ToLowerString(path);
+        EnterCriticalSection(&g_whitelist_lock);
+        bool found = false;
+        for (const std::wstring& item : g_whitelist)
+        {
+            if (item == normalized || item == raw)
+            {
+                found = true;
+                break;
             }
         }
-        if (end == std::wstring::npos) {
-            break;
+        LeaveCriticalSection(&g_whitelist_lock);
+        return found;
+    }
+
+    void AddWhitelist(const std::wstring& path)
+    {
+        if (!g_whitelist_lock_ready || path.empty())
+        {
+            return;
         }
-        start = end + 1;
-    }
-    EnterCriticalSection(&g_whitelist_lock);
-    g_whitelist.swap(loaded);
-    LeaveCriticalSection(&g_whitelist_lock);
-}
-
-bool IsWhitelisted(const std::wstring& path) {
-    if (!g_whitelist_lock_ready || path.empty()) {
-        return false;
-    }
-    const std::wstring normalized = ToLowerString(NormalizePath(path));
-    const std::wstring raw = ToLowerString(path);
-    EnterCriticalSection(&g_whitelist_lock);
-    bool found = false;
-    for (const std::wstring& item : g_whitelist) {
-        if (item == normalized || item == raw) {
-            found = true;
-            break;
+        const std::wstring normalized = ToLowerString(NormalizePath(path));
+        if (normalized.empty())
+        {
+            return;
         }
-    }
-    LeaveCriticalSection(&g_whitelist_lock);
-    return found;
-}
-
-void AddWhitelist(const std::wstring& path) {
-    if (!g_whitelist_lock_ready || path.empty()) {
-        return;
-    }
-    const std::wstring normalized = ToLowerString(NormalizePath(path));
-    if (normalized.empty()) {
-        return;
-    }
-    EnterCriticalSection(&g_whitelist_lock);
-    const bool exists =
-        std::find(g_whitelist.begin(), g_whitelist.end(), normalized) !=
-        g_whitelist.end();
-    if (!exists) {
-        g_whitelist.push_back(normalized);
-    }
-    LeaveCriticalSection(&g_whitelist_lock);
-    if (exists) {
-        return;
-    }
-
-    const std::wstring file_path = WhitelistPath();
-    HANDLE file = CreateFileW(file_path.c_str(), FILE_APPEND_DATA,
-                              FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return;
-    }
-    const std::string line = WideToUtf8(normalized) + "\r\n";
-    DWORD written = 0;
-    WriteFile(file, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
-    CloseHandle(file);
-}
-
-// ---------------------------------------------------------------------------
-// 被控进程内确认对话框：独立线程 + 手搭窗口 + 单一队列。
-// ---------------------------------------------------------------------------
-
-enum ConfirmDecision {
-    kConfirmDeny = 0,
-    kConfirmAllow = 1,
-    kConfirmAllowAll = 2,
-    kConfirmUnavailable = 3,
-};
-
-struct ConfirmResult {
-    HANDLE done;
-    volatile LONG state;     // 0 等待，2 已完成
-    volatile LONG decision;  // ConfirmDecision
-};
-
-struct ConfirmRequest {
-    wchar_t path[512];
-    wchar_t params[1024];
-    ConfirmResult* result;
-    ConfirmRequest* next;
-};
-
-const wchar_t kConfirmClass[] = L"JiyuGuardConfirmWindow";
-const int kConfirmButtonAllow = 1001;
-const int kConfirmButtonDeny = 1002;
-const int kConfirmButtonAllowAll = 1003;
-const int kConfirmCheckSession = 1004;
-const int kConfirmCheckBandAll = 1005;
-const UINT_PTR kConfirmTimerCountdown = 2001;
-
-// 对话框里勾选“拒绝极域继续运行任何程序”后置位；策略位里的 BandAllRunOp
-// 来自 Python，两者任一为真都静默拒绝。
-volatile LONG g_band_all_run_override = 0;
-int g_confirm_seconds = 30;
-
-CRITICAL_SECTION g_confirm_lock;
-bool g_confirm_lock_ready = false;
-HANDLE g_confirm_event = nullptr;
-HANDLE g_confirm_thread = nullptr;
-DWORD g_confirm_thread_id = 0;
-volatile LONG g_confirm_stop = 0;
-ConfirmRequest* g_confirm_head = nullptr;
-ConfirmRequest* g_confirm_tail = nullptr;
-ConfirmRequest* g_confirm_current = nullptr;
-HWND g_confirm_hwnd = nullptr;
-bool g_confirm_finalized = false;
-bool g_confirm_class_registered = false;
-
-// 上游 VUnHookKeyBoard：极域锁键时已经装好的输入钩子不会因为本 DLL 的
-// 新钩子而消失，这里直接调 LibTDMaster 自己的解锁导出，失败再退回 DoneHook。
-void UnlockKeyboardWithLibTDMaster() {
-    HMODULE td_master = GetModuleHandleW(L"LibTDMaster.dll");
-    if (td_master == nullptr) {
-        return;
-    }
-    using DoneHookFn = HHOOK (*)();
-    using UnlockLocalInputFn = HMODULE (*)();
-    auto unlock = reinterpret_cast<UnlockLocalInputFn>(
-        GetProcAddress(td_master, "UnLockLocalInput"));
-    if (unlock != nullptr) {
-        unlock();
-        return;
-    }
-    auto done = reinterpret_cast<DoneHookFn>(
-        GetProcAddress(td_master, "DoneHook"));
-    if (done != nullptr) {
-        done();
-    }
-}
-
-void SetControlFont(HWND control) {
-    SendMessageW(control, WM_SETFONT,
-                 reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-}
-
-void CompleteConfirmRequest(ConfirmRequest* request, ConfirmDecision decision) {
-    if (request == nullptr || request->result == nullptr) {
-        return;
-    }
-    request->result->decision = decision;
-    InterlockedExchange(&request->result->state, 2);
-    SetEvent(request->result->done);
-}
-
-void FinalizeConfirm(ConfirmDecision decision) {
-    if (g_confirm_current == nullptr || g_confirm_finalized) {
-        return;
-    }
-    g_confirm_finalized = true;
-    ConfirmRequest* request = g_confirm_current;
-    if (g_confirm_hwnd != nullptr &&
-        IsDlgButtonChecked(g_confirm_hwnd, kConfirmCheckBandAll) == BST_CHECKED) {
-        InterlockedExchange(&g_band_all_run_override, 1);
-    }
-    if (decision != kConfirmDeny) {
-        if (IsDlgButtonChecked(g_confirm_hwnd, kConfirmCheckSession) == BST_CHECKED) {
-            InterlockedExchange(&g_allow_all_session, 1);
+        EnterCriticalSection(&g_whitelist_lock);
+        const bool exists = std::find(g_whitelist.begin(), g_whitelist.end(),
+                                      normalized) != g_whitelist.end();
+        if (!exists)
+        {
+            g_whitelist.push_back(normalized);
         }
-        if (decision == kConfirmAllowAll) {
-            AddWhitelist(request->path);
+        LeaveCriticalSection(&g_whitelist_lock);
+        if (exists)
+        {
+            return;
+        }
+
+        const std::wstring file_path = WhitelistPath();
+        HANDLE file = CreateFileW(file_path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ,
+                                  nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            return;
+        }
+        const std::string line = WideToUtf8(normalized) + "\r\n";
+        DWORD written = 0;
+        WriteFile(file, line.data(), static_cast<DWORD>(line.size()), &written,
+                  nullptr);
+        CloseHandle(file);
+    }
+
+    // ---------------------------------------------------------------------------
+    // 被控进程内确认对话框：独立线程 + 手搭窗口 + 单一队列。
+    // ---------------------------------------------------------------------------
+
+    enum ConfirmDecision
+    {
+        kConfirmDeny = 0,
+        kConfirmAllow = 1,
+        kConfirmAllowAll = 2,
+        kConfirmUnavailable = 3,
+    };
+
+    struct ConfirmResult
+    {
+        HANDLE done;
+        volatile LONG state;    // 0 等待，2 已完成
+        volatile LONG decision; // ConfirmDecision
+    };
+
+    struct ConfirmRequest
+    {
+        wchar_t path[512];
+        wchar_t params[1024];
+        ConfirmResult* result;
+        ConfirmRequest* next;
+    };
+
+    const wchar_t kConfirmClass[] = L"JiyuGuardConfirmWindow";
+    const int kConfirmButtonAllow = 1001;
+    const int kConfirmButtonDeny = 1002;
+    const int kConfirmButtonAllowAll = 1003;
+    const int kConfirmCheckSession = 1004;
+    const int kConfirmCheckBandAll = 1005;
+    const UINT_PTR kConfirmTimerCountdown = 2001;
+
+    // 对话框里勾选“拒绝极域继续运行任何程序”后置位；策略位里的 BandAllRunOp
+    // 来自 Python，两者任一为真都静默拒绝。
+    volatile LONG g_band_all_run_override = 0;
+    int g_confirm_seconds = 30;
+
+    CRITICAL_SECTION g_confirm_lock;
+    bool g_confirm_lock_ready = false;
+    HANDLE g_confirm_event = nullptr;
+    HANDLE g_confirm_thread = nullptr;
+    DWORD g_confirm_thread_id = 0;
+    volatile LONG g_confirm_stop = 0;
+    ConfirmRequest* g_confirm_head = nullptr;
+    ConfirmRequest* g_confirm_tail = nullptr;
+    ConfirmRequest* g_confirm_current = nullptr;
+    HWND g_confirm_hwnd = nullptr;
+    bool g_confirm_finalized = false;
+    bool g_confirm_class_registered = false;
+
+    // 上游 VUnHookKeyBoard：极域锁键时已经装好的输入钩子不会因为本 DLL 的
+    // 新钩子而消失，这里直接调 LibTDMaster 自己的解锁导出，失败再退回 DoneHook。
+    void UnlockKeyboardWithLibTDMaster()
+    {
+        HMODULE td_master = GetModuleHandleW(L"LibTDMaster.dll");
+        if (td_master == nullptr)
+        {
+            return;
+        }
+        using DoneHookFn = HHOOK (*)();
+        using UnlockLocalInputFn = HMODULE (*)();
+        auto unlock = reinterpret_cast<UnlockLocalInputFn>(
+            GetProcAddress(td_master, "UnLockLocalInput"));
+        if (unlock != nullptr)
+        {
+            unlock();
+            return;
+        }
+        auto done = reinterpret_cast<DoneHookFn>(GetProcAddress(td_master, "DoneHook"));
+        if (done != nullptr)
+        {
+            done();
         }
     }
-    GuardLog(decision == kConfirmDeny ? L"远程命令已拒绝" : L"远程命令已允许");
-    CompleteConfirmRequest(request, decision);
-    if (g_confirm_hwnd != nullptr) {
-        DestroyWindow(g_confirm_hwnd);
-    }
-}
 
-void LayoutConfirmControls(HWND window) {
-    const int margin = 18;
-    const int width = 590;
-    HWND path = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                margin, 44, width, 34, window, nullptr,
-                                g_module, nullptr);
-    HWND params = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                  margin, 82, width, 54, window, nullptr,
-                                  g_module, nullptr);
-    HWND hint = CreateWindowExW(0, L"STATIC",
-                                L"程序路径：", WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                margin, 22, width, 20, window, nullptr,
-                                g_module, nullptr);
-    HWND param_hint = CreateWindowExW(0, L"STATIC",
-                                      L"启动参数：", WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                      margin, 66, width, 18, window, nullptr,
-                                      g_module, nullptr);
-    HWND session = CreateWindowExW(0, L"BUTTON", L"本次运行期间全部允许",
-                                   WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                                   margin, 148, 300, 24, window,
-                                   reinterpret_cast<HMENU>(
-                                       static_cast<INT_PTR>(kConfirmCheckSession)),
-                                   g_module, nullptr);
-    HWND band_all = CreateWindowExW(
-        0, L"BUTTON", L"拒绝极域继续运行任何程序", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-        margin, 176, 360, 24, window,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kConfirmCheckBandAll)),
-        g_module, nullptr);
-    HWND allow = CreateWindowExW(0, L"BUTTON", L"允许本次",
-                                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                 292, 216, 90, 32, window,
-                                 reinterpret_cast<HMENU>(
-                                     static_cast<INT_PTR>(kConfirmButtonAllow)),
-                                 g_module, nullptr);
-    HWND deny = CreateWindowExW(0, L"BUTTON", L"拒绝",
-                                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                392, 216, 90, 32, window,
-                                reinterpret_cast<HMENU>(
-                                    static_cast<INT_PTR>(kConfirmButtonDeny)),
-                                g_module, nullptr);
-    HWND allow_all = CreateWindowExW(0, L"BUTTON", L"允许全部运行",
-                                     WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                     492, 216, 100, 32, window,
-                                     reinterpret_cast<HMENU>(
-                                         static_cast<INT_PTR>(kConfirmButtonAllowAll)),
-                                     g_module, nullptr);
-
-    for (HWND control : {hint, param_hint, path, params, session, band_all, allow,
-                         deny, allow_all}) {
-        SetControlFont(control);
+    void SetControlFont(HWND control)
+    {
+        SendMessageW(control, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
     }
-    if (g_confirm_current != nullptr) {
-        SetWindowTextW(path, g_confirm_current->path);
-        SetWindowTextW(params, g_confirm_current->params);
-    }
-}
 
-LRESULT CALLBACK ConfirmWindowProc(HWND window, UINT message, WPARAM wparam,
-                                   LPARAM lparam) {
-    switch (message) {
-    case WM_CREATE:
-        g_confirm_hwnd = window;
-        LayoutConfirmControls(window);
-        g_confirm_seconds = 30;
-        SetTimer(window, kConfirmTimerCountdown, 1000, nullptr);
-        SetWindowTextW(GetDlgItem(window, kConfirmButtonDeny), L"拒绝 (30)");
-        return 0;
-    case WM_TIMER:
-        if (wparam == kConfirmTimerCountdown) {
-            if (g_confirm_seconds > 0) {
-                --g_confirm_seconds;
-                wchar_t text[24] = {};
-                swprintf_s(text, L"拒绝 (%d)", g_confirm_seconds);
-                SetWindowTextW(GetDlgItem(window, kConfirmButtonDeny), text);
+    void CompleteConfirmRequest(ConfirmRequest* request, ConfirmDecision decision)
+    {
+        if (request == nullptr || request->result == nullptr)
+        {
+            return;
+        }
+        request->result->decision = decision;
+        InterlockedExchange(&request->result->state, 2);
+        SetEvent(request->result->done);
+    }
+
+    void FinalizeConfirm(ConfirmDecision decision)
+    {
+        if (g_confirm_current == nullptr || g_confirm_finalized)
+        {
+            return;
+        }
+        g_confirm_finalized = true;
+        ConfirmRequest* request = g_confirm_current;
+        if (g_confirm_hwnd != nullptr &&
+            IsDlgButtonChecked(g_confirm_hwnd, kConfirmCheckBandAll) == BST_CHECKED)
+        {
+            InterlockedExchange(&g_band_all_run_override, 1);
+        }
+        if (decision != kConfirmDeny)
+        {
+            if (IsDlgButtonChecked(g_confirm_hwnd, kConfirmCheckSession) == BST_CHECKED)
+            {
+                InterlockedExchange(&g_allow_all_session, 1);
             }
-            if (g_confirm_seconds <= 0) {
+            if (decision == kConfirmAllowAll)
+            {
+                AddWhitelist(request->path);
+            }
+        }
+        GuardLog(decision == kConfirmDeny ? L"远程命令已拒绝" : L"远程命令已允许");
+        CompleteConfirmRequest(request, decision);
+        if (g_confirm_hwnd != nullptr)
+        {
+            DestroyWindow(g_confirm_hwnd);
+        }
+    }
+
+    void LayoutConfirmControls(HWND window)
+    {
+        const int margin = 18;
+        const int width = 590;
+        HWND path =
+            CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT, margin,
+                            44, width, 34, window, nullptr, g_module, nullptr);
+        HWND params =
+            CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT, margin,
+                            82, width, 54, window, nullptr, g_module, nullptr);
+        HWND hint = CreateWindowExW(0, L"STATIC", L"程序路径：",
+                                    WS_CHILD | WS_VISIBLE | SS_LEFT, margin, 22, width,
+                                    20, window, nullptr, g_module, nullptr);
+        HWND param_hint = CreateWindowExW(
+            0, L"STATIC", L"启动参数：", WS_CHILD | WS_VISIBLE | SS_LEFT, margin, 66,
+            width, 18, window, nullptr, g_module, nullptr);
+        HWND session = CreateWindowExW(
+            0, L"BUTTON", L"本次运行期间全部允许",
+            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, margin, 148, 300, 24, window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kConfirmCheckSession)),
+            g_module, nullptr);
+        HWND band_all = CreateWindowExW(
+            0, L"BUTTON", L"拒绝极域继续运行任何程序",
+            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, margin, 176, 360, 24, window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kConfirmCheckBandAll)),
+            g_module, nullptr);
+        HWND allow = CreateWindowExW(
+            0, L"BUTTON", L"允许本次", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 292, 216,
+            90, 32, window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kConfirmButtonAllow)),
+            g_module, nullptr);
+        HWND deny = CreateWindowExW(
+            0, L"BUTTON", L"拒绝", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 392, 216, 90,
+            32, window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kConfirmButtonDeny)), g_module,
+            nullptr);
+        HWND allow_all = CreateWindowExW(
+            0, L"BUTTON", L"允许全部运行", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 492,
+            216, 100, 32, window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kConfirmButtonAllowAll)),
+            g_module, nullptr);
+
+        for (HWND control : {hint, param_hint, path, params, session, band_all, allow,
+                             deny, allow_all})
+        {
+            SetControlFont(control);
+        }
+        if (g_confirm_current != nullptr)
+        {
+            SetWindowTextW(path, g_confirm_current->path);
+            SetWindowTextW(params, g_confirm_current->params);
+        }
+    }
+
+    LRESULT CALLBACK ConfirmWindowProc(HWND window, UINT message, WPARAM wparam,
+                                       LPARAM lparam)
+    {
+        switch (message)
+        {
+        case WM_CREATE:
+            g_confirm_hwnd = window;
+            LayoutConfirmControls(window);
+            g_confirm_seconds = 30;
+            SetTimer(window, kConfirmTimerCountdown, 1000, nullptr);
+            SetWindowTextW(GetDlgItem(window, kConfirmButtonDeny), L"拒绝 (30)");
+            return 0;
+        case WM_TIMER:
+            if (wparam == kConfirmTimerCountdown)
+            {
+                if (g_confirm_seconds > 0)
+                {
+                    --g_confirm_seconds;
+                    wchar_t text[24] = {};
+                    swprintf_s(text, L"拒绝 (%d)", g_confirm_seconds);
+                    SetWindowTextW(GetDlgItem(window, kConfirmButtonDeny), text);
+                }
+                if (g_confirm_seconds <= 0)
+                {
+                    FinalizeConfirm(kConfirmDeny);
+                }
+                return 0;
+            }
+            break;
+        case WM_COMMAND:
+            switch (LOWORD(wparam))
+            {
+            case kConfirmButtonAllow:
+                FinalizeConfirm(kConfirmAllow);
+                return 0;
+            case kConfirmButtonDeny:
                 FinalizeConfirm(kConfirmDeny);
+                return 0;
+            case kConfirmButtonAllowAll:
+                FinalizeConfirm(kConfirmAllowAll);
+                return 0;
+            default:
+                break;
             }
             return 0;
-        }
-        break;
-    case WM_COMMAND:
-        switch (LOWORD(wparam)) {
-        case kConfirmButtonAllow:
-            FinalizeConfirm(kConfirmAllow);
-            return 0;
-        case kConfirmButtonDeny:
+        case WM_CLOSE:
             FinalizeConfirm(kConfirmDeny);
             return 0;
-        case kConfirmButtonAllowAll:
-            FinalizeConfirm(kConfirmAllowAll);
+        case WM_DESTROY:
+            KillTimer(window, kConfirmTimerCountdown);
+            g_confirm_hwnd = nullptr;
+            PostQuitMessage(0);
             return 0;
         default:
             break;
         }
-        return 0;
-    case WM_CLOSE:
-        FinalizeConfirm(kConfirmDeny);
-        return 0;
-    case WM_DESTROY:
-        KillTimer(window, kConfirmTimerCountdown);
-        g_confirm_hwnd = nullptr;
-        PostQuitMessage(0);
-        return 0;
-    default:
-        break;
+        return DefWindowProcW(window, message, wparam, lparam);
     }
-    return DefWindowProcW(window, message, wparam, lparam);
-}
 
-bool RegisterConfirmClass() {
-    if (g_confirm_class_registered) {
+    bool RegisterConfirmClass()
+    {
+        if (g_confirm_class_registered)
+        {
+            return true;
+        }
+        WNDCLASSEXW window_class = {};
+        window_class.cbSize = sizeof(window_class);
+        window_class.lpfnWndProc = ConfirmWindowProc;
+        window_class.hInstance = g_module;
+        window_class.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        window_class.lpszClassName = kConfirmClass;
+        if (RegisterClassExW(&window_class) == 0 &&
+            GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        {
+            return false;
+        }
+        g_confirm_class_registered = true;
         return true;
     }
-    WNDCLASSEXW window_class = {};
-    window_class.cbSize = sizeof(window_class);
-    window_class.lpfnWndProc = ConfirmWindowProc;
-    window_class.hInstance = g_module;
-    window_class.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-    window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-    window_class.lpszClassName = kConfirmClass;
-    if (RegisterClassExW(&window_class) == 0 &&
-        GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        return false;
-    }
-    g_confirm_class_registered = true;
-    return true;
-}
 
-void PushConfirmRequest(ConfirmRequest* request) {
-    EnterCriticalSection(&g_confirm_lock);
-    request->next = nullptr;
-    if (g_confirm_tail != nullptr) {
-        g_confirm_tail->next = request;
-    } else {
-        g_confirm_head = request;
-    }
-    g_confirm_tail = request;
-    LeaveCriticalSection(&g_confirm_lock);
-    SetEvent(g_confirm_event);
-}
-
-ConfirmRequest* PopConfirmRequest() {
-    EnterCriticalSection(&g_confirm_lock);
-    ConfirmRequest* request = g_confirm_head;
-    if (request != nullptr) {
-        g_confirm_head = request->next;
-        if (g_confirm_head == nullptr) {
-            g_confirm_tail = nullptr;
-        }
+    void PushConfirmRequest(ConfirmRequest* request)
+    {
+        EnterCriticalSection(&g_confirm_lock);
         request->next = nullptr;
+        if (g_confirm_tail != nullptr)
+        {
+            g_confirm_tail->next = request;
+        }
+        else
+        {
+            g_confirm_head = request;
+        }
+        g_confirm_tail = request;
+        LeaveCriticalSection(&g_confirm_lock);
+        SetEvent(g_confirm_event);
     }
-    LeaveCriticalSection(&g_confirm_lock);
-    return request;
-}
 
-void DrainConfirmQueue() {
-    for (;;) {
-        ConfirmRequest* request = PopConfirmRequest();
-        if (request == nullptr) {
-            break;
+    ConfirmRequest* PopConfirmRequest()
+    {
+        EnterCriticalSection(&g_confirm_lock);
+        ConfirmRequest* request = g_confirm_head;
+        if (request != nullptr)
+        {
+            g_confirm_head = request->next;
+            if (g_confirm_head == nullptr)
+            {
+                g_confirm_tail = nullptr;
+            }
+            request->next = nullptr;
         }
-        CompleteConfirmRequest(request, kConfirmDeny);
-        delete request;
+        LeaveCriticalSection(&g_confirm_lock);
+        return request;
     }
-}
 
-DWORD WINAPI ConfirmThreadProc(LPVOID parameter) {
-    (void)parameter;
-    while (InterlockedCompareExchange(&g_confirm_stop, 0, 0) == 0) {
-        WaitForSingleObject(g_confirm_event, 100);
-        if (InterlockedCompareExchange(&g_confirm_stop, 0, 0) != 0) {
-            break;
-        }
-        ConfirmRequest* request = PopConfirmRequest();
-        if (request == nullptr) {
-            continue;
-        }
-        g_confirm_current = request;
-        g_confirm_finalized = false;
-        if (!RegisterConfirmClass()) {
-            // 窗口类注册失败通常意味着当前会话没有可用桌面；交给远程通道兜底。
-            CompleteConfirmRequest(request, kConfirmUnavailable);
+    void DrainConfirmQueue()
+    {
+        for (;;)
+        {
+            ConfirmRequest* request = PopConfirmRequest();
+            if (request == nullptr)
+            {
+                break;
+            }
+            CompleteConfirmRequest(request, kConfirmDeny);
             delete request;
-            g_confirm_current = nullptr;
-            continue;
         }
-
-        const int width = 626;
-        const int height = 300;
-        const int x = (ScreenWidth() - width) / 2;
-        const int y = (ScreenHeight() - height) / 2;
-        HWND window = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kConfirmClass,
-            L"JiYu Guard 防护警告",
-            WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, width, height, nullptr,
-            nullptr, g_module, nullptr);
-        if (window == nullptr) {
-            CompleteConfirmRequest(request, kConfirmUnavailable);
-            delete request;
-            g_confirm_current = nullptr;
-            continue;
-        }
-
-        ShowWindow(window, SW_SHOWNORMAL);
-        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-        if (TrueSetForegroundWindow != nullptr) {
-            TrueSetForegroundWindow(window);
-        }
-        FLASHWINFO flash = {sizeof(flash), window, FLASHW_ALL | FLASHW_TIMERNOFG,
-                            3, 0};
-        FlashWindowEx(&flash);
-        MessageBeep(MB_ICONEXCLAMATION);
-
-        MSG message = {};
-        while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-            if (!IsDialogMessageW(window, &message)) {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
-            }
-        }
-        // WM_QUIT 可能来自 StopConfirmThread；此时窗口还没走 WM_CLOSE，
-        // 必须把当前请求按拒绝收尾，并销毁窗口，避免调用方永久等待。
-        if (g_confirm_current != nullptr) {
-            if (!g_confirm_finalized) {
-                CompleteConfirmRequest(g_confirm_current, kConfirmDeny);
-            }
-            if (g_confirm_hwnd != nullptr && IsWindow(g_confirm_hwnd)) {
-                DestroyWindow(g_confirm_hwnd);
-            }
-            delete g_confirm_current;
-            g_confirm_current = nullptr;
-        }
-        g_confirm_hwnd = nullptr;
-        g_confirm_finalized = false;
     }
-    return 0;
-}
 
-bool StartConfirmThread() {
-    if (g_confirm_thread != nullptr) {
+    DWORD WINAPI ConfirmThreadProc(LPVOID parameter)
+    {
+        (void)parameter;
+        while (InterlockedCompareExchange(&g_confirm_stop, 0, 0) == 0)
+        {
+            WaitForSingleObject(g_confirm_event, 100);
+            if (InterlockedCompareExchange(&g_confirm_stop, 0, 0) != 0)
+            {
+                break;
+            }
+            ConfirmRequest* request = PopConfirmRequest();
+            if (request == nullptr)
+            {
+                continue;
+            }
+            g_confirm_current = request;
+            g_confirm_finalized = false;
+            if (!RegisterConfirmClass())
+            {
+                // 窗口类注册失败通常意味着当前会话没有可用桌面；交给远程通道兜底。
+                CompleteConfirmRequest(request, kConfirmUnavailable);
+                delete request;
+                g_confirm_current = nullptr;
+                continue;
+            }
+
+            const int width = 626;
+            const int height = 300;
+            const int x = (ScreenWidth() - width) / 2;
+            const int y = (ScreenHeight() - height) / 2;
+            HWND window = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kConfirmClass, L"JiYu Guard 防护警告",
+                WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, width, height, nullptr,
+                nullptr, g_module, nullptr);
+            if (window == nullptr)
+            {
+                CompleteConfirmRequest(request, kConfirmUnavailable);
+                delete request;
+                g_confirm_current = nullptr;
+                continue;
+            }
+
+            ShowWindow(window, SW_SHOWNORMAL);
+            SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            if (TrueSetForegroundWindow != nullptr)
+            {
+                TrueSetForegroundWindow(window);
+            }
+            FLASHWINFO flash = {sizeof(flash), window, FLASHW_ALL | FLASHW_TIMERNOFG, 3,
+                                0};
+            FlashWindowEx(&flash);
+            MessageBeep(MB_ICONEXCLAMATION);
+
+            MSG message = {};
+            while (GetMessageW(&message, nullptr, 0, 0) > 0)
+            {
+                if (!IsDialogMessageW(window, &message))
+                {
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+            // WM_QUIT 可能来自 StopConfirmThread；此时窗口还没走 WM_CLOSE，
+            // 必须把当前请求按拒绝收尾，并销毁窗口，避免调用方永久等待。
+            if (g_confirm_current != nullptr)
+            {
+                if (!g_confirm_finalized)
+                {
+                    CompleteConfirmRequest(g_confirm_current, kConfirmDeny);
+                }
+                if (g_confirm_hwnd != nullptr && IsWindow(g_confirm_hwnd))
+                {
+                    DestroyWindow(g_confirm_hwnd);
+                }
+                delete g_confirm_current;
+                g_confirm_current = nullptr;
+            }
+            g_confirm_hwnd = nullptr;
+            g_confirm_finalized = false;
+        }
+        return 0;
+    }
+
+    bool StartConfirmThread()
+    {
+        if (g_confirm_thread != nullptr)
+        {
+            return true;
+        }
+        if (!g_confirm_lock_ready)
+        {
+            return false;
+        }
+        InterlockedExchange(&g_confirm_stop, 0);
+        g_confirm_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (g_confirm_event == nullptr)
+        {
+            return false;
+        }
+        g_confirm_thread = CreateThread(nullptr, 0, ConfirmThreadProc, nullptr, 0,
+                                        &g_confirm_thread_id);
+        if (g_confirm_thread == nullptr)
+        {
+            g_confirm_thread_id = 0;
+            CloseHandle(g_confirm_event);
+            g_confirm_event = nullptr;
+            return false;
+        }
         return true;
     }
-    if (!g_confirm_lock_ready) {
-        return false;
-    }
-    InterlockedExchange(&g_confirm_stop, 0);
-    g_confirm_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (g_confirm_event == nullptr) {
-        return false;
-    }
-    g_confirm_thread = CreateThread(nullptr, 0, ConfirmThreadProc, nullptr, 0,
-                                    &g_confirm_thread_id);
-    if (g_confirm_thread == nullptr) {
-        g_confirm_thread_id = 0;
-        CloseHandle(g_confirm_event);
-        g_confirm_event = nullptr;
-        return false;
-    }
-    return true;
-}
 
-void StopConfirmThread() {
-    if (g_confirm_thread != nullptr) {
-        InterlockedExchange(&g_confirm_stop, 1);
-        if (g_confirm_event != nullptr) {
-            SetEvent(g_confirm_event);
+    void StopConfirmThread()
+    {
+        if (g_confirm_thread != nullptr)
+        {
+            InterlockedExchange(&g_confirm_stop, 1);
+            if (g_confirm_event != nullptr)
+            {
+                SetEvent(g_confirm_event);
+            }
+            if (g_confirm_hwnd != nullptr && IsWindow(g_confirm_hwnd))
+            {
+                PostMessageW(g_confirm_hwnd, WM_CLOSE, 0, 0);
+            }
+            // 对话框线程可能正卡在创建窗口或消息循环里，补一个线程级 WM_QUIT，
+            // 让它走统一的收尾路径；线程内的当前请求会按拒绝完成。
+            if (g_confirm_thread_id != 0)
+            {
+                PostThreadMessageW(g_confirm_thread_id, WM_QUIT, 0, 0);
+            }
+            WaitForSingleObject(g_confirm_thread, 5000);
+            CloseHandle(g_confirm_thread);
+            g_confirm_thread = nullptr;
+            g_confirm_thread_id = 0;
         }
-        if (g_confirm_hwnd != nullptr && IsWindow(g_confirm_hwnd)) {
-            PostMessageW(g_confirm_hwnd, WM_CLOSE, 0, 0);
+        if (g_confirm_event != nullptr)
+        {
+            CloseHandle(g_confirm_event);
+            g_confirm_event = nullptr;
         }
-        // 对话框线程可能正卡在创建窗口或消息循环里，补一个线程级 WM_QUIT，
-        // 让它走统一的收尾路径；线程内的当前请求会按拒绝完成。
-        if (g_confirm_thread_id != 0) {
-            PostThreadMessageW(g_confirm_thread_id, WM_QUIT, 0, 0);
-        }
-        WaitForSingleObject(g_confirm_thread, 5000);
-        CloseHandle(g_confirm_thread);
-        g_confirm_thread = nullptr;
-        g_confirm_thread_id = 0;
+        DrainConfirmQueue();
     }
-    if (g_confirm_event != nullptr) {
-        CloseHandle(g_confirm_event);
-        g_confirm_event = nullptr;
-    }
-    DrainConfirmQueue();
-}
 
-ConfirmDecision ShowCommandConfirm(const std::wstring& path,
-                                   const std::wstring& params) {
-    if (g_confirm_thread == nullptr ||
-        InterlockedCompareExchange(&g_confirm_stop, 0, 0) != 0) {
-        return kConfirmUnavailable;
-    }
-    auto* result = new (std::nothrow) ConfirmResult();
-    if (result == nullptr) {
-        return kConfirmUnavailable;
-    }
-    result->done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    result->state = 0;
-    result->decision = kConfirmDeny;
-    if (result->done == nullptr) {
-        delete result;
-        return kConfirmUnavailable;
-    }
-    auto* request = new (std::nothrow) ConfirmRequest();
-    if (request == nullptr) {
+    ConfirmDecision ShowCommandConfirm(const std::wstring& path,
+                                       const std::wstring& params)
+    {
+        if (g_confirm_thread == nullptr ||
+            InterlockedCompareExchange(&g_confirm_stop, 0, 0) != 0)
+        {
+            return kConfirmUnavailable;
+        }
+        auto* result = new (std::nothrow) ConfirmResult();
+        if (result == nullptr)
+        {
+            return kConfirmUnavailable;
+        }
+        result->done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        result->state = 0;
+        result->decision = kConfirmDeny;
+        if (result->done == nullptr)
+        {
+            delete result;
+            return kConfirmUnavailable;
+        }
+        auto* request = new (std::nothrow) ConfirmRequest();
+        if (request == nullptr)
+        {
+            CloseHandle(result->done);
+            delete result;
+            return kConfirmUnavailable;
+        }
+        wcsncpy_s(request->path, path.c_str(), _TRUNCATE);
+        wcsncpy_s(request->params, params.c_str(), _TRUNCATE);
+        request->result = result;
+        request->next = nullptr;
+        PushConfirmRequest(request);
+
+        // 与上游一致：没有超时，没人处理就一直等。注入线程退出时
+        // StopConfirmThread 会把队列里的请求按拒绝收尾。
+        WaitForSingleObject(result->done, INFINITE);
+        const ConfirmDecision decision = static_cast<ConfirmDecision>(result->decision);
         CloseHandle(result->done);
         delete result;
-        return kConfirmUnavailable;
+        return decision;
     }
-    wcsncpy_s(request->path, path.c_str(), _TRUNCATE);
-    wcsncpy_s(request->params, params.c_str(), _TRUNCATE);
-    request->result = result;
-    request->next = nullptr;
-    PushConfirmRequest(request);
 
-    // 与上游一致：没有超时，没人处理就一直等。注入线程退出时
-    // StopConfirmThread 会把队列里的请求按拒绝收尾。
-    WaitForSingleObject(result->done, INFINITE);
-    const ConfirmDecision decision =
-        static_cast<ConfirmDecision>(result->decision);
-    CloseHandle(result->done);
-    delete result;
-    return decision;
-}
+    // ---------------------------------------------------------------------------
+    // 状态窗口与看门狗心跳
+    // ---------------------------------------------------------------------------
+    //
+    // 行为对齐上游 NeoJiYuTrainerHooks.cpp：
+    //   MainWndProc（1753-1902 行）的三色指示灯、6666 ms 看门狗、2600 ms 自动滑出
+    //   屏幕、WM_LBUTTONDOWN 拉回窗口、WM_TIMER 里 wcd 计数到 32768 归零；
+    //   VSendMessageBack（571-603 行）里的心跳与 forceKill 分支、VBoom（561-570）。
+    //
+    // 差异：
+    //   1. 上游用 FindWindow(L"JiYu Trainer Main Window") + WM_COPYDATA 通知主程序，
+    //      本项目主程序走自己的共享内存约定，所以心跳计数直接写共享内存，由 Python
+    //      侧轮询判断 DLL 是否还活着。标题也换成 NeoJiYuTrainer Guard Window，避免
+    //      与上游同类窗口互相找到。
+    //   2. 没有 .rc 资源，三色位图 IDB_BITMAP_RED/GREEN/GRRY 换成三个 STATIC 文字灯
+    //      （● 运行 / ● 锁定 / ● 全屏），WM_CTLCOLORSTATIC 换文字色与底色表达灰/绿/红。
+    //   3. 上游 VBoom 会先 ShellExecute 主程序 -r2 再自杀；这里拿不到主程序路径
+    //      （GetModuleFileNameW(nullptr) 返回的是 StudentMain.exe），拉起主程序交给
+    //      Python 侧，DLL 只负责 JiyuGuardBoom 自身退出。
+    //
+    // 远程指令 wchide：现有 Remote.h 通道只用于逐条命令的允许/拒绝（CreateProcess
+    // 钩子写 PENDING，桌面端回 ALLOW/DENY），没有可承载"隐藏状态窗口"这类控制消息
+    // 的语义，因此这里不接该指令，只保留 2600 ms 定时器自动滑出屏幕。
 
-// ---------------------------------------------------------------------------
-// 状态窗口与看门狗心跳
-// ---------------------------------------------------------------------------
-//
-// 行为对齐上游 NeoJiYuTrainerHooks.cpp：
-//   MainWndProc（1753-1902 行）的三色指示灯、6666 ms 看门狗、2600 ms 自动滑出
-//   屏幕、WM_LBUTTONDOWN 拉回窗口、WM_TIMER 里 wcd 计数到 32768 归零；
-//   VSendMessageBack（571-603 行）里的心跳与 forceKill 分支、VBoom（561-570）。
-//
-// 差异：
-//   1. 上游用 FindWindow(L"JiYu Trainer Main Window") + WM_COPYDATA 通知主程序，
-//      本项目主程序走自己的共享内存约定，所以心跳计数直接写共享内存，由 Python
-//      侧轮询判断 DLL 是否还活着。标题也换成 NeoJiYuTrainer Guard Window，避免
-//      与上游同类窗口互相找到。
-//   2. 没有 .rc 资源，三色位图 IDB_BITMAP_RED/GREEN/GRRY 换成三个 STATIC 文字灯
-//      （● 运行 / ● 锁定 / ● 全屏），WM_CTLCOLORSTATIC 换文字色与底色表达灰/绿/红。
-//   3. 上游 VBoom 会先 ShellExecute 主程序 -r2 再自杀；这里拿不到主程序路径
-//      （GetModuleFileNameW(nullptr) 返回的是 StudentMain.exe），拉起主程序交给
-//      Python 侧，DLL 只负责 JiyuGuardBoom 自身退出。
-//
-// 远程指令 wchide：现有 Remote.h 通道只用于逐条命令的允许/拒绝（CreateProcess
-// 钩子写 PENDING，桌面端回 ALLOW/DENY），没有可承载"隐藏状态窗口"这类控制消息
-// 的语义，因此这里不接该指令，只保留 2600 ms 定时器自动滑出屏幕。
+    const wchar_t kGuardClass[] = L"JiyuGuardStatusWindow";
+    // 标题与上游 "JiYu Trainer Virus Window" 区分，避免两个实现互相 FindWindow。
+    const wchar_t kGuardTitle[] = L"NeoJiYuTrainer Guard Window";
+    const int kGuardTimerWatchDog = 10011;
+    const int kGuardTimerAutoHide = 10012;
+    const int kGuardTimerLightDelay = 10013;
+    const int kGuardStatusRunning = 3001;
+    const int kGuardStatusLock = 3002;
+    const int kGuardStatusFakeFull = 3003;
+    const int kGuardButtonHide = 3004;
+    const int kGuardStatusHint = 3005;
+    const int kGuardStatusLog = 3006;
+    const int kGuardButtonKill = 3007;
+    const UINT kGuardMessageDestroy = WM_APP + 51;
 
-const wchar_t kGuardClass[] = L"JiyuGuardStatusWindow";
-// 标题与上游 "JiYu Trainer Virus Window" 区分，避免两个实现互相 FindWindow。
-const wchar_t kGuardTitle[] = L"NeoJiYuTrainer Guard Window";
-const int kGuardTimerWatchDog = 10011;
-const int kGuardTimerAutoHide = 10012;
-const int kGuardTimerLightDelay = 10013;
-const int kGuardStatusRunning = 3001;
-const int kGuardStatusLock = 3002;
-const int kGuardStatusFakeFull = 3003;
-const int kGuardButtonHide = 3004;
-const int kGuardStatusHint = 3005;
-const int kGuardStatusLog = 3006;
-const int kGuardButtonKill = 3007;
-const UINT kGuardMessageDestroy = WM_APP + 51;
+    enum GuardLightState
+    {
+        kGuardLightGrey = 0,
+        kGuardLightGreen = 1,
+        kGuardLightRed = 2,
+    };
 
-enum GuardLightState {
-    kGuardLightGrey = 0,
-    kGuardLightGreen = 1,
-    kGuardLightRed = 2,
-};
+    struct GuardLight
+    {
+        int control;
+        const wchar_t* label;
+        volatile LONG state;
+    };
 
-struct GuardLight {
-    int control;
-    const wchar_t* label;
-    volatile LONG state;
-};
+    GuardLight g_guard_lights[3] = {
+        {kGuardStatusRunning, L"运行", kGuardLightGrey},
+        {kGuardStatusLock, L"锁定", kGuardLightGrey},
+        {kGuardStatusFakeFull, L"全屏", kGuardLightGrey},
+    };
 
-GuardLight g_guard_lights[3] = {
-    {kGuardStatusRunning, L"运行", kGuardLightGrey},
-    {kGuardStatusLock, L"锁定", kGuardLightGrey},
-    {kGuardStatusFakeFull, L"全屏", kGuardLightGrey},
-};
+    const COLORREF kGuardTextColors[3] = {RGB(110, 110, 110), RGB(0, 128, 0),
+                                          RGB(190, 0, 0)};
+    const COLORREF kGuardBackColors[3] = {RGB(242, 242, 242), RGB(226, 246, 226),
+                                          RGB(252, 228, 228)};
 
-const COLORREF kGuardTextColors[3] = {RGB(110, 110, 110), RGB(0, 128, 0),
-                                      RGB(190, 0, 0)};
-const COLORREF kGuardBackColors[3] = {RGB(242, 242, 242), RGB(226, 246, 226),
-                                      RGB(252, 228, 228)};
+    // 策略结构 reserved 字段的位（见 Policy.h 的 JiyuGuardReservedFlags）。
+    volatile LONG g_policy_reserved = 0;
 
-// 策略结构 reserved 字段的位（见 Policy.h 的 JiyuGuardReservedFlags）。
-volatile LONG g_policy_reserved = 0;
-
-bool HasReservedFlag(unsigned int bit) {
-    return (static_cast<unsigned int>(
-                InterlockedCompareExchange(&g_policy_reserved, 0, 0)) &
-            bit) != 0;
-}
-
-HWND g_guard_hwnd = nullptr;
-HANDLE g_guard_thread = nullptr;
-DWORD g_guard_thread_id = 0;
-volatile LONG g_guard_stop = 0;
-volatile LONG g_guard_wd_count = 0;
-bool g_guard_class_registered = false;
-HBRUSH g_guard_brushes[3] = {nullptr, nullptr, nullptr};
-
-HANDLE g_heartbeat_mapping = nullptr;
-JiyuGuardHeartbeatHeader* g_heartbeat = nullptr;
-// 状态窗口的 DPI 缩放百分比（96 = 100%），WM_CREATE 时按窗口所在显示器取。
-UINT g_guard_dpi_percent = 100;
-HFONT g_guard_font = nullptr;
-
-int ScaleGuard(int value) {
-    return MulDiv(value, static_cast<int>(g_guard_dpi_percent), 100);
-}
-
-// 状态窗口用自己的字体（微软雅黑 UI），随 DPI 缩放；确认框仍用 SetControlFont。
-void SetGuardFont(HWND control) {
-    if (control == nullptr) {
-        return;
+    bool HasReservedFlag(unsigned int bit)
+    {
+        return (static_cast<unsigned int>(
+                    InterlockedCompareExchange(&g_policy_reserved, 0, 0)) &
+                bit) != 0;
     }
-    if (g_guard_font == nullptr) {
-        SetControlFont(control);
-        return;
-    }
-    SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_guard_font), TRUE);
-}
 
-// GetDpiForWindow 只有 Win10 1607+ 才有，动态取，取不到就按 96 DPI 处理。
-UINT QueryWindowDpi(HWND window) {
-    using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
-    static GetDpiForWindowFn get_dpi = nullptr;
-    static bool resolved = false;
-    if (!resolved) {
-        HMODULE user32 = GetModuleHandleW(L"user32.dll");
-        if (user32 != nullptr) {
-            get_dpi = reinterpret_cast<GetDpiForWindowFn>(
-                reinterpret_cast<void*>(GetProcAddress(user32, "GetDpiForWindow")));
+    HWND g_guard_hwnd = nullptr;
+    HANDLE g_guard_thread = nullptr;
+    DWORD g_guard_thread_id = 0;
+    volatile LONG g_guard_stop = 0;
+    volatile LONG g_guard_wd_count = 0;
+    bool g_guard_class_registered = false;
+    HBRUSH g_guard_brushes[3] = {nullptr, nullptr, nullptr};
+
+    HANDLE g_heartbeat_mapping = nullptr;
+    JiyuGuardHeartbeatHeader* g_heartbeat = nullptr;
+    // 状态窗口的 DPI 缩放百分比（96 = 100%），WM_CREATE 时按窗口所在显示器取。
+    UINT g_guard_dpi_percent = 100;
+    HFONT g_guard_font = nullptr;
+
+    int ScaleGuard(int value)
+    {
+        return MulDiv(value, static_cast<int>(g_guard_dpi_percent), 100);
+    }
+
+    // 状态窗口用自己的字体（微软雅黑 UI），随 DPI 缩放；确认框仍用 SetControlFont。
+    void SetGuardFont(HWND control)
+    {
+        if (control == nullptr)
+        {
+            return;
         }
-        resolved = true;
-    }
-    if (get_dpi == nullptr || window == nullptr) {
-        return 96;
-    }
-    UINT dpi = get_dpi(window);
-    return dpi == 0 ? 96 : dpi;
-}
-
-// 让状态窗口自己按显示器 DPI 缩放，避免宿主进程（StudentMain.exe）是 DPI 无关
-// 时被系统位图拉伸而糊掉。只影响本线程创建的窗口，不改宿主进程的整体设置。
-void EnableThreadDpiAwareness() {
-    using SetThreadDpiAwarenessContextFn = HANDLE(WINAPI*)(HANDLE);
-    static SetThreadDpiAwarenessContextFn set_context = nullptr;
-    static bool resolved = false;
-    if (!resolved) {
-        HMODULE user32 = GetModuleHandleW(L"user32.dll");
-        if (user32 != nullptr) {
-            set_context = reinterpret_cast<SetThreadDpiAwarenessContextFn>(
-                reinterpret_cast<void*>(
-                    GetProcAddress(user32, "SetThreadDpiAwarenessContext")));
+        if (g_guard_font == nullptr)
+        {
+            SetControlFont(control);
+            return;
         }
-        resolved = true;
+        SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_guard_font), TRUE);
     }
-    if (set_context == nullptr) {
-        return;
-    }
-    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
-    set_context(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)));
-}
 
-void BuildGuardFont() {
-    if (g_guard_font != nullptr) {
-        DeleteObject(g_guard_font);
-        g_guard_font = nullptr;
-    }
-    g_guard_font = CreateFontW(
-        -ScaleGuard(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
-}
-
-// DPI 变化后只挪现存控件，不重建，避免闪烁与焦点丢失。
-void RepositionGuardControls(HWND window, int width) {
-    const int margin = ScaleGuard(18);
-    for (int index = 0; index < 3; ++index) {
-        HWND control = GetDlgItem(window, g_guard_lights[index].control);
-        if (control == nullptr) {
-            continue;
-        }
-        MoveWindow(control, margin, ScaleGuard(14) + index * ScaleGuard(30),
-                   ScaleGuard(150), ScaleGuard(24), TRUE);
-        SetGuardFont(control);
-    }
-    HWND hint = GetDlgItem(window, kGuardStatusHint);
-    if (hint != nullptr) {
-        MoveWindow(hint, margin, ScaleGuard(108), ScaleGuard(220),
-                   ScaleGuard(20), TRUE);
-        SetGuardFont(hint);
-    }
-    HWND hide = GetDlgItem(window, kGuardButtonHide);
-    if (hide != nullptr) {
-        MoveWindow(hide, width - ScaleGuard(100), ScaleGuard(204),
-                   ScaleGuard(82), ScaleGuard(28), TRUE);
-        SetGuardFont(hide);
-    }
-    HWND kill = GetDlgItem(window, kGuardButtonKill);
-    if (kill != nullptr) {
-        MoveWindow(kill, width - ScaleGuard(190), ScaleGuard(204),
-                   ScaleGuard(82), ScaleGuard(28), TRUE);
-        SetGuardFont(kill);
-    }
-    HWND log = GetDlgItem(window, kGuardStatusLog);
-    if (log != nullptr) {
-        MoveWindow(log, margin, ScaleGuard(126), width - ScaleGuard(36),
-                   ScaleGuard(70), TRUE);
-        SetGuardFont(log);
-    }
-}
-
-bool EnsureHeartbeat() {
-    if (g_heartbeat != nullptr) {
-        return true;
-    }
-    wchar_t name[64] = {};
-    swprintf_s(name, L"Local\\JiyuGuardHeartbeat_%lu", GetCurrentProcessId());
-    g_heartbeat_mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
-    if (g_heartbeat_mapping == nullptr) {
-        g_heartbeat_mapping = CreateFileMappingW(
-            INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
-            sizeof(JiyuGuardHeartbeatHeader), name);
-    }
-    if (g_heartbeat_mapping == nullptr) {
-        return false;
-    }
-    auto* view = static_cast<unsigned char*>(
-        MapViewOfFile(g_heartbeat_mapping, FILE_MAP_ALL_ACCESS, 0, 0,
-                      sizeof(JiyuGuardHeartbeatHeader)));
-    if (view == nullptr) {
-        CloseHandle(g_heartbeat_mapping);
-        g_heartbeat_mapping = nullptr;
-        return false;
-    }
-    g_heartbeat = reinterpret_cast<JiyuGuardHeartbeatHeader*>(view);
-    // 首次建区时把 magic/version 写好，counter 置 1（0 专表示心跳已停止），
-    // reserved 置 0（正常）。已存在的区（重复 Install）不动 counter。
-    if (g_heartbeat->magic != JIYU_GUARD_HEARTBEAT_MAGIC ||
-        g_heartbeat->version != JIYU_GUARD_HEARTBEAT_VERSION) {
-        g_heartbeat->magic = JIYU_GUARD_HEARTBEAT_MAGIC;
-        g_heartbeat->version = JIYU_GUARD_HEARTBEAT_VERSION;
-        InterlockedExchange(&g_heartbeat->counter, 1);
-        InterlockedExchange(&g_guard_wd_count, 1);
-        g_heartbeat->reserved = JIYU_GUARD_HEARTBEAT_OK;
-    }
-    return true;
-}
-
-void CloseHeartbeat() {
-    // 卸载时 counter 归 0，Python 侧看到 0 就知道心跳已停。
-    if (g_heartbeat != nullptr) {
-        InterlockedExchange(&g_heartbeat->counter, 0);
-        UnmapViewOfFile(g_heartbeat);
-        g_heartbeat = nullptr;
-    }
-    if (g_heartbeat_mapping != nullptr) {
-        CloseHandle(g_heartbeat_mapping);
-        g_heartbeat_mapping = nullptr;
-    }
-}
-
-void WriteHeartbeat(unsigned int counter) {
-    if (!EnsureHeartbeat()) {
-        return;
-    }
-    InterlockedExchange(&g_heartbeat->counter, static_cast<LONG>(counter));
-}
-
-// Python 在心跳区 reserved 写 1 表示已判定失联；0 表示正常。
-bool HeartbeatMarkedLost() {
-    if (g_heartbeat == nullptr) {
-        return false;
-    }
-    return g_heartbeat->reserved == JIYU_GUARD_HEARTBEAT_LOST;
-}
-
-// 状态窗里的注入端日志：上游 IDD_MSGCT 的列表，这里用只读多行 EDIT 代替。
-// 同一条记录同时追加到 %ProgramData%\NeoJiYuTrainer\Log\Guard-<pid>.log：
-// 学生端没有桌面、状态窗起不来时，仍能在事后查到防护做了什么。
-SRWLOCK g_log_lock = SRWLOCK_INIT;
-std::wstring g_log_path;
-
-std::wstring GuardLogPath() {
-    wchar_t base[MAX_PATH] = {};
-    DWORD length = GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH) {
-        length = GetTempPathW(MAX_PATH, base);
-        if (length == 0 || length >= MAX_PATH) {
-            return std::wstring();
-        }
-    }
-    std::wstring directory(base);
-    if (!directory.empty() && directory.back() != L'\\') {
-        directory += L'\\';
-    }
-    directory += L"NeoJiYuTrainer\\Log";
-    CreateDirectoryW((std::wstring(base) + L"NeoJiYuTrainer").c_str(), nullptr);
-    CreateDirectoryW(directory.c_str(), nullptr);
-    return directory + L"\\Guard-" + std::to_wstring(GetCurrentProcessId()) +
-           L".log";
-}
-
-void WriteGuardLogFile(const wchar_t* text) {
-    if (text == nullptr) {
-        return;
-    }
-    AcquireSRWLockExclusive(&g_log_lock);
-    if (g_log_path.empty()) {
-        g_log_path = GuardLogPath();
-    }
-    if (!g_log_path.empty()) {
-        // 单文件上限 4 MB，超出后改名为 .1 再从头写，避免长期占用学生机磁盘。
-        HANDLE file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
-                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                  OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file != INVALID_HANDLE_VALUE) {
-            LARGE_INTEGER size = {};
-            if (GetFileSizeEx(file, &size) && size.QuadPart > 4 * 1024 * 1024) {
-                CloseHandle(file);
-                const std::wstring backup = g_log_path + L".1";
-                MoveFileExW(g_log_path.c_str(), backup.c_str(),
-                            MOVEFILE_REPLACE_EXISTING);
-                file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
-                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    // GetDpiForWindow 只有 Win10 1607+ 才有，动态取，取不到就按 96 DPI 处理。
+    UINT QueryWindowDpi(HWND window)
+    {
+        using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+        static GetDpiForWindowFn get_dpi = nullptr;
+        static bool resolved = false;
+        if (!resolved)
+        {
+            HMODULE user32 = GetModuleHandleW(L"user32.dll");
+            if (user32 != nullptr)
+            {
+                get_dpi = reinterpret_cast<GetDpiForWindowFn>(
+                    reinterpret_cast<void*>(GetProcAddress(user32, "GetDpiForWindow")));
             }
-            if (file != INVALID_HANDLE_VALUE) {
-                SYSTEMTIME now = {};
-                GetLocalTime(&now);
-                wchar_t prefix[80] = {};
-                swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ",
-                           now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
-                           now.wSecond, now.wMilliseconds, GetCurrentProcessId());
-                std::wstring line(prefix);
-                line += text;
-                line += L"\r\n";
-                const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1,
-                                                      nullptr, 0, nullptr, nullptr);
-                if (bytes > 1) {
-                    std::string utf8(static_cast<size_t>(bytes), '\0');
-                    WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, &utf8[0],
-                                        bytes, nullptr, nullptr);
-                    utf8.resize(static_cast<size_t>(bytes - 1));
-                    DWORD written = 0;
-                    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()),
-                              &written, nullptr);
-                }
-                CloseHandle(file);
+            resolved = true;
+        }
+        if (get_dpi == nullptr || window == nullptr)
+        {
+            return 96;
+        }
+        UINT dpi = get_dpi(window);
+        return dpi == 0 ? 96 : dpi;
+    }
+
+    // 让状态窗口自己按显示器 DPI 缩放，避免宿主进程（StudentMain.exe）是 DPI 无关
+    // 时被系统位图拉伸而糊掉。只影响本线程创建的窗口，不改宿主进程的整体设置。
+    void EnableThreadDpiAwareness()
+    {
+        using SetThreadDpiAwarenessContextFn = HANDLE(WINAPI*)(HANDLE);
+        static SetThreadDpiAwarenessContextFn set_context = nullptr;
+        static bool resolved = false;
+        if (!resolved)
+        {
+            HMODULE user32 = GetModuleHandleW(L"user32.dll");
+            if (user32 != nullptr)
+            {
+                set_context = reinterpret_cast<SetThreadDpiAwarenessContextFn>(
+                    reinterpret_cast<void*>(
+                        GetProcAddress(user32, "SetThreadDpiAwarenessContext")));
             }
+            resolved = true;
         }
-    }
-    ReleaseSRWLockExclusive(&g_log_lock);
-}
-
-void GuardLog(const wchar_t* text) {
-    WriteGuardLogFile(text);
-    if (g_guard_hwnd == nullptr || text == nullptr) {
-        return;
-    }
-    HWND log = GetDlgItem(g_guard_hwnd, kGuardStatusLog);
-    if (log == nullptr) {
-        return;
-    }
-    const int length = GetWindowTextLengthW(log);
-    SendMessageW(log, EM_SETSEL, static_cast<WPARAM>(length),
-                 static_cast<LPARAM>(length));
-    std::wstring line(text);
-    line += L"\r\n";
-    SendMessageW(log, EM_REPLACESEL, FALSE,
-                 reinterpret_cast<LPARAM>(line.c_str()));
-}
-
-// 源码运行时主程序路径是 python.exe，直接 ShellExecute -r2/-r3 只会拉起
-// 一个空解释器；这种场景不自动重启，交给用户手动处理。
-bool CanRestartMain() {
-    if (g_main_exe_path.empty()) {
-        return false;
-    }
-    const wchar_t* name = wcsrchr(g_main_exe_path.c_str(), L'\\');
-    name = name != nullptr ? name + 1 : g_main_exe_path.c_str();
-    return _wcsicmp(name, L"python.exe") != 0 &&
-           _wcsicmp(name, L"pythonw.exe") != 0;
-}
-
-// 上游 VSendMessageBack 的失联分支：主程序窗口不见了才处理。
-// forceKill 位打开时直接 ShellExecute -r2 后自杀；否则弹三选一，
-// “不理会”真正取消（上游把它误判成重启，这里按文案修正）。
-void HandleHostLost() {
-    if (InterlockedCompareExchange(&g_disconnect_handled, 1, 0) != 0) {
-        return;
-    }
-    GuardLog(L"与主程序失去联系");
-    if (HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL)) {
-        if (CanRestartMain()) {
-            ShellExecuteW(g_guard_hwnd, L"open", g_main_exe_path.c_str(), L"-r2",
-                          nullptr, SW_NORMAL);
+        if (set_context == nullptr)
+        {
+            return;
         }
-        ExitProcess(0);
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
+        set_context(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)));
     }
-    const int choice = MessageBoxW(
-        g_guard_hwnd,
-        L"与主程序失去联系。\n\n"
-        L"是：重启主程序\n"
-        L"否：结束学生端进程\n"
-        L"取消：暂不处理",
-        L"NeoJiYuTrainer 防护警告",
-        MB_YESNOCANCEL | MB_ICONERROR | MB_TOPMOST);
-    if (choice == IDYES) {
-        if (CanRestartMain()) {
-            ShellExecuteW(g_guard_hwnd, L"open", g_main_exe_path.c_str(), L"-r3",
-                          nullptr, SW_NORMAL);
-        } else {
-            GuardLog(L"主程序是源码运行，未自动重启");
+
+    void BuildGuardFont()
+    {
+        if (g_guard_font != nullptr)
+        {
+            DeleteObject(g_guard_font);
+            g_guard_font = nullptr;
         }
-        InterlockedExchange(&g_disconnect_handled, 0);
-    } else if (choice == IDNO) {
-        ExitProcess(0);
+        g_guard_font = CreateFontW(-ScaleGuard(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE,
+                                   FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                   DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
     }
-}
 
-void SetGuardLight(int index, int state) {
-    if (index < 0 || index >= 3) {
-        return;
-    }
-    InterlockedExchange(&g_guard_lights[index].state, state);
-    if (g_guard_hwnd == nullptr) {
-        return;
-    }
-    HWND control = GetDlgItem(g_guard_hwnd, g_guard_lights[index].control);
-    if (control == nullptr) {
-        return;
-    }
-    wchar_t text[48] = {};
-    swprintf_s(text, L"● %s", g_guard_lights[index].label);
-    SetWindowTextW(control, text);
-    InvalidateRect(control, nullptr, TRUE);
-}
-
-// 等价上游 VBoom（561-570 行）：先拆状态窗口，再 PostQuitMessage + ExitProcess。
-//
-// 这里刻意不拉起主程序：GetModuleFileNameW(nullptr) 拿到的是被注入进程
-// （StudentMain.exe）的路径，不是主程序路径，猜出来只会拉起错的目标。拉起主程序
-// 加 -r2 由 Python 侧在判定失联时完成，DLL 只提供"被要求自杀"的能力。
-void BoomProcess() {
-    if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd)) {
-        if (GetCurrentThreadId() == g_guard_thread_id) {
-            DestroyWindow(g_guard_hwnd);
-        } else {
-            // DestroyWindow 只能由窗口所属线程调用，投递消息让它自己拆。
-            PostMessageW(g_guard_hwnd, kGuardMessageDestroy, 0, 0);
-            for (int wait = 0; wait < 100 && IsWindow(g_guard_hwnd); ++wait) {
-                Sleep(10);
+    // DPI 变化后只挪现存控件，不重建，避免闪烁与焦点丢失。
+    void RepositionGuardControls(HWND window, int width)
+    {
+        const int margin = ScaleGuard(18);
+        for (int index = 0; index < 3; ++index)
+        {
+            HWND control = GetDlgItem(window, g_guard_lights[index].control);
+            if (control == nullptr)
+            {
+                continue;
             }
-        }
-    }
-    PostQuitMessage(0);
-    ExitProcess(0);
-}
-
-void SlideGuardWindowOut(HWND window) {
-    RECT rc = {};
-    GetWindowRect(window, &rc);
-    SetWindowPos(window, 0, rc.left, -(rc.bottom - rc.top - 8), 0, 0,
-                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
-}
-
-void LayoutGuardControls(HWND window, int width) {
-    const int margin = ScaleGuard(18);
-    const int light_height = ScaleGuard(24);
-    const int light_gap = ScaleGuard(30);
-    for (int index = 0; index < 3; ++index) {
-        HWND control = CreateWindowExW(
-            0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT, margin,
-            ScaleGuard(14) + index * light_gap, ScaleGuard(150), light_height,
-            window,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(g_guard_lights[index].control)),
-            g_module, nullptr);
-        if (control != nullptr) {
+            MoveWindow(control, margin, ScaleGuard(14) + index * ScaleGuard(30),
+                       ScaleGuard(150), ScaleGuard(24), TRUE);
             SetGuardFont(control);
         }
-        SetGuardLight(index, kGuardLightGrey);
+        HWND hint = GetDlgItem(window, kGuardStatusHint);
+        if (hint != nullptr)
+        {
+            MoveWindow(hint, margin, ScaleGuard(108), ScaleGuard(220), ScaleGuard(20),
+                       TRUE);
+            SetGuardFont(hint);
+        }
+        HWND hide = GetDlgItem(window, kGuardButtonHide);
+        if (hide != nullptr)
+        {
+            MoveWindow(hide, width - ScaleGuard(100), ScaleGuard(204), ScaleGuard(82),
+                       ScaleGuard(28), TRUE);
+            SetGuardFont(hide);
+        }
+        HWND kill = GetDlgItem(window, kGuardButtonKill);
+        if (kill != nullptr)
+        {
+            MoveWindow(kill, width - ScaleGuard(190), ScaleGuard(204), ScaleGuard(82),
+                       ScaleGuard(28), TRUE);
+            SetGuardFont(kill);
+        }
+        HWND log = GetDlgItem(window, kGuardStatusLog);
+        if (log != nullptr)
+        {
+            MoveWindow(log, margin, ScaleGuard(126), width - ScaleGuard(36),
+                       ScaleGuard(70), TRUE);
+            SetGuardFont(log);
+        }
     }
-    HWND hint = CreateWindowExW(
-        0, L"STATIC", L"点击任意位置可拉回窗口", WS_CHILD | WS_VISIBLE | SS_LEFT,
-        margin, ScaleGuard(108), ScaleGuard(220), ScaleGuard(20), window,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardStatusHint)),
-        g_module, nullptr);
-    HWND hide = CreateWindowExW(
-        0, L"BUTTON", L"隐藏", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        width - ScaleGuard(100), ScaleGuard(204), ScaleGuard(82),
-        ScaleGuard(28), window,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardButtonHide)), g_module,
-        nullptr);
-    HWND kill = CreateWindowExW(
-        0, L"BUTTON", L"备用杀死", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        width - ScaleGuard(190), ScaleGuard(204), ScaleGuard(82),
-        ScaleGuard(28), window,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardButtonKill)), g_module,
-        nullptr);
-    HWND log = CreateWindowExW(
-        0, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE |
-            ES_READONLY | ES_AUTOVSCROLL,
-        margin, ScaleGuard(126), width - ScaleGuard(36), ScaleGuard(70), window,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardStatusLog)), g_module,
-        nullptr);
-    if (hint != nullptr) {
-        SetGuardFont(hint);
-    }
-    if (hide != nullptr) {
-        SetGuardFont(hide);
-    }
-    if (kill != nullptr) {
-        SetGuardFont(kill);
-    }
-    if (log != nullptr) {
-        SetGuardFont(log);
-    }
-}
 
-LRESULT CALLBACK GuardWindowProc(HWND window, UINT message, WPARAM wparam,
-                                 LPARAM lparam) {
-    switch (message) {
-    case WM_CREATE: {
-        g_guard_hwnd = window;
-        SetWindowTextW(window, kGuardTitle);
-        // 按窗口所在显示器的 DPI 缩放控件与字号，保证高 DPI 下不糊、不挤。
-        g_guard_dpi_percent = static_cast<UINT>(MulDiv(
-            100, static_cast<int>(QueryWindowDpi(window)), 96));
-        BuildGuardFont();
-        for (int index = 0; index < 3; ++index) {
-            if (g_guard_brushes[index] == nullptr) {
-                g_guard_brushes[index] =
-                    CreateSolidBrush(kGuardBackColors[index]);
+    bool EnsureHeartbeat()
+    {
+        if (g_heartbeat != nullptr)
+        {
+            return true;
+        }
+        wchar_t name[64] = {};
+        swprintf_s(name, L"Local\\JiyuGuardHeartbeat_%lu", GetCurrentProcessId());
+        g_heartbeat_mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
+        if (g_heartbeat_mapping == nullptr)
+        {
+            g_heartbeat_mapping =
+                CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                   sizeof(JiyuGuardHeartbeatHeader), name);
+        }
+        if (g_heartbeat_mapping == nullptr)
+        {
+            return false;
+        }
+        auto* view = static_cast<unsigned char*>(
+            MapViewOfFile(g_heartbeat_mapping, FILE_MAP_ALL_ACCESS, 0, 0,
+                          sizeof(JiyuGuardHeartbeatHeader)));
+        if (view == nullptr)
+        {
+            CloseHandle(g_heartbeat_mapping);
+            g_heartbeat_mapping = nullptr;
+            return false;
+        }
+        g_heartbeat = reinterpret_cast<JiyuGuardHeartbeatHeader*>(view);
+        // 首次建区时把 magic/version 写好，counter 置 1（0 专表示心跳已停止），
+        // reserved 置 0（正常）。已存在的区（重复 Install）不动 counter。
+        if (g_heartbeat->magic != JIYU_GUARD_HEARTBEAT_MAGIC ||
+            g_heartbeat->version != JIYU_GUARD_HEARTBEAT_VERSION)
+        {
+            g_heartbeat->magic = JIYU_GUARD_HEARTBEAT_MAGIC;
+            g_heartbeat->version = JIYU_GUARD_HEARTBEAT_VERSION;
+            InterlockedExchange(&g_heartbeat->counter, 1);
+            InterlockedExchange(&g_guard_wd_count, 1);
+            g_heartbeat->reserved = JIYU_GUARD_HEARTBEAT_OK;
+        }
+        return true;
+    }
+
+    void CloseHeartbeat()
+    {
+        // 卸载时 counter 归 0，Python 侧看到 0 就知道心跳已停。
+        if (g_heartbeat != nullptr)
+        {
+            InterlockedExchange(&g_heartbeat->counter, 0);
+            UnmapViewOfFile(g_heartbeat);
+            g_heartbeat = nullptr;
+        }
+        if (g_heartbeat_mapping != nullptr)
+        {
+            CloseHandle(g_heartbeat_mapping);
+            g_heartbeat_mapping = nullptr;
+        }
+    }
+
+    void WriteHeartbeat(unsigned int counter)
+    {
+        if (!EnsureHeartbeat())
+        {
+            return;
+        }
+        InterlockedExchange(&g_heartbeat->counter, static_cast<LONG>(counter));
+    }
+
+    // Python 在心跳区 reserved 写 1 表示已判定失联；0 表示正常。
+    bool HeartbeatMarkedLost()
+    {
+        if (g_heartbeat == nullptr)
+        {
+            return false;
+        }
+        return g_heartbeat->reserved == JIYU_GUARD_HEARTBEAT_LOST;
+    }
+
+    // 状态窗里的注入端日志：上游 IDD_MSGCT 的列表，这里用只读多行 EDIT 代替。
+    // 同一条记录同时追加到 %ProgramData%\NeoJiYuTrainer\Log\Guard-<pid>.log：
+    // 学生端没有桌面、状态窗起不来时，仍能在事后查到防护做了什么。
+    SRWLOCK g_log_lock = SRWLOCK_INIT;
+    std::wstring g_log_path;
+
+    std::wstring GuardLogPath()
+    {
+        wchar_t base[MAX_PATH] = {};
+        DWORD length = GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH);
+        if (length == 0 || length >= MAX_PATH)
+        {
+            length = GetTempPathW(MAX_PATH, base);
+            if (length == 0 || length >= MAX_PATH)
+            {
+                return std::wstring();
             }
         }
-        RECT rc = {};
-        GetClientRect(window, &rc);
-        LayoutGuardControls(window, rc.right > 0 ? rc.right : ScaleGuard(360));
-        SetTimer(window, kGuardTimerWatchDog, 6666, nullptr);
-        SetTimer(window, kGuardTimerAutoHide, 2600, nullptr);
-        return 0;
+        std::wstring directory(base);
+        if (!directory.empty() && directory.back() != L'\\')
+        {
+            directory += L'\\';
+        }
+        directory += L"NeoJiYuTrainer\\Log";
+        CreateDirectoryW((std::wstring(base) + L"NeoJiYuTrainer").c_str(), nullptr);
+        CreateDirectoryW(directory.c_str(), nullptr);
+        return directory + L"\\Guard-" + std::to_wstring(GetCurrentProcessId()) +
+               L".log";
     }
-    case WM_DPICHANGED: {
-        // 拖到另一块不同缩放的显示器：重算比例、换字号、挪控件。
-        g_guard_dpi_percent = static_cast<UINT>(
-            MulDiv(100, static_cast<int>(HIWORD(wparam)), 96));
-        if (g_guard_dpi_percent < 50) {
-            g_guard_dpi_percent = 50;
+
+    void WriteGuardLogFile(const wchar_t* text)
+    {
+        if (text == nullptr)
+        {
+            return;
         }
-        if (g_guard_dpi_percent > 500) {
-            g_guard_dpi_percent = 500;
+        AcquireSRWLockExclusive(&g_log_lock);
+        if (g_log_path.empty())
+        {
+            g_log_path = GuardLogPath();
         }
-        BuildGuardFont();
-        RECT rc = {};
-        GetClientRect(window, &rc);
-        RepositionGuardControls(window, rc.right > 0 ? rc.right : ScaleGuard(360));
-        return 0;
-    }
-    case WM_CTLCOLORSTATIC: {
-        HWND control = reinterpret_cast<HWND>(lparam);
-        if (control == nullptr) {
-            break;
-        }
-        const int id = GetDlgCtrlID(control);
-        for (int index = 0; index < 3; ++index) {
-            if (g_guard_lights[index].control != id) {
-                continue;
+        if (!g_log_path.empty())
+        {
+            // 单文件上限 4 MB，超出后改名为 .1 再从头写，避免长期占用学生机磁盘。
+            HANDLE file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                      OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file != INVALID_HANDLE_VALUE)
+            {
+                LARGE_INTEGER size = {};
+                if (GetFileSizeEx(file, &size) && size.QuadPart > 4 * 1024 * 1024)
+                {
+                    CloseHandle(file);
+                    const std::wstring backup = g_log_path + L".1";
+                    MoveFileExW(g_log_path.c_str(), backup.c_str(),
+                                MOVEFILE_REPLACE_EXISTING);
+                    file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                }
+                if (file != INVALID_HANDLE_VALUE)
+                {
+                    SYSTEMTIME now = {};
+                    GetLocalTime(&now);
+                    wchar_t prefix[80] = {};
+                    swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ",
+                               now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
+                               now.wSecond, now.wMilliseconds, GetCurrentProcessId());
+                    std::wstring line(prefix);
+                    line += text;
+                    line += L"\r\n";
+                    const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1,
+                                                          nullptr, 0, nullptr, nullptr);
+                    if (bytes > 1)
+                    {
+                        std::string utf8(static_cast<size_t>(bytes), '\0');
+                        WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, &utf8[0],
+                                            bytes, nullptr, nullptr);
+                        utf8.resize(static_cast<size_t>(bytes - 1));
+                        DWORD written = 0;
+                        WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()),
+                                  &written, nullptr);
+                    }
+                    CloseHandle(file);
+                }
             }
-            const int state = static_cast<int>(
-                InterlockedCompareExchange(&g_guard_lights[index].state, 0, 0));
-            const int safe_state = (state >= 0 && state <= 2) ? state : 0;
-            HDC dc = reinterpret_cast<HDC>(wparam);
-            SetTextColor(dc, kGuardTextColors[safe_state]);
-            SetBkColor(dc, kGuardBackColors[safe_state]);
-            if (g_guard_brushes[safe_state] == nullptr) {
-                g_guard_brushes[safe_state] =
-                    CreateSolidBrush(kGuardBackColors[safe_state]);
+        }
+        ReleaseSRWLockExclusive(&g_log_lock);
+    }
+
+    void GuardLog(const wchar_t* text)
+    {
+        WriteGuardLogFile(text);
+        if (g_guard_hwnd == nullptr || text == nullptr)
+        {
+            return;
+        }
+        HWND log = GetDlgItem(g_guard_hwnd, kGuardStatusLog);
+        if (log == nullptr)
+        {
+            return;
+        }
+        const int length = GetWindowTextLengthW(log);
+        SendMessageW(log, EM_SETSEL, static_cast<WPARAM>(length),
+                     static_cast<LPARAM>(length));
+        std::wstring line(text);
+        line += L"\r\n";
+        SendMessageW(log, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(line.c_str()));
+    }
+
+    // 源码运行时主程序路径是 python.exe，直接 ShellExecute -r2/-r3 只会拉起
+    // 一个空解释器；这种场景不自动重启，交给用户手动处理。
+    bool CanRestartMain()
+    {
+        if (g_main_exe_path.empty())
+        {
+            return false;
+        }
+        const wchar_t* name = wcsrchr(g_main_exe_path.c_str(), L'\\');
+        name = name != nullptr ? name + 1 : g_main_exe_path.c_str();
+        return _wcsicmp(name, L"python.exe") != 0 &&
+               _wcsicmp(name, L"pythonw.exe") != 0;
+    }
+
+    // 上游 VSendMessageBack 的失联分支：主程序窗口不见了才处理。
+    // forceKill 位打开时直接 ShellExecute -r2 后自杀；否则弹三选一，
+    // “不理会”真正取消（上游把它误判成重启，这里按文案修正）。
+    void HandleHostLost()
+    {
+        if (InterlockedCompareExchange(&g_disconnect_handled, 1, 0) != 0)
+        {
+            return;
+        }
+        GuardLog(L"与主程序失去联系");
+        if (HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL))
+        {
+            if (CanRestartMain())
+            {
+                ShellExecuteW(g_guard_hwnd, L"open", g_main_exe_path.c_str(), L"-r2",
+                              nullptr, SW_NORMAL);
             }
-            return reinterpret_cast<LRESULT>(g_guard_brushes[safe_state]);
+            ExitProcess(0);
         }
-        break;
-    }
-    case WM_COMMAND: {
-        if (LOWORD(wparam) == kGuardButtonHide) {
-            SlideGuardWindowOut(window);
-            return 0;
-        }
-        if (LOWORD(wparam) == kGuardButtonKill) {
-            if (MessageBoxW(window, L"确定结束学生端进程吗？", L"NeoJiYuTrainer - 提示",
-                            MB_YESNO | MB_ICONEXCLAMATION | MB_TOPMOST) == IDYES) {
-                ExitProcess(0);
+        const int choice = MessageBoxW(g_guard_hwnd,
+                                       L"与主程序失去联系。\n\n"
+                                       L"是：重启主程序\n"
+                                       L"否：结束学生端进程\n"
+                                       L"取消：暂不处理",
+                                       L"NeoJiYuTrainer 防护警告",
+                                       MB_YESNOCANCEL | MB_ICONERROR | MB_TOPMOST);
+        if (choice == IDYES)
+        {
+            if (CanRestartMain())
+            {
+                ShellExecuteW(g_guard_hwnd, L"open", g_main_exe_path.c_str(), L"-r3",
+                              nullptr, SW_NORMAL);
             }
-            return 0;
+            else
+            {
+                GuardLog(L"主程序是源码运行，未自动重启");
+            }
+            InterlockedExchange(&g_disconnect_handled, 0);
         }
-        break;
-    }
-    case WM_SYSCOMMAND: {
-        // 状态窗口不接受关闭按钮，只有 JiyuGuardBoom 能拆掉它。
-        if ((wparam & 0xFFF0) == SC_CLOSE) {
-            return 0;
+        else if (choice == IDNO)
+        {
+            ExitProcess(0);
         }
-        break;
     }
-    case WM_LBUTTONDOWN: {
+
+    void SetGuardLight(int index, int state)
+    {
+        if (index < 0 || index >= 3)
+        {
+            return;
+        }
+        InterlockedExchange(&g_guard_lights[index].state, state);
+        if (g_guard_hwnd == nullptr)
+        {
+            return;
+        }
+        HWND control = GetDlgItem(g_guard_hwnd, g_guard_lights[index].control);
+        if (control == nullptr)
+        {
+            return;
+        }
+        wchar_t text[48] = {};
+        swprintf_s(text, L"● %s", g_guard_lights[index].label);
+        SetWindowTextW(control, text);
+        InvalidateRect(control, nullptr, TRUE);
+    }
+
+    // 等价上游 VBoom（561-570 行）：先拆状态窗口，再 PostQuitMessage + ExitProcess。
+    //
+    // 这里刻意不拉起主程序：GetModuleFileNameW(nullptr) 拿到的是被注入进程
+    // （StudentMain.exe）的路径，不是主程序路径，猜出来只会拉起错的目标。拉起主程序
+    // 加 -r2 由 Python 侧在判定失联时完成，DLL 只提供"被要求自杀"的能力。
+    void BoomProcess()
+    {
+        if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd))
+        {
+            if (GetCurrentThreadId() == g_guard_thread_id)
+            {
+                DestroyWindow(g_guard_hwnd);
+            }
+            else
+            {
+                // DestroyWindow 只能由窗口所属线程调用，投递消息让它自己拆。
+                PostMessageW(g_guard_hwnd, kGuardMessageDestroy, 0, 0);
+                for (int wait = 0; wait < 100 && IsWindow(g_guard_hwnd); ++wait)
+                {
+                    Sleep(10);
+                }
+            }
+        }
+        PostQuitMessage(0);
+        ExitProcess(0);
+    }
+
+    void SlideGuardWindowOut(HWND window)
+    {
         RECT rc = {};
         GetWindowRect(window, &rc);
-        if (rc.top < 0) {
-            SetWindowPos(window, 0, rc.left, 0, 0, 0,
-                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
-        } else {
-            ReleaseCapture();
-            SendMessageW(window, WM_NCLBUTTONDOWN, HTCAPTION, 0);
-        }
-        return 0;
+        SetWindowPos(window, 0, rc.left, -(rc.bottom - rc.top - 8), 0, 0,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
     }
-    case WM_COPYDATA: {
-        PCOPYDATASTRUCT data = reinterpret_cast<PCOPYDATASTRUCT>(lparam);
-        if (data != nullptr && data->lpData != nullptr &&
-            data->cbData >= sizeof(wchar_t)) {
-            std::wstring text(reinterpret_cast<const wchar_t*>(data->lpData),
-                              data->cbData / sizeof(wchar_t));
-            const size_t end = text.find(L'\0');
-            if (end != std::wstring::npos) {
-                text.resize(end);
+
+    void LayoutGuardControls(HWND window, int width)
+    {
+        const int margin = ScaleGuard(18);
+        const int light_height = ScaleGuard(24);
+        const int light_gap = ScaleGuard(30);
+        for (int index = 0; index < 3; ++index)
+        {
+            HWND control =
+                CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                margin, ScaleGuard(14) + index * light_gap,
+                                ScaleGuard(150), light_height, window,
+                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(
+                                    g_guard_lights[index].control)),
+                                g_module, nullptr);
+            if (control != nullptr)
+            {
+                SetGuardFont(control);
             }
-            HandleHostMessage(text);
+            SetGuardLight(index, kGuardLightGrey);
         }
-        return TRUE;
+        HWND hint = CreateWindowExW(
+            0, L"STATIC", L"点击任意位置可拉回窗口", WS_CHILD | WS_VISIBLE | SS_LEFT,
+            margin, ScaleGuard(108), ScaleGuard(220), ScaleGuard(20), window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardStatusHint)), g_module,
+            nullptr);
+        HWND hide = CreateWindowExW(
+            0, L"BUTTON", L"隐藏", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            width - ScaleGuard(100), ScaleGuard(204), ScaleGuard(82), ScaleGuard(28),
+            window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardButtonHide)),
+            g_module, nullptr);
+        HWND kill = CreateWindowExW(
+            0, L"BUTTON", L"备用杀死", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            width - ScaleGuard(190), ScaleGuard(204), ScaleGuard(82), ScaleGuard(28),
+            window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardButtonKill)),
+            g_module, nullptr);
+        HWND log = CreateWindowExW(
+            0, L"EDIT", L"",
+            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE |
+                ES_READONLY | ES_AUTOVSCROLL,
+            margin, ScaleGuard(126), width - ScaleGuard(36), ScaleGuard(70), window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardStatusLog)), g_module,
+            nullptr);
+        if (hint != nullptr)
+        {
+            SetGuardFont(hint);
+        }
+        if (hide != nullptr)
+        {
+            SetGuardFont(hide);
+        }
+        if (kill != nullptr)
+        {
+            SetGuardFont(kill);
+        }
+        if (log != nullptr)
+        {
+            SetGuardFont(log);
+        }
     }
-    case WM_TIMER: {
-        if (wparam == kGuardTimerAutoHide) {            // 只跑一次：滑出屏幕顶部，然后按策略决定是否直接隐藏 / 关看门狗。
-            KillTimer(window, kGuardTimerAutoHide);
-            SlideGuardWindowOut(window);
-            if (HasReservedFlag(JIYU_GUARD_RESERVED_NO_VIRUS_WINDOW)) {
-                ShowWindow(window, SW_HIDE);
+
+    LRESULT CALLBACK GuardWindowProc(HWND window, UINT message, WPARAM wparam,
+                                     LPARAM lparam)
+    {
+        switch (message)
+        {
+        case WM_CREATE:
+        {
+            g_guard_hwnd = window;
+            SetWindowTextW(window, kGuardTitle);
+            // 按窗口所在显示器的 DPI 缩放控件与字号，保证高 DPI 下不糊、不挤。
+            g_guard_dpi_percent = static_cast<UINT>(
+                MulDiv(100, static_cast<int>(QueryWindowDpi(window)), 96));
+            BuildGuardFont();
+            for (int index = 0; index < 3; ++index)
+            {
+                if (g_guard_brushes[index] == nullptr)
+                {
+                    g_guard_brushes[index] = CreateSolidBrush(kGuardBackColors[index]);
+                }
             }
-            if (HasReservedFlag(JIYU_GUARD_RESERVED_DISABLE_WATCHDOG)) {
-                KillTimer(window, kGuardTimerWatchDog);
-            }
+            RECT rc = {};
+            GetClientRect(window, &rc);
+            LayoutGuardControls(window, rc.right > 0 ? rc.right : ScaleGuard(360));
+            SetTimer(window, kGuardTimerWatchDog, 6666, nullptr);
+            SetTimer(window, kGuardTimerAutoHide, 2600, nullptr);
             return 0;
         }
-        if (wparam == kGuardTimerWatchDog) {
-            // 对齐上游：wdCount 到 32768 归零，再写心跳并闪运行灯。
-            LONG count = InterlockedIncrement(&g_guard_wd_count);
-            if (count > 32768) {
-                InterlockedExchange(&g_guard_wd_count, 0);
-                count = 0;
+        case WM_DPICHANGED:
+        {
+            // 拖到另一块不同缩放的显示器：重算比例、换字号、挪控件。
+            g_guard_dpi_percent =
+                static_cast<UINT>(MulDiv(100, static_cast<int>(HIWORD(wparam)), 96));
+            if (g_guard_dpi_percent < 50)
+            {
+                g_guard_dpi_percent = 50;
             }
-            WriteHeartbeat(static_cast<unsigned int>(count));
-            wchar_t wcd[32] = {};
-            swprintf_s(wcd, L"wcd:%ld", count);
-            SendHostMessage(wcd);
-            if (InterlockedCompareExchange(&g_host_seen, 0, 0) != 0 &&
-                FindHostWindow() == nullptr) {
-                HandleHostLost();
+            if (g_guard_dpi_percent > 500)
+            {
+                g_guard_dpi_percent = 500;
             }
-            if (g_heartbeat == nullptr) {
-                // 心跳通道建不起来时按红灯提示，不再闪绿。
-                SetGuardLight(0, kGuardLightRed);
-            } else {
-                SetGuardLight(0, kGuardLightGreen);
-                SetTimer(window, kGuardTimerLightDelay, 1000, nullptr);
-            }
-            const bool locked =
-                InterlockedCompareExchange(&g_locked, 0, 0) != 0;
-            const bool fake_full =
-                InterlockedCompareExchange(&g_jiyu_fake_full, 0, 0) != 0;
-            SetGuardLight(1, locked ? (fake_full ? kGuardLightGreen
-                                                 : kGuardLightRed)
-                                    : kGuardLightGrey);
-            SetGuardLight(2, fake_full ? kGuardLightGreen : kGuardLightGrey);
-            // 失联自检：Python 判定主程序失联后把心跳区 reserved 写成 1，
-            // forceKill 位有效时本地自杀。拉起主程序 -r2 由 Python 完成。
-            if (HeartbeatMarkedLost() &&
-                HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL)) {
-                BoomProcess();
-            }
+            BuildGuardFont();
+            RECT rc = {};
+            GetClientRect(window, &rc);
+            RepositionGuardControls(window, rc.right > 0 ? rc.right : ScaleGuard(360));
             return 0;
         }
-        if (wparam == kGuardTimerLightDelay) {
-            // 绿灯闪一下回落灰色，等下一次看门狗心跳。
-            KillTimer(window, kGuardTimerLightDelay);
-            if (g_heartbeat != nullptr) {
-                SetGuardLight(0, kGuardLightGrey);
+        case WM_CTLCOLORSTATIC:
+        {
+            HWND control = reinterpret_cast<HWND>(lparam);
+            if (control == nullptr)
+            {
+                break;
             }
-            return 0;
-        }
-        break;
-    }
-    case kGuardMessageDestroy:
-        DestroyWindow(window);
-        return 0;
-    case WM_DESTROY:
-        KillTimer(window, kGuardTimerWatchDog);
-        KillTimer(window, kGuardTimerAutoHide);
-        KillTimer(window, kGuardTimerLightDelay);
-        for (int index = 0; index < 3; ++index) {
-            if (g_guard_brushes[index] != nullptr) {
-                DeleteObject(g_guard_brushes[index]);
-                g_guard_brushes[index] = nullptr;
+            const int id = GetDlgCtrlID(control);
+            for (int index = 0; index < 3; ++index)
+            {
+                if (g_guard_lights[index].control != id)
+                {
+                    continue;
+                }
+                const int state = static_cast<int>(
+                    InterlockedCompareExchange(&g_guard_lights[index].state, 0, 0));
+                const int safe_state = (state >= 0 && state <= 2) ? state : 0;
+                HDC dc = reinterpret_cast<HDC>(wparam);
+                SetTextColor(dc, kGuardTextColors[safe_state]);
+                SetBkColor(dc, kGuardBackColors[safe_state]);
+                if (g_guard_brushes[safe_state] == nullptr)
+                {
+                    g_guard_brushes[safe_state] =
+                        CreateSolidBrush(kGuardBackColors[safe_state]);
+                }
+                return reinterpret_cast<LRESULT>(g_guard_brushes[safe_state]);
             }
-        }
-        g_guard_hwnd = nullptr;
-        PostQuitMessage(0);
-        return 0;
-    default:
-        break;
-    }
-    return DefWindowProcW(window, message, wparam, lparam);
-}
-
-bool RegisterGuardClass() {
-    if (g_guard_class_registered) {
-        return true;
-    }
-    WNDCLASSEXW window_class = {};
-    window_class.cbSize = sizeof(window_class);
-    window_class.lpfnWndProc = GuardWindowProc;
-    window_class.hInstance = g_module;
-    window_class.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-    window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-    window_class.lpszClassName = kGuardClass;
-    if (RegisterClassExW(&window_class) == 0 &&
-        GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        return false;
-    }
-    g_guard_class_registered = true;
-    return true;
-}
-
-DWORD WINAPI GuardWindowThread(LPVOID parameter) {
-    (void)parameter;
-    // 只把本线程标成 Per-Monitor V2 感知：窗口按真实像素布局，不被系统位图拉伸，
-    // 也不影响宿主进程 StudentMain.exe 自己的 DPI 设置。
-    EnableThreadDpiAwareness();
-    if (!RegisterGuardClass()) {
-        return 0;
-    }
-    const int width = 360;
-    const int height = 240;
-    const int x = (ScreenWidth() - width) / 2;
-    // WS_EX_NOACTIVATE：点它不抢焦点、不影响被监视的课堂窗口；
-    // WS_EX_TOOLWINDOW：不出现在任务栏与 Alt+Tab 列表。
-    HWND window = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kGuardClass,
-        kGuardTitle, WS_POPUP | WS_CAPTION | WS_SYSMENU, x, 24, width, height,
-        nullptr, nullptr, g_module, nullptr);
-    if (window == nullptr) {
-        return 0;
-    }
-    ShowWindow(window, SW_SHOWNOACTIVATE);
-
-    MSG message = {};
-    while (InterlockedCompareExchange(&g_guard_stop, 0, 0) == 0 &&
-           GetMessageW(&message, nullptr, 0, 0) > 0) {
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
-    }
-    return 0;
-}
-
-bool StartGuardWindow() {
-    if (g_guard_thread != nullptr) {
-        return true;
-    }
-    InterlockedExchange(&g_guard_stop, 0);
-    g_guard_thread = CreateThread(nullptr, 0, GuardWindowThread, nullptr, 0,
-                                  &g_guard_thread_id);
-    if (g_guard_thread == nullptr) {
-        g_guard_thread_id = 0;
-        return false;
-    }
-    return true;
-}
-
-void StopGuardWindow() {
-    if (g_guard_thread == nullptr) {
-        return;
-    }
-    InterlockedExchange(&g_guard_stop, 1);
-    if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd)) {
-        PostMessageW(g_guard_hwnd, kGuardMessageDestroy, 0, 0);
-    }
-    if (g_guard_thread_id != 0) {
-        PostThreadMessageW(g_guard_thread_id, WM_QUIT, 0, 0);
-    }
-    WaitForSingleObject(g_guard_thread, 3000);
-    CloseHandle(g_guard_thread);
-    g_guard_thread = nullptr;
-    g_guard_thread_id = 0;
-    g_guard_hwnd = nullptr;
-}
-
-// ---------------------------------------------------------------------------
-// 远程命令共享内存通道（保留给无人值守/无会话场景）
-// ---------------------------------------------------------------------------
-
-void ReadPolicy() {
-    wchar_t name[64] = {};
-    swprintf_s(name, L"Local\\JiyuGuardPolicy_%lu", GetCurrentProcessId());
-    HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
-    if (mapping == nullptr) {
-        return;
-    }
-    auto* policy = static_cast<JiyuGuardPolicy*>(
-        MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(JiyuGuardPolicy)));
-    if (policy != nullptr) {
-        if (policy->magic == JIYU_GUARD_POLICY_MAGIC &&
-            policy->version == JIYU_GUARD_POLICY_VERSION) {
-            InterlockedExchange(&g_flags, static_cast<LONG>(policy->flags));
-            InterlockedExchange(&g_policy_reserved,
-                                static_cast<LONG>(policy->reserved));
-        }
-        UnmapViewOfFile(policy);
-    }
-    CloseHandle(mapping);
-}
-
-bool EnsureRemoteChannel() {
-    if (g_remote_header != nullptr) {
-        return true;
-    }
-    wchar_t name[64] = {};
-    swprintf_s(name, L"Local\\JiyuGuardRemote_%lu", GetCurrentProcessId());
-    g_remote_mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
-    if (g_remote_mapping == nullptr) {
-        g_remote_mapping = CreateFileMappingW(
-            INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
-            JiyuGuardRemoteSize(), name);
-    }
-    if (g_remote_mapping == nullptr) {
-        return false;
-    }
-    auto* view = static_cast<unsigned char*>(
-        MapViewOfFile(g_remote_mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0));
-    if (view == nullptr) {
-        CloseHandle(g_remote_mapping);
-        g_remote_mapping = nullptr;
-        return false;
-    }
-    g_remote_header = reinterpret_cast<JiyuGuardRemoteHeader*>(view);
-    g_remote_entries = reinterpret_cast<JiyuGuardRemoteEntry*>(
-        view + sizeof(JiyuGuardRemoteHeader));
-    if (g_remote_header->magic != JIYU_GUARD_REMOTE_MAGIC ||
-        g_remote_header->version != JIYU_GUARD_REMOTE_VERSION) {
-        g_remote_header->magic = JIYU_GUARD_REMOTE_MAGIC;
-        g_remote_header->version = JIYU_GUARD_REMOTE_VERSION;
-        g_remote_header->slots = JIYU_GUARD_REMOTE_SLOTS;
-        g_remote_header->reserved = 0;
-    }
-    return true;
-}
-
-void CloseRemoteChannel() {
-    if (g_remote_header != nullptr) {
-        UnmapViewOfFile(g_remote_header);
-        g_remote_header = nullptr;
-        g_remote_entries = nullptr;
-    }
-    if (g_remote_mapping != nullptr) {
-        CloseHandle(g_remote_mapping);
-        g_remote_mapping = nullptr;
-    }
-}
-
-bool RequestRemoteCommand(LPCWSTR application, LPCWSTR command_line) {
-    // 上游没有“监控总开关”：CreateProcess/WinExec 钩子始终生效，确认框
-    // 起不来时才落到共享内存兜底。这里不再检查 JIYU_GUARD_BLOCK_REMOTE。
-    if (!EnsureRemoteChannel()) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return false;
-    }
-    wchar_t text[JIYU_GUARD_REMOTE_COMMAND_CHARS] = {};
-    if (application != nullptr && *application != L'\0') {
-        wcsncpy_s(text, application, _TRUNCATE);
-    }
-    if (command_line != nullptr && *command_line != L'\0') {
-        if (text[0] != L'\0') {
-            wcsncat_s(text, L" ", _TRUNCATE);
-        }
-        wcsncat_s(text, command_line, _TRUNCATE);
-    }
-    if (text[0] == L'\0') {
-        return true;
-    }
-
-    JiyuGuardRemoteEntry* slot = nullptr;
-    for (unsigned int index = 0; index < JIYU_GUARD_REMOTE_SLOTS; ++index) {
-        JiyuGuardRemoteEntry* candidate = &g_remote_entries[index];
-        // 先占 RESERVED，写完命令内容再发布 PENDING，避免桌面端读到
-        // 上一条命令或半截内容。
-        if (InterlockedCompareExchange(&candidate->state,
-                                       JIYU_GUARD_REMOTE_RESERVED,
-                                       JIYU_GUARD_REMOTE_EMPTY) ==
-            JIYU_GUARD_REMOTE_EMPTY) {
-            slot = candidate;
             break;
         }
-    }
-    if (slot == nullptr) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return false;
+        case WM_COMMAND:
+        {
+            if (LOWORD(wparam) == kGuardButtonHide)
+            {
+                SlideGuardWindowOut(window);
+                return 0;
+            }
+            if (LOWORD(wparam) == kGuardButtonKill)
+            {
+                if (MessageBoxW(window, L"确定结束学生端进程吗？",
+                                L"NeoJiYuTrainer - 提示",
+                                MB_YESNO | MB_ICONEXCLAMATION | MB_TOPMOST) == IDYES)
+                {
+                    ExitProcess(0);
+                }
+                return 0;
+            }
+            break;
+        }
+        case WM_SYSCOMMAND:
+        {
+            // 状态窗口不接受关闭按钮，只有 JiyuGuardBoom 能拆掉它。
+            if ((wparam & 0xFFF0) == SC_CLOSE)
+            {
+                return 0;
+            }
+            break;
+        }
+        case WM_LBUTTONDOWN:
+        {
+            RECT rc = {};
+            GetWindowRect(window, &rc);
+            if (rc.top < 0)
+            {
+                SetWindowPos(window, 0, rc.left, 0, 0, 0,
+                             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+            }
+            else
+            {
+                ReleaseCapture();
+                SendMessageW(window, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+            }
+            return 0;
+        }
+        case WM_COPYDATA:
+        {
+            PCOPYDATASTRUCT data = reinterpret_cast<PCOPYDATASTRUCT>(lparam);
+            if (data != nullptr && data->lpData != nullptr &&
+                data->cbData >= sizeof(wchar_t))
+            {
+                std::wstring text(reinterpret_cast<const wchar_t*>(data->lpData),
+                                  data->cbData / sizeof(wchar_t));
+                const size_t end = text.find(L'\0');
+                if (end != std::wstring::npos)
+                {
+                    text.resize(end);
+                }
+                HandleHostMessage(text);
+            }
+            return TRUE;
+        }
+        case WM_TIMER:
+        {
+            if (wparam == kGuardTimerAutoHide)
+            { // 只跑一次：滑出屏幕顶部，然后按策略决定是否直接隐藏 / 关看门狗。
+                KillTimer(window, kGuardTimerAutoHide);
+                SlideGuardWindowOut(window);
+                if (HasReservedFlag(JIYU_GUARD_RESERVED_NO_VIRUS_WINDOW))
+                {
+                    ShowWindow(window, SW_HIDE);
+                }
+                if (HasReservedFlag(JIYU_GUARD_RESERVED_DISABLE_WATCHDOG))
+                {
+                    KillTimer(window, kGuardTimerWatchDog);
+                }
+                return 0;
+            }
+            if (wparam == kGuardTimerWatchDog)
+            {
+                // 对齐上游：wdCount 到 32768 归零，再写心跳并闪运行灯。
+                LONG count = InterlockedIncrement(&g_guard_wd_count);
+                if (count > 32768)
+                {
+                    InterlockedExchange(&g_guard_wd_count, 0);
+                    count = 0;
+                }
+                WriteHeartbeat(static_cast<unsigned int>(count));
+                wchar_t wcd[32] = {};
+                swprintf_s(wcd, L"wcd:%ld", count);
+                SendHostMessage(wcd);
+                if (InterlockedCompareExchange(&g_host_seen, 0, 0) != 0 &&
+                    FindHostWindow() == nullptr)
+                {
+                    HandleHostLost();
+                }
+                if (g_heartbeat == nullptr)
+                {
+                    // 心跳通道建不起来时按红灯提示，不再闪绿。
+                    SetGuardLight(0, kGuardLightRed);
+                }
+                else
+                {
+                    SetGuardLight(0, kGuardLightGreen);
+                    SetTimer(window, kGuardTimerLightDelay, 1000, nullptr);
+                }
+                const bool locked = InterlockedCompareExchange(&g_locked, 0, 0) != 0;
+                const bool fake_full =
+                    InterlockedCompareExchange(&g_jiyu_fake_full, 0, 0) != 0;
+                SetGuardLight(1, locked
+                                     ? (fake_full ? kGuardLightGreen : kGuardLightRed)
+                                     : kGuardLightGrey);
+                SetGuardLight(2, fake_full ? kGuardLightGreen : kGuardLightGrey);
+                // 失联自检：Python 判定主程序失联后把心跳区 reserved 写成 1，
+                // forceKill 位有效时本地自杀。拉起主程序 -r2 由 Python 完成。
+                if (HeartbeatMarkedLost() &&
+                    HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL))
+                {
+                    BoomProcess();
+                }
+                return 0;
+            }
+            if (wparam == kGuardTimerLightDelay)
+            {
+                // 绿灯闪一下回落灰色，等下一次看门狗心跳。
+                KillTimer(window, kGuardTimerLightDelay);
+                if (g_heartbeat != nullptr)
+                {
+                    SetGuardLight(0, kGuardLightGrey);
+                }
+                return 0;
+            }
+            break;
+        }
+        case kGuardMessageDestroy:
+            DestroyWindow(window);
+            return 0;
+        case WM_DESTROY:
+            KillTimer(window, kGuardTimerWatchDog);
+            KillTimer(window, kGuardTimerAutoHide);
+            KillTimer(window, kGuardTimerLightDelay);
+            for (int index = 0; index < 3; ++index)
+            {
+                if (g_guard_brushes[index] != nullptr)
+                {
+                    DeleteObject(g_guard_brushes[index]);
+                    g_guard_brushes[index] = nullptr;
+                }
+            }
+            g_guard_hwnd = nullptr;
+            PostQuitMessage(0);
+            return 0;
+        default:
+            break;
+        }
+        return DefWindowProcW(window, message, wparam, lparam);
     }
 
-    const LONG generation = InterlockedIncrement(&g_remote_generation);
-    slot->process_id = GetCurrentProcessId();
-    slot->command_length = 0;
-    wcsncpy_s(slot->command, text, _TRUNCATE);
-    slot->command_length = static_cast<unsigned int>(wcslen(slot->command));
-    slot->generation = static_cast<unsigned int>(generation);
-    slot->resolve_generation = 0;
-    MemoryBarrier();
-    InterlockedExchange(&slot->state, JIYU_GUARD_REMOTE_PENDING);
+    bool RegisterGuardClass()
+    {
+        if (g_guard_class_registered)
+        {
+            return true;
+        }
+        WNDCLASSEXW window_class = {};
+        window_class.cbSize = sizeof(window_class);
+        window_class.lpfnWndProc = GuardWindowProc;
+        window_class.hInstance = g_module;
+        window_class.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        window_class.lpszClassName = kGuardClass;
+        if (RegisterClassExW(&window_class) == 0 &&
+            GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        {
+            return false;
+        }
+        g_guard_class_registered = true;
+        return true;
+    }
 
-    const DWORD started = GetTickCount();
-    while (GetTickCount() - started < 30000) {
-        const LONG state = slot->state;
-        MemoryBarrier();
-        if (state == JIYU_GUARD_REMOTE_ALLOW ||
-            state == JIYU_GUARD_REMOTE_DENY) {
-            // 旧对话框的决定可能写在复用后的槽位上；只接受与本次请求
-            // generation 匹配的回写。
-            if (slot->generation != static_cast<unsigned int>(generation) ||
-                slot->resolve_generation != static_cast<unsigned int>(generation)) {
-                Sleep(25);
-                continue;
+    DWORD WINAPI GuardWindowThread(LPVOID parameter)
+    {
+        (void)parameter;
+        // 只把本线程标成 Per-Monitor V2 感知：窗口按真实像素布局，不被系统位图拉伸，
+        // 也不影响宿主进程 StudentMain.exe 自己的 DPI 设置。
+        EnableThreadDpiAwareness();
+        if (!RegisterGuardClass())
+        {
+            return 0;
+        }
+        const int width = 360;
+        const int height = 240;
+        const int x = (ScreenWidth() - width) / 2;
+        // WS_EX_NOACTIVATE：点它不抢焦点、不影响被监视的课堂窗口；
+        // WS_EX_TOOLWINDOW：不出现在任务栏与 Alt+Tab 列表。
+        HWND window = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kGuardClass,
+            kGuardTitle, WS_POPUP | WS_CAPTION | WS_SYSMENU, x, 24, width, height,
+            nullptr, nullptr, g_module, nullptr);
+        if (window == nullptr)
+        {
+            return 0;
+        }
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+
+        MSG message = {};
+        while (InterlockedCompareExchange(&g_guard_stop, 0, 0) == 0 &&
+               GetMessageW(&message, nullptr, 0, 0) > 0)
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        return 0;
+    }
+
+    bool StartGuardWindow()
+    {
+        if (g_guard_thread != nullptr)
+        {
+            return true;
+        }
+        InterlockedExchange(&g_guard_stop, 0);
+        g_guard_thread =
+            CreateThread(nullptr, 0, GuardWindowThread, nullptr, 0, &g_guard_thread_id);
+        if (g_guard_thread == nullptr)
+        {
+            g_guard_thread_id = 0;
+            return false;
+        }
+        return true;
+    }
+
+    void StopGuardWindow()
+    {
+        if (g_guard_thread == nullptr)
+        {
+            return;
+        }
+        InterlockedExchange(&g_guard_stop, 1);
+        if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd))
+        {
+            PostMessageW(g_guard_hwnd, kGuardMessageDestroy, 0, 0);
+        }
+        if (g_guard_thread_id != 0)
+        {
+            PostThreadMessageW(g_guard_thread_id, WM_QUIT, 0, 0);
+        }
+        WaitForSingleObject(g_guard_thread, 3000);
+        CloseHandle(g_guard_thread);
+        g_guard_thread = nullptr;
+        g_guard_thread_id = 0;
+        g_guard_hwnd = nullptr;
+    }
+
+    // ---------------------------------------------------------------------------
+    // 远程命令共享内存通道（保留给无人值守/无会话场景）
+    // ---------------------------------------------------------------------------
+
+    void ReadPolicy()
+    {
+        wchar_t name[64] = {};
+        swprintf_s(name, L"Local\\JiyuGuardPolicy_%lu", GetCurrentProcessId());
+        HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+        if (mapping == nullptr)
+        {
+            return;
+        }
+        auto* policy = static_cast<JiyuGuardPolicy*>(
+            MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(JiyuGuardPolicy)));
+        if (policy != nullptr)
+        {
+            if (policy->magic == JIYU_GUARD_POLICY_MAGIC &&
+                policy->version == JIYU_GUARD_POLICY_VERSION)
+            {
+                InterlockedExchange(&g_flags, static_cast<LONG>(policy->flags));
+                InterlockedExchange(&g_policy_reserved,
+                                    static_cast<LONG>(policy->reserved));
             }
-            InterlockedExchange(&slot->state, JIYU_GUARD_REMOTE_EMPTY);
-            if (state == JIYU_GUARD_REMOTE_ALLOW) {
-                return true;
-            }
+            UnmapViewOfFile(policy);
+        }
+        CloseHandle(mapping);
+    }
+
+    bool EnsureRemoteChannel()
+    {
+        if (g_remote_header != nullptr)
+        {
+            return true;
+        }
+        wchar_t name[64] = {};
+        swprintf_s(name, L"Local\\JiyuGuardRemote_%lu", GetCurrentProcessId());
+        g_remote_mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
+        if (g_remote_mapping == nullptr)
+        {
+            g_remote_mapping =
+                CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                   JiyuGuardRemoteSize(), name);
+        }
+        if (g_remote_mapping == nullptr)
+        {
+            return false;
+        }
+        auto* view = static_cast<unsigned char*>(
+            MapViewOfFile(g_remote_mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0));
+        if (view == nullptr)
+        {
+            CloseHandle(g_remote_mapping);
+            g_remote_mapping = nullptr;
+            return false;
+        }
+        g_remote_header = reinterpret_cast<JiyuGuardRemoteHeader*>(view);
+        g_remote_entries = reinterpret_cast<JiyuGuardRemoteEntry*>(
+            view + sizeof(JiyuGuardRemoteHeader));
+        if (g_remote_header->magic != JIYU_GUARD_REMOTE_MAGIC ||
+            g_remote_header->version != JIYU_GUARD_REMOTE_VERSION)
+        {
+            g_remote_header->magic = JIYU_GUARD_REMOTE_MAGIC;
+            g_remote_header->version = JIYU_GUARD_REMOTE_VERSION;
+            g_remote_header->slots = JIYU_GUARD_REMOTE_SLOTS;
+            g_remote_header->reserved = 0;
+        }
+        return true;
+    }
+
+    void CloseRemoteChannel()
+    {
+        if (g_remote_header != nullptr)
+        {
+            UnmapViewOfFile(g_remote_header);
+            g_remote_header = nullptr;
+            g_remote_entries = nullptr;
+        }
+        if (g_remote_mapping != nullptr)
+        {
+            CloseHandle(g_remote_mapping);
+            g_remote_mapping = nullptr;
+        }
+    }
+
+    bool RequestRemoteCommand(LPCWSTR application, LPCWSTR command_line)
+    {
+        // 上游没有“监控总开关”：CreateProcess/WinExec 钩子始终生效，确认框
+        // 起不来时才落到共享内存兜底。这里不再检查 JIYU_GUARD_BLOCK_REMOTE。
+        if (!EnsureRemoteChannel())
+        {
             SetLastError(ERROR_ACCESS_DENIED);
             return false;
         }
-        Sleep(25);
-    }
-    const LONG current = slot->state;
-    if (slot->generation == static_cast<unsigned int>(generation)) {
-        InterlockedCompareExchange(&slot->state, JIYU_GUARD_REMOTE_EMPTY, current);
-    }
-    SetLastError(ERROR_ACCESS_DENIED);
-    return false;
-}
+        wchar_t text[JIYU_GUARD_REMOTE_COMMAND_CHARS] = {};
+        if (application != nullptr && *application != L'\0')
+        {
+            wcsncpy_s(text, application, _TRUNCATE);
+        }
+        if (command_line != nullptr && *command_line != L'\0')
+        {
+            if (text[0] != L'\0')
+            {
+                wcsncat_s(text, L" ", _TRUNCATE);
+            }
+            wcsncat_s(text, command_line, _TRUNCATE);
+        }
+        if (text[0] == L'\0')
+        {
+            return true;
+        }
 
-// 对话框优先；没有会话（对话框线程未起来）时才走共享内存。
-bool ConfirmOrRemote(const std::wstring& path, const std::wstring& params) {
-    // 上游 allowAllRunOp：开关打开后直接放行，连确认框都不弹。
-    if (HasReservedFlag(JIYU_GUARD_RESERVED_ALLOW_RUN)) {
-        return true;
-    }
-    const ConfirmDecision decision = ShowCommandConfirm(path, params);
-    if (decision == kConfirmUnavailable) {
-        return RequestRemoteCommand(path.c_str(), params.c_str());
-    }
-    return decision != kConfirmDeny;
-}
+        JiyuGuardRemoteEntry* slot = nullptr;
+        for (unsigned int index = 0; index < JIYU_GUARD_REMOTE_SLOTS; ++index)
+        {
+            JiyuGuardRemoteEntry* candidate = &g_remote_entries[index];
+            // 先占 RESERVED，写完命令内容再发布 PENDING，避免桌面端读到
+            // 上一条命令或半截内容。
+            if (InterlockedCompareExchange(
+                    &candidate->state, JIYU_GUARD_REMOTE_RESERVED,
+                    JIYU_GUARD_REMOTE_EMPTY) == JIYU_GUARD_REMOTE_EMPTY)
+            {
+                slot = candidate;
+                break;
+            }
+        }
+        if (slot == nullptr)
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            return false;
+        }
 
-// ---------------------------------------------------------------------------
-// 进程启动判定
-// ---------------------------------------------------------------------------
+        const LONG generation = InterlockedIncrement(&g_remote_generation);
+        slot->process_id = GetCurrentProcessId();
+        slot->command_length = 0;
+        wcsncpy_s(slot->command, text, _TRUNCATE);
+        slot->command_length = static_cast<unsigned int>(wcslen(slot->command));
+        slot->generation = static_cast<unsigned int>(generation);
+        slot->resolve_generation = 0;
+        MemoryBarrier();
+        InterlockedExchange(&slot->state, JIYU_GUARD_REMOTE_PENDING);
 
-std::wstring FirstCommandToken(const std::wstring& command_line) {
-    size_t begin = command_line.find_first_not_of(L" \t");
-    if (begin == std::wstring::npos) {
-        return std::wstring();
+        const DWORD started = GetTickCount();
+        while (GetTickCount() - started < 30000)
+        {
+            const LONG state = slot->state;
+            MemoryBarrier();
+            if (state == JIYU_GUARD_REMOTE_ALLOW || state == JIYU_GUARD_REMOTE_DENY)
+            {
+                // 旧对话框的决定可能写在复用后的槽位上；只接受与本次请求
+                // generation 匹配的回写。
+                if (slot->generation != static_cast<unsigned int>(generation) ||
+                    slot->resolve_generation != static_cast<unsigned int>(generation))
+                {
+                    Sleep(25);
+                    continue;
+                }
+                InterlockedExchange(&slot->state, JIYU_GUARD_REMOTE_EMPTY);
+                if (state == JIYU_GUARD_REMOTE_ALLOW)
+                {
+                    return true;
+                }
+                SetLastError(ERROR_ACCESS_DENIED);
+                return false;
+            }
+            Sleep(25);
+        }
+        const LONG current = slot->state;
+        if (slot->generation == static_cast<unsigned int>(generation))
+        {
+            InterlockedCompareExchange(&slot->state, JIYU_GUARD_REMOTE_EMPTY, current);
+        }
+        SetLastError(ERROR_ACCESS_DENIED);
+        return false;
     }
-    if (command_line[begin] == L'"') {
-        const size_t end = command_line.find(L'"', begin + 1);
-        return command_line.substr(begin + 1, end == std::wstring::npos
-                                                  ? std::wstring::npos
-                                                  : end - begin - 1);
-    }
-    size_t end = begin;
-    while (end < command_line.size() && command_line[end] != L' ' &&
-           command_line[end] != L'\t') {
-        ++end;
-    }
-    return command_line.substr(begin, end - begin);
-}
 
-std::wstring ResolveExecutablePath(LPCWSTR application, LPCWSTR command_line) {
-    const std::wstring app = application != nullptr ? application : L"";
-    const std::wstring command = command_line != nullptr ? command_line : L"";
-    if (!app.empty() && GetFileAttributesW(app.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        return app;
+    // 对话框优先；没有会话（对话框线程未起来）时才走共享内存。
+    bool ConfirmOrRemote(const std::wstring& path, const std::wstring& params)
+    {
+        // 上游 allowAllRunOp：开关打开后直接放行，连确认框都不弹。
+        if (HasReservedFlag(JIYU_GUARD_RESERVED_ALLOW_RUN))
+        {
+            return true;
+        }
+        const ConfirmDecision decision = ShowCommandConfirm(path, params);
+        if (decision == kConfirmUnavailable)
+        {
+            return RequestRemoteCommand(path.c_str(), params.c_str());
+        }
+        return decision != kConfirmDeny;
     }
-    const std::wstring token = FirstCommandToken(command);
-    if (!token.empty() &&
-        GetFileAttributesW(token.c_str()) != INVALID_FILE_ATTRIBUTES) {
+
+    // ---------------------------------------------------------------------------
+    // 进程启动判定
+    // ---------------------------------------------------------------------------
+
+    std::wstring FirstCommandToken(const std::wstring& command_line)
+    {
+        size_t begin = command_line.find_first_not_of(L" \t");
+        if (begin == std::wstring::npos)
+        {
+            return std::wstring();
+        }
+        if (command_line[begin] == L'"')
+        {
+            const size_t end = command_line.find(L'"', begin + 1);
+            return command_line.substr(begin + 1, end == std::wstring::npos
+                                                      ? std::wstring::npos
+                                                      : end - begin - 1);
+        }
+        size_t end = begin;
+        while (end < command_line.size() && command_line[end] != L' ' &&
+               command_line[end] != L'\t')
+        {
+            ++end;
+        }
+        return command_line.substr(begin, end - begin);
+    }
+
+    std::wstring ResolveExecutablePath(LPCWSTR application, LPCWSTR command_line)
+    {
+        const std::wstring app = application != nullptr ? application : L"";
+        const std::wstring command = command_line != nullptr ? command_line : L"";
+        if (!app.empty() && GetFileAttributesW(app.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            return app;
+        }
+        const std::wstring token = FirstCommandToken(command);
+        if (!token.empty() &&
+            GetFileAttributesW(token.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            return token;
+        }
+        if (!app.empty())
+        {
+            return app;
+        }
         return token;
     }
-    if (!app.empty()) {
-        return app;
-    }
-    return token;
-}
 
-bool IsBenignProcess(const std::wstring& lower_path) {
-    return ContainsText(lower_path, L"jiyutrainer.exe") ||
-           ContainsText(lower_path, L"explorer") ||
-           ContainsText(lower_path, L"sogouinput") ||
-           ContainsText(lower_path, L"ime") ||
-           ContainsText(lower_path, L"baidupinyin");
-}
+    bool IsBenignProcess(const std::wstring& lower_path)
+    {
+        return ContainsText(lower_path, L"jiyutrainer.exe") ||
+               ContainsText(lower_path, L"explorer") ||
+               ContainsText(lower_path, L"sogouinput") ||
+               ContainsText(lower_path, L"ime") ||
+               ContainsText(lower_path, L"baidupinyin");
+    }
 
-bool EvaluateProcessStart(LPCWSTR application, LPCWSTR command_line) {
-    const std::wstring exe = ResolveExecutablePath(application, command_line);
-    const std::wstring lower = ToLowerString(exe);
-    const std::wstring params = command_line != nullptr ? command_line : L"";
+    bool EvaluateProcessStart(LPCWSTR application, LPCWSTR command_line)
+    {
+        const std::wstring exe = ResolveExecutablePath(application, command_line);
+        const std::wstring lower = ToLowerString(exe);
+        const std::wstring params = command_line != nullptr ? command_line : L"";
 
-    // 上游顺序：AllowAllRunOp 直接放行，shutdown.exe 单独询问，常见输入法/
-    // 资源管理器/白名单放行，tdchalk.exe 硬拒绝，BandAllRunOp 静默拒绝，
-    // 其余才弹确认框。
-    if (SessionAllowsAll()) {
-        return true;
+        // 上游顺序：AllowAllRunOp 直接放行，shutdown.exe 单独询问，常见输入法/
+        // 资源管理器/白名单放行，tdchalk.exe 硬拒绝，BandAllRunOp 静默拒绝，
+        // 其余才弹确认框。
+        if (SessionAllowsAll())
+        {
+            return true;
+        }
+        if (ContainsText(lower, L"shutdown.exe"))
+        {
+            return ConfirmOrRemote(L"shutdown.exe", params);
+        }
+        if (IsBenignProcess(lower) || IsWhitelisted(exe))
+        {
+            return true;
+        }
+        if (ContainsText(lower, L"tdchalk.exe"))
+        {
+            return false;
+        }
+        if (HasReservedFlag(JIYU_GUARD_RESERVED_BAND_ALL_RUN) ||
+            InterlockedCompareExchange(&g_band_all_run_override, 0, 0) != 0)
+        {
+            return false;
+        }
+        return ConfirmOrRemote(exe.empty() ? L"(unknown)" : exe, params);
     }
-    if (ContainsText(lower, L"shutdown.exe")) {
-        return ConfirmOrRemote(L"shutdown.exe", params);
-    }
-    if (IsBenignProcess(lower) || IsWhitelisted(exe)) {
-        return true;
-    }
-    if (ContainsText(lower, L"tdchalk.exe")) {
-        return false;
-    }
-    if (HasReservedFlag(JIYU_GUARD_RESERVED_BAND_ALL_RUN) ||
-        InterlockedCompareExchange(&g_band_all_run_override, 0, 0) != 0) {
-        return false;
-    }
-    return ConfirmOrRemote(exe.empty() ? L"(unknown)" : exe, params);
-}
 
-std::wstring AnsiToWideString(LPCSTR text) {
-    if (text == nullptr) {
-        return std::wstring();
+    std::wstring AnsiToWideString(LPCSTR text)
+    {
+        if (text == nullptr)
+        {
+            return std::wstring();
+        }
+        const int length = MultiByteToWideChar(CP_ACP, 0, text, -1, nullptr, 0);
+        if (length <= 1)
+        {
+            return std::wstring();
+        }
+        std::wstring result(static_cast<size_t>(length), L'\0');
+        MultiByteToWideChar(CP_ACP, 0, text, -1, &result[0], length);
+        result.resize(static_cast<size_t>(length - 1));
+        return result;
     }
-    const int length = MultiByteToWideChar(CP_ACP, 0, text, -1, nullptr, 0);
-    if (length <= 1) {
-        return std::wstring();
-    }
-    std::wstring result(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_ACP, 0, text, -1, &result[0], length);
-    result.resize(static_cast<size_t>(length - 1));
-    return result;
-}
 
-// ---------------------------------------------------------------------------
-// 原有策略钩子
-// ---------------------------------------------------------------------------
+    // ---------------------------------------------------------------------------
+    // 原有策略钩子
+    // ---------------------------------------------------------------------------
 
-HWND WINAPI HookGetDesktopWindow() {
-    if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && g_fake_desktop != nullptr) {
-        return g_fake_desktop;
+    HWND WINAPI HookGetDesktopWindow()
+    {
+        if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && g_fake_desktop != nullptr)
+        {
+            return g_fake_desktop;
+        }
+        return TrueGetDesktopWindow ? TrueGetDesktopWindow() : nullptr;
     }
-    return TrueGetDesktopWindow ? TrueGetDesktopWindow() : nullptr;
-}
 
-HDC WINAPI HookGetWindowDC(HWND window) {
-    if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && g_fake_desktop != nullptr &&
-        window != nullptr && TrueGetDesktopWindow != nullptr &&
-        window == TrueGetDesktopWindow()) {
-        return TrueGetWindowDC ? TrueGetWindowDC(g_fake_desktop) : nullptr;
+    HDC WINAPI HookGetWindowDC(HWND window)
+    {
+        if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && g_fake_desktop != nullptr &&
+            window != nullptr && TrueGetDesktopWindow != nullptr &&
+            window == TrueGetDesktopWindow())
+        {
+            return TrueGetWindowDC ? TrueGetWindowDC(g_fake_desktop) : nullptr;
+        }
+        return TrueGetWindowDC ? TrueGetWindowDC(window) : nullptr;
     }
-    return TrueGetWindowDC ? TrueGetWindowDC(window) : nullptr;
-}
 
-HDC WINAPI HookCreateDCW(LPCWSTR driver, LPCWSTR device, LPCWSTR port,
-                         const DEVMODEW* mode) {
-    if (InterlockedCompareExchange(&g_is_gb_founded, 1, 1) == 1) {
-        // 广播窗口已建立时放行显示 DC，避免极域自身的广播渲染被误伤。
-        return TrueCreateDCW ? TrueCreateDCW(driver, device, port, mode)
-                             : nullptr;
+    HDC WINAPI HookCreateDCW(LPCWSTR driver, LPCWSTR device, LPCWSTR port,
+                             const DEVMODEW* mode)
+    {
+        if (InterlockedCompareExchange(&g_is_gb_founded, 1, 1) == 1)
+        {
+            // 广播窗口已建立时放行显示 DC，避免极域自身的广播渲染被误伤。
+            return TrueCreateDCW ? TrueCreateDCW(driver, device, port, mode) : nullptr;
+        }
+        if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && driver != nullptr &&
+            _wcsicmp(driver, L"DISPLAY") == 0)
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            return nullptr;
+        }
+        return TrueCreateDCW ? TrueCreateDCW(driver, device, port, mode) : nullptr;
     }
-    if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && driver != nullptr &&
-        _wcsicmp(driver, L"DISPLAY") == 0) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return nullptr;
-    }
-    return TrueCreateDCW ? TrueCreateDCW(driver, device, port, mode) : nullptr;
-}
 
-HRESULT WINAPI HookDwmEnableComposition(UINT action) {
-    if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && action == DWM_EC_DISABLECOMPOSITION) {
-        return S_OK;
+    HRESULT WINAPI HookDwmEnableComposition(UINT action)
+    {
+        if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && action == DWM_EC_DISABLECOMPOSITION)
+        {
+            return S_OK;
+        }
+        return TrueDwmEnableComposition ? TrueDwmEnableComposition(action) : E_NOTIMPL;
     }
-    return TrueDwmEnableComposition ? TrueDwmEnableComposition(action) : E_NOTIMPL;
-}
 
-UINT WINAPI HookSendInput(UINT count, LPINPUT inputs, int size) {
-    if (HasFlag(JIYU_GUARD_ANTI_CONTROL)) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        // 上游按“已吞掉的输入条数”返回，调用方据此判断输入是否生效。
-        return count;
+    UINT WINAPI HookSendInput(UINT count, LPINPUT inputs, int size)
+    {
+        if (HasFlag(JIYU_GUARD_ANTI_CONTROL))
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            // 上游按“已吞掉的输入条数”返回，调用方据此判断输入是否生效。
+            return count;
+        }
+        return TrueSendInput ? TrueSendInput(count, inputs, size) : 0;
     }
-    return TrueSendInput ? TrueSendInput(count, inputs, size) : 0;
-}
 
-void WINAPI HookMouseEvent(DWORD flags, DWORD dx, DWORD dy, DWORD data,
-                           ULONG_PTR extra) {
-    if (HasFlag(JIYU_GUARD_ANTI_CONTROL)) {
-        return;
+    void WINAPI HookMouseEvent(DWORD flags, DWORD dx, DWORD dy, DWORD data,
+                               ULONG_PTR extra)
+    {
+        if (HasFlag(JIYU_GUARD_ANTI_CONTROL))
+        {
+            return;
+        }
+        if (TrueMouseEvent)
+        {
+            TrueMouseEvent(flags, dx, dy, data, extra);
+        }
     }
-    if (TrueMouseEvent) {
-        TrueMouseEvent(flags, dx, dy, data, extra);
+
+    BOOL WINAPI HookTerminateProcess(HANDLE process, UINT code)
+    {
+        if (HasFlag(JIYU_GUARD_BLOCK_TERMINATE) && process != nullptr &&
+            process != GetCurrentProcess())
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            return FALSE;
+        }
+        return TrueTerminateProcess ? TrueTerminateProcess(process, code) : FALSE;
     }
-}
 
-BOOL WINAPI HookTerminateProcess(HANDLE process, UINT code) {
-    if (HasFlag(JIYU_GUARD_BLOCK_TERMINATE) && process != nullptr &&
-        process != GetCurrentProcess()) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
+    bool IsCloseMessage(UINT message)
+    {
+        return message == WM_CLOSE || message == WM_DESTROY;
     }
-    return TrueTerminateProcess ? TrueTerminateProcess(process, code) : FALSE;
-}
 
-bool IsCloseMessage(UINT message) {
-    return message == WM_CLOSE || message == WM_DESTROY;
-}
-
-bool TargetsOtherProcess(HWND window) {
-    DWORD pid = 0;
-    GetWindowThreadProcessId(window, &pid);
-    return pid != 0 && pid != GetCurrentProcessId();
-}
-
-BOOL WINAPI HookPostMessageW(HWND window, UINT message, WPARAM wparam,
-                             LPARAM lparam) {
-    if (HasFlag(JIYU_GUARD_BLOCK_CLOSE) && IsCloseMessage(message) &&
-        TargetsOtherProcess(window)) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
+    bool TargetsOtherProcess(HWND window)
+    {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(window, &pid);
+        return pid != 0 && pid != GetCurrentProcessId();
     }
-    return TruePostMessageW ? TruePostMessageW(window, message, wparam, lparam)
+
+    BOOL WINAPI HookPostMessageW(HWND window, UINT message, WPARAM wparam,
+                                 LPARAM lparam)
+    {
+        if (HasFlag(JIYU_GUARD_BLOCK_CLOSE) && IsCloseMessage(message) &&
+            TargetsOtherProcess(window))
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            return FALSE;
+        }
+        return TruePostMessageW ? TruePostMessageW(window, message, wparam, lparam)
+                                : FALSE;
+    }
+
+    LRESULT WINAPI HookSendMessageW(HWND window, UINT message, WPARAM wparam,
+                                    LPARAM lparam)
+    {
+        if (HasFlag(JIYU_GUARD_BLOCK_CLOSE) && IsCloseMessage(message) &&
+            TargetsOtherProcess(window))
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            return 0;
+        }
+        return TrueSendMessageW ? TrueSendMessageW(window, message, wparam, lparam) : 0;
+    }
+
+    // ---------------------------------------------------------------------------
+    // 窗口位置/显示钩子
+    // ---------------------------------------------------------------------------
+
+    BOOL WINAPI HookSetForegroundWindow(HWND window)
+    {
+        (void)window;
+        if (g_installed)
+        {
+            // 上游语义：启用防护后无条件返回 TRUE，不转调原函数。
+            return TRUE;
+        }
+        return TrueSetForegroundWindow ? TrueSetForegroundWindow(window) : FALSE;
+    }
+
+    BOOL WINAPI HookSetWindowPos(HWND window, HWND insert_after, int x, int y, int cx,
+                                 int cy, UINT flags)
+    {
+        if (!g_installed || !HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        {
+            return TrueSetWindowPos
+                       ? TrueSetWindowPos(window, insert_after, x, y, cx, cy, flags)
+                       : FALSE;
+        }
+        if ((flags & SWP_NOSIZE) == 0)
+        {
+            const bool full_screen =
+                x == 0 && y == 0 && cx == ScreenWidth() && cy == ScreenHeight();
+            if (full_screen)
+            {
+                SetLockState(window, true);
+                // 上游 hkSetWindowPos：假全屏开启时放行广播窗口自己的铺满请求，
+                // 否则 JiyuWindowSetFakeFull 的动作会先被这里吞掉。
+                if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window))
+                {
+                    return TrueSetWindowPos ? TrueSetWindowPos(window, insert_after, x,
+                                                               y, cx, cy, flags)
+                                            : FALSE;
+                }
+                if (HasFlag(JIYU_GUARD_ANTI_MONITOR) &&
+                    WindowIsBroadcastOrBlack(window))
+                {
+                    return TrueSetWindowPos ? TrueSetWindowPos(window, insert_after, x,
+                                                               y, cx, cy, flags)
+                                            : FALSE;
+                }
+                if (IsCanSizeWindow(window))
+                {
+                    RemoveCanSizeWindow(window);
+                    const BOOL result =
+                        TrueSetWindowPos
+                            ? TrueSetWindowPos(window, insert_after, x, y, cx, cy,
+                                               flags | SWP_NOZORDER)
                             : FALSE;
-}
-
-LRESULT WINAPI HookSendMessageW(HWND window, UINT message, WPARAM wparam,
-                                LPARAM lparam) {
-    if (HasFlag(JIYU_GUARD_BLOCK_CLOSE) && IsCloseMessage(message) &&
-        TargetsOtherProcess(window)) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return 0;
-    }
-    return TrueSendMessageW ? TrueSendMessageW(window, message, wparam, lparam)
-                            : 0;
-}
-
-// ---------------------------------------------------------------------------
-// 窗口位置/显示钩子
-// ---------------------------------------------------------------------------
-
-BOOL WINAPI HookSetForegroundWindow(HWND window) {
-    (void)window;
-    if (g_installed) {
-        // 上游语义：启用防护后无条件返回 TRUE，不转调原函数。
-        return TRUE;
-    }
-    return TrueSetForegroundWindow ? TrueSetForegroundWindow(window) : FALSE;
-}
-
-BOOL WINAPI HookSetWindowPos(HWND window, HWND insert_after, int x, int y,
-                             int cx, int cy, UINT flags) {
-    if (!g_installed || !HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
-        return TrueSetWindowPos
-                   ? TrueSetWindowPos(window, insert_after, x, y, cx, cy, flags)
-                   : FALSE;
-    }
-    if ((flags & SWP_NOSIZE) == 0) {
-        const bool full_screen =
-            x == 0 && y == 0 && cx == ScreenWidth() && cy == ScreenHeight();
-        if (full_screen) {
-            SetLockState(window, true);
-            // 上游 hkSetWindowPos：假全屏开启时放行广播窗口自己的铺满请求，
-            // 否则 JiyuWindowSetFakeFull 的动作会先被这里吞掉。
-            if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window)) {
-                return TrueSetWindowPos
-                           ? TrueSetWindowPos(window, insert_after, x, y, cx, cy,
-                                              flags)
-                           : FALSE;
-            }
-            if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && WindowIsBroadcastOrBlack(window)) {
-                return TrueSetWindowPos
-                           ? TrueSetWindowPos(window, insert_after, x, y, cx, cy,
-                                              flags)
-                           : FALSE;
-            }
-            if (IsCanSizeWindow(window)) {
-                RemoveCanSizeWindow(window);
-                const BOOL result =
-                    TrueSetWindowPos
-                        ? TrueSetWindowPos(window, insert_after, x, y, cx, cy,
-                                           flags | SWP_NOZORDER)
-                        : FALSE;
-                if (TrueSendMessageW != nullptr) {
-                    TrueSendMessageW(window, WM_SIZE, 0, 0);
+                    if (TrueSendMessageW != nullptr)
+                    {
+                        TrueSendMessageW(window, WM_SIZE, 0, 0);
+                    }
+                    return TRUE;
                 }
                 return TRUE;
             }
-            return TRUE;
-        }
-        SetLockState(window, false);
-        if (HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
+            SetLockState(window, false);
+            if (HasFlag(JIYU_GUARD_ANTI_MONITOR))
+            {
+                return TrueSetWindowPos ? TrueSetWindowPos(window, HWND_NOTOPMOST, x, y,
+                                                           cx, cy, flags)
+                                        : FALSE;
+            }
+            if (IsIllegalWindow(window))
+            {
+                return TRUE;
+            }
             return TrueSetWindowPos
-                       ? TrueSetWindowPos(window, HWND_NOTOPMOST, x, y, cx, cy,
-                                          flags)
+                       ? TrueSetWindowPos(window, insert_after, x, y, cx, cy, flags)
                        : FALSE;
         }
-        if (IsIllegalWindow(window)) {
+        if (IsIllegalWindow(window))
+        {
             return TRUE;
         }
         return TrueSetWindowPos
                    ? TrueSetWindowPos(window, insert_after, x, y, cx, cy, flags)
                    : FALSE;
     }
-    if (IsIllegalWindow(window)) {
-        return TRUE;
-    }
-    return TrueSetWindowPos
-               ? TrueSetWindowPos(window, insert_after, x, y, cx, cy, flags)
-               : FALSE;
-}
 
-HDWP WINAPI HookDeferWindowPos(HDWP position, HWND window, HWND insert_after,
-                               int x, int y, int cx, int cy, UINT flags) {
-    if (!g_installed || !HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
-        return TrueDeferWindowPos
-                   ? TrueDeferWindowPos(position, window, insert_after, x, y, cx,
-                                        cy, flags)
-                   : nullptr;
-    }
-    if ((flags & SWP_NOSIZE) == 0) {
-        const bool full_screen =
-            x == 0 && y == 0 && cx == ScreenWidth() && cy == ScreenHeight();
-        if (full_screen) {
-            SetLockState(window, true);
-            // 与 HookSetWindowPos 一致：假全屏期间放行 DLL 自己发出的铺满请求。
-            if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window)) {
-                return TrueDeferWindowPos
-                           ? TrueDeferWindowPos(position, window, insert_after, x,
-                                                y, cx, cy, flags)
-                           : nullptr;
-            }
-            if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && WindowIsBroadcastOrBlack(window)) {
-                return TrueDeferWindowPos
-                           ? TrueDeferWindowPos(position, window, insert_after, x,
-                                                y, cx, cy, flags)
-                           : nullptr;
-            }
-            if (IsCanSizeWindow(window)) {
-                RemoveCanSizeWindow(window);
-                HDWP result =
-                    TrueDeferWindowPos
-                        ? TrueDeferWindowPos(position, window, insert_after, x, y,
-                                             cx, cy, flags | SWP_NOZORDER)
-                        : nullptr;
-                if (TrueSendMessageW != nullptr) {
-                    TrueSendMessageW(window, WM_SIZE, 0, 0);
-                }
-                return result;
-            }
-            return nullptr;
-        }
-        SetLockState(window, false);
-        if (HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
+    HDWP WINAPI HookDeferWindowPos(HDWP position, HWND window, HWND insert_after, int x,
+                                   int y, int cx, int cy, UINT flags)
+    {
+        if (!g_installed || !HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        {
             return TrueDeferWindowPos
-                       ? TrueDeferWindowPos(position, window, HWND_NOTOPMOST, x,
-                                            y, cx, cy, flags)
+                       ? TrueDeferWindowPos(position, window, insert_after, x, y, cx,
+                                            cy, flags)
                        : nullptr;
         }
-        if (IsIllegalWindow(window)) {
-            return nullptr;
-        }
-        return TrueDeferWindowPos
-                   ? TrueDeferWindowPos(position, window, insert_after, x, y,
-                                        cx, cy, flags)
-                   : nullptr;
-    }
-    if (IsIllegalWindow(window)) {
-        return nullptr;
-    }
-    return TrueDeferWindowPos
-               ? TrueDeferWindowPos(position, window, insert_after, x, y, cx, cy,
-                                    flags)
-               : nullptr;
-}
-
-BOOL WINAPI HookMoveWindow(HWND window, int x, int y, int cx, int cy,
-                           BOOL repaint) {
-    if (!g_installed || !HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
-        return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
-                              : FALSE;
-    }
-    const bool full_screen =
-        x == 0 && y == 0 && cx == ScreenWidth() && cy == ScreenHeight();
-    if (full_screen) {
-        SetLockState(window, true);
-        // 与 HookSetWindowPos 一致：假全屏期间放行 DLL 自己发出的铺满请求。
-        if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window)) {
-            return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
-                                  : FALSE;
-        }
-        if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && WindowIsBroadcastOrBlack(window)) {
-            return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
-                                  : FALSE;
-        }
-        if (IsCanSizeWindow(window)) {
-            RemoveCanSizeWindow(window);
-            return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
-                                  : FALSE;
-        }
-        return TRUE;
-    }
-    SetLockState(window, false);
-    if (HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
-        return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
-                              : FALSE;
-    }
-    if (IsIllegalWindow(window)) {
-        return TRUE;
-    }
-    return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint) : FALSE;
-}
-
-bool IsShowCommand(int command) {
-    switch (command) {
-    case SW_SHOW:
-    case SW_SHOWNORMAL:
-    case SW_MAXIMIZE:  // 与 SW_SHOWMAXIMIZED 同值
-    case SW_MAX:       // 与 SW_SHOWDEFAULT 同值
-    case SW_SHOWNA:
-    case SW_SHOWNOACTIVATE:
-        return true;
-    default:
-        return false;
-    }
-}
-
-BOOL WINAPI HookShowWindow(HWND window, int command) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR) &&
-        WindowIsBroadcastOrBlack(window)) {
-        const std::wstring title = GetWindowTitle(window);
-        if (IsShowCommand(command)) {
-            if (IsBroadcastTitle(title)) {
-                InterlockedExchange(&g_is_gb_founded, 1);
-            }
-            SetLockState(window, true);
-        } else if (command == SW_HIDE) {
-            if (IsBroadcastTitle(title)) {
-                InterlockedExchange(&g_is_gb_founded, 0);
+        if ((flags & SWP_NOSIZE) == 0)
+        {
+            const bool full_screen =
+                x == 0 && y == 0 && cx == ScreenWidth() && cy == ScreenHeight();
+            if (full_screen)
+            {
+                SetLockState(window, true);
+                // 与 HookSetWindowPos 一致：假全屏期间放行 DLL 自己发出的铺满请求。
+                if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window))
+                {
+                    return TrueDeferWindowPos
+                               ? TrueDeferWindowPos(position, window, insert_after, x,
+                                                    y, cx, cy, flags)
+                               : nullptr;
+                }
+                if (HasFlag(JIYU_GUARD_ANTI_MONITOR) &&
+                    WindowIsBroadcastOrBlack(window))
+                {
+                    return TrueDeferWindowPos
+                               ? TrueDeferWindowPos(position, window, insert_after, x,
+                                                    y, cx, cy, flags)
+                               : nullptr;
+                }
+                if (IsCanSizeWindow(window))
+                {
+                    RemoveCanSizeWindow(window);
+                    HDWP result =
+                        TrueDeferWindowPos
+                            ? TrueDeferWindowPos(position, window, insert_after, x, y,
+                                                 cx, cy, flags | SWP_NOZORDER)
+                            : nullptr;
+                    if (TrueSendMessageW != nullptr)
+                    {
+                        TrueSendMessageW(window, WM_SIZE, 0, 0);
+                    }
+                    return result;
+                }
+                return nullptr;
             }
             SetLockState(window, false);
-            // 与上游窗口子类的 WM_SHOWWINDOW(FALSE) 一致：隐藏窗口下次允许改尺寸。
-            AddCanSizeWindow(window);
+            if (HasFlag(JIYU_GUARD_ANTI_MONITOR))
+            {
+                return TrueDeferWindowPos
+                           ? TrueDeferWindowPos(position, window, HWND_NOTOPMOST, x, y,
+                                                cx, cy, flags)
+                           : nullptr;
+            }
+            if (IsIllegalWindow(window))
+            {
+                return nullptr;
+            }
+            return TrueDeferWindowPos
+                       ? TrueDeferWindowPos(position, window, insert_after, x, y, cx,
+                                            cy, flags)
+                       : nullptr;
         }
-        // 上游 ShowWindow 钩子在显示/隐藏时通知桌面立即 RunCk。
-        SendHostMessage(L"hkb:immck");
-    }
-    return TrueShowWindow ? TrueShowWindow(window, command) : FALSE;
-}
-
-LONG WINAPI HookSetWindowLongW(HWND window, int index, LONG new_value) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
-        if (WindowIsBroadcastOrBlack(window)) {
-            return TrueSetWindowLongW
-                       ? TrueSetWindowLongW(window, index, new_value)
-                       : 0;
+        if (IsIllegalWindow(window))
+        {
+            return nullptr;
         }
-        if (IsIllegalWindow(window)) {
-            return GetWindowLongW(window, index);
+        return TrueDeferWindowPos ? TrueDeferWindowPos(position, window, insert_after,
+                                                       x, y, cx, cy, flags)
+                                  : nullptr;
+    }
+
+    BOOL WINAPI HookMoveWindow(HWND window, int x, int y, int cx, int cy, BOOL repaint)
+    {
+        if (!g_installed || !HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        {
+            return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
+                                  : FALSE;
         }
-    }
-    return TrueSetWindowLongW ? TrueSetWindowLongW(window, index, new_value) : 0;
-}
-
-LONG WINAPI HookSetWindowLongA(HWND window, int index, LONG new_value) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
-        if (WindowIsBroadcastOrBlack(window)) {
-            return TrueSetWindowLongA
-                       ? TrueSetWindowLongA(window, index, new_value)
-                       : 0;
-        }
-        if (IsIllegalWindow(window)) {
-            return GetWindowLongA(window, index);
-        }
-    }
-    return TrueSetWindowLongA ? TrueSetWindowLongA(window, index, new_value) : 0;
-}
-
-DWORD WINAPI HookSetClassLongW(HWND window, int index, LONG new_value) {
-    if (g_installed && HasFlag(JIYU_GUARD_BLOCK_CLOSE) &&
-        index == GCL_STYLE && (new_value & CS_NOCLOSE) == CS_NOCLOSE) {
-        return TrueSetClassLongW
-                   ? TrueSetClassLongW(window, index, new_value ^ CS_NOCLOSE)
-                   : 0;
-    }
-    return TrueSetClassLongW ? TrueSetClassLongW(window, index, new_value) : 0;
-}
-
-DWORD WINAPI HookSetClassLongA(HWND window, int index, LONG new_value) {
-    if (g_installed && HasFlag(JIYU_GUARD_BLOCK_CLOSE) &&
-        index == GCL_STYLE && (new_value & CS_NOCLOSE) == CS_NOCLOSE) {
-        return TrueSetClassLongA
-                   ? TrueSetClassLongA(window, index, new_value ^ CS_NOCLOSE)
-                   : 0;
-    }
-    return TrueSetClassLongA ? TrueSetClassLongA(window, index, new_value) : 0;
-}
-
-BOOL WINAPI HookEnableMenuItem(HMENU menu, UINT item, UINT enable) {
-    if (g_installed && HasFlag(JIYU_GUARD_BLOCK_CLOSE) && item == SC_CLOSE) {
-        return 0;
-    }
-    return TrueEnableMenuItem ? TrueEnableMenuItem(menu, item, enable) : 0;
-}
-
-BOOL WINAPI HookBringWindowToTop(HWND window) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR) &&
-        IsIllegalWindow(window)) {
-        return TRUE;
-    }
-    return TrueBringWindowToTop ? TrueBringWindowToTop(window) : FALSE;
-}
-
-// ---------------------------------------------------------------------------
-// 设备与文件钩子
-// ---------------------------------------------------------------------------
-
-bool IsBlockedDeviceName(const wchar_t* name) {
-    if (name == nullptr) {
-        return false;
-    }
-    return _wcsicmp(name, L"\\\\.\\TDKeybd") == 0 ||
-           _wcsicmp(name, L"\\\\.\\TDProcHook") == 0 ||
-           _wcsicmp(name, L"\\\\.\\TDNetFilter") == 0;
-}
-
-bool IsBlockedDeviceNameA(const char* name) {
-    if (name == nullptr) {
-        return false;
-    }
-    return _stricmp(name, "\\\\.\\TDKeybd") == 0 ||
-           _stricmp(name, "\\\\.\\TDProcHook") == 0 ||
-           _stricmp(name, "\\\\.\\TDNetFilter") == 0;
-}
-
-HANDLE WINAPI HookCreateFileW(LPCWSTR name, DWORD access, DWORD share,
-                              LPSECURITY_ATTRIBUTES attributes,
-                              DWORD disposition, DWORD flags, HANDLE template_file) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL) &&
-        IsBlockedDeviceName(name)) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return INVALID_HANDLE_VALUE;
-    }
-    return TrueCreateFileW
-               ? TrueCreateFileW(name, access, share, attributes, disposition,
-                                 flags, template_file)
-               : INVALID_HANDLE_VALUE;
-}
-
-HANDLE WINAPI HookCreateFileA(LPCSTR name, DWORD access, DWORD share,
-                              LPSECURITY_ATTRIBUTES attributes,
-                              DWORD disposition, DWORD flags, HANDLE template_file) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL) &&
-        IsBlockedDeviceNameA(name)) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return INVALID_HANDLE_VALUE;
-    }
-    return TrueCreateFileA
-               ? TrueCreateFileA(name, access, share, attributes, disposition,
-                                 flags, template_file)
-               : INVALID_HANDLE_VALUE;
-}
-
-BOOL WINAPI HookDeviceIoControl(HANDLE device, DWORD code, LPVOID input,
-                                DWORD input_size, LPVOID output,
-                                DWORD output_size, LPDWORD returned,
-                                LPOVERLAPPED overlapped) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL) &&
-        device != INVALID_HANDLE_VALUE &&
-        (device == g_device_tdkeybd || device == g_device_tdprochook ||
-         device == g_device_tdnetfilter)) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
-    return TrueDeviceIoControl
-               ? TrueDeviceIoControl(device, code, input, input_size, output,
-                                     output_size, returned, overlapped)
-               : FALSE;
-}
-
-// ---------------------------------------------------------------------------
-// 关机与进程启动钩子
-// ---------------------------------------------------------------------------
-
-BOOL WINAPI HookExitWindowsEx(UINT flags, DWORD reason) {
-    if (!g_installed) {
-        return TrueExitWindowsEx ? TrueExitWindowsEx(flags, reason) : FALSE;
-    }
-    // 上游 hkExitWindowsEx：不看 BandAll/AllowAll，关机、重启、注销都直接
-    // 弹一次是/否确认。
-    const wchar_t* action = L"注销您的计算机";
-    if ((flags & EWX_POWEROFF) == EWX_POWEROFF) {
-        action = L"关闭您的计算机";
-    } else if ((flags & EWX_REBOOT) == EWX_REBOOT) {
-        action = L"重启您的计算机";
-    }
-    wchar_t text[96] = {};
-    swprintf_s(text, L"极域电子教室试图%s，是否允许极域继续操作？", action);
-    if (MessageBoxW(nullptr, text, L"JiYu Killer 防护警告",
-                    MB_ICONEXCLAMATION | MB_YESNO | MB_TOPMOST) == IDYES) {
-        return TrueExitWindowsEx ? TrueExitWindowsEx(flags, reason) : FALSE;
-    }
-    SetLastError(ERROR_ACCESS_DENIED);
-    return FALSE;
-}
-
-BOOL WINAPI HookCreateProcessW(
-    LPCWSTR application, LPWSTR command_line,
-    LPSECURITY_ATTRIBUTES process_attributes,
-    LPSECURITY_ATTRIBUTES thread_attributes, BOOL inherit_handles,
-    DWORD creation_flags, LPVOID environment, LPCWSTR current_directory,
-    LPSTARTUPINFOW startup_info, LPPROCESS_INFORMATION process_information) {
-    if (g_installed &&
-        !EvaluateProcessStart(application, command_line)) {
-        // 上游约定：拒绝启动时返回 TRUE，避免极域重试弹框。
-        return TRUE;
-    }
-    return TrueCreateProcessW
-               ? TrueCreateProcessW(application, command_line, process_attributes,
-                                    thread_attributes, inherit_handles,
-                                    creation_flags, environment, current_directory,
-                                    startup_info, process_information)
-               : FALSE;
-}
-
-BOOL WINAPI HookCreateProcessA(
-    LPCSTR application, LPSTR command_line,
-    LPSECURITY_ATTRIBUTES process_attributes,
-    LPSECURITY_ATTRIBUTES thread_attributes, BOOL inherit_handles,
-    DWORD creation_flags, LPVOID environment, LPCSTR current_directory,
-    LPSTARTUPINFOA startup_info, LPPROCESS_INFORMATION process_information) {
-    if (g_installed) {
-        const std::wstring wide_application = AnsiToWideString(application);
-        const std::wstring wide_command = AnsiToWideString(command_line);
-        if (!EvaluateProcessStart(wide_application.empty() ? nullptr
-                                                           : wide_application.c_str(),
-                                  wide_command.empty() ? nullptr
-                                                       : wide_command.c_str())) {
+        const bool full_screen =
+            x == 0 && y == 0 && cx == ScreenWidth() && cy == ScreenHeight();
+        if (full_screen)
+        {
+            SetLockState(window, true);
+            // 与 HookSetWindowPos 一致：假全屏期间放行 DLL 自己发出的铺满请求。
+            if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window))
+            {
+                return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
+                                      : FALSE;
+            }
+            if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && WindowIsBroadcastOrBlack(window))
+            {
+                return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
+                                      : FALSE;
+            }
+            if (IsCanSizeWindow(window))
+            {
+                RemoveCanSizeWindow(window);
+                return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
+                                      : FALSE;
+            }
             return TRUE;
         }
+        SetLockState(window, false);
+        if (HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        {
+            return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
+                                  : FALSE;
+        }
+        if (IsIllegalWindow(window))
+        {
+            return TRUE;
+        }
+        return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint) : FALSE;
     }
-    return TrueCreateProcessA
-               ? TrueCreateProcessA(application, command_line, process_attributes,
-                                    thread_attributes, inherit_handles,
-                                    creation_flags, environment, current_directory,
-                                    startup_info, process_information)
-               : FALSE;
-}
 
-UINT WINAPI HookWinExec(LPCSTR command_line, UINT show_command) {
-    if (g_installed) {
-        const std::wstring wide = AnsiToWideString(command_line);
-        if (!EvaluateProcessStart(nullptr, wide.c_str())) {
-            return 32;
+    bool IsShowCommand(int command)
+    {
+        switch (command)
+        {
+        case SW_SHOW:
+        case SW_SHOWNORMAL:
+        case SW_MAXIMIZE: // 与 SW_SHOWMAXIMIZED 同值
+        case SW_MAX:      // 与 SW_SHOWDEFAULT 同值
+        case SW_SHOWNA:
+        case SW_SHOWNOACTIVATE:
+            return true;
+        default:
+            return false;
         }
     }
-    return TrueWinExec ? TrueWinExec(command_line, show_command) : 0;
-}
 
-// ---------------------------------------------------------------------------
-// 钩子链与输入钩子伪句柄
-// ---------------------------------------------------------------------------
+    BOOL WINAPI HookShowWindow(HWND window, int command)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR) &&
+            WindowIsBroadcastOrBlack(window))
+        {
+            const std::wstring title = GetWindowTitle(window);
+            if (IsShowCommand(command))
+            {
+                if (IsBroadcastTitle(title))
+                {
+                    InterlockedExchange(&g_is_gb_founded, 1);
+                }
+                SetLockState(window, true);
+            }
+            else if (command == SW_HIDE)
+            {
+                if (IsBroadcastTitle(title))
+                {
+                    InterlockedExchange(&g_is_gb_founded, 0);
+                }
+                SetLockState(window, false);
+                // 与上游窗口子类的 WM_SHOWWINDOW(FALSE) 一致：隐藏窗口下次允许改尺寸。
+                AddCanSizeWindow(window);
+            }
+            // 上游 ShowWindow 钩子在显示/隐藏时通知桌面立即 RunCk。
+            SendHostMessage(L"hkb:immck");
+        }
+        return TrueShowWindow ? TrueShowWindow(window, command) : FALSE;
+    }
 
-LRESULT CALLBACK GuardLowLevelMouseProc(int code, WPARAM wparam, LPARAM lparam) {
-    LRESULT result = TrueCallNextHookEx
-                         ? TrueCallNextHookEx(g_mouse_hook, code, wparam, lparam)
-                         : 0;
-    if (g_saved_mouse_proc != nullptr) {
-        g_saved_mouse_proc(code, wparam, lparam);
+    LONG WINAPI HookSetWindowLongW(HWND window, int index, LONG new_value)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        {
+            if (WindowIsBroadcastOrBlack(window))
+            {
+                return TrueSetWindowLongW ? TrueSetWindowLongW(window, index, new_value)
+                                          : 0;
+            }
+            if (IsIllegalWindow(window))
+            {
+                return GetWindowLongW(window, index);
+            }
+        }
+        return TrueSetWindowLongW ? TrueSetWindowLongW(window, index, new_value) : 0;
     }
-    return result;
-}
 
-LRESULT CALLBACK GuardLowLevelKeyboardProc(int code, WPARAM wparam,
-                                           LPARAM lparam) {
-    LRESULT result = TrueCallNextHookEx
-                         ? TrueCallNextHookEx(g_keyboard_hook, code, wparam, lparam)
-                         : 0;
-    if (g_saved_keyboard_proc != nullptr) {
-        g_saved_keyboard_proc(code, wparam, lparam);
+    LONG WINAPI HookSetWindowLongA(HWND window, int index, LONG new_value)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        {
+            if (WindowIsBroadcastOrBlack(window))
+            {
+                return TrueSetWindowLongA ? TrueSetWindowLongA(window, index, new_value)
+                                          : 0;
+            }
+            if (IsIllegalWindow(window))
+            {
+                return GetWindowLongA(window, index);
+            }
+        }
+        return TrueSetWindowLongA ? TrueSetWindowLongA(window, index, new_value) : 0;
     }
-    return result;
-}
 
-HHOOK InstallInputHook(int hook, HOOKPROC procedure, HINSTANCE module,
-                       DWORD thread, bool wide) {
-    HMODULE td_master = GetModuleHandleW(L"LibTDMaster.dll");
-    // 只有 LibTDMaster 发起的低速输入钩子才接管；null 或其它模块一律拒绝，
-    // 避免把普通进程自己的钩子也换成伪句柄。
-    if (td_master == nullptr || module != td_master) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return nullptr;
+    DWORD WINAPI HookSetClassLongW(HWND window, int index, LONG new_value)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_BLOCK_CLOSE) && index == GCL_STYLE &&
+            (new_value & CS_NOCLOSE) == CS_NOCLOSE)
+        {
+            return TrueSetClassLongW
+                       ? TrueSetClassLongW(window, index, new_value ^ CS_NOCLOSE)
+                       : 0;
+        }
+        return TrueSetClassLongW ? TrueSetClassLongW(window, index, new_value) : 0;
     }
-    if (hook == WH_KEYBOARD_LL) {
-        g_saved_keyboard_proc = procedure;
-        g_keyboard_hook =
-            wide ? (TrueSetWindowsHookExW
-                        ? TrueSetWindowsHookExW(hook, GuardLowLevelKeyboardProc,
-                                                module, thread)
-                        : nullptr)
-                 : (TrueSetWindowsHookExA
-                        ? TrueSetWindowsHookExA(hook, GuardLowLevelKeyboardProc,
-                                                module, thread)
-                        : nullptr);
-        return reinterpret_cast<HHOOK>(kPseudoKeyboardHook);
-    }
-    if (hook == WH_MOUSE_LL || hook == WH_MOUSE) {
-        g_saved_mouse_proc = procedure;
-        g_mouse_hook =
-            wide ? (TrueSetWindowsHookExW
-                        ? TrueSetWindowsHookExW(hook, GuardLowLevelMouseProc,
-                                                module, thread)
-                        : nullptr)
-                 : (TrueSetWindowsHookExA
-                        ? TrueSetWindowsHookExA(hook, GuardLowLevelMouseProc,
-                                                module, thread)
-                        : nullptr);
-        return reinterpret_cast<HHOOK>(kPseudoMouseHook);
-    }
-    return nullptr;
-}
 
-HHOOK WINAPI HookSetWindowsHookExW(int hook, HOOKPROC procedure,
-                                   HINSTANCE module, DWORD thread) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL)) {
-        if (hook == WH_CBT) {
+    DWORD WINAPI HookSetClassLongA(HWND window, int index, LONG new_value)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_BLOCK_CLOSE) && index == GCL_STYLE &&
+            (new_value & CS_NOCLOSE) == CS_NOCLOSE)
+        {
+            return TrueSetClassLongA
+                       ? TrueSetClassLongA(window, index, new_value ^ CS_NOCLOSE)
+                       : 0;
+        }
+        return TrueSetClassLongA ? TrueSetClassLongA(window, index, new_value) : 0;
+    }
+
+    BOOL WINAPI HookEnableMenuItem(HMENU menu, UINT item, UINT enable)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_BLOCK_CLOSE) && item == SC_CLOSE)
+        {
+            return 0;
+        }
+        return TrueEnableMenuItem ? TrueEnableMenuItem(menu, item, enable) : 0;
+    }
+
+    BOOL WINAPI HookBringWindowToTop(HWND window)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR) && IsIllegalWindow(window))
+        {
+            return TRUE;
+        }
+        return TrueBringWindowToTop ? TrueBringWindowToTop(window) : FALSE;
+    }
+
+    // ---------------------------------------------------------------------------
+    // 设备与文件钩子
+    // ---------------------------------------------------------------------------
+
+    bool IsBlockedDeviceName(const wchar_t* name)
+    {
+        if (name == nullptr)
+        {
+            return false;
+        }
+        return _wcsicmp(name, L"\\\\.\\TDKeybd") == 0 ||
+               _wcsicmp(name, L"\\\\.\\TDProcHook") == 0 ||
+               _wcsicmp(name, L"\\\\.\\TDNetFilter") == 0;
+    }
+
+    bool IsBlockedDeviceNameA(const char* name)
+    {
+        if (name == nullptr)
+        {
+            return false;
+        }
+        return _stricmp(name, "\\\\.\\TDKeybd") == 0 ||
+               _stricmp(name, "\\\\.\\TDProcHook") == 0 ||
+               _stricmp(name, "\\\\.\\TDNetFilter") == 0;
+    }
+
+    HANDLE WINAPI HookCreateFileW(LPCWSTR name, DWORD access, DWORD share,
+                                  LPSECURITY_ATTRIBUTES attributes, DWORD disposition,
+                                  DWORD flags, HANDLE template_file)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL) &&
+            IsBlockedDeviceName(name))
+        {
             SetLastError(ERROR_ACCESS_DENIED);
-            return nullptr;
+            return INVALID_HANDLE_VALUE;
         }
-        if (hook == WH_MOUSE_LL || hook == WH_MOUSE || hook == WH_KEYBOARD_LL) {
-            return InstallInputHook(hook, procedure, module, thread, true);
-        }
+        return TrueCreateFileW ? TrueCreateFileW(name, access, share, attributes,
+                                                 disposition, flags, template_file)
+                               : INVALID_HANDLE_VALUE;
     }
-    return TrueSetWindowsHookExW
-               ? TrueSetWindowsHookExW(hook, procedure, module, thread)
-               : nullptr;
-}
 
-HHOOK WINAPI HookSetWindowsHookExA(int hook, HOOKPROC procedure,
-                                   HINSTANCE module, DWORD thread) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL)) {
-        if (hook == WH_CBT) {
+    HANDLE WINAPI HookCreateFileA(LPCSTR name, DWORD access, DWORD share,
+                                  LPSECURITY_ATTRIBUTES attributes, DWORD disposition,
+                                  DWORD flags, HANDLE template_file)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL) &&
+            IsBlockedDeviceNameA(name))
+        {
             SetLastError(ERROR_ACCESS_DENIED);
-            return nullptr;
+            return INVALID_HANDLE_VALUE;
         }
-        if (hook == WH_MOUSE_LL || hook == WH_MOUSE || hook == WH_KEYBOARD_LL) {
-            return InstallInputHook(hook, procedure, module, thread, false);
+        return TrueCreateFileA ? TrueCreateFileA(name, access, share, attributes,
+                                                 disposition, flags, template_file)
+                               : INVALID_HANDLE_VALUE;
+    }
+
+    BOOL WINAPI HookDeviceIoControl(HANDLE device, DWORD code, LPVOID input,
+                                    DWORD input_size, LPVOID output, DWORD output_size,
+                                    LPDWORD returned, LPOVERLAPPED overlapped)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL) &&
+            device != INVALID_HANDLE_VALUE &&
+            (device == g_device_tdkeybd || device == g_device_tdprochook ||
+             device == g_device_tdnetfilter))
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            return FALSE;
         }
+        return TrueDeviceIoControl
+                   ? TrueDeviceIoControl(device, code, input, input_size, output,
+                                         output_size, returned, overlapped)
+                   : FALSE;
     }
-    return TrueSetWindowsHookExA
-               ? TrueSetWindowsHookExA(hook, procedure, module, thread)
-               : nullptr;
-}
 
-LRESULT WINAPI HookCallNextHookEx(HHOOK hook, int code, WPARAM wparam,
-                                  LPARAM lparam) {
-    const ULONG_PTR value = reinterpret_cast<ULONG_PTR>(hook);
-    if (value == kPseudoMouseHook || value == kPseudoKeyboardHook) {
-        return 0;
-    }
-    return TrueCallNextHookEx ? TrueCallNextHookEx(hook, code, wparam, lparam)
-                              : 0;
-}
+    // ---------------------------------------------------------------------------
+    // 关机与进程启动钩子
+    // ---------------------------------------------------------------------------
 
-BOOL WINAPI HookUnhookWindowsHookEx(HHOOK hook) {
-    const ULONG_PTR value = reinterpret_cast<ULONG_PTR>(hook);
-    if (value == kPseudoMouseHook) {
-        if (g_mouse_hook != nullptr && TrueUnhookWindowsHookEx != nullptr) {
-            TrueUnhookWindowsHookEx(g_mouse_hook);
+    BOOL WINAPI HookExitWindowsEx(UINT flags, DWORD reason)
+    {
+        if (!g_installed)
+        {
+            return TrueExitWindowsEx ? TrueExitWindowsEx(flags, reason) : FALSE;
         }
-        g_mouse_hook = nullptr;
-        g_saved_mouse_proc = nullptr;
-        return TRUE;
-    }
-    if (value == kPseudoKeyboardHook) {
-        if (g_keyboard_hook != nullptr && TrueUnhookWindowsHookEx != nullptr) {
-            TrueUnhookWindowsHookEx(g_keyboard_hook);
+        // 上游 hkExitWindowsEx：不看 BandAll/AllowAll，关机、重启、注销都直接
+        // 弹一次是/否确认。
+        const wchar_t* action = L"注销您的计算机";
+        if ((flags & EWX_POWEROFF) == EWX_POWEROFF)
+        {
+            action = L"关闭您的计算机";
         }
-        g_keyboard_hook = nullptr;
-        g_saved_keyboard_proc = nullptr;
-        return TRUE;
-    }
-    return TrueUnhookWindowsHookEx ? TrueUnhookWindowsHookEx(hook) : FALSE;
-}
-
-// ---------------------------------------------------------------------------
-// 桌面、显示与过滤驱动钩子
-// ---------------------------------------------------------------------------
-
-HWND WINAPI HookGetForegroundWindow() {
-    // 与上游 allowMonitor 对齐：只有反监视策略开启时才隐藏前台窗口。
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR) &&
-        !SessionAllowsAll()) {
-        return nullptr;
-    }
-    return TrueGetForegroundWindow ? TrueGetForegroundWindow() : nullptr;
-}
-
-HDESK WINAPI HookOpenInputDesktop(DWORD flags, BOOL inherit,
-                                  ACCESS_MASK access) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
+        else if ((flags & EWX_REBOOT) == EWX_REBOOT)
+        {
+            action = L"重启您的计算机";
+        }
+        wchar_t text[96] = {};
+        swprintf_s(text, L"极域电子教室试图%s，是否允许极域继续操作？", action);
+        if (MessageBoxW(nullptr, text, L"JiYu Killer 防护警告",
+                        MB_ICONEXCLAMATION | MB_YESNO | MB_TOPMOST) == IDYES)
+        {
+            return TrueExitWindowsEx ? TrueExitWindowsEx(flags, reason) : FALSE;
+        }
         SetLastError(ERROR_ACCESS_DENIED);
-        return nullptr;
-    }
-    return TrueOpenInputDesktop
-               ? TrueOpenInputDesktop(flags, inherit, access)
-               : nullptr;
-}
-
-HDESK WINAPI HookOpenDesktopA(LPCSTR name, DWORD flags, BOOL inherit,
-                              ACCESS_MASK access) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return nullptr;
-    }
-    return TrueOpenDesktopA ? TrueOpenDesktopA(name, flags, inherit, access)
-                            : nullptr;
-}
-
-LONG WINAPI HookChangeDisplaySettingsW(DEVMODEW* mode, DWORD flags) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
-        return DISP_CHANGE_SUCCESSFUL;
-    }
-    return TrueChangeDisplaySettingsW
-               ? TrueChangeDisplaySettingsW(mode, flags)
-               : DISP_CHANGE_FAILED;
-}
-
-int __cdecl HookEncodeToJPEGBuffer(int a1, int a2, int a3, int a4, int a5,
-                                   DWORD* a6, int a7, int a8, int a9) {
-    if (HasFlag(JIYU_GUARD_ANTI_MONITOR)) {
         return FALSE;
     }
-    return TrueEncodeToJPEGBuffer
-               ? TrueEncodeToJPEGBuffer(a1, a2, a3, a4, a5, a6, a7, a8, a9)
-               : FALSE;
-}
 
-HRESULT WINAPI HookFilterConnectCommunicationPort(
-    LPCWSTR port_name, DWORD options, LPCVOID context, WORD context_size,
-    LPSECURITY_ATTRIBUTES security, HANDLE* port) {
-    if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL) &&
-        port_name != nullptr && _wcsicmp(port_name, L"\\TDFileFilterPort") == 0) {
-        return S_FALSE;
-    }
-    return TrueFilterConnectCommunicationPort
-               ? TrueFilterConnectCommunicationPort(port_name, options, context,
-                                                    context_size, security, port)
-               : E_FAIL;
-}
-
-// ---------------------------------------------------------------------------
-// 安装/卸载
-// ---------------------------------------------------------------------------
-
-HWND CreateFakeDesktop() {
-    return CreateWindowExW(0, L"STATIC", L"JiyuGuardFakeDesktop", WS_POPUP, 0, 0,
-                           1, 1, nullptr, nullptr, nullptr, nullptr);
-}
-
-void OpenProtectedDeviceHandles() {
-    if (g_device_tdkeybd == INVALID_HANDLE_VALUE) {
-        g_device_tdkeybd = CreateFileW(
-            L"\\\\.\\TDKeybd", GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL, nullptr);
-    }
-    if (g_device_tdprochook == INVALID_HANDLE_VALUE) {
-        g_device_tdprochook = CreateFileW(
-            L"\\\\.\\TDProcHook", GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL, nullptr);
-    }
-    if (g_device_tdnetfilter == INVALID_HANDLE_VALUE) {
-        g_device_tdnetfilter = CreateFileW(
-            L"\\\\.\\TDNetFilter", GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL, nullptr);
-    }
-}
-
-void CloseProtectedDeviceHandles() {
-    if (g_device_tdkeybd != INVALID_HANDLE_VALUE) {
-        CloseHandle(g_device_tdkeybd);
-        g_device_tdkeybd = INVALID_HANDLE_VALUE;
-    }
-    if (g_device_tdprochook != INVALID_HANDLE_VALUE) {
-        CloseHandle(g_device_tdprochook);
-        g_device_tdprochook = INVALID_HANDLE_VALUE;
-    }
-    if (g_device_tdnetfilter != INVALID_HANDLE_VALUE) {
-        CloseHandle(g_device_tdnetfilter);
-        g_device_tdnetfilter = INVALID_HANDLE_VALUE;
-    }
-}
-
-uint64_t g_hooked = 0;
-
-bool HookOne(PVOID* target, PVOID hook, uint64_t bit) {
-    if (*target == nullptr) {
-        return false;
-    }
-    if (!Mhook_SetHook(target, hook)) {
-        return false;
-    }
-    g_hooked |= bit;
-    return true;
-}
-
-bool HookAll() {
-    TrueGetDesktopWindow = reinterpret_cast<GetDesktopWindowFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDesktopWindow"));
-    TrueGetWindowDC = reinterpret_cast<GetWindowDCFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowDC"));
-    TrueCreateDCW = reinterpret_cast<CreateDCWFn>(
-        GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "CreateDCW"));
-    TrueSetWindowsHookExW = reinterpret_cast<SetWindowsHookExWFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowsHookExW"));
-    TrueSetWindowsHookExA = reinterpret_cast<SetWindowsHookExAFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowsHookExA"));
-    TrueCallNextHookEx = reinterpret_cast<CallNextHookExFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "CallNextHookEx"));
-    TrueUnhookWindowsHookEx = reinterpret_cast<UnhookWindowsHookExFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "UnhookWindowsHookEx"));
-    TrueSendInput = reinterpret_cast<SendInputFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SendInput"));
-    TrueMouseEvent = reinterpret_cast<MouseEventFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "mouse_event"));
-    TrueTerminateProcess = reinterpret_cast<TerminateProcessFn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "TerminateProcess"));
-    TruePostMessageW = reinterpret_cast<PostMessageWFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "PostMessageW"));
-    TrueSendMessageW = reinterpret_cast<SendMessageWFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SendMessageW"));
-    TrueCreateProcessW = reinterpret_cast<CreateProcessWFn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateProcessW"));
-    TrueCreateProcessA = reinterpret_cast<CreateProcessAFn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateProcessA"));
-    TrueWinExec = reinterpret_cast<WinExecFn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "WinExec"));
-    TrueSetForegroundWindow = reinterpret_cast<SetForegroundWindowFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetForegroundWindow"));
-    TrueSetWindowPos = reinterpret_cast<SetWindowPosFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowPos"));
-    TrueDeferWindowPos = reinterpret_cast<DeferWindowPosFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "DeferWindowPos"));
-    TrueMoveWindow = reinterpret_cast<MoveWindowFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "MoveWindow"));
-    TrueShowWindow = reinterpret_cast<ShowWindowFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "ShowWindow"));
-    TrueSetWindowLongW = reinterpret_cast<SetWindowLongWFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowLongW"));
-    TrueSetWindowLongA = reinterpret_cast<SetWindowLongAFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowLongA"));
-    TrueSetClassLongW = reinterpret_cast<SetClassLongWFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetClassLongW"));
-    TrueSetClassLongA = reinterpret_cast<SetClassLongAFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetClassLongA"));
-    TrueBringWindowToTop = reinterpret_cast<BringWindowToTopFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "BringWindowToTop"));
-    TrueCreateFileW = reinterpret_cast<CreateFileWFn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateFileW"));
-    TrueCreateFileA = reinterpret_cast<CreateFileAFn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateFileA"));
-    TrueDeviceIoControl = reinterpret_cast<DeviceIoControlFn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "DeviceIoControl"));
-    TrueExitWindowsEx = reinterpret_cast<ExitWindowsExFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "ExitWindowsEx"));
-    TrueGetForegroundWindow = reinterpret_cast<GetForegroundWindowFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetForegroundWindow"));
-    TrueEnableMenuItem = reinterpret_cast<EnableMenuItemFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "EnableMenuItem"));
-    TrueOpenInputDesktop = reinterpret_cast<OpenInputDesktopFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "OpenInputDesktop"));
-    TrueOpenDesktopA = reinterpret_cast<OpenDesktopAFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "OpenDesktopA"));
-    TrueChangeDisplaySettingsW = reinterpret_cast<ChangeDisplaySettingsWFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "ChangeDisplaySettingsW"));
-
-    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
-    if (dwm != nullptr) {
-        TrueDwmEnableComposition = reinterpret_cast<DwmEnableCompositionFn>(
-            GetProcAddress(dwm, "DwmEnableComposition"));
-    }
-    g_libjpeg_module = LoadLibraryW(L"LibJPEG20.dll");
-    if (g_libjpeg_module != nullptr) {
-        TrueEncodeToJPEGBuffer = reinterpret_cast<EncodeToJPEGBufferFn>(
-            GetProcAddress(g_libjpeg_module, "EncodeToJPEGBuffer"));
-    }
-    g_fltlib_module = LoadLibraryW(L"FltLib.dll");
-    if (g_fltlib_module != nullptr) {
-        TrueFilterConnectCommunicationPort =
-            reinterpret_cast<FilterConnectCommunicationPortFn>(
-                GetProcAddress(g_fltlib_module,
-                               "FilterConnectCommunicationPort"));
-    }
-
-    bool ok = true;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueGetDesktopWindow),
-                 reinterpret_cast<PVOID>(HookGetDesktopWindow), 1ull << 0) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueGetWindowDC),
-                 reinterpret_cast<PVOID>(HookGetWindowDC), 1ull << 1) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateDCW),
-                 reinterpret_cast<PVOID>(HookCreateDCW), 1ull << 2) && ok;
-    if (TrueDwmEnableComposition != nullptr) {
-        // 新版 Windows 可能已移除 DwmEnableComposition，缺这一项不算失败。
-        HookOne(reinterpret_cast<PVOID*>(&TrueDwmEnableComposition),
-                reinterpret_cast<PVOID>(HookDwmEnableComposition), 1ull << 3);
-    }
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW),
-                 reinterpret_cast<PVOID>(HookSetWindowsHookExW), 1ull << 4) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExA),
-                 reinterpret_cast<PVOID>(HookSetWindowsHookExA), 1ull << 5) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueSendInput),
-                 reinterpret_cast<PVOID>(HookSendInput), 1ull << 6) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueMouseEvent),
-                 reinterpret_cast<PVOID>(HookMouseEvent), 1ull << 7) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueTerminateProcess),
-                 reinterpret_cast<PVOID>(HookTerminateProcess), 1ull << 8) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TruePostMessageW),
-                 reinterpret_cast<PVOID>(HookPostMessageW), 1ull << 9) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueSendMessageW),
-                 reinterpret_cast<PVOID>(HookSendMessageW), 1ull << 10) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateProcessW),
-                 reinterpret_cast<PVOID>(HookCreateProcessW), 1ull << 11) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateProcessA),
-                 reinterpret_cast<PVOID>(HookCreateProcessA), 1ull << 12) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueWinExec),
-                 reinterpret_cast<PVOID>(HookWinExec), 1ull << 13) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetForegroundWindow),
-                 reinterpret_cast<PVOID>(HookSetForegroundWindow), 1ull << 14) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowPos),
-                 reinterpret_cast<PVOID>(HookSetWindowPos), 1ull << 15) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueDeferWindowPos),
-                 reinterpret_cast<PVOID>(HookDeferWindowPos), 1ull << 16) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueMoveWindow),
-                 reinterpret_cast<PVOID>(HookMoveWindow), 1ull << 17) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueShowWindow),
-                 reinterpret_cast<PVOID>(HookShowWindow), 1ull << 18) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowLongW),
-                 reinterpret_cast<PVOID>(HookSetWindowLongW), 1ull << 19) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowLongA),
-                 reinterpret_cast<PVOID>(HookSetWindowLongA), 1ull << 20) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetClassLongW),
-                 reinterpret_cast<PVOID>(HookSetClassLongW), 1ull << 21) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetClassLongA),
-                 reinterpret_cast<PVOID>(HookSetClassLongA), 1ull << 22) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueEnableMenuItem),
-                 reinterpret_cast<PVOID>(HookEnableMenuItem), 1ull << 23) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueBringWindowToTop),
-                 reinterpret_cast<PVOID>(HookBringWindowToTop), 1ull << 24) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateFileW),
-                 reinterpret_cast<PVOID>(HookCreateFileW), 1ull << 25) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateFileA),
-                 reinterpret_cast<PVOID>(HookCreateFileA), 1ull << 26) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueDeviceIoControl),
-                 reinterpret_cast<PVOID>(HookDeviceIoControl), 1ull << 27) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueExitWindowsEx),
-                 reinterpret_cast<PVOID>(HookExitWindowsEx), 1ull << 28) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueCallNextHookEx),
-                 reinterpret_cast<PVOID>(HookCallNextHookEx), 1ull << 29) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueUnhookWindowsHookEx),
-                 reinterpret_cast<PVOID>(HookUnhookWindowsHookEx), 1ull << 30) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueGetForegroundWindow),
-                 reinterpret_cast<PVOID>(HookGetForegroundWindow), 1ull << 31) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueOpenInputDesktop),
-                 reinterpret_cast<PVOID>(HookOpenInputDesktop), 1ull << 32) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueOpenDesktopA),
-                 reinterpret_cast<PVOID>(HookOpenDesktopA), 1ull << 33) && ok;
-    ok = HookOne(reinterpret_cast<PVOID*>(&TrueChangeDisplaySettingsW),
-                 reinterpret_cast<PVOID>(HookChangeDisplaySettingsW), 1ull << 34) && ok;
-    if (TrueEncodeToJPEGBuffer != nullptr) {
-        HookOne(reinterpret_cast<PVOID*>(&TrueEncodeToJPEGBuffer),
-                reinterpret_cast<PVOID>(HookEncodeToJPEGBuffer), 1ull << 35);
-    }
-    if (TrueFilterConnectCommunicationPort != nullptr) {
-        HookOne(reinterpret_cast<PVOID*>(&TrueFilterConnectCommunicationPort),
-                reinterpret_cast<PVOID>(HookFilterConnectCommunicationPort),
-                1ull << 36);
-    }
-    return ok;
-}
-
-void UnhookAll() {
-    for (int bit = 0; bit <= 36; ++bit) {
-        if ((g_hooked & (1ull << bit)) == 0) {
-            continue;
+    BOOL WINAPI HookCreateProcessW(LPCWSTR application, LPWSTR command_line,
+                                   LPSECURITY_ATTRIBUTES process_attributes,
+                                   LPSECURITY_ATTRIBUTES thread_attributes,
+                                   BOOL inherit_handles, DWORD creation_flags,
+                                   LPVOID environment, LPCWSTR current_directory,
+                                   LPSTARTUPINFOW startup_info,
+                                   LPPROCESS_INFORMATION process_information)
+    {
+        if (g_installed && !EvaluateProcessStart(application, command_line))
+        {
+            // 上游约定：拒绝启动时返回 TRUE，避免极域重试弹框。
+            return TRUE;
         }
-        switch (bit) {
-        case 0: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueGetDesktopWindow)); break;
-        case 1: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueGetWindowDC)); break;
-        case 2: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateDCW)); break;
-        case 3: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueDwmEnableComposition)); break;
-        case 4: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW)); break;
-        case 5: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExA)); break;
-        case 6: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSendInput)); break;
-        case 7: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueMouseEvent)); break;
-        case 8: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueTerminateProcess)); break;
-        case 9: Mhook_Unhook(reinterpret_cast<PVOID*>(&TruePostMessageW)); break;
-        case 10: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSendMessageW)); break;
-        case 11: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateProcessW)); break;
-        case 12: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateProcessA)); break;
-        case 13: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueWinExec)); break;
-        case 14: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetForegroundWindow)); break;
-        case 15: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowPos)); break;
-        case 16: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueDeferWindowPos)); break;
-        case 17: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueMoveWindow)); break;
-        case 18: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueShowWindow)); break;
-        case 19: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW)); break;
-        case 20: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongA)); break;
-        case 21: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetClassLongW)); break;
-        case 22: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetClassLongA)); break;
-        case 23: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueEnableMenuItem)); break;
-        case 24: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueBringWindowToTop)); break;
-        case 25: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateFileW)); break;
-        case 26: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateFileA)); break;
-        case 27: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueDeviceIoControl)); break;
-        case 28: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueExitWindowsEx)); break;
-        case 29: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCallNextHookEx)); break;
-        case 30: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueUnhookWindowsHookEx)); break;
-        case 31: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueGetForegroundWindow)); break;
-        case 32: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueOpenInputDesktop)); break;
-        case 33: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueOpenDesktopA)); break;
-        case 34: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueChangeDisplaySettingsW)); break;
-        case 35: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueEncodeToJPEGBuffer)); break;
-        case 36: Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueFilterConnectCommunicationPort)); break;
-        default: break;
+        return TrueCreateProcessW
+                   ? TrueCreateProcessW(application, command_line, process_attributes,
+                                        thread_attributes, inherit_handles,
+                                        creation_flags, environment, current_directory,
+                                        startup_info, process_information)
+                   : FALSE;
+    }
+
+    BOOL WINAPI HookCreateProcessA(LPCSTR application, LPSTR command_line,
+                                   LPSECURITY_ATTRIBUTES process_attributes,
+                                   LPSECURITY_ATTRIBUTES thread_attributes,
+                                   BOOL inherit_handles, DWORD creation_flags,
+                                   LPVOID environment, LPCSTR current_directory,
+                                   LPSTARTUPINFOA startup_info,
+                                   LPPROCESS_INFORMATION process_information)
+    {
+        if (g_installed)
+        {
+            const std::wstring wide_application = AnsiToWideString(application);
+            const std::wstring wide_command = AnsiToWideString(command_line);
+            if (!EvaluateProcessStart(
+                    wide_application.empty() ? nullptr : wide_application.c_str(),
+                    wide_command.empty() ? nullptr : wide_command.c_str()))
+            {
+                return TRUE;
+            }
+        }
+        return TrueCreateProcessA
+                   ? TrueCreateProcessA(application, command_line, process_attributes,
+                                        thread_attributes, inherit_handles,
+                                        creation_flags, environment, current_directory,
+                                        startup_info, process_information)
+                   : FALSE;
+    }
+
+    UINT WINAPI HookWinExec(LPCSTR command_line, UINT show_command)
+    {
+        if (g_installed)
+        {
+            const std::wstring wide = AnsiToWideString(command_line);
+            if (!EvaluateProcessStart(nullptr, wide.c_str()))
+            {
+                return 32;
+            }
+        }
+        return TrueWinExec ? TrueWinExec(command_line, show_command) : 0;
+    }
+
+    // ---------------------------------------------------------------------------
+    // 钩子链与输入钩子伪句柄
+    // ---------------------------------------------------------------------------
+
+    LRESULT CALLBACK GuardLowLevelMouseProc(int code, WPARAM wparam, LPARAM lparam)
+    {
+        LRESULT result = TrueCallNextHookEx
+                             ? TrueCallNextHookEx(g_mouse_hook, code, wparam, lparam)
+                             : 0;
+        if (g_saved_mouse_proc != nullptr)
+        {
+            g_saved_mouse_proc(code, wparam, lparam);
+        }
+        return result;
+    }
+
+    LRESULT CALLBACK GuardLowLevelKeyboardProc(int code, WPARAM wparam, LPARAM lparam)
+    {
+        LRESULT result = TrueCallNextHookEx
+                             ? TrueCallNextHookEx(g_keyboard_hook, code, wparam, lparam)
+                             : 0;
+        if (g_saved_keyboard_proc != nullptr)
+        {
+            g_saved_keyboard_proc(code, wparam, lparam);
+        }
+        return result;
+    }
+
+    HHOOK InstallInputHook(int hook, HOOKPROC procedure, HINSTANCE module, DWORD thread,
+                           bool wide)
+    {
+        HMODULE td_master = GetModuleHandleW(L"LibTDMaster.dll");
+        // 只有 LibTDMaster 发起的低速输入钩子才接管；null 或其它模块一律拒绝，
+        // 避免把普通进程自己的钩子也换成伪句柄。
+        if (td_master == nullptr || module != td_master)
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            return nullptr;
+        }
+        if (hook == WH_KEYBOARD_LL)
+        {
+            g_saved_keyboard_proc = procedure;
+            g_keyboard_hook =
+                wide ? (TrueSetWindowsHookExW
+                            ? TrueSetWindowsHookExW(hook, GuardLowLevelKeyboardProc,
+                                                    module, thread)
+                            : nullptr)
+                     : (TrueSetWindowsHookExA
+                            ? TrueSetWindowsHookExA(hook, GuardLowLevelKeyboardProc,
+                                                    module, thread)
+                            : nullptr);
+            return reinterpret_cast<HHOOK>(kPseudoKeyboardHook);
+        }
+        if (hook == WH_MOUSE_LL || hook == WH_MOUSE)
+        {
+            g_saved_mouse_proc = procedure;
+            g_mouse_hook =
+                wide ? (TrueSetWindowsHookExW
+                            ? TrueSetWindowsHookExW(hook, GuardLowLevelMouseProc,
+                                                    module, thread)
+                            : nullptr)
+                     : (TrueSetWindowsHookExA
+                            ? TrueSetWindowsHookExA(hook, GuardLowLevelMouseProc,
+                                                    module, thread)
+                            : nullptr);
+            return reinterpret_cast<HHOOK>(kPseudoMouseHook);
+        }
+        return nullptr;
+    }
+
+    HHOOK WINAPI HookSetWindowsHookExW(int hook, HOOKPROC procedure, HINSTANCE module,
+                                       DWORD thread)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL))
+        {
+            if (hook == WH_CBT)
+            {
+                SetLastError(ERROR_ACCESS_DENIED);
+                return nullptr;
+            }
+            if (hook == WH_MOUSE_LL || hook == WH_MOUSE || hook == WH_KEYBOARD_LL)
+            {
+                return InstallInputHook(hook, procedure, module, thread, true);
+            }
+        }
+        return TrueSetWindowsHookExW
+                   ? TrueSetWindowsHookExW(hook, procedure, module, thread)
+                   : nullptr;
+    }
+
+    HHOOK WINAPI HookSetWindowsHookExA(int hook, HOOKPROC procedure, HINSTANCE module,
+                                       DWORD thread)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL))
+        {
+            if (hook == WH_CBT)
+            {
+                SetLastError(ERROR_ACCESS_DENIED);
+                return nullptr;
+            }
+            if (hook == WH_MOUSE_LL || hook == WH_MOUSE || hook == WH_KEYBOARD_LL)
+            {
+                return InstallInputHook(hook, procedure, module, thread, false);
+            }
+        }
+        return TrueSetWindowsHookExA
+                   ? TrueSetWindowsHookExA(hook, procedure, module, thread)
+                   : nullptr;
+    }
+
+    LRESULT WINAPI HookCallNextHookEx(HHOOK hook, int code, WPARAM wparam,
+                                      LPARAM lparam)
+    {
+        const ULONG_PTR value = reinterpret_cast<ULONG_PTR>(hook);
+        if (value == kPseudoMouseHook || value == kPseudoKeyboardHook)
+        {
+            return 0;
+        }
+        return TrueCallNextHookEx ? TrueCallNextHookEx(hook, code, wparam, lparam) : 0;
+    }
+
+    BOOL WINAPI HookUnhookWindowsHookEx(HHOOK hook)
+    {
+        const ULONG_PTR value = reinterpret_cast<ULONG_PTR>(hook);
+        if (value == kPseudoMouseHook)
+        {
+            if (g_mouse_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
+            {
+                TrueUnhookWindowsHookEx(g_mouse_hook);
+            }
+            g_mouse_hook = nullptr;
+            g_saved_mouse_proc = nullptr;
+            return TRUE;
+        }
+        if (value == kPseudoKeyboardHook)
+        {
+            if (g_keyboard_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
+            {
+                TrueUnhookWindowsHookEx(g_keyboard_hook);
+            }
+            g_keyboard_hook = nullptr;
+            g_saved_keyboard_proc = nullptr;
+            return TRUE;
+        }
+        return TrueUnhookWindowsHookEx ? TrueUnhookWindowsHookEx(hook) : FALSE;
+    }
+
+    // ---------------------------------------------------------------------------
+    // 桌面、显示与过滤驱动钩子
+    // ---------------------------------------------------------------------------
+
+    HWND WINAPI HookGetForegroundWindow()
+    {
+        // 与上游 allowMonitor 对齐：只有反监视策略开启时才隐藏前台窗口。
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR) && !SessionAllowsAll())
+        {
+            return nullptr;
+        }
+        return TrueGetForegroundWindow ? TrueGetForegroundWindow() : nullptr;
+    }
+
+    HDESK WINAPI HookOpenInputDesktop(DWORD flags, BOOL inherit, ACCESS_MASK access)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            return nullptr;
+        }
+        return TrueOpenInputDesktop ? TrueOpenInputDesktop(flags, inherit, access)
+                                    : nullptr;
+    }
+
+    HDESK WINAPI HookOpenDesktopA(LPCSTR name, DWORD flags, BOOL inherit,
+                                  ACCESS_MASK access)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        {
+            SetLastError(ERROR_ACCESS_DENIED);
+            return nullptr;
+        }
+        return TrueOpenDesktopA ? TrueOpenDesktopA(name, flags, inherit, access)
+                                : nullptr;
+    }
+
+    LONG WINAPI HookChangeDisplaySettingsW(DEVMODEW* mode, DWORD flags)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        {
+            return DISP_CHANGE_SUCCESSFUL;
+        }
+        return TrueChangeDisplaySettingsW ? TrueChangeDisplaySettingsW(mode, flags)
+                                          : DISP_CHANGE_FAILED;
+    }
+
+    int __cdecl HookEncodeToJPEGBuffer(int a1, int a2, int a3, int a4, int a5,
+                                       DWORD* a6, int a7, int a8, int a9)
+    {
+        if (HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        {
+            return FALSE;
+        }
+        return TrueEncodeToJPEGBuffer
+                   ? TrueEncodeToJPEGBuffer(a1, a2, a3, a4, a5, a6, a7, a8, a9)
+                   : FALSE;
+    }
+
+    HRESULT WINAPI HookFilterConnectCommunicationPort(LPCWSTR port_name, DWORD options,
+                                                      LPCVOID context,
+                                                      WORD context_size,
+                                                      LPSECURITY_ATTRIBUTES security,
+                                                      HANDLE* port)
+    {
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL) && port_name != nullptr &&
+            _wcsicmp(port_name, L"\\TDFileFilterPort") == 0)
+        {
+            return S_FALSE;
+        }
+        return TrueFilterConnectCommunicationPort
+                   ? TrueFilterConnectCommunicationPort(port_name, options, context,
+                                                        context_size, security, port)
+                   : E_FAIL;
+    }
+
+    // ---------------------------------------------------------------------------
+    // 安装/卸载
+    // ---------------------------------------------------------------------------
+
+    HWND CreateFakeDesktop()
+    {
+        return CreateWindowExW(0, L"STATIC", L"JiyuGuardFakeDesktop", WS_POPUP, 0, 0, 1,
+                               1, nullptr, nullptr, nullptr, nullptr);
+    }
+
+    void OpenProtectedDeviceHandles()
+    {
+        if (g_device_tdkeybd == INVALID_HANDLE_VALUE)
+        {
+            g_device_tdkeybd =
+                CreateFileW(L"\\\\.\\TDKeybd", GENERIC_READ | GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
+        }
+        if (g_device_tdprochook == INVALID_HANDLE_VALUE)
+        {
+            g_device_tdprochook =
+                CreateFileW(L"\\\\.\\TDProcHook", GENERIC_READ | GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
+        }
+        if (g_device_tdnetfilter == INVALID_HANDLE_VALUE)
+        {
+            g_device_tdnetfilter =
+                CreateFileW(L"\\\\.\\TDNetFilter", GENERIC_READ | GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
         }
     }
-    g_hooked = 0;
-}
 
-void EnsureLocks() {
-    if (!g_window_lock_ready) {
-        InitializeCriticalSection(&g_window_lock);
-        g_window_lock_ready = true;
+    void CloseProtectedDeviceHandles()
+    {
+        if (g_device_tdkeybd != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(g_device_tdkeybd);
+            g_device_tdkeybd = INVALID_HANDLE_VALUE;
+        }
+        if (g_device_tdprochook != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(g_device_tdprochook);
+            g_device_tdprochook = INVALID_HANDLE_VALUE;
+        }
+        if (g_device_tdnetfilter != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(g_device_tdnetfilter);
+            g_device_tdnetfilter = INVALID_HANDLE_VALUE;
+        }
     }
-    if (!g_whitelist_lock_ready) {
-        InitializeCriticalSection(&g_whitelist_lock);
-        g_whitelist_lock_ready = true;
-    }
-    if (!g_confirm_lock_ready) {
-        InitializeCriticalSection(&g_confirm_lock);
-        g_confirm_lock_ready = true;
-    }
-}
 
-}  // namespace
+    uint64_t g_hooked = 0;
+
+    bool HookOne(PVOID* target, PVOID hook, uint64_t bit)
+    {
+        if (*target == nullptr)
+        {
+            return false;
+        }
+        if (!Mhook_SetHook(target, hook))
+        {
+            return false;
+        }
+        g_hooked |= bit;
+        return true;
+    }
+
+    bool HookAll()
+    {
+        TrueGetDesktopWindow = reinterpret_cast<GetDesktopWindowFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDesktopWindow"));
+        TrueGetWindowDC = reinterpret_cast<GetWindowDCFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowDC"));
+        TrueCreateDCW = reinterpret_cast<CreateDCWFn>(
+            GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "CreateDCW"));
+        TrueSetWindowsHookExW = reinterpret_cast<SetWindowsHookExWFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowsHookExW"));
+        TrueSetWindowsHookExA = reinterpret_cast<SetWindowsHookExAFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowsHookExA"));
+        TrueCallNextHookEx = reinterpret_cast<CallNextHookExFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "CallNextHookEx"));
+        TrueUnhookWindowsHookEx = reinterpret_cast<UnhookWindowsHookExFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "UnhookWindowsHookEx"));
+        TrueSendInput = reinterpret_cast<SendInputFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SendInput"));
+        TrueMouseEvent = reinterpret_cast<MouseEventFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "mouse_event"));
+        TrueTerminateProcess = reinterpret_cast<TerminateProcessFn>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "TerminateProcess"));
+        TruePostMessageW = reinterpret_cast<PostMessageWFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "PostMessageW"));
+        TrueSendMessageW = reinterpret_cast<SendMessageWFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SendMessageW"));
+        TrueCreateProcessW = reinterpret_cast<CreateProcessWFn>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateProcessW"));
+        TrueCreateProcessA = reinterpret_cast<CreateProcessAFn>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateProcessA"));
+        TrueWinExec = reinterpret_cast<WinExecFn>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "WinExec"));
+        TrueSetForegroundWindow = reinterpret_cast<SetForegroundWindowFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetForegroundWindow"));
+        TrueSetWindowPos = reinterpret_cast<SetWindowPosFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowPos"));
+        TrueDeferWindowPos = reinterpret_cast<DeferWindowPosFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "DeferWindowPos"));
+        TrueMoveWindow = reinterpret_cast<MoveWindowFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "MoveWindow"));
+        TrueShowWindow = reinterpret_cast<ShowWindowFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "ShowWindow"));
+        TrueSetWindowLongW = reinterpret_cast<SetWindowLongWFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowLongW"));
+        TrueSetWindowLongA = reinterpret_cast<SetWindowLongAFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowLongA"));
+        TrueSetClassLongW = reinterpret_cast<SetClassLongWFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetClassLongW"));
+        TrueSetClassLongA = reinterpret_cast<SetClassLongAFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetClassLongA"));
+        TrueBringWindowToTop = reinterpret_cast<BringWindowToTopFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "BringWindowToTop"));
+        TrueCreateFileW = reinterpret_cast<CreateFileWFn>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateFileW"));
+        TrueCreateFileA = reinterpret_cast<CreateFileAFn>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateFileA"));
+        TrueDeviceIoControl = reinterpret_cast<DeviceIoControlFn>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "DeviceIoControl"));
+        TrueExitWindowsEx = reinterpret_cast<ExitWindowsExFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "ExitWindowsEx"));
+        TrueGetForegroundWindow = reinterpret_cast<GetForegroundWindowFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetForegroundWindow"));
+        TrueEnableMenuItem = reinterpret_cast<EnableMenuItemFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "EnableMenuItem"));
+        TrueOpenInputDesktop = reinterpret_cast<OpenInputDesktopFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "OpenInputDesktop"));
+        TrueOpenDesktopA = reinterpret_cast<OpenDesktopAFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "OpenDesktopA"));
+        TrueChangeDisplaySettingsW = reinterpret_cast<ChangeDisplaySettingsWFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "ChangeDisplaySettingsW"));
+
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm != nullptr)
+        {
+            TrueDwmEnableComposition = reinterpret_cast<DwmEnableCompositionFn>(
+                GetProcAddress(dwm, "DwmEnableComposition"));
+        }
+        g_libjpeg_module = LoadLibraryW(L"LibJPEG20.dll");
+        if (g_libjpeg_module != nullptr)
+        {
+            TrueEncodeToJPEGBuffer = reinterpret_cast<EncodeToJPEGBufferFn>(
+                GetProcAddress(g_libjpeg_module, "EncodeToJPEGBuffer"));
+        }
+        g_fltlib_module = LoadLibraryW(L"FltLib.dll");
+        if (g_fltlib_module != nullptr)
+        {
+            TrueFilterConnectCommunicationPort =
+                reinterpret_cast<FilterConnectCommunicationPortFn>(
+                    GetProcAddress(g_fltlib_module, "FilterConnectCommunicationPort"));
+        }
+
+        bool ok = true;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueGetDesktopWindow),
+                     reinterpret_cast<PVOID>(HookGetDesktopWindow), 1ull << 0) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueGetWindowDC),
+                     reinterpret_cast<PVOID>(HookGetWindowDC), 1ull << 1) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateDCW),
+                     reinterpret_cast<PVOID>(HookCreateDCW), 1ull << 2) &&
+             ok;
+        if (TrueDwmEnableComposition != nullptr)
+        {
+            // 新版 Windows 可能已移除 DwmEnableComposition，缺这一项不算失败。
+            HookOne(reinterpret_cast<PVOID*>(&TrueDwmEnableComposition),
+                    reinterpret_cast<PVOID>(HookDwmEnableComposition), 1ull << 3);
+        }
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW),
+                     reinterpret_cast<PVOID>(HookSetWindowsHookExW), 1ull << 4) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExA),
+                     reinterpret_cast<PVOID>(HookSetWindowsHookExA), 1ull << 5) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueSendInput),
+                     reinterpret_cast<PVOID>(HookSendInput), 1ull << 6) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueMouseEvent),
+                     reinterpret_cast<PVOID>(HookMouseEvent), 1ull << 7) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueTerminateProcess),
+                     reinterpret_cast<PVOID>(HookTerminateProcess), 1ull << 8) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TruePostMessageW),
+                     reinterpret_cast<PVOID>(HookPostMessageW), 1ull << 9) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueSendMessageW),
+                     reinterpret_cast<PVOID>(HookSendMessageW), 1ull << 10) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateProcessW),
+                     reinterpret_cast<PVOID>(HookCreateProcessW), 1ull << 11) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateProcessA),
+                     reinterpret_cast<PVOID>(HookCreateProcessA), 1ull << 12) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueWinExec),
+                     reinterpret_cast<PVOID>(HookWinExec), 1ull << 13) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetForegroundWindow),
+                     reinterpret_cast<PVOID>(HookSetForegroundWindow), 1ull << 14) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowPos),
+                     reinterpret_cast<PVOID>(HookSetWindowPos), 1ull << 15) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueDeferWindowPos),
+                     reinterpret_cast<PVOID>(HookDeferWindowPos), 1ull << 16) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueMoveWindow),
+                     reinterpret_cast<PVOID>(HookMoveWindow), 1ull << 17) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueShowWindow),
+                     reinterpret_cast<PVOID>(HookShowWindow), 1ull << 18) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowLongW),
+                     reinterpret_cast<PVOID>(HookSetWindowLongW), 1ull << 19) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowLongA),
+                     reinterpret_cast<PVOID>(HookSetWindowLongA), 1ull << 20) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetClassLongW),
+                     reinterpret_cast<PVOID>(HookSetClassLongW), 1ull << 21) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetClassLongA),
+                     reinterpret_cast<PVOID>(HookSetClassLongA), 1ull << 22) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueEnableMenuItem),
+                     reinterpret_cast<PVOID>(HookEnableMenuItem), 1ull << 23) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueBringWindowToTop),
+                     reinterpret_cast<PVOID>(HookBringWindowToTop), 1ull << 24) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateFileW),
+                     reinterpret_cast<PVOID>(HookCreateFileW), 1ull << 25) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateFileA),
+                     reinterpret_cast<PVOID>(HookCreateFileA), 1ull << 26) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueDeviceIoControl),
+                     reinterpret_cast<PVOID>(HookDeviceIoControl), 1ull << 27) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueExitWindowsEx),
+                     reinterpret_cast<PVOID>(HookExitWindowsEx), 1ull << 28) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueCallNextHookEx),
+                     reinterpret_cast<PVOID>(HookCallNextHookEx), 1ull << 29) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueUnhookWindowsHookEx),
+                     reinterpret_cast<PVOID>(HookUnhookWindowsHookEx), 1ull << 30) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueGetForegroundWindow),
+                     reinterpret_cast<PVOID>(HookGetForegroundWindow), 1ull << 31) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueOpenInputDesktop),
+                     reinterpret_cast<PVOID>(HookOpenInputDesktop), 1ull << 32) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueOpenDesktopA),
+                     reinterpret_cast<PVOID>(HookOpenDesktopA), 1ull << 33) &&
+             ok;
+        ok = HookOne(reinterpret_cast<PVOID*>(&TrueChangeDisplaySettingsW),
+                     reinterpret_cast<PVOID>(HookChangeDisplaySettingsW), 1ull << 34) &&
+             ok;
+        if (TrueEncodeToJPEGBuffer != nullptr)
+        {
+            HookOne(reinterpret_cast<PVOID*>(&TrueEncodeToJPEGBuffer),
+                    reinterpret_cast<PVOID>(HookEncodeToJPEGBuffer), 1ull << 35);
+        }
+        if (TrueFilterConnectCommunicationPort != nullptr)
+        {
+            HookOne(reinterpret_cast<PVOID*>(&TrueFilterConnectCommunicationPort),
+                    reinterpret_cast<PVOID>(HookFilterConnectCommunicationPort),
+                    1ull << 36);
+        }
+        return ok;
+    }
+
+    void UnhookAll()
+    {
+        for (int bit = 0; bit <= 36; ++bit)
+        {
+            if ((g_hooked & (1ull << bit)) == 0)
+            {
+                continue;
+            }
+            switch (bit)
+            {
+            case 0:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueGetDesktopWindow));
+                break;
+            case 1:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueGetWindowDC));
+                break;
+            case 2:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateDCW));
+                break;
+            case 3:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueDwmEnableComposition));
+                break;
+            case 4:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW));
+                break;
+            case 5:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExA));
+                break;
+            case 6:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSendInput));
+                break;
+            case 7:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueMouseEvent));
+                break;
+            case 8:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueTerminateProcess));
+                break;
+            case 9:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TruePostMessageW));
+                break;
+            case 10:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSendMessageW));
+                break;
+            case 11:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateProcessW));
+                break;
+            case 12:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateProcessA));
+                break;
+            case 13:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueWinExec));
+                break;
+            case 14:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetForegroundWindow));
+                break;
+            case 15:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowPos));
+                break;
+            case 16:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueDeferWindowPos));
+                break;
+            case 17:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueMoveWindow));
+                break;
+            case 18:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueShowWindow));
+                break;
+            case 19:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW));
+                break;
+            case 20:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongA));
+                break;
+            case 21:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetClassLongW));
+                break;
+            case 22:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetClassLongA));
+                break;
+            case 23:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueEnableMenuItem));
+                break;
+            case 24:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueBringWindowToTop));
+                break;
+            case 25:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateFileW));
+                break;
+            case 26:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateFileA));
+                break;
+            case 27:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueDeviceIoControl));
+                break;
+            case 28:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueExitWindowsEx));
+                break;
+            case 29:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCallNextHookEx));
+                break;
+            case 30:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueUnhookWindowsHookEx));
+                break;
+            case 31:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueGetForegroundWindow));
+                break;
+            case 32:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueOpenInputDesktop));
+                break;
+            case 33:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueOpenDesktopA));
+                break;
+            case 34:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueChangeDisplaySettingsW));
+                break;
+            case 35:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueEncodeToJPEGBuffer));
+                break;
+            case 36:
+                Mhook_Unhook(
+                    reinterpret_cast<PVOID*>(&TrueFilterConnectCommunicationPort));
+                break;
+            default:
+                break;
+            }
+        }
+        g_hooked = 0;
+    }
+
+    void EnsureLocks()
+    {
+        if (!g_window_lock_ready)
+        {
+            InitializeCriticalSection(&g_window_lock);
+            g_window_lock_ready = true;
+        }
+        if (!g_whitelist_lock_ready)
+        {
+            InitializeCriticalSection(&g_whitelist_lock);
+            g_whitelist_lock_ready = true;
+        }
+        if (!g_confirm_lock_ready)
+        {
+            InitializeCriticalSection(&g_confirm_lock);
+            g_confirm_lock_ready = true;
+        }
+    }
+
+} // namespace
 
 // ---------------------------------------------------------------------------
 // 导出接口（符号名与 Python 侧保持一致）
 // ---------------------------------------------------------------------------
 
-extern "C" __declspec(dllexport) const char* JiyuGuardVersion() {
+extern "C" __declspec(dllexport) const char* JiyuGuardVersion()
+{
     return "1.3.0";
 }
 
 // 上游 DllMain 的自检：宿主必须是 StudentMain.exe，且同目录有
 // LibTDMaster.dll，否则回 hkb:wtf 并把 PID 拉黑。本项目改成在 Install 时检查，
 // 返回 -2 让 Python 记下这个 PID，下一次不再选它；消息通道可用时同时通知宿主。
-bool IsExpectedStudentTarget() {
+bool IsExpectedStudentTarget()
+{
     wchar_t path[MAX_PATH] = {};
-    if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0) {
+    if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0)
+    {
         return false;
     }
     wchar_t* name = wcsrchr(path, L'\\');
-    if (name == nullptr ||
-        (_wcsicmp(name + 1, L"StudentMain.exe") != 0 &&
-         _wcsicmp(name + 1, L"StudentMain64.exe") != 0)) {
+    if (name == nullptr || (_wcsicmp(name + 1, L"StudentMain.exe") != 0 &&
+                            _wcsicmp(name + 1, L"StudentMain64.exe") != 0))
+    {
         return false;
     }
     name[1] = L'\0';
-    if (wcslen(path) + 16 >= MAX_PATH) {
+    if (wcslen(path) + 16 >= MAX_PATH)
+    {
         return false;
     }
     wcscat_s(path, L"LibTDMaster.dll");
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
-extern "C" __declspec(dllexport) BOOL JiyuGuardInstall() {
-    if (g_installed) {
+extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
+{
+    if (g_installed)
+    {
         ReadPolicy();
         LoadWhitelist();
         SendHostMessage(L"hkb:succ");
         return TRUE;
     }
-    if (!IsExpectedStudentTarget()) {
+    if (!IsExpectedStudentTarget())
+    {
         const std::wstring reject =
             L"hkb:wtf:" + std::to_wstring(GetCurrentProcessId());
         SendHostMessage(reject.c_str());
@@ -3254,9 +3883,11 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall() {
     g_scan_stop = 0;
     g_scan_thread = CreateThread(nullptr, 0, WindowScanThread, nullptr, 0, nullptr);
     g_installed = HookAll();
-    if (!g_installed) {
+    if (!g_installed)
+    {
         GuardLog(L"防护安装失败：有钩子未能安装");
-        if (g_scan_thread != nullptr) {
+        if (g_scan_thread != nullptr)
+        {
             InterlockedExchange(&g_scan_stop, 1);
             WaitForSingleObject(g_scan_thread, 2000);
             CloseHandle(g_scan_thread);
@@ -3268,7 +3899,8 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall() {
         CloseProtectedDeviceHandles();
         CloseRemoteChannel();
         CloseHeartbeat();
-        if (g_fake_desktop != nullptr) {
+        if (g_fake_desktop != nullptr)
+        {
             DestroyWindow(g_fake_desktop);
             g_fake_desktop = nullptr;
         }
@@ -3281,11 +3913,13 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall() {
     return TRUE;
 }
 
-extern "C" __declspec(dllexport) void JiyuGuardUninstall() {
+extern "C" __declspec(dllexport) void JiyuGuardUninstall()
+{
     g_installed = false;
     GuardLog(L"防护已卸载");
     SendHostMessage(L"hkb:quit");
-    if (g_scan_thread != nullptr) {
+    if (g_scan_thread != nullptr)
+    {
         InterlockedExchange(&g_scan_stop, 1);
         WaitForSingleObject(g_scan_thread, 2000);
         CloseHandle(g_scan_thread);
@@ -3298,11 +3932,13 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall() {
     CloseProtectedDeviceHandles();
     CloseRemoteChannel();
     CloseHeartbeat();
-    if (g_fake_desktop != nullptr) {
+    if (g_fake_desktop != nullptr)
+    {
         DestroyWindow(g_fake_desktop);
         g_fake_desktop = nullptr;
     }
-    if (g_window_lock_ready) {
+    if (g_window_lock_ready)
+    {
         EnterCriticalSection(&g_window_lock);
         g_windows.clear();
         g_can_size_windows.clear();
@@ -3313,27 +3949,33 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall() {
     InterlockedExchange(&g_allow_all_session, 0);
 }
 
-extern "C" __declspec(dllexport) void JiyuGuardRefresh() {
+extern "C" __declspec(dllexport) void JiyuGuardRefresh()
+{
     ReadPolicy();
     LoadWhitelist();
 }
 
 // 仅供本机自测夹具使用：没有共享内存时也能切换策略位。
-extern "C" __declspec(dllexport) void JiyuGuardSetPolicy(unsigned int flags) {
+extern "C" __declspec(dllexport) void JiyuGuardSetPolicy(unsigned int flags)
+{
     InterlockedExchange(&g_flags, static_cast<LONG>(flags));
 }
 
-extern "C" __declspec(dllexport) unsigned int JiyuGuardGetPolicy() {
+extern "C" __declspec(dllexport) unsigned int JiyuGuardGetPolicy()
+{
     return static_cast<unsigned int>(g_flags);
 }
 
-extern "C" __declspec(dllexport) unsigned int JiyuGuardHookMask() {
+extern "C" __declspec(dllexport) unsigned int JiyuGuardHookMask()
+{
     return static_cast<unsigned int>(g_hooked & 0xFFFFFFFFull);
 }
 
 // 看门狗心跳当前计数：Python 轮询这个值是否变化，也供自测夹具直接读取。
-extern "C" __declspec(dllexport) unsigned int JiyuGuardHeartbeat() {
-    if (!EnsureHeartbeat()) {
+extern "C" __declspec(dllexport) unsigned int JiyuGuardHeartbeat()
+{
+    if (!EnsureHeartbeat())
+    {
         return static_cast<unsigned int>(
             InterlockedCompareExchange(&g_guard_wd_count, 0, 0));
     }
@@ -3344,9 +3986,11 @@ extern "C" __declspec(dllexport) unsigned int JiyuGuardHeartbeat() {
 // 拉起主程序 -r2 由 Python 侧负责，见 BoomProcess 的注释。
 // 返回 1 表示已发起自杀（函数不会返回），返回 0 表示 forceKill /
 // autoForceKill 两个扩展位都没打开，因此按未启用处理、不动宿主进程。
-extern "C" __declspec(dllexport) int JiyuGuardBoom() {
+extern "C" __declspec(dllexport) int JiyuGuardBoom()
+{
     if (!HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL) &&
-        !HasReservedFlag(JIYU_GUARD_RESERVED_AUTO_FORCE_KILL)) {
+        !HasReservedFlag(JIYU_GUARD_RESERVED_AUTO_FORCE_KILL))
+    {
         return 0;
     }
     BoomProcess();
@@ -3354,33 +3998,40 @@ extern "C" __declspec(dllexport) int JiyuGuardBoom() {
 }
 
 // 窗口子类化与菜单共用：发上游 hkb: 文本、读锁定状态、绕过自家钩子。
-bool GuardSendHostMessage(const wchar_t* text) {
+bool GuardSendHostMessage(const wchar_t* text)
+{
     return SendHostMessage(text);
 }
 
-bool GuardIsLocked() {
+bool GuardIsLocked()
+{
     return InterlockedCompareExchange(&g_locked, 0, 0) != 0;
 }
 
-BOOL GuardTrueSetWindowPos(HWND hwnd, HWND insert_after, int x, int y, int cx,
-                           int cy, UINT flags) {
-    return TrueSetWindowPos ? TrueSetWindowPos(hwnd, insert_after, x, y, cx, cy,
-                                               flags)
-                            : SetWindowPos(hwnd, insert_after, x, y, cx, cy,
-                                           flags);
+BOOL GuardTrueSetWindowPos(HWND hwnd, HWND insert_after, int x, int y, int cx, int cy,
+                           UINT flags)
+{
+    return TrueSetWindowPos ? TrueSetWindowPos(hwnd, insert_after, x, y, cx, cy, flags)
+                            : SetWindowPos(hwnd, insert_after, x, y, cx, cy, flags);
 }
 
-BOOL GuardTrueMoveWindow(HWND hwnd, int x, int y, int cx, int cy, BOOL repaint) {
+BOOL GuardTrueMoveWindow(HWND hwnd, int x, int y, int cx, int cy, BOOL repaint)
+{
     return TrueMoveWindow ? TrueMoveWindow(hwnd, x, y, cx, cy, repaint)
                           : MoveWindow(hwnd, x, y, cx, cy, repaint);
 }
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {    (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH) {
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)
+{
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH)
+    {
         g_module = module;
         g_current_pid = GetCurrentProcessId();
         DisableThreadLibraryCalls(module);
-    } else if (reason == DLL_PROCESS_DETACH) {
+    }
+    else if (reason == DLL_PROCESS_DETACH)
+    {
         JiyuGuardUninstall();
     }
     return TRUE;
