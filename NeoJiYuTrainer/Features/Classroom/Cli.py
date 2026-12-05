@@ -40,7 +40,7 @@ def _on_off(value):
 
 
 def _set_option_if_given(name, value, data_dir):
-    """命令行显式给出开关时保存到 settings.json。"""
+    """命令行显式给出开关时保存到 NeoJiYuTrainer.ini。"""
     if value is None:
         return
     result = classroom.save_option(name, value, data_dir)

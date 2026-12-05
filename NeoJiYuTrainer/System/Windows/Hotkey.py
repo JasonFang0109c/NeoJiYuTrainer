@@ -66,10 +66,29 @@ def pack_code(modifiers: int, virtual_key: int) -> int:
 def parse_hotkey(text: str) -> ParsedHotkey | None:
     """把 ``Ctrl+Alt+H`` 解析为 Win32 修饰键与虚拟键。
 
-    无法识别时返回 None，调用方应视为禁用，而不是抛出异常。
+    也接受上游 ``HotKeyShowHide`` 那种 16 位打包整数（例如 1604），方便直接
+    读取旧版 ``JiYuTrainer.ini``。无法识别时返回 None，调用方应视为禁用，
+    而不是抛出异常。
     """
     if not text or not text.strip():
         return None
+    stripped = text.strip()
+    if stripped.isdigit():
+        code = int(stripped)
+        if not 0 < code <= 0xFFFF:
+            return None
+        bits = (code >> 8) & 0xFF
+        virtual_key = code & 0xFF
+        modifiers = 0
+        if bits & HOTKEYF_SHIFT:
+            modifiers |= MOD_SHIFT
+        if bits & HOTKEYF_CONTROL:
+            modifiers |= MOD_CONTROL
+        if bits & HOTKEYF_ALT:
+            modifiers |= MOD_ALT
+        if modifiers == 0 or virtual_key == 0:
+            return None
+        return ParsedHotkey(modifiers, virtual_key)
     modifiers = 0
     key_name = ""
     for token in text.replace(" ", "").split("+"):

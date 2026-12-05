@@ -1,6 +1,6 @@
 [tool.ruff]
 line-length = 88
-target-version = "py313"
+target-version = "py314"
 # 报文常量是逐字节对齐的十六进制数组，重排只会产生上千行无意义改动；
 # Output/ 存放本地构建产物，不参与格式化与检查。
 extend-exclude = ["NeoJiYuTrainer/Packets/Constants.py", "Output"]

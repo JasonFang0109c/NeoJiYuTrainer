@@ -88,15 +88,23 @@ class ClassroomServiceTests(OfflineCase):
             classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_ALLOW_RUN
         )
 
-    def test_disable_watchdog_controls_lost_auto_restart(self):
+    def test_lost_auto_restart_follows_auto_force_kill(self):
+        # 上游 AutoForceKill 默认关闭：失联时应弹三选一，而不是自动重启。
+        self.assertFalse(
+            classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_FORCE_KILL
+        )
+        settings_service.save_advanced_option(
+            settings_data.AUTO_FORCE_KILL_SETTINGS_KEY, True, self.data_dir
+        )
         self.assertTrue(
             classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_FORCE_KILL
         )
         settings_service.save_advanced_option(
             settings_data.DISABLE_WATCHDOG_SETTINGS_KEY, True, self.data_dir
         )
-        self.assertFalse(
-            classroom.guard_extend(self.data_dir) & classroom.guard.GUARD_EXT_FORCE_KILL
+        self.assertTrue(
+            classroom.guard_extend(self.data_dir)
+            & classroom.guard.GUARD_EXT_DISABLE_WATCHDOG
         )
 
     def test_save_and_reload_options(self):
@@ -408,16 +416,17 @@ class ClassroomServiceTests(OfflineCase):
         self.assertTrue(second.forced)
         self.assertEqual(classroom.force_stop_guard(None), {"boomed": 0, "stopped": 0})
 
-    def test_saved_option_writes_json_and_host_ini(self):
+    def test_saved_option_writes_ini_for_host(self):
         result = classroom.save_option(SETTINGS_INTERVAL, 5, self.data_dir)
         self.assertTrue(result["ok"], result["message"])
         store = settings_service.portable_settings(self.data_dir)
         self.assertEqual(store.value(SETTINGS_INTERVAL), 5)
         ini = pathlib.Path(self.data_dir) / "NeoJiYuTrainer.ini"
         self.assertTrue(ini.exists())
-        text = ini.read_text(encoding="ascii")
+        text = ini.read_text(encoding="utf-16")
         self.assertIn("[JTSettings]", text)
         self.assertIn("CKInterval=5000", text)
+        self.assertIn("Interval=5", text)
         self.assertIn("AutoIncludeFullWindow=TRUE", text)
 
 

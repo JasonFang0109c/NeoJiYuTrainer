@@ -61,7 +61,18 @@ class DriverProtocolTests(unittest.TestCase):
         fake.kill.assert_not_called()
         fake.close.assert_called_once_with()
 
+    def test_run_sc_hides_console_window(self):
+        session = driver.DriverSession(Path("C:/driver.sys"))
+        completed = unittest.mock.MagicMock(returncode=0, stdout="", stderr="")
+        with patch.object(driver.subprocess, "run", return_value=completed) as run:
+            session._run_sc("query", driver.SERVICE_NAME)
+        self.assertEqual(
+            run.call_args.kwargs.get("creationflags"),
+            driver.subprocess.CREATE_NO_WINDOW,
+        )
+
     def test_install_creates_missing_service(self):
+        install_path = Path("C:/ProgramData/NeoJiYuTrainer/Driver/JiYuGuardDriver.sys")
         session = driver.DriverSession(Path("C:/driver.sys"))
         calls = []
 
@@ -70,14 +81,17 @@ class DriverProtocolTests(unittest.TestCase):
             return (0, "")
 
         with (
+            patch.object(session, "_ensure_driver_file", return_value=install_path),
             patch.object(session, "service_state", return_value="absent"),
             patch.object(session, "_run_sc", side_effect=fake_run),
         ):
             session.install()
         self.assertEqual(calls[0][0], "create")
+        self.assertIn(str(install_path), calls[0])
         self.assertEqual(calls[1], ("start", "JiyuGuardDriver"))
 
     def test_install_retries_after_marked_for_delete(self):
+        install_path = Path("C:/ProgramData/NeoJiYuTrainer/Driver/JiYuGuardDriver.sys")
         session = driver.DriverSession(Path("C:/driver.sys"))
         calls = []
         results = [
@@ -91,6 +105,7 @@ class DriverProtocolTests(unittest.TestCase):
             return results[len(calls) - 1]
 
         with (
+            patch.object(session, "_ensure_driver_file", return_value=install_path),
             patch.object(session, "service_state", return_value="absent"),
             patch.object(session, "_run_sc", side_effect=fake_run),
             patch.object(session, "_force_delete_service_key") as force,
@@ -100,16 +115,58 @@ class DriverProtocolTests(unittest.TestCase):
         self.assertEqual([call[0] for call in calls], ["create", "create", "start"])
 
     def test_install_treats_running_service_as_success(self):
+        install_path = Path("C:/ProgramData/NeoJiYuTrainer/Driver/JiYuGuardDriver.sys")
         session = driver.DriverSession(Path("C:/driver.sys"))
 
         def fake_run(*args):
             return (1, "[SC] StartService FAILED 1056: already running")
 
         with (
+            patch.object(session, "_ensure_driver_file", return_value=install_path),
             patch.object(session, "service_state", return_value="stopped"),
+            patch.object(session, "_service_image_path", return_value=None),
             patch.object(session, "_run_sc", side_effect=fake_run),
         ):
             session.install()
+
+    def test_install_rebuilds_service_when_image_path_is_stale(self):
+        install_path = Path("C:/ProgramData/NeoJiYuTrainer/Driver/JiYuGuardDriver.sys")
+        session = driver.DriverSession(Path("C:/driver.sys"))
+        calls = []
+
+        def fake_run(*args):
+            calls.append(args)
+            return (0, "")
+
+        with (
+            patch.object(session, "_ensure_driver_file", return_value=install_path),
+            patch.object(session, "service_state", return_value="stopped"),
+            patch.object(
+                session,
+                "_service_image_path",
+                return_value=r"C:\Users\me\AppData\Local\Temp\_MEI123\driver.sys",
+            ),
+            patch.object(session, "_run_sc", side_effect=fake_run),
+            patch.object(session, "_force_delete_service_key") as force,
+        ):
+            session.install()
+        self.assertEqual(
+            [call[0] for call in calls], ["stop", "delete", "create", "start"]
+        )
+        force.assert_called_once_with()
+
+    def test_ensure_driver_file_copies_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.sys"
+            source.write_bytes(b"MZ-driver")
+            target = root / "store" / "JiYuGuardDriver.sys"
+            session = driver.DriverSession(source, install_path=target)
+            self.assertEqual(session._ensure_driver_file(), target)
+            self.assertEqual(target.read_bytes(), b"MZ-driver")
+            source.write_bytes(b"MZ-driver-2")
+            session._ensure_driver_file()
+            self.assertEqual(target.read_bytes(), b"MZ-driver-2")
 
     def test_uninstall_removes_service_key_after_delete(self):
         session = driver.DriverSession(Path("C:/driver.sys"))
@@ -120,9 +177,11 @@ class DriverProtocolTests(unittest.TestCase):
         with (
             patch.object(session, "_run_sc", side_effect=fake_run),
             patch.object(session, "_force_delete_service_key") as force,
+            patch.object(session, "_remove_driver_file") as remove,
         ):
             session.uninstall()
         force.assert_called_once_with()
+        remove.assert_called_once_with()
 
     def test_uninstall_cleans_key_when_service_marked_for_delete(self):
         session = driver.DriverSession(Path("C:/driver.sys"))
@@ -135,9 +194,28 @@ class DriverProtocolTests(unittest.TestCase):
         with (
             patch.object(session, "_run_sc", side_effect=fake_run),
             patch.object(session, "_force_delete_service_key") as force,
+            patch.object(session, "_remove_driver_file") as remove,
         ):
             session.uninstall()
         force.assert_called_once_with()
+        remove.assert_called_once_with()
+
+    def test_legacy_service_key_is_uppercased(self):
+        self.assertEqual(
+            driver.legacy_service_key("JiyuGuardDriver"),
+            r"SYSTEM\CurrentControlSet\Enum\Root\LEGACY_JIYUGUARDDRIVER",
+        )
+
+    def test_force_delete_cleans_services_and_legacy_key(self):
+        with patch.object(driver, "_delete_registry_tree") as delete:
+            driver.force_delete_service_key("JiyuGuardDriver")
+        self.assertEqual(
+            [call.args[0] for call in delete.call_args_list],
+            [
+                r"SYSTEM\CurrentControlSet\Services\JiyuGuardDriver",
+                r"SYSTEM\CurrentControlSet\Enum\Root\LEGACY_JIYUGUARDDRIVER",
+            ],
+        )
 
 
 class DriverPolicyTests(unittest.TestCase):

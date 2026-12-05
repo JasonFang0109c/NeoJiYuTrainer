@@ -2,7 +2,7 @@
 
 import sys
 
-SETTINGS_FILE_NAME = "settings.json"
+SETTINGS_FILE_NAME = "NeoJiYuTrainer.ini"
 
 USAGE_NOTICE_ACCEPTED_SETTINGS_KEY = "gui/notice/accepted"
 
@@ -69,10 +69,6 @@ SWITCH_FALSE_VALUES = ("false", "0", "no", "off")
 DEFAULT_DISABLE_DRIVER = False
 
 DISABLE_DRIVER_SETTINGS_KEY = "core/app/disable_driver"
-
-ANTIVIRUS_DRIVER_SETTINGS_KEY = "core/app/antivirus_disable_driver"
-
-DEFAULT_ANTIVIRUS_DISABLE_DRIVER = True
 
 SELF_PROTECT_SETTINGS_KEY = "core/app/self_protect"
 
@@ -182,7 +178,7 @@ def normalize_switch(value, default):
     """把设置里的开关值转换为布尔值，无法识别时退回默认值。
 
     Args:
-        value: 从 ``settings.json`` 读出的原始值，可能是布尔、字符串或 ``None``。
+        value: 从 ``NeoJiYuTrainer.ini`` 读出的原始值，可能是布尔、字符串或 ``None``。
         default: 配置缺失或格式非法时使用的默认状态。
 
     Returns:
@@ -204,7 +200,7 @@ def normalize_kill_mode(value):
     """把设置值转换为受支持的结束进程方式。
 
     Args:
-        value: 从 ``settings.json`` 读出的方式标识或显示名。
+        value: 从 ``NeoJiYuTrainer.ini`` 读出的方式标识或显示名。
 
     Returns:
         str: ``KILL_MODES`` 中的标识，无法识别时退回默认的原生调用。
@@ -220,7 +216,7 @@ def normalize_inject_mode(value):
     """把设置值转换为受支持的注入方式。
 
     Args:
-        value: 从 ``settings.json`` 读出的方式标识或显示名。
+        value: 从 ``NeoJiYuTrainer.ini`` 读出的方式标识或显示名。
 
     Returns:
         str: ``INJECT_MODES`` 中的标识，无法识别时退回默认的远程线程。
@@ -236,7 +232,7 @@ def normalize_theme_accent(value):
     """把设置值转换为受支持的主题色。
 
     Args:
-        value: 从 ``settings.json`` 读出的主题色标识或显示名。
+        value: 从 ``NeoJiYuTrainer.ini`` 读出的主题色标识或显示名。
 
     Returns:
         str: ``THEME_ACCENTS`` 中的标识，无法识别时退回默认的蓝色。
@@ -254,7 +250,7 @@ def _windows_build():
         return 0
     try:
         return sys.getwindowsversion().build
-    except (AttributeError, ValueError):
+    except AttributeError, ValueError:
         return 0
 
 
@@ -301,7 +297,7 @@ def normalize_window_material(value, legacy_switch=None):
     """把设置值转换为受支持的窗口材质。
 
     Args:
-        value: 从 ``settings.json`` 读出的材质标识或显示名。
+        value: 从 ``NeoJiYuTrainer.ini`` 读出的材质标识或显示名。
         legacy_switch: 旧版“背景模糊”开关状态；只在 ``value`` 缺失时使用，
             ``True`` 视为云母，``False`` 视为纯色。
 

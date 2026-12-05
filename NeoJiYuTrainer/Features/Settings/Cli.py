@@ -1,7 +1,7 @@
 """设置命令行：查看与修改 CLI 与 GUI 共用的配置。
 
-外观、快捷键、日志等级与驱动操作与图形界面使用同一份 ``settings.json``；
-设置写入后由 GUI 下次启动时生效，驱动操作则立即执行。
+外观、快捷键、日志等级与驱动操作与图形界面使用同一份
+``NeoJiYuTrainer.ini``；设置写入后由 GUI 下次启动时生效，驱动操作则立即执行。
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ from NeoJiYuTrainer.Features.Logs.Data import (
     normalize_log_level,
 )
 from NeoJiYuTrainer.Features.Settings.Data import (
-    ANTIVIRUS_DRIVER_SETTINGS_KEY,
     AUTO_FORCE_KILL_SETTINGS_KEY,
     AUTO_GUARD_SETTINGS_KEY,
     CLOSE_BEHAVIOR_SETTINGS_KEY,
@@ -98,7 +97,6 @@ BOOL_KEYS = frozenset(
         DISABLE_WATCHDOG_SETTINGS_KEY,
         INJECT_MASTER_HELPER_SETTINGS_KEY,
         INJECT_PROC_HELPER_SETTINGS_KEY,
-        ANTIVIRUS_DRIVER_SETTINGS_KEY,
         AUTO_GUARD_SETTINGS_KEY,
         SETTINGS_AUTO_REPAIR,
         SETTINGS_ALLOW_TOP,
@@ -140,7 +138,7 @@ def _parse_value(text):
         return False
     try:
         return int(text)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return str(text)
 
 
@@ -163,7 +161,7 @@ def register(commands, defaults):
     for name, text in (
         ("auto-guard", "启动时自动启用课堂防护"),
         ("disable-watchdog", "禁用防护心跳"),
-        ("auto-force-kill", "爆破注入端时同时结束学生端"),
+        ("auto-force-kill", "失联时自动重启主程序并退出注入端"),
         ("disable-driver", "禁用内核驱动"),
         ("self-protect", "驱动层自我保护"),
     ):

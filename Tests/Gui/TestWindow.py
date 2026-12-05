@@ -52,6 +52,7 @@ from qfluentwidgets import (
     NavigationDisplayMode,
     NavigationItemHeader,
     Pivot,
+    PushButton,
     SmoothScrollArea,
     StrongBodyLabel,
     SubtitleLabel,
@@ -70,7 +71,6 @@ import NeoJiYuTrainer.Features.Settings.Data as settings_data
 import NeoJiYuTrainer.Features.Settings.Service as settings_service
 import NeoJiYuTrainer.Features.Shell.Service as shell_service_business
 import NeoJiYuTrainer.Features.Student.Service as student_service
-import NeoJiYuTrainer.Shared.Config as shared_config
 import NeoJiYuTrainer.Shared.Paths as data_paths
 import NeoJiYuTrainer.Shared.Settings as settings_store
 import NeoJiYuTrainer.System.Net.Data as system_net_data
@@ -128,7 +128,7 @@ class GuiTests(unittest.TestCase):
         self.addCleanup(lambda: shutil.rmtree(self.temp_root, ignore_errors=True))
         self.data_dir = self.temp_root / "Data"
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.settings_path = str(self.data_dir / "settings.json")
+        self.settings_path = str(self.data_dir / "NeoJiYuTrainer.ini")
         # 正常构建只写 WARNING 及以上，而这些用例验证 INFO 记录的内容与联动，
         # 所以整个用例期间把默认阈值放宽到 INFO。必须在建窗口之前换掉，
         # LogStore 在构造时读取该常量；发版阈值由
@@ -183,14 +183,17 @@ class GuiTests(unittest.TestCase):
             QTest.qWait(10)
         self.assertTrue(predicate(), "界面任务未在预期时间内结束")
 
-    def hover(self, widget, position):
+    def hover(self, widget, position, wait=30):
         """投递进入与移动事件，模拟鼠标悬停。
 
         不依赖系统光标位置：QTest.mouseMove 在 Windows 上驱动真实光标，
         光标已在该位置时不产生移动事件；ToolTipFilter 也只在 Enter 事件
         上启动计时，仅发送移动事件不会触发提示。
+
+        ``wait`` 为事件处理后的等待毫秒数。断言悬停状态的用例传 0，
+        在真实光标事件插入之前同步检查，避免结果受鼠标位置影响。
         """
-        self.leave(widget)
+        self.leave(widget, wait=wait)
         QApplication.sendEvent(widget, QEvent(QEvent.Type.Enter))
         event = QMouseEvent(
             QEvent.Type.MouseMove,
@@ -201,12 +204,14 @@ class GuiTests(unittest.TestCase):
             Qt.KeyboardModifier.NoModifier,
         )
         QApplication.sendEvent(widget, event)
-        QTest.qWait(30)
+        if wait:
+            QTest.qWait(wait)
 
-    def leave(self, widget):
+    def leave(self, widget, wait=30):
         """投递离开事件，模拟鼠标移出控件。"""
         QApplication.sendEvent(widget, QEvent(QEvent.Type.Leave))
-        QTest.qWait(30)
+        if wait:
+            QTest.qWait(wait)
 
     def dispose_window(self):
         # 学生端查询线程在 qWait 空转时抢不到 GIL，先让它跑完再关窗口。
@@ -231,8 +236,8 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.window.windowTitle(), gui.APP_NAME)
         self.assertFalse(self.window.windowIcon().isNull())
         # 首页、两个顶部导航容器（课堂助手与重放攻击）、设备备注、
-        # 运行日志、设置与关于，共 7 个一级页面。
-        self.assertEqual(self.window.stackedWidget.count(), 7)
+        # 运行日志、设置、调试与关于，共 8 个一级页面。
+        self.assertEqual(self.window.stackedWidget.count(), 8)
         self.assertEqual(self.window.current_page(), "home")
         self.assertEqual(self.state.values["target"], "")
         self.assertEqual(self.state.values["port"], 4705)
@@ -769,7 +774,7 @@ class GuiTests(unittest.TestCase):
             item.routeKey
             for item in panel.items.values()
             if not item.parentRouteKey
-            and item.routeKey not in ("logs", "settings", "about")
+            and item.routeKey not in ("logs", "settings", "debug", "about")
         ]
         self.assertEqual(top, ["home", "classroomhub", "remote", "aliases"])
         for route in ("classroomhub", "remote", "aliases"):
@@ -1317,6 +1322,7 @@ class GuiTests(unittest.TestCase):
             - {
                 "home",
                 "settings",
+                "debug",
                 "about",
                 "aliases",
                 "remote",
@@ -1329,6 +1335,37 @@ class GuiTests(unittest.TestCase):
             self.assertTrue(card.description_label.alignment() & Qt.AlignLeft)
         home.cards["logs"].clicked.emit()
         self.assertEqual(self.window.current_page(), "logs")
+
+    def test_debug_page_has_console_and_moved_actions(self):
+        page = self.window.pages["debug"]
+        self.assertEqual(page.objectName(), "debug")
+        self.assertTrue(hasattr(page, "input"))
+        self.assertTrue(hasattr(page, "execute_button"))
+        self.assertTrue(hasattr(page, "help_button"))
+        commands = []
+        page.commandRequested.connect(commands.append)
+        page.input.setText("version")
+        page._submit()
+        self.assertEqual(commands, ["version"])
+        self.assertEqual(page.input.text(), "")
+        page.append_output("warning", "测试警告")
+        self.assertIn("[W]", page.output.toPlainText())
+        labels = {button.text() for button in page.findChildren(PushButton)}
+        for text in (
+            "爆破注入端",
+            "强制卸载注入端",
+            "解除网络控制",
+            "卸载极域保护驱动",
+            "启动学生端",
+            "结束学生端",
+            "读取极域密码",
+            "内核强杀",
+        ):
+            self.assertIn(text, labels)
+        self.assertTrue(hasattr(page, "kill_pid_input"))
+        self.assertTrue(hasattr(page, "kill_pid_button"))
+        self.window.show_page("debug")
+        self.assertEqual(self.window.current_page(), "debug")
 
     def test_home_shortcut_opens_page_or_external_link(self):
         home = self.window.pages["home"]
@@ -1466,31 +1503,23 @@ class GuiTests(unittest.TestCase):
             .endswith(settings_data.SETTINGS_FILE_NAME)
         )
 
-    def test_settings_json_keeps_core_and_gui_groups(self):
+    def test_settings_ini_uses_upstream_sections(self):
         self.alias_store.add("配置分组", "10.0.0.9")
         self.window.set_close_behavior(settings_data.CLOSE_BEHAVIOR_QUIT)
         path = self.data_dir / settings_data.SETTINGS_FILE_NAME
         self.assertTrue(path.exists())
-        text = path.read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("// "))
-        data = shared_config.loads(text)
-        self.assertEqual(data["core"]["device_aliases"], {"配置分组": "10.0.0.9"})
-        self.assertEqual(
-            data["gui"]["window"]["close_behavior"], settings_data.CLOSE_BEHAVIOR_QUIT
-        )
-        self.assertIn("gui", data)
-        self.assertIn("core", data)
+        text = path.read_text(encoding="utf-16")
+        self.assertIn("[JTSettings]", text)
+        self.assertIn("CloseBehavior=quit", text)
+        self.assertIn("[DeviceAliases]", text)
+        self.assertIn("配置分组=10.0.0.9", text)
 
-    def test_settings_json_accepts_handwritten_comments(self):
+    def test_settings_ini_accepts_handwritten_comments(self):
         path = self.data_dir / settings_data.SETTINGS_FILE_NAME
         self.alias_store.add("手写注释", "10.0.0.8")
-        text = path.read_text(encoding="utf-8")
-        edited = text.replace(
-            '"core": {',
-            "// 手写的分组说明" + chr(10) + '  "core": {',
-            1,
-        )
-        path.write_text(edited, encoding="utf-8")
+        text = path.read_text(encoding="utf-16")
+        edited = text.replace("[JTSettings]", "; 手写的段说明\r\n[JTSettings]", 1)
+        path.write_text(edited, encoding="utf-16")
         reloaded = settings_store.SettingsStore(path)
         self.assertEqual(reloaded.status(), settings_store.STATUS_NO_ERROR)
         self.assertEqual(
@@ -2037,6 +2066,9 @@ class GuiTests(unittest.TestCase):
             self.window.show()
             QTest.qWait(80)
             button = self.window.pages[key].info_button
+            # 悬停提示要等计时器，期间真实光标事件可能把 Enter 状态冲掉；
+            # 让按钮不参与真实命中测试，只接受下面直接投递的合成事件。
+            button.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             self.hover(button, button.rect().center())
             QTest.qWait(400)
             visible_tips = [
@@ -2078,9 +2110,16 @@ class GuiTests(unittest.TestCase):
         self.window.show_page("file")
         self.window.show()
         QTest.qWait(200)
+        # 先滚到条目再取位置：窗口刚显示时条目可能还没完成布局，
+        # visualItemRect 为空会让悬停落到别的行，断言随之失真。
+        page.tree.scrollToItem(item)
+        QTest.qWait(20)
         rect = page.tree.visualItemRect(item)
+        self.assertTrue(rect.isValid() and not rect.isEmpty(), rect)
         hover_pos = QPoint(rect.x() + 32, rect.center().y())
-        self.hover(page.tree.viewport(), hover_pos)
+        self.assertTrue(page.tree.viewport().rect().contains(hover_pos), hover_pos)
+        self.hover(page.tree.viewport(), hover_pos, wait=0)
+        self.assertIs(page._hovered_item, item)
         self.assertEqual(item.checkState(0), Qt.Unchecked)
         self.assertEqual(item.data(0, Qt.CheckStateRole), Qt.Unchecked.value)
         self.assertTrue(item.icon(0).isNull())
@@ -2089,21 +2128,28 @@ class GuiTests(unittest.TestCase):
         QTest.mouseClick(page.tree.viewport(), Qt.LeftButton, pos=checkbox_pos)
         QTest.qWait(150)
         self.assertEqual(item.checkState(0), Qt.Checked)
-        self.leave(page.tree.viewport())
+        self.leave(page.tree.viewport(), wait=0)
         self.assertEqual(item.data(0, Qt.CheckStateRole), Qt.Checked.value)
         self.assertTrue(item.icon(0).isNull())
 
         item.setCheckState(0, Qt.Unchecked)
-        self.leave(page.tree.viewport())
+        self.leave(page.tree.viewport(), wait=0)
         self.assertIsNone(item.data(0, Qt.CheckStateRole))
         self.assertFalse(item.icon(0).isNull())
 
+        page.tree.scrollToItem(folder_item)
+        QTest.qWait(20)
         folder_rect = page.tree.visualItemRect(folder_item)
+        self.assertTrue(
+            folder_rect.isValid() and not folder_rect.isEmpty(), folder_rect
+        )
         folder_pos = QPoint(folder_rect.x() + 32, folder_rect.center().y())
-        self.hover(page.tree.viewport(), folder_pos)
+        self.assertTrue(page.tree.viewport().rect().contains(folder_pos), folder_pos)
+        self.hover(page.tree.viewport(), folder_pos, wait=0)
+        self.assertIs(page._hovered_item, folder_item)
         self.assertEqual(folder_item.data(0, Qt.CheckStateRole), Qt.Unchecked.value)
         self.assertTrue(folder_item.icon(0).isNull())
-        self.leave(page.tree.viewport())
+        self.leave(page.tree.viewport(), wait=0)
         self.assertIsNone(folder_item.data(0, Qt.CheckStateRole))
         self.assertFalse(folder_item.icon(0).isNull())
 
@@ -3075,6 +3121,11 @@ class GuiTests(unittest.TestCase):
             ),
             settings_data.INJECT_MODES[1],
         )
+
+    def test_start_background_tasks_starts_driver_protection(self):
+        with patch.object(self.window, "_start_self_protect") as start:
+            self.window.start_background_tasks()
+        start.assert_called_once_with()
 
     def test_auto_guard_defaults_to_on_and_waits_for_student(self):
         self.assertTrue(self.window.advanced["auto_guard"])

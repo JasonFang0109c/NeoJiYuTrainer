@@ -26,6 +26,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_BLACK_SCREEN,
     SETTINGS_HIDE_CONTROL_WINDOW,
+    SETTINGS_HOST_INTERVAL,
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
@@ -55,7 +56,7 @@ def _as_flags(value):
     """把设置里的防护位限制在已定义范围内。"""
     try:
         flags = int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return DEFAULT_GUARD_FLAGS
     return flags & guard.GUARD_ALL
 
@@ -64,7 +65,7 @@ def _as_interval(value):
     """把轮询间隔夹到 1–10 秒，非法值回落到默认值。"""
     try:
         interval = int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return DEFAULT_INTERVAL
     low, high = INTERVAL_RANGE
     return min(max(interval, low), high)
@@ -121,6 +122,12 @@ def save_option(key, value, data_dir=None):
     Returns:
         dict: ``ok`` 是否保存成功，``message`` 为失败原因。
     """
+    # 先把界面/命令行传进来的原始值夹到合法范围，INI 里才不会出现越界或
+    # 非数字的 Interval；非法值按原有规则回落到默认。
+    if key == SETTINGS_INTERVAL:
+        value = _as_interval(value)
+    elif key == SETTINGS_GUARD_FLAGS:
+        value = _as_flags(value)
     store = portable_settings(data_dir)
     store.set_value(key, value)
     store.sync()
@@ -136,37 +143,38 @@ def save_option(key, value, data_dir=None):
 
 
 def write_host_ini(data_dir=None):
-    """把宿主与注入端要读的课堂助手设置写成上游格式的 INI。
+    """把宿主与注入端要读的关键项写进同一份 NeoJiYuTrainer.ini。
 
-    上游 TrainerWorker 与 Hook DLL 都读 ``JiYuTrainer.ini`` 的 ``[JTSettings]``；
-    本项目界面设置存在 ``settings.json``，所以在启动宿主或保存设置时把相关
-    键同步一份到 ``Data/NeoJiYuTrainer.ini``，避免宿主继续用默认值。
+    上游 TrainerWorker 与 Hook DLL 都读 ``JiYuTrainer.ini`` 的
+    ``[JTSettings]``；本项目的主配置文件已经改成同名的 INI，这里只负责在
+    保存课堂设置时把上游键补齐，并换算宿主要用的 ``CKInterval``。
     """
     options = load_options(data_dir)
     store = portable_settings(data_dir)
-    path = store.path.with_name("NeoJiYuTrainer.ini")
     interval = int(options["interval"]) * 1000 if options["auto_repair"] else 0
     values = (
-        ("AutoIncludeFullWindow", options["include_fullscreen"]),
-        ("AllowGbTop", options["allow_top"]),
-        ("HideBlackScreen", options["hide_black_screen"]),
-        ("CKInterval", interval),
+        (SETTINGS_AUTO_REPAIR, options["auto_repair"]),
+        (SETTINGS_INTERVAL, options["interval"]),
+        (SETTINGS_INCLUDE_FULLSCREEN, options["include_fullscreen"]),
+        (SETTINGS_ALLOW_TOP, options["allow_top"]),
+        (SETTINGS_HIDE_BLACK_SCREEN, options["hide_black_screen"]),
+        (SETTINGS_GUARD_FLAGS, options["guard_flags"]),
+        (SETTINGS_HIDE_CONTROL_WINDOW, options["hide_control_window"]),
+        (SETTINGS_ALLOW_RUN, options["allow_run_operations"]),
+        (SETTINGS_BAND_ALL_RUN, options["band_all_run_operations"]),
+        (SETTINGS_HOST_INTERVAL, interval),
     )
-    lines = ["[JTSettings]"]
-    for name, value in values:
-        if isinstance(value, bool):
-            text = "TRUE" if value else "FALSE"
-        else:
-            text = str(int(value))
-        lines.append("%s=%s" % (name, text))
-    try:
-        path.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
-    except OSError as error:
+    for key, value in values:
+        store.set_value(key, value)
+    store.sync()
+    if store.status() != STATUS_NO_ERROR:
         runtime.warning(
-            "课堂助手", "写入宿主 INI 失败", "路径：%s；原因：%s" % (path, error)
+            "课堂助手",
+            "写入宿主设置失败",
+            "路径：%s；原因：%s" % (store.file_name(), store.message),
         )
         return False
-    runtime.debug("课堂助手", "写入宿主 INI 成功", "路径：%s" % path)
+    runtime.debug("课堂助手", "写入宿主设置成功", "路径：%s" % store.file_name())
     return True
 
 
@@ -487,18 +495,16 @@ def _helper_pids(names):
 def guard_extend(data_dir=None):
     """把设置里与钩子策略相关的开关折算成策略扩展位。
 
-    ``forceDisableWatchDog`` 与 ``autoForceKill`` 在高级配置里，前者由“禁用看
-    门狗”决定、后者由“自动强杀”决定，与上游同名设置一一对应；“隐藏防护状态
-    窗口”属于课堂防护自己的选项，对应上游 ``DoNotShowVirusWindow``。
+    与上游对齐：``AutoForceKill`` 打开时才让注入端在失联后自动重启主程序
+    并退出，默认关闭时弹三选一对话框；``ForceDisableWatchDog`` 只停心跳。
     """
     advanced = advanced_options(data_dir)
     extend = 0
-    # 看门狗开启时允许上游的失联自动重启（forceKill 位）；显式禁用看门狗
-    # 后只保留三选一对话框，不再自动重启主程序。
-    if not advanced.get("disable_watchdog"):
-        extend |= guard.GUARD_EXT_FORCE_KILL
+    # 上游 AutoForceKill：失联自动 -r2 并自杀，默认关闭。
     if advanced.get("auto_force_kill"):
-        extend |= guard.GUARD_EXT_AUTO_FORCE_KILL
+        extend |= guard.GUARD_EXT_FORCE_KILL
+    # 显式爆破（guard --boom、强制卸载）不依赖用户开关，始终允许注入端自杀。
+    extend |= guard.GUARD_EXT_AUTO_FORCE_KILL
     if advanced.get("disable_watchdog"):
         extend |= guard.GUARD_EXT_DISABLE_WATCHDOG
     options = load_options(data_dir)
@@ -665,7 +671,7 @@ def guard_status(pid=None):
     name = "GuardX86.dll" if guard.is_32bit(target) else "GuardX64.dll"
     try:
         loaded = bool(guard._module_base(target, name))
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         loaded = False
     heartbeat = None
     if loaded:
@@ -675,6 +681,6 @@ def guard_status(pid=None):
                 heartbeat = channel.read()
             finally:
                 channel.close()
-        except (OSError, RuntimeError):
+        except OSError, RuntimeError:
             heartbeat = None
     return {"pid": target, "loaded": loaded, "heartbeat": heartbeat}

@@ -44,6 +44,7 @@ def main():
             "studentproc",
             "logs",
             "settings",
+            "debug",
             "about",
         ],
         default="home",

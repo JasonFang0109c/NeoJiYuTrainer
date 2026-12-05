@@ -87,50 +87,6 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
     return {"guard_stopped": True, "cancelled": False, "done": total}
 
 
-def _guard_boom_task(sessions, report=None, cancel_event=None):
-    """后台任务包装：逐条通知注入端退出。"""
-    total = len(sessions)
-    started = time.monotonic()
-    boomed = 0
-    for index, item in enumerate(sessions, 1):
-        if cancel_event is not None and cancel_event.is_set():
-            return {"boomed": boomed, "cancelled": True, "done": index - 1}
-        if report:
-            report(_guard_progress("正在通知注入端", index, total, started))
-        if item.boom(cancel_event):
-            boomed += 1
-    return {"boomed": boomed, "cancelled": False, "done": total}
-
-
-def _guard_force_stop_task(sessions, report=None, cancel_event=None):
-    """后台任务包装：逐条爆破并强制卸载注入端。"""
-    total = len(sessions)
-    started = time.monotonic()
-    boomed = 0
-    stopped = 0
-    for index, item in enumerate(sessions, 1):
-        if cancel_event is not None and cancel_event.is_set():
-            break
-        if report:
-            report(_guard_progress("正在强制卸载会话", index, total, started))
-        if item.force_stop(cancel_event):
-            boomed += 1
-        stopped += 1
-    return {
-        "guard_forced": True,
-        "boomed": boomed,
-        "stopped": stopped,
-        "cancelled": cancel_event is not None and cancel_event.is_set(),
-    }
-
-
-def _netfilter_task(report=None, cancel_event=None):
-    """后台任务包装：解除极域网络过滤驱动。"""
-    if report:
-        report("正在停止并删除 TDNetFilter 服务…")
-    return {"netfilter": classroom.uninstall_net_filter()}
-
-
 class ClassroomService:
     """组织课堂助手页的轮询、动作与设置持久化。"""
 
@@ -195,9 +151,6 @@ class ClassroomService:
             page.optionChanged.connect(self.set_option)
             page.guardRequested.connect(self.apply_guard)
             page.guardStopRequested.connect(self.stop_guard)
-            page.guardBoomRequested.connect(self.boom_guard)
-            page.guardForceStopRequested.connect(self.force_stop_guard)
-            page.netFilterRequested.connect(self.uninstall_net_filter)
             page.guardCancelRequested.connect(self.cancel_guard_action)
         # 只有课堂窗口页负责轮询：它一显示就开始扫描，切走就停。
         views.window.activated.connect(self._start_polling)
@@ -796,47 +749,13 @@ class ClassroomService:
             )
         )
 
-    def boom_guard(self):
-        """通知注入端走失联自杀路径，对应来源调试台的 ``ss``。"""
-        if self._action is not None or self.page is None:
-            return
+    def debug_guard_sessions(self):
+        """返回当前防护会话，供调试页执行 ss/ckend/uj。"""
         sessions = self._guard_sessions or ([self._guard] if self._guard else [])
-        if not sessions:
-            return
-        if not self.window._confirm(
-            "爆破注入端",
-            "会通知注入的 DLL 按失联流程自杀退出，学生端上的防护随即失效。\n"
-            "这一侧不会自动卸载会话，需要继续清理请接着点“强制卸载注入端”。",
-            "爆破注入端",
-        ):
-            return
-        cancel_event = threading.Event()
-        self._guard_cancel = cancel_event
-        self._run_action(
-            TaskWorker(
-                _guard_boom_task,
-                sessions,
-                cancel_event=cancel_event,
-                logs=self.window.logs,
-                category=CATEGORY,
-            )
-        )
+        return [item for item in sessions if item is not None]
 
-    def force_stop_guard(self):
-        """先爆破再强制卸载，对应来源调试台的 ``uj``。"""
-        if self._action is not None or self.page is None:
-            return
-        sessions = self._guard_sessions or ([self._guard] if self._guard else [])
-        if not sessions:
-            return
-        if not self.window._confirm(
-            "强制卸载注入端",
-            "先通知 DLL 退出，再逐条卸载并释放模块；DLL 不响应或学生端卡死时"
-            "仍然清理本地句柄与共享内存。\n"
-            "这条路径不保证学生端里的钩子全部还原，适合“停止防护”失败后用。",
-            "强制卸载",
-        ):
-            return
+    def debug_clear_guard(self):
+        """调试命令结束防护后清掉窗口侧的会话状态。"""
         self._guard = None
         self._guard_sessions = []
         classroom.set_window_session(None)
@@ -845,40 +764,6 @@ class ClassroomService:
         self._remote_allow_all = False
         if self.page is not None:
             self.page.set_guard_state(False)
-        cancel_event = threading.Event()
-        self._guard_cancel = cancel_event
-        self._run_action(
-            TaskWorker(
-                _guard_force_stop_task,
-                sessions,
-                cancel_event=cancel_event,
-                logs=self.window.logs,
-                category=CATEGORY,
-            )
-        )
-
-    def uninstall_net_filter(self):
-        """卸载极域网络过滤驱动（TDNetFilter），上游会先做风险确认。"""
-        if self._action is not None or self.page is None:
-            return
-        if not self.window._confirm(
-            "解除网络控制",
-            "会停止并删除极域安装的 TDNetFilter 网络过滤驱动，可能影响极域的"
-            "网络管控。该操作需要管理员权限，失败时宿主会给出具体原因。\n"
-            "确定继续吗？",
-            "解除网络控制",
-        ):
-            return
-        cancel_event = threading.Event()
-        self._guard_cancel = cancel_event
-        self._run_action(
-            TaskWorker(
-                _netfilter_task,
-                cancel_event=cancel_event,
-                logs=self.window.logs,
-                category=CATEGORY,
-            )
-        )
 
     # ---- 密码 -------------------------------------------------------------
 

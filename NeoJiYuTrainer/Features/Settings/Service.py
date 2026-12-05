@@ -1,12 +1,10 @@
-"""GUI 设置工厂与高级配置读取；与命令行共享同一份 JSON 存储。"""
+"""GUI 设置工厂与高级配置读取；与命令行共享同一份 INI 存储。"""
 
 from pathlib import Path
 
 from NeoJiYuTrainer.Features.Settings.Data import (
-    ANTIVIRUS_DRIVER_SETTINGS_KEY,
     AUTO_FORCE_KILL_SETTINGS_KEY,
     AUTO_GUARD_SETTINGS_KEY,
-    DEFAULT_ANTIVIRUS_DISABLE_DRIVER,
     DEFAULT_AUTO_FORCE_KILL,
     DEFAULT_AUTO_GUARD,
     DEFAULT_DISABLE_DRIVER,
@@ -37,7 +35,7 @@ from NeoJiYuTrainer.Shared.Settings import SettingsStore
 
 
 def portable_settings(data_dir=None):
-    """返回便携设置对象，配置文件位于数据目录下的 settings.json。"""
+    """返回便携设置对象，配置文件位于数据目录下的 NeoJiYuTrainer.ini。"""
     root = Path(data_dir).resolve() if data_dir is not None else portable_data_dir()
     return SettingsStore(root / SETTINGS_FILE_NAME)
 
@@ -59,8 +57,8 @@ def advanced_options(data_dir=None):
     Returns:
         dict: ``disable_driver``、``self_protect``、``auto_force_kill``、
         ``show_tray_icon``、``disable_watchdog``、``inject_master_helper``、
-        ``inject_proc_helper``、``kill_mode``、``inject_mode``、``top_most``、
-        ``antivirus_disable_driver`` 与 ``auto_guard``。
+        ``inject_proc_helper``、``kill_mode``、``inject_mode``、``top_most``
+        与 ``auto_guard``。
     """
     store = portable_settings(data_dir)
     return {
@@ -90,9 +88,6 @@ def advanced_options(data_dir=None):
             store.value(INJECT_MODE_SETTINGS_KEY, DEFAULT_INJECT_MODE)
         ),
         "top_most": _flag(store, TOP_MOST_SETTINGS_KEY, DEFAULT_TOP_MOST),
-        "antivirus_disable_driver": _flag(
-            store, ANTIVIRUS_DRIVER_SETTINGS_KEY, DEFAULT_ANTIVIRUS_DISABLE_DRIVER
-        ),
         "auto_guard": _flag(store, AUTO_GUARD_SETTINGS_KEY, DEFAULT_AUTO_GUARD),
     }
 

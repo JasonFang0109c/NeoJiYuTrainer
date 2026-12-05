@@ -1,7 +1,7 @@
 ﻿<div align="center">
 <h1>EXE 构建说明</h1>
 <p>
-   <img alt="Python 3.13" src="https://img.shields.io/badge/Python-3.13-blue.svg?logo=python&logoColor=white">
+   <img alt="Python 3.14" src="https://img.shields.io/badge/Python-3.14-blue.svg?logo=python&logoColor=white">
    <img alt="PyInstaller" src="https://img.shields.io/badge/打包-PyInstaller-yellow.svg">
    <img alt="Platform" src="https://img.shields.io/badge/平台-Windows-0078D4.svg?logo=windows&logoColor=white">
 </p>
@@ -15,20 +15,20 @@
 ## 准备环境
 
 ```powershell
-py -3.13 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
 
 已有虚拟环境时无需重新创建，GUI 和打包依赖的版本以根目录 [requirements.txt](../../requirements.txt) 为准。若虚拟环境早于 Fluent 组件库引入，重新执行一次安装命令即可。
 
-`requirements.txt` 安装的是 `PySide6-Fluent-Widgets[full]`，比基础包多带 `scipy`、`pillow` 与 `colorthief`，组件库用它们做亚克力控件的高斯模糊与取色。缺这几个包时 `isAcrylicAvailable` 为假，亚克力控件会退化纯色背景。升级组件库时用 `pip install --upgrade` 不会自动补装 extra，需要写明 `[full]`。打包脚本按 `Pack/NeoJiYuTrainer.spec` 排除 `scipy` 里用不到的子包，只保留 `scipy.ndimage` 及其依赖；Qt 与 Pillow 的裁剪见下面的[体积控制](#体积控制)。
+`requirements.txt` 只装 `PySide6-Fluent-Widgets` 基础包。窗口的云母/亚克力材质由 `NeoJiYuTrainerUI/Gui/WindowEffect.py` 直接调用 DWM 实现，界面没有使用组件库的 `AcrylicBrush`，因此不需要 `[full]` 附带的 `scipy`、`numpy`、`Pillow` 与 `colorthief`。缺这些包时组件库把 `isAcrylicAvailable` 置为假，只影响没有被使用的组件库亚克力控件。打包脚本在 `Pack/NeoJiYuTrainer.spec` 里排除 `qfluentwidgets.common.image_utils`，避免 PyInstaller 继续追踪这几个模块；Qt 的裁剪见下面的[体积控制](#体积控制)。
 
 开发和编译一共两套环境，按要动的东西装：
 
 | 环境 | 用途 | 不装的后果 |
 | --- | --- | --- |
-| Python 3.13 + `.venv` | 跑界面、命令行、测试、打包 EXE | 无法开发和构建 |
+| Python 3.14 + `.venv` | 跑界面、命令行、测试、打包 EXE | 无法开发和构建 |
 | Docker Desktop（Windows 容器模式） | 编译 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/` 与 `NeoJiYuTrainerDriver/` 里的 C/C++ 源码 | 只改 Python 与界面时不受影响；仓库里已有预编译的 DLL 与 SYS，普通打包不需要它 |
 
 Docker 装好后执行 `docker compose up -d` 启动编译容器，准备方式见下一节。
@@ -93,11 +93,11 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Variant debug
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Version 0.1.1
-powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\python.exe"
+powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\python.exe"
 ```
 
 - `Build.ps1` 会在实际打包前自动调用 `Pack/CleanBuild.ps1`；单独执行清理脚本可提前预清理，使用 `-WhatIf` 仅预览将删除的项目。
-- 清理脚本删除旧版 NeoJiYuTrainer EXE、PyInstaller 的 `Build/Release`、`Build/Debug`、`Build/Assets`、工具缓存，以及源码运行目录和 `Output/Data/` 下的 `Log` 目录（`Log/Runtime.log`、`Log/Cli.log` 与崩溃报告）。只删除日志目录，`settings.json`、备注和其他用户数据保留；若旧 EXE 正在运行，清理会报错并停止构建。
+- 清理脚本删除旧版 NeoJiYuTrainer EXE、PyInstaller 的 `Build/Release`、`Build/Debug`、`Build/Assets`、工具缓存，以及源码运行目录和 `Output/Data/` 下的 `Log` 目录（`Log/Runtime.log`、`Log/Cli.log` 与崩溃报告）。只删除日志目录，`NeoJiYuTrainer.ini`、备注和其他用户数据保留；若旧 EXE 正在运行，清理会报错并停止构建。
 - 无参数时执行清理后构建；`-Clean` 额外要求 PyInstaller 清理其自身缓存，`-Python` 指定其他解释器。
 - `-Variant` 取 `both`、`release` 或 `debug`，默认 `both`：一次产出 `NeoJiYuTrainer-<显示版本>.exe` 与 `NeoJiYuTrainer_Debug-<显示版本>.exe`，两份代码完全相同，只有构建变体标记不同。`-Variant debug` 只重建调试版本，调试时不必等两份都打包完。
 - 两个变体使用独立的 `--workpath`（`Build/Release` 与 `Build/Debug`），避免 PyInstaller 复用另一份变体的分析缓存。
@@ -135,7 +135,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\
 
 - 源码在 `NeoJiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `NeoJiYuTrainerDriver`）：`Driver.c` 是 WDM 驱动入口，`Protect.c` 用 `ObRegisterCallbacks` 阻止其它进程结束受保护进程，`UnExp.c` 定位 `PspTerminateThreadByPointer`/`PspExitThread` 并用 APC 或逐线程调用强杀，`IoCtl.h` 定义设备名与请求结构；`0x903` 对应上游 ZeroKill。
 - 在同一个 `jiyu-native` 容器内执行 `NeoJiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集。
-- 驱动默认不加载、不安装服务；只有用户在“设置 → 内核驱动（可选）”里显式启用才调用 `sc.exe` 创建并启动 `JiyuGuardDriver`。测试时必须使用可丢弃的隔离虚拟机或启用了测试签名的环境，宿主机不要加载未通过微软正式签名的驱动。
+- 驱动是可选组件，GUI 启动时按高级配置自动安装并保护本进程（`disable_driver=false`、`self_protect=true`，默认如此），可在设置页关闭。安装时先把 SYS 复制到 `%ProgramData%\NeoJiYuTrainer\Driver\JiYuGuardDriver.sys`，再调用 `sc.exe` 创建服务，ImagePath 指向这个固定文件；不要指向 PyInstaller 的临时解包目录，进程退出后会被清理，服务下次就起不来。卸载时同时清理 `Services\JiyuGuardDriver` 与 `Enum\Root\LEGACY_JIYUGUARDDRIVER` 残留。测试时必须使用可丢弃的隔离虚拟机或启用了测试签名的环境，宿主机不要加载未通过微软正式签名的驱动。
 - 测试签名用 `Pack/SignDriver.ps1`：脚本在当前用户证书库生成 `CN=JiYuGuard Test` 代码签名证书，导出到 `Build/Signing/`，再调用容器内的 x86 `signtool.exe` 给 `NeoJiYuTrainer/Resources/Native/Driver/JiYuGuardDriver.sys` 签名；签名后重新执行 `Pack/Build.ps1` 打包。整个 `Build/` 被删除后重新签名会得到一张新证书（指纹随之改变），目标机器要重新导入新的 cer。目标机器需要管理员导入 `Build/Signing/JiYuGuardTest.cer` 到 `LocalMachine\Root` 与 `LocalMachine\TrustedPublisher`，并以管理员执行 `bcdedit /set Testsigning on` 后重启，Secure Boot 必须关闭。
 - 驱动加载失败、系统未开启测试签名或权限不足时，课堂防护与其它纯用户态功能不受影响。
 
@@ -171,7 +171,7 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 | `.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/` | 清除工具缓存与覆盖率结果 |
 | `NeoJiYuTrainerHost/`、`Pack/`、`Scripts/`、`Tests/` 下的 `__pycache__/` | 清除源码字节码缓存，不遍历 `.venv/` |
 
-**明确保留 `settings.json`、备注和其他运行数据**：脚本仅删除上表列出的 `Log` 目录，不删除 `Data/` 目录，也不会递归清理 `Output/`。由于脚本会删除旧 EXE，不要在构建完成后再次运行；验证产生的截图、脚本与数据目录按下一节处理。需要干净的验证环境时改用临时数据目录（截图验证用 `Build/VerifyGuiData`）。
+**明确保留 `NeoJiYuTrainer.ini`、备注和其他运行数据**：脚本仅删除上表列出的 `Log` 目录，不删除 `Data/` 目录，也不会递归清理 `Output/`。由于脚本会删除旧 EXE，不要在构建完成后再次运行；验证产生的截图、脚本与数据目录按下一节处理。需要干净的验证环境时改用临时数据目录（截图验证用 `Build/VerifyGuiData`）。
 
 ### 残留清理
 
@@ -192,18 +192,17 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 
 ## 体积控制
 
-单文件程序把 Qt、Python 与依赖一起打包，任何一份多余的 DLL 都会直接进入分发包。`Pack/NeoJiYuTrainer.spec` 在 `a.binaries` 上做了一次过滤，规则集中在四个集合里：
+单文件程序把 Qt、Python 与依赖一起打包，任何一份多余的 DLL 都会直接进入分发包。`Pack/NeoJiYuTrainer.spec` 在 `a.binaries` 上做了一次过滤，规则集中在三个集合里：
 
 | 集合 | 去掉的内容 | 为什么可以去掉 |
 | --- | --- | --- |
 | `QT_UNUSED_BINARIES` | 软件 OpenGL 渲染器 `opengl32sw.dll`、QML/Quick 运行时、`Qt6Pdf`、`Qt6OpenGL`、虚拟键盘 | 界面只用 Widgets，运行期不加载 QML、不显示 PDF，也不需要软件渲染兜底 |
 | `QT_UNUSED_PLUGINS` | `qdirect2d`、`qminimal`、`qoffscreen`、`qpdf`、`qtiff`、`qwebp`、`qicns`、`qtga`、`qgif`、触摸与虚拟键盘插件 | 只用 `qwindows` 平台插件，图标与位图走 `qico`、`qsvg`、`qjpeg` |
-| `PILLOW_UNUSED` | `_avif`、`_imagingtk` | 界面不解码 AVIF，也不使用 Tk |
 | `ICU_UNUSED` | 构建机 PATH 上混进来的 ICU DLL | PySide6 使用 Windows 系统自带 ICU |
 
-`_is_qt_translation` 另外滤掉 `PySide6	ranslations` 下的 `.qm`：Qt 自带翻译只有显式 `QTranslator` 加载才生效，界面用的是组件库自带的中文资源。过滤按文件名比对，`_stem` 会去掉扩展名与 ABI 后缀，因此 `_avif.cp313-win_amd64.pyd` 这类带后缀的扩展模块也能命中。
+`_is_qt_translation` 另外滤掉 `PySide6/translations` 下的 `.qm`：Qt 自带翻译只有显式 `QTranslator` 加载才生效，界面用的是组件库自带的中文资源。过滤按文件名比对，Qt 翻译文件按所在目录判断。
 
-改动这份清单前先确认运行期确实不加载：`pyi-archive_viewer -l Output/NeoJiYuTrainer-<显示版本>.exe` 看打进包里的文件，`pyi-archive_viewer -r -b` 看 Python 模块清单。裁剪后必须启动一次打包版界面，并跑 `-h`、`remote device -h`、`classroom student --list`，确认平台插件、图标与命令行都没坏。按当前清单，两份 EXE 从 84 MB 降到 62 MB 左右。
+改动这份清单前先确认运行期确实不加载：`pyi-archive_viewer -l Output/NeoJiYuTrainer-<显示版本>.exe` 看打进包里的文件，`pyi-archive_viewer -r -b` 看 Python 模块清单。裁剪后必须启动一次打包版界面，并跑 `-h`、`remote device -h`、`classroom student --list`，确认平台插件、图标与命令行都没坏。按当前清单，release 版约 38 MB。
 
 ## 运行数据
 
@@ -271,7 +270,7 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 - 推送到 `main` 时按改动路径决定是否运行：只有 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件本身发生变化才会触发，纯文档与测试改动不会重新编译 EXE。
 - 也可在 Actions 页面选择该工作流并点击 `Run workflow` 手动运行，手动运行需选择 `main` 分支才会发布；手动运行不受路径过滤限制。
 - 工作流文件首次进入默认分支后，Actions 页面才会显示手动运行入口。
-- 在 `windows-latest` 上使用 Python 3.13 安装依赖、执行离线检查（见[验证](Contributing.md#验证)）并运行 `Pack/Build.ps1 -Clean`；构建脚本直接产出 `Output/NeoJiYuTrainer-<显示版本>.exe` 与对应的调试版本，工作流再据此准备 `dist/` 下的资产。
+- 在 `windows-latest` 上使用 Python 3.14 安装依赖、执行离线检查（见[验证](Contributing.md#验证)）并运行 `Pack/Build.ps1 -Clean`；构建脚本直接产出 `Output/NeoJiYuTrainer-<显示版本>.exe` 与对应的调试版本，工作流再据此准备 `dist/` 下的资产。
 - 构建成功后更新标签为 `nightly`、标题为 `Nightly Build <版本>` 的预发布版本，资产只有两个：`NeoJiYuTrainer-<显示版本>.exe` 与 `NeoJiYuTrainer_Debug-<显示版本>.exe`，显示版本是基础版本号加提交哈希（如 `0.1.0-1a8ede3`）。不再发布固定名副本，避免每次推送都在发布页额外保留两个文件（GUI 与 CLI 共用同一个 EXE，调试版只差日志等级）。
 - 发布说明包含版本号、构建时间、工作流运行记录、两个资产的 SHA256，`Commits` 章节列出本次构建对应的那条提交。
 - 路径过滤按整个推送的 `before..head` 判定，因此把文档提交与代码提交一起推送时仍会构建；`Commits` 章节据此说明本次构建实际包含哪些改动。

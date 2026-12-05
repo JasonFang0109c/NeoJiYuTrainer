@@ -1,11 +1,18 @@
 """设置页：界面主题、窗口材质、日志等级、关闭行为与数据清理。"""
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     LineEdit,
+    Pivot,
     PushButton,
     SmoothScrollArea,
     SwitchButton,
@@ -281,7 +288,7 @@ class SettingsPage(Page):
         )
         self.driver_status_label.setWordWrap(True)
         driver_card.body.addWidget(self.driver_status_label)
-        self._add_switch_rows(driver_card, self.DRIVER_SWITCHES)
+        self._add_switch_rows(driver_card.body, self.DRIVER_SWITCHES, driver_card)
         driver_row = QHBoxLayout()
         self.driver_start_button = PushButton("安装并启用", driver_card)
         self.driver_start_button.setIcon(FIF.PLAY)
@@ -306,8 +313,7 @@ class SettingsPage(Page):
         driver_card.body.addLayout(driver_row)
         content.addWidget(driver_card)
 
-        content.addWidget(self._build_advanced_card())
-        content.addWidget(self._build_debug_card())
+        content.addWidget(self._build_options_card())
 
         self.data_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         data_card = self.data_card
@@ -351,18 +357,13 @@ class SettingsPage(Page):
             "驱动层自我保护",
             "驱动加载期间一并保护本进程，被结束时由驱动拦下",
         ),
-        (
-            "antivirus_disable_driver",
-            "检测到杀毒软件时不加载驱动",
-            "命中 360、火绒等进程时只用用户态，避免与安全软件互相干扰",
-        ),
     )
 
     ADVANCED_SWITCHES = (
         (
             "auto_force_kill",
-            "爆破时同时结束学生端",
-            "只在手动点“爆破注入端”时让注入端直接结束学生端，不会在后台自动触发",
+            "失联时自动重启主程序",
+            "与上游 AutoForceKill 一致：开启后失联直接重启主程序并退出注入端；关闭时弹三选一对话框",
         ),
         (
             "show_tray_icon",
@@ -386,7 +387,7 @@ class SettingsPage(Page):
         (
             "disable_watchdog",
             "禁用看门狗",
-            "不再定时发心跳，失联时不会自动结束学生端",
+            "不再定时发心跳，注入端也不再检测与主程序的联系",
         ),
         (
             "auto_guard",
@@ -395,14 +396,14 @@ class SettingsPage(Page):
         ),
     )
 
-    def _add_switch_rows(self, card, entries):
-        """按 (键, 标题, 提示) 三元组在一张卡片里追加若干开关行。"""
+    def _add_switch_rows(self, layout, entries, parent):
+        """按 (键, 标题, 提示) 三元组在一个布局里追加若干开关行。"""
         for key, title, tip in entries:
             row = QHBoxLayout()
-            label = setting_label(title, card)
+            label = setting_label(title, parent)
             label.setToolTip(tip)
             row.addWidget(label, 1)
-            switch = SwitchButton(card)
+            switch = SwitchButton(parent)
             switch.setChecked(bool(self.advanced.get(key, False)))
             switch.setOnText("")
             switch.setOffText("")
@@ -413,13 +414,13 @@ class SettingsPage(Page):
             )
             self.advanced_switches[key] = switch
             row.addWidget(switch, 0, Qt.AlignVCenter)
-            card.body.addLayout(row)
+            layout.addLayout(row)
 
-    def _combo_row(self, card, title, labels, index, signal_name, values):
+    def _combo_row(self, layout, parent, title, labels, index, signal_name, values):
         """加一行“标题 + 下拉框”，选中变化时发出 ``advancedRequested``。"""
         row = QHBoxLayout()
-        row.addWidget(setting_label(title, card), 1)
-        box = FluentComboBox(card)
+        row.addWidget(setting_label(title, parent), 1)
+        box = FluentComboBox(parent)
         box.addItems(labels)
         box.setCurrentIndex(index)
         box.setMinimumWidth(240)
@@ -427,35 +428,36 @@ class SettingsPage(Page):
             lambda selected: self.advancedRequested.emit(signal_name, values[selected])
         )
         row.addWidget(box, 0, Qt.AlignVCenter)
-        card.body.addLayout(row)
+        layout.addLayout(row)
         return box
 
-    def _build_advanced_card(self):
-        """构造高级配置卡片：日常开关与窗口行为。"""
+    def _build_options_card(self):
+        """构造“高级配置/调试”两个标签页，分组与上游配置窗口一致。"""
         card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
-        card.setObjectName("settingsAdvancedCard")
+        card.setObjectName("settingsOptionsCard")
         card_heading(
             card,
             "软件高级配置",
-            "改动立即保存，下次操作时生效。",
+            "按“高级配置 / 调试”两个标签页分组，改动立即保存。",
             card,
         )
-        self._add_switch_rows(card, self.ADVANCED_SWITCHES)
-        return card
-
-    def _build_debug_card(self):
-        """构造调试配置卡片：结束进程方式、注入方式与心跳开关。"""
-        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
-        card.setObjectName("settingsDebugCard")
-        card_heading(
-            card,
-            "调试",
-            "只影响结束学生端与注入 DLL 的细节，不确定时保持默认。",
-            card,
-        )
+        pivot = Pivot(card)
+        pivot.setObjectName("settingsOptionsPivot")
+        pivot.setIndicatorLength(16)
+        stack = QStackedWidget(card)
+        advanced_page = QWidget(card)
+        advanced_layout = QVBoxLayout(advanced_page)
+        advanced_layout.setContentsMargins(0, 8, 0, 0)
+        advanced_layout.setSpacing(12)
+        self._add_switch_rows(advanced_layout, self.ADVANCED_SWITCHES, advanced_page)
+        debug_page = QWidget(card)
+        debug_layout = QVBoxLayout(debug_page)
+        debug_layout.setContentsMargins(0, 8, 0, 0)
+        debug_layout.setSpacing(12)
         current_kill = normalize_kill_mode(self.advanced.get("kill_mode"))
         self.kill_mode_box = self._combo_row(
-            card,
+            debug_layout,
+            debug_page,
             "结束进程模式",
             [KILL_MODE_LABELS[mode] for mode in KILL_MODES],
             KILL_MODES.index(current_kill),
@@ -464,14 +466,25 @@ class SettingsPage(Page):
         )
         current_inject = normalize_inject_mode(self.advanced.get("inject_mode"))
         self.inject_mode_box = self._combo_row(
-            card,
+            debug_layout,
+            debug_page,
             "病毒注入模式",
             [INJECT_MODE_LABELS[mode] for mode in INJECT_MODES],
             INJECT_MODES.index(current_inject),
             "inject_mode",
             INJECT_MODES,
         )
-        self._add_switch_rows(card, self.DEBUG_SWITCHES)
+        self._add_switch_rows(debug_layout, self.DEBUG_SWITCHES, debug_page)
+        stack.addWidget(advanced_page)
+        stack.addWidget(debug_page)
+        pivot.addItem(routeKey="advanced", text="高级配置")
+        pivot.addItem(routeKey="debug", text="调试")
+        pivot.setCurrentItem("advanced")
+        pivot.currentItemChanged.connect(
+            lambda key: stack.setCurrentIndex(0 if key == "advanced" else 1)
+        )
+        card.body.addWidget(pivot)
+        card.body.addWidget(stack)
         return card
 
     def set_advanced(self, options):

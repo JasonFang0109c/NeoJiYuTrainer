@@ -31,7 +31,6 @@ from NeoJiYuTrainer.Features.Logs.Data import (
     normalize_log_level,
 )
 from NeoJiYuTrainer.Features.Settings.Data import (
-    ANTIVIRUS_DRIVER_SETTINGS_KEY,
     AUTO_FORCE_KILL_SETTINGS_KEY,
     AUTO_GUARD_SETTINGS_KEY,
     CLOSE_BEHAVIOR_QUIT,
@@ -60,7 +59,6 @@ from NeoJiYuTrainer.Features.Settings.Service import (
 )
 from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir, portable_log_path
-from NeoJiYuTrainer.System.Windows import AntiVirus as antivirus
 from NeoJiYuTrainer.System.Windows import Relaunch
 from NeoJiYuTrainer.System.Windows.DriverLoader import DriverSession, driver_policy_note
 from NeoJiYuTrainerUI.Features.About.Gui.Page import AboutPage
@@ -72,6 +70,8 @@ from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
 )
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Service import ClassroomService
 from NeoJiYuTrainerUI.Features.Command.Gui.Page import CommandPage
+from NeoJiYuTrainerUI.Features.Debug.Gui.Page import DebugPage
+from NeoJiYuTrainerUI.Features.Debug.Gui.Service import DebugGuiService
 from NeoJiYuTrainerUI.Features.Device.Gui.Page import DevicePage
 from NeoJiYuTrainerUI.Features.Files.Gui.Page import FilePage
 from NeoJiYuTrainerUI.Features.Files.Gui.Service import FileService
@@ -119,7 +119,6 @@ _ADVANCED_KEYS = {
     "inject_proc_helper": INJECT_PROC_HELPER_SETTINGS_KEY,
     "inject_mode": INJECT_MODE_SETTINGS_KEY,
     "top_most": TOP_MOST_SETTINGS_KEY,
-    "antivirus_disable_driver": ANTIVIRUS_DRIVER_SETTINGS_KEY,
     "auto_guard": AUTO_GUARD_SETTINGS_KEY,
 }
 
@@ -151,6 +150,7 @@ class MainWindow(FluentWindow):
         self._log_service = LogService(self)
         self._scan_service = ScanService(self)
         self._gui_service = GuiService(self)
+        self._debug_service = DebugGuiService(self)
         self.data_dir = (
             Path(data_dir).resolve() if data_dir is not None else portable_data_dir()
         )
@@ -264,6 +264,7 @@ class MainWindow(FluentWindow):
             "classroompassword": ClassroomPasswordPage(self),
             "studentproc": StudentProcessPage(self),
             "logs": LogPage(self.logs, self),
+            "debug": DebugPage(self),
             "settings": SettingsPage(
                 self.logs,
                 self.close_behavior,
@@ -317,8 +318,16 @@ class MainWindow(FluentWindow):
             self._notify("运行日志", self.logs.storage_error, "警告")
         if self._settings_error:
             self.logs.warning("设置", self._settings_error)
-        self._start_self_protect()
         self._start_auto_guard()
+
+    def start_background_tasks(self):
+        """遮罩显示后再安装驱动自保护。
+
+        ``_start_self_protect`` 会连续调用 ``sc.exe`` 与 ``CiTool.exe``；
+        即使子进程已经用 ``CREATE_NO_WINDOW``，也不该让它抢在启动遮罩前面
+        执行，否则用户会先看到主窗口空壳或一串短暂的系统窗口。
+        """
+        self._start_self_protect()
 
     def _start_auto_guard(self):
         """按高级配置决定是否自动接管学生端；开关关掉时什么也不做。"""
@@ -456,7 +465,7 @@ class MainWindow(FluentWindow):
                     session.install()
                     session.open()
                     session.protect(os.getpid())
-                except (OSError, ValueError):
+                except OSError, ValueError:
                     # 安装到一半失败时不要留下半初始化会话，否则后续自保护
                     # 会误以为驱动已经启用。
                     with contextlib.suppress(OSError):
@@ -495,21 +504,6 @@ class MainWindow(FluentWindow):
             self.logs.error("驱动", "操作失败", detail)
             self._notify("驱动操作失败", detail)
 
-    def _antivirus_products(self):
-        """返回命中的安全软件；对应项关掉时返回空表，不做进程枚举。"""
-        if not self.advanced.get("antivirus_disable_driver", True):
-            return []
-        return antivirus.detect()
-
-    def _report_antivirus(self, products):
-        """把探测到的安全软件写进日志、设置页状态与通知。"""
-        text = antivirus.summary(products)
-        self.logs.warning("驱动", "检测到杀毒软件，跳过内核驱动", text)
-        self.pages["settings"].set_driver_status(
-            "检测到 %s，已跳过驱动。" % products[0], False
-        )
-        self._notify("驱动", "检测到 %s，本次运行不加载内核驱动。" % text, "警告")
-
     def _start_self_protect(self):
         """按高级配置在建好界面后安装驱动并保护本进程。
 
@@ -518,12 +512,6 @@ class MainWindow(FluentWindow):
         """
         if self.advanced["disable_driver"] or not self.advanced["self_protect"]:
             self.logs.info("驱动", "高级配置已关闭驱动或自保护，跳过启动自保护")
-            return
-        products = self._antivirus_products()
-        if products:
-            # 装了安全软件时驱动加载容易被拦或直接把驱动当可疑样本处理，
-            # 这一侧只提示原因，其余功能仍按用户态运行。
-            self._report_antivirus(products)
             return
         if self._driver_session is not None:
             return
@@ -580,7 +568,7 @@ class MainWindow(FluentWindow):
         if key == "top_most":
             self.setWindowFlag(Qt.WindowStaysOnTopHint, bool(value))
             self.show()
-        if key in ("disable_driver", "self_protect", "antivirus_disable_driver"):
+        if key in ("disable_driver", "self_protect"):
             self._apply_advanced_driver()
         if key in ("disable_watchdog", "auto_force_kill"):
             self._classroom_service.refresh_guard_policy()
@@ -599,16 +587,18 @@ class MainWindow(FluentWindow):
         self._driver_session.close()
         self._driver_session = None
 
+    def _debug_driver_changed(self):
+        """调试页的驱动命令执行后，清掉本窗口的旧驱动会话并刷新状态。"""
+        self._stop_driver()
+        self.pages["settings"].set_driver_status(
+            "驱动状态已由调试命令更新，详见运行日志", False
+        )
+
     def _apply_advanced_driver(self):
         """按高级配置启用或停用驱动自保护，无需重启程序。"""
         if self.advanced["disable_driver"] or not self.advanced["self_protect"]:
             self._stop_driver()
             self.pages["settings"].set_driver_status("已按高级配置停用驱动。", False)
-            return
-        products = self._antivirus_products()
-        if products:
-            self._stop_driver()
-            self._report_antivirus(products)
             return
         self._start_self_protect()
 
@@ -769,6 +759,10 @@ class MainWindow(FluentWindow):
         self.pages["settings"].hotkeyRequested.connect(self._set_hotkey)
         self.pages["settings"].driverRequested.connect(self._driver_action)
         self.pages["settings"].advancedRequested.connect(self._change_advanced_option)
+        self.pages["debug"].commandRequested.connect(self._debug_service.execute)
+        self.pages["debug"].quickCommandRequested.connect(
+            lambda command: self._debug_service.execute(command, quick=True)
+        )
         self.pages["home"].pageRequested.connect(self._open_home_link)
         self._scan_service.attach(self.pages["scan"])
 

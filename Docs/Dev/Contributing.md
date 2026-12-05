@@ -1,7 +1,7 @@
 <div align="center">
 <h1>开发与提交规范</h1>
 <p>
-   <img alt="Python 3.13" src="https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=212121">
+   <img alt="Python 3.14" src="https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=212121">
    <img alt="Commit" src="https://img.shields.io/badge/提交信息-中文-2CA5E0?style=for-the-badge&labelColor=212121">
 </p>
 <p><a href="../../README.md">← 返回项目首页</a> 丨 <a href="Structure.md">项目结构</a> 丨 <a href="Style.md">代码风格</a> 丨 <a href="Build.md">EXE 构建</a> 丨 <a href="Versioning.md">版本规范</a></p>
@@ -11,12 +11,12 @@
 
 ## 开发环境
 
-Python 3.13，虚拟环境目录为 `.venv`。命令行模式只依赖标准库；GUI 使用 PySide6，EXE 构建使用 PyInstaller。
+Python 3.14，虚拟环境目录为 `.venv`。命令行模式只依赖标准库；GUI 使用 PySide6，EXE 构建使用 PyInstaller。
 
 编译课堂防护 DLL 与内核驱动另需 Docker Desktop（Windows 容器模式），容器名固定为 `jiyu-native`，用 `docker compose up -d` 启动；镜像构建与验证步骤见[原生构建容器](Build.md#原生构建容器)。不改 C/C++ 源码时不需要 Docker，仓库里已有预编译产物。
 
 ```powershell
-py -3.13 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m pip install -r requirements-dev.txt

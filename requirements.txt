@@ -1,21 +1,19 @@
+# 组件库只用基础包：窗口亚克力由 DWM 实现，不使用 qfluentwidgets 的
+# AcrylicBrush，因此不装 [full] 附带的 scipy、numpy、Pillow、colorthief。
 altgraph==0.17.5
-colorthief==0.2.1
 darkdetect==0.8.0
-numpy==2.5.4
-packaging==26.3
+packaging==26.4
 pefile==2024.8.26
-pillow==13.0.0
-pyinstaller-hooks-contrib==2026.8
+pyinstaller-hooks-contrib==2026.10
 pyinstaller==6.22.3
-PySide6-Fluent-Widgets[full]==1.11.3
-PySide6==6.12.0
-PySide6_Addons==6.12.0
-PySide6_Essentials==6.12.0
-PySide6_Pdf==6.12.0.140
-PySide6_WebEngine==6.12.0.140
+PySide6-Fluent-Widgets==1.11.3
+PySide6==6.12.1
+PySide6_Addons==6.12.1
+PySide6_Essentials==6.12.1
+PySide6_Pdf==6.12.1.140
+PySide6_WebEngine==6.12.1.140
 PySideSix-Frameless-Window==0.8.2
 pywin32-ctypes==0.2.3
 pywin32==312
-scipy==1.18.1
-setuptools==84.0.0
-shiboken6==6.12.0
+setuptools==84.2.1
+shiboken6==6.12.1

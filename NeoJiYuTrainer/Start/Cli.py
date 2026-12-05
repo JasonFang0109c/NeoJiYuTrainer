@@ -3,6 +3,7 @@
 import sys
 
 from NeoJiYuTrainer.Features.Classroom import Cli as classroom_cli
+from NeoJiYuTrainer.Features.Debug import Cli as debug_cli
 from NeoJiYuTrainer.Features.Files import Cli as files_cli
 from NeoJiYuTrainer.Features.Logs import Cli as logs_cli
 from NeoJiYuTrainer.Features.Names import Cli as names_cli
@@ -68,7 +69,7 @@ def _resolve_target_alias(arguments):
         return
     try:
         resolved = DeviceAliasService().resolve(target)
-    except (OSError, ValueError, RuntimeError):
+    except OSError, ValueError, RuntimeError:
         return
     if resolved != target:
         cli_log.LOG.debug(
@@ -95,6 +96,8 @@ def run_from_cmd(arguments):
             return logs_cli.run_command(arguments)
         if group == "settings":
             return settings_cli.run_command(arguments)
+        if group == "debug":
+            return debug_cli.run_command(arguments)
         if command == "shell":
             return shell_cli.run_shell(arguments)
         if command == "scan":
