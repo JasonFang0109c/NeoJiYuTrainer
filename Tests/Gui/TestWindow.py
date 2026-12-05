@@ -183,14 +183,17 @@ class GuiTests(unittest.TestCase):
             QTest.qWait(10)
         self.assertTrue(predicate(), "界面任务未在预期时间内结束")
 
-    def hover(self, widget, position):
+    def hover(self, widget, position, wait=30):
         """投递进入与移动事件，模拟鼠标悬停。
 
         不依赖系统光标位置：QTest.mouseMove 在 Windows 上驱动真实光标，
         光标已在该位置时不产生移动事件；ToolTipFilter 也只在 Enter 事件
         上启动计时，仅发送移动事件不会触发提示。
+
+        ``wait`` 为事件处理后的等待毫秒数。断言悬停状态的用例传 0，
+        在真实光标事件插入之前同步检查，避免结果受鼠标位置影响。
         """
-        self.leave(widget)
+        self.leave(widget, wait=wait)
         QApplication.sendEvent(widget, QEvent(QEvent.Type.Enter))
         event = QMouseEvent(
             QEvent.Type.MouseMove,
@@ -201,12 +204,14 @@ class GuiTests(unittest.TestCase):
             Qt.KeyboardModifier.NoModifier,
         )
         QApplication.sendEvent(widget, event)
-        QTest.qWait(30)
+        if wait:
+            QTest.qWait(wait)
 
-    def leave(self, widget):
+    def leave(self, widget, wait=30):
         """投递离开事件，模拟鼠标移出控件。"""
         QApplication.sendEvent(widget, QEvent(QEvent.Type.Leave))
-        QTest.qWait(30)
+        if wait:
+            QTest.qWait(wait)
 
     def dispose_window(self):
         # 学生端查询线程在 qWait 空转时抢不到 GIL，先让它跑完再关窗口。
@@ -2037,6 +2042,9 @@ class GuiTests(unittest.TestCase):
             self.window.show()
             QTest.qWait(80)
             button = self.window.pages[key].info_button
+            # 悬停提示要等计时器，期间真实光标事件可能把 Enter 状态冲掉；
+            # 让按钮不参与真实命中测试，只接受下面直接投递的合成事件。
+            button.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             self.hover(button, button.rect().center())
             QTest.qWait(400)
             visible_tips = [
@@ -2078,9 +2086,16 @@ class GuiTests(unittest.TestCase):
         self.window.show_page("file")
         self.window.show()
         QTest.qWait(200)
+        # 先滚到条目再取位置：窗口刚显示时条目可能还没完成布局，
+        # visualItemRect 为空会让悬停落到别的行，断言随之失真。
+        page.tree.scrollToItem(item)
+        QTest.qWait(20)
         rect = page.tree.visualItemRect(item)
+        self.assertTrue(rect.isValid() and not rect.isEmpty(), rect)
         hover_pos = QPoint(rect.x() + 32, rect.center().y())
-        self.hover(page.tree.viewport(), hover_pos)
+        self.assertTrue(page.tree.viewport().rect().contains(hover_pos), hover_pos)
+        self.hover(page.tree.viewport(), hover_pos, wait=0)
+        self.assertIs(page._hovered_item, item)
         self.assertEqual(item.checkState(0), Qt.Unchecked)
         self.assertEqual(item.data(0, Qt.CheckStateRole), Qt.Unchecked.value)
         self.assertTrue(item.icon(0).isNull())
@@ -2089,21 +2104,28 @@ class GuiTests(unittest.TestCase):
         QTest.mouseClick(page.tree.viewport(), Qt.LeftButton, pos=checkbox_pos)
         QTest.qWait(150)
         self.assertEqual(item.checkState(0), Qt.Checked)
-        self.leave(page.tree.viewport())
+        self.leave(page.tree.viewport(), wait=0)
         self.assertEqual(item.data(0, Qt.CheckStateRole), Qt.Checked.value)
         self.assertTrue(item.icon(0).isNull())
 
         item.setCheckState(0, Qt.Unchecked)
-        self.leave(page.tree.viewport())
+        self.leave(page.tree.viewport(), wait=0)
         self.assertIsNone(item.data(0, Qt.CheckStateRole))
         self.assertFalse(item.icon(0).isNull())
 
+        page.tree.scrollToItem(folder_item)
+        QTest.qWait(20)
         folder_rect = page.tree.visualItemRect(folder_item)
+        self.assertTrue(
+            folder_rect.isValid() and not folder_rect.isEmpty(), folder_rect
+        )
         folder_pos = QPoint(folder_rect.x() + 32, folder_rect.center().y())
-        self.hover(page.tree.viewport(), folder_pos)
+        self.assertTrue(page.tree.viewport().rect().contains(folder_pos), folder_pos)
+        self.hover(page.tree.viewport(), folder_pos, wait=0)
+        self.assertIs(page._hovered_item, folder_item)
         self.assertEqual(folder_item.data(0, Qt.CheckStateRole), Qt.Unchecked.value)
         self.assertTrue(folder_item.icon(0).isNull())
-        self.leave(page.tree.viewport())
+        self.leave(page.tree.viewport(), wait=0)
         self.assertIsNone(folder_item.data(0, Qt.CheckStateRole))
         self.assertFalse(folder_item.icon(0).isNull())
 
