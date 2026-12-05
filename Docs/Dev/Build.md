@@ -93,7 +93,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Variant debug
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Version 0.1.1
-powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python313\python.exe"
+powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\python.exe"
 ```
 
 - `Build.ps1` 会在实际打包前自动调用 `Pack/CleanBuild.ps1`；单独执行清理脚本可提前预清理，使用 `-WhatIf` 仅预览将删除的项目。
