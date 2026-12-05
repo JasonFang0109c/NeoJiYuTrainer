@@ -47,35 +47,18 @@ a = Analysis(
           + copy_metadata("PySide6")
           + copy_metadata("PySide6-Fluent-Widgets"),
     hiddenimports=[],
-    hookspath=[str(root / "Pack" / "Hooks")],
     hooksconfig={},
     runtime_hooks=[],
-    # 组件库只用 scipy.ndimage 做高斯模糊，其余子包不会在运行时导入。
-    # scipy.linalg 与 scipy.special 是 ndimage 的依赖，不能排除。
+    # 组件库的亚克力控件要 [full] 里的 scipy/numpy/Pillow/colorthief，
+    # 本项目窗口材质由 DWM 绘制，不使用这些控件。排除 image_utils 后，
+    # acrylic_label 的 try/except 会把 isAcrylicAvailable 置为 False。
     excludes=[
-        "scipy.cluster",
-        "scipy.constants",
-        "scipy.datasets",
-        "scipy.differentiate",
-        "scipy.fft",
-        "scipy.fftPack",
-        "scipy.integrate",
-        "scipy.interpolate",
-        "scipy.io",
-        "scipy.misc",
-        "scipy.odr",
-        "scipy.optimize",
-        "scipy.signal",
-        "scipy.sparse",
-        "scipy.spatial",
-        "scipy.stats",
+        "qfluentwidgets.common.image_utils",
         # Windows 版只用 Windows 检测器，排除 macOS ctypes 模块。
         "darkdetect._mac_detect",
     ],
     noarchive=False,
 )
-# Pillow 的 AVIF 与 Tk 插件不会被组件库用到，留着只会白占体积。
-PILLOW_UNUSED = {"_avif", "_imagingtk"}
 # 用不上的 Qt 组件：软件 OpenGL 渲染器、QML/Quick 运行时、PDF 模块、
 # 虚拟键盘，以及只服务于这些模块的插件。界面只用 Widgets，运行期不会
 # 加载 QML，也不会显示 PDF。
@@ -116,11 +99,6 @@ QT_UNUSED_PLUGINS = {
 ICU_UNUSED = {"icuuc.dll", "icuin.dll", "icudt78.dll", "icuio78.dll"}
 
 
-def _stem(name):
-    """去掉扩展名与 ABI 标记，用于匹配带 ABI 后缀的扩展模块名。"""
-    return Path(name).name.split(".")[0].casefold()
-
-
 def _is_qt_translation(name):
     """判断是否为 Qt 自带翻译文件，这些文件运行期不会被加载。"""
     parts = Path(name).parts
@@ -133,7 +111,6 @@ a.binaries = [
     if Path(entry[0]).name.casefold() not in ICU_UNUSED
     and Path(entry[0]).name.casefold() not in QT_UNUSED_BINARIES
     and Path(entry[0]).name.casefold() not in QT_UNUSED_PLUGINS
-    and _stem(entry[0]) not in PILLOW_UNUSED
     and not _is_qt_translation(entry[0])
 ]
 

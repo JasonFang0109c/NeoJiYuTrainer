@@ -1,7 +1,7 @@
 ﻿<div align="center">
 <h1>项目结构</h1>
 <p>
-   <img alt="Python 3.13" src="https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=212121">
+   <img alt="Python 3.14" src="https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=212121">
    <img alt="PySide6" src="https://img.shields.io/badge/GUI-PySide6-41CD52?style=for-the-badge&logo=qt&logoColor=white&labelColor=212121">
 </p>
 <p><a href="../../README.md">← 返回项目首页</a> 丨 <a href="Build.md">EXE 构建</a> 丨 <a href="Versioning.md">版本规范</a> 丨 <a href="Contributing.md">开发与提交规范</a></p>
@@ -180,8 +180,7 @@ NeoJiYuTrainer/
 |   |-- CleanBuild.ps1             # 构建产物清理
 |   |-- GenVersionInfo.py         # EXE 版本资源生成器
 |   |-- SignDriver.ps1             # 驱动签名辅助
-|   |-- NeoJiYuTrainer.spec         # PyInstaller 配置
-|   `-- Hooks/hook-scipy.special._ufuncs.py
+|   `-- NeoJiYuTrainer.spec         # PyInstaller 配置
 |-- Scripts/
 |   |-- RunGui.ps1                 # 使用虚拟环境启动 GUI
 |   `-- TestLocalIp.py            # 本机 IPv4 报文收发自测

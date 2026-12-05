@@ -1,7 +1,7 @@
 <div align="center">
 <h1>代码风格规范</h1>
 <p>
-   <img alt="Python 3.13" src="https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=212121">
+   <img alt="Python 3.14" src="https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=212121">
    <img alt="Ruff" src="https://img.shields.io/badge/格式化与检查-Ruff-261230?style=for-the-badge&logo=ruff&logoColor=white&labelColor=212121">
 </p>
 <p><a href="../../README.md">← 返回项目首页</a> 丨 <a href="Contributing.md">开发与提交规范</a> 丨 <a href="Structure.md">项目结构</a></p>
@@ -35,7 +35,6 @@ python -m pip install -r requirements-dev.txt
 | `__init__.py`、`__main__.py` | 固定 | Python 包与入口的固定名字 |
 | `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`.gitignore`、`.gitattributes`、`.gitmessage`、`AGENTS.md`、`README.md`、`LICENSE` | 固定 | 工具与平台按名字识别 |
 | `NeoJiYuTrainerHooks/Mhook/`、`NeoJiYuTrainerHooks/DisasmLib/` 内部文件 | 原样 | 第三方裸源码,保持与本家一致,便于比对升级 |
-| `Pack/Hooks/` 里的 PyInstaller 钩子 | 固定 `hook-<模块名>.py` | PyInstaller 按文件名识别钩子 |
 | 构建产物 | 由打包脚本决定 | `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Debug-<版本号>.exe` |
 | 运行数据文件名 | 大驼峰，`settings.json` 例外 | `Log/Runtime.log`、`Log/Cli.log`、`Log/Fatal.log`、`Log/Pending.txt`、`CrashInfo-<时间>.txt`；`settings.json` 是既有数据契约，保持小写 |
 | `settings.json` 的设置键 | 全小写 | `core/student/exe_path`、`gui/window/material`;键名是数据契约,不跟随目录改名 |

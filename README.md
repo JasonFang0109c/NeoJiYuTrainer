@@ -152,11 +152,11 @@ EXE 无需安装 Python；从源码运行 CLI 需要按 `requirements.txt` 安�
 
 开发和编译一共两套环境：
 
-- Python 3.13，界面使用 PySide6，EXE 构建使用 PyInstaller
+- Python 3.14，界面使用 PySide6，EXE 构建使用 PyInstaller
 - Docker Desktop（Windows 容器模式），只用于编译课堂防护 DLL 与内核驱动；不改 C/C++ 源码时不装也能开发和打包
 
 ```powershell
-py -3.13 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m NeoJiYuTrainer

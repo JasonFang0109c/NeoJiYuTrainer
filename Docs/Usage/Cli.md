@@ -90,7 +90,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 
 ## 运行环境
 
-Windows 10/11。EXE 已包含 Python 运行时，命令行模式无需安装 Python 或 PySide6；只有从源码运行 CLI 时才需要 Python 3.13，在项目根目录执行 `python -m NeoJiYuTrainer ...` 即可。
+Windows 10/11。EXE 已包含 Python 运行时，命令行模式无需安装 Python 或 PySide6；只有从源码运行 CLI 时才需要 Python 3.14，在项目根目录执行 `python -m NeoJiYuTrainer ...` 即可。
 
 启动时与图形界面一样尝试启用 `SeDebugPrivilege`、`SeShutdownPrivilege` 与 `SeLoadDriverPrivilege`；普通权限下未全部启用属正常情况，只写一条 `INFO` 日志并在需要时改走 UAC 助手。安装/启动 JiyuGuard 内核驱动仍需要管理员权限。
 
