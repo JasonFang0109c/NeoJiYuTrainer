@@ -49,7 +49,7 @@ class DeviceAliasService:
         for name, address in data.items():
             try:
                 aliases[self._normalize_name(name)] = self._normalize_address(address)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 # 一条坏数据不该让整张备注表不可用，跳过它并提示保存会丢弃。
                 invalid += 1
         self._aliases = aliases
@@ -68,6 +68,9 @@ class DeviceAliasService:
             raise ValueError("备注名不能超过 %d 个字符" % cls.MAX_NAME_LENGTH)
         if any(character in value for character in ("\x00", "\r", "\n")):
             raise ValueError("备注名不能包含换行或 NUL 字符")
+        if "=" in value:
+            # 备注名是 INI 的键，等号会把键值拆开，必须拒绝。
+            raise ValueError("备注名不能包含等号")
         try:
             # 备注名不能与地址混淆，这里只校验格式，不展开地址列表。
             system_net_targets.count_targets(value)

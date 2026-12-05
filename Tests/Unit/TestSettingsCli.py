@@ -206,7 +206,7 @@ class SettingsCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "Data"
             target.mkdir()
-            (target / "settings.json").write_text("{}", encoding="utf-8")
+            (target / "NeoJiYuTrainer.ini").write_text("{}", encoding="utf-8")
             with (
                 patch.object(settings_cli, "portable_data_dir", return_value=target),
                 patch.object(settings_cli.cli_log.LOG, "close"),

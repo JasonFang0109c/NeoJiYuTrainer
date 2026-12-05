@@ -333,8 +333,8 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--kill-mode terminate/nt/kernel` | 选项 | 不改 | 结束进程方式 |
 | `--inject-mode remote/nt/apc` | 选项 | 不改 | 课堂防护注入方式 |
 | `--auto-guard on/off` | 选项 | 不改 | 启动时自动启用课堂防护 |
-| `--disable-watchdog on/off` | 选项 | 不改 | 禁用防护心跳 |
-| `--auto-force-kill on/off` | 选项 | 不改 | 自动强杀 |
+| `--disable-watchdog on/off` | 选项 | 不改 | 禁用防护心跳与失联检测 |
+| `--auto-force-kill on/off` | 选项 | 不改 | 与主程序失联时自动重启并退出注入端 |
 | `--disable-driver on/off` | 选项 | 不改 | 禁用内核驱动 |
 | `--self-protect on/off` | 选项 | 不改 | 驱动层自我保护 |
 | `--accent system/blue/orange` | 选项 | 不改 | 主题色，GUI 下次启动生效 |
@@ -347,7 +347,7 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--start/--stop/--kill PID` | 选项 | 无 | `settings driver` 安装启用、停止卸载或内核强杀 |
 | `--yes` | 开关 | 关 | `settings clear-data` / `settings uninstall` 的确认开关 |
 
-设置写入与 GUI 共用同一份 `settings.json`。外观、快捷键与日志等级在命令行
+设置写入与 GUI 共用同一份 `Data/NeoJiYuTrainer.ini`。命令行里的 `core/...`、`gui/...` 是代码内的键路径，落盘时换成上游键名（例如 `core/app/disable_driver` 写成 `[JTSettings] DisableDriver`），映射表在 `Shared/Settings.py`。外观、快捷键与日志等级在命令行
 写入后由 GUI 下次启动生效；驱动操作与清除数据会立即执行，需要管理员权限或
 显式 `--yes`。`settings clear-data` 会删除整个 Data 目录，不能撤销；
 `settings uninstall` 会停止课堂防护与驱动服务，并在本命令退出后删除 EXE，
@@ -494,7 +494,7 @@ CLI 模式按目标逐个启动本机 HTTP 文件服务，向目标发送随机�
 
 不带选项时按状态决定方向，与界面上的单按钮行为一致：存在进程时结束并显示该进程，否则启动学生端。`--start` 是强制启动（用于确认方向），`--pid` 只结束指定进程，`--list` 只查看，`--path` 只查找位置。
 
-启动时依次找：`--exe` 指定的路径 → 界面里记住的路径（`settings.json` 的 `core/student/exe_path`）→ 运行中的真身进程 → 卸载信息里的 `DisplayIcon` → 卸载信息里的 `InstallLocation` → 极域服务所在目录 → 常见安装目录（含 `Mythware\e-Learning Class` 与中文目录）。拉起后会在 8 秒内轮询确认进程真的起来了，只有新出现且带 `LibTDMaster.dll` 或占用 `4705` 的进程才算成功；没确认到会提示可能被安全软件拦下，本机已经在运行学生端时不会重复启动。
+启动时依次找：`--exe` 指定的路径 → 界面里记住的路径（`NeoJiYuTrainer.ini` 的 `[JTSettings] StudentMainPath`，命令行键为 `core/student/exe_path`）→ 运行中的真身进程 → 卸载信息里的 `DisplayIcon` → 卸载信息里的 `InstallLocation` → 极域服务所在目录 → 常见安装目录（含 `Mythware\e-Learning Class` 与中文目录）。拉起后会在 8 秒内轮询确认进程真的起来了，只有新出现且带 `LibTDMaster.dll` 或占用 `4705` 的进程才算成功；没确认到会提示可能被安全软件拦下，本机已经在运行学生端时不会重复启动。
 
 ### 用本机 IP 测试
 

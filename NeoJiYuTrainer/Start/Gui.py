@@ -282,7 +282,8 @@ def usage_notice_accepted(settings=None):
     """读取存储目录里的记录，判断使用须知是否已经确认过。
 
     Args:
-        settings: 便携设置对象；省略时读取默认数据目录下的 ``settings.json``。
+        settings: 便携设置对象；省略时读取默认数据目录下的
+            ``NeoJiYuTrainer.ini``。
 
     Returns:
         bool: 已经确认过时为 True，首次启动或记录无法识别时为 False。
@@ -355,7 +356,7 @@ def build_usage_notice_dialog(parent=None):
 def confirm_usage_notice(settings=None, parent=None):
     """弹出使用须知并要求逐字输入确认语句，返回用户是否同意继续启动。
 
-    只有第一次启动会询问：确认后把记录写进 ``settings.json``，之后直接进入
+    只有第一次启动会询问：确认后把记录写进 ``NeoJiYuTrainer.ini``，之后直接进入
     界面；记录文件被删除或无法读取时会重新询问。声明正文可以选中复制，
     输入框里的灰色提示就是需要输入的语句，两者完全一致时“同意并继续”才可用。
 

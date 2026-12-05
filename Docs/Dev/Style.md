@@ -36,8 +36,8 @@ python -m pip install -r requirements-dev.txt
 | `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`.gitignore`、`.gitattributes`、`.gitmessage`、`AGENTS.md`、`README.md`、`LICENSE` | 固定 | 工具与平台按名字识别 |
 | `NeoJiYuTrainerHooks/Mhook/`、`NeoJiYuTrainerHooks/DisasmLib/` 内部文件 | 原样 | 第三方裸源码,保持与本家一致,便于比对升级 |
 | 构建产物 | 由打包脚本决定 | `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Debug-<版本号>.exe` |
-| 运行数据文件名 | 大驼峰，`settings.json` 例外 | `Log/Runtime.log`、`Log/Cli.log`、`Log/Fatal.log`、`Log/Pending.txt`、`CrashInfo-<时间>.txt`；`settings.json` 是既有数据契约，保持小写 |
-| `settings.json` 的设置键 | 全小写 | `core/student/exe_path`、`gui/window/material`;键名是数据契约,不跟随目录改名 |
+| 运行数据文件名 | 大驼峰 | `Log/Runtime.log`、`Log/Cli.log`、`Log/Fatal.log`、`Log/Pending.txt`、`CrashInfo-<时间>.txt`；配置文件是 `NeoJiYuTrainer.ini` |
+| `NeoJiYuTrainer.ini` 的键名 | `[JTSettings]` 用上游 PascalCase，扩展段同样 PascalCase | `DisableDriver`、`AutoIncludeFullWindow`、`[Gui] ThemeAccent`；代码里仍用 `core/student/exe_path`、`gui/window/material` 路径键，映射在 `Shared/Settings.py` 的 `KEY_SPECS` |
 
 新增目录或文件时直接按此命名。改名属于跨模块改动,必须同时更新导入、文档里的路径与测试断言,跑完 `ruff check` 与全量 `unittest` 再提交。
 
@@ -253,7 +253,7 @@ WinUI 3 的全局资源只有两个：`ControlCornerRadius`（4）与 `OverlayCo
 - 表格表头统一用 `table_widget()` 装好的 `ResizableHeader`：它把列边界两侧各 6 像素都算作拖动区（Qt 自带只有 2 像素，缩放比例高的屏幕上抓不准），悬停时给出左右拖动光标；自定义表格不要再直接 `QHeaderView`，也不要给列设 `Stretch`，末列保持 `stretchLastSection` 跟随剩余宽度即可。
 - 状态文字的颜色一律走 `tone_color()`，不在页面里写 `#c42b1c` 这类字面量；滚动条滑块同理，用 `scroll_colors()` 取色。状态圆点与文字用同一个 `tone` 上色，不能只给文字上色。
 - 页面标题用 `page_heading()`，卡片标题用 `card_heading()`（标题加右侧 ⓘ 与伸缩位，整体作为一个 widget 加进卡片，不要用 `addLayout`）。需要解释的规则收进 `info_button()` 的悬停提示，不写成常驻的 `CaptionLabel` 段落；`hint_row()` 用于“应急处理”这类小结标题带 ⓘ 的行。同一处只留一句必须常读的提示，其余交给 ⓘ 与运行日志。
-- 强调色走 `accent_color(accent)`，由 `WindowService.apply_theme_accent` 调组件库的 `setThemeColor` 下发；组件库 1.11 没有读取系统强调色的接口，`system_accent_color()` 自己读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（ABGR 排列），读不到再退 `DWM\AccentColor`，最后回落 `#0078d4`。选择存在 `settings.json` 的 `gui/theme/accent`，默认蓝色。
+- 强调色走 `accent_color(accent)`，由 `WindowService.apply_theme_accent` 调组件库的 `setThemeColor` 下发；组件库 1.11 没有读取系统强调色的接口，`system_accent_color()` 自己读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（ABGR 排列），读不到再退 `DWM\AccentColor`，最后回落 `#0078d4`。选择存在 `NeoJiYuTrainer.ini` 的 `[Gui] ThemeAccent`，默认蓝色。
 - 云母与亚克力材质开启时窗口必须是全透明，只有实色材质才用窗口底色，主窗口的 `_normalBackgroundColor` 委托给 `NeoJiYuTrainerUI/Gui/Window/Service.py` 的 `WindowService`，窗口材质由该服务的 `apply_window_material` 统一应用。
 
 ## 每次写完代码跑格式化

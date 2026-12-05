@@ -70,7 +70,6 @@ import NeoJiYuTrainer.Features.Settings.Data as settings_data
 import NeoJiYuTrainer.Features.Settings.Service as settings_service
 import NeoJiYuTrainer.Features.Shell.Service as shell_service_business
 import NeoJiYuTrainer.Features.Student.Service as student_service
-import NeoJiYuTrainer.Shared.Config as shared_config
 import NeoJiYuTrainer.Shared.Paths as data_paths
 import NeoJiYuTrainer.Shared.Settings as settings_store
 import NeoJiYuTrainer.System.Net.Data as system_net_data
@@ -128,7 +127,7 @@ class GuiTests(unittest.TestCase):
         self.addCleanup(lambda: shutil.rmtree(self.temp_root, ignore_errors=True))
         self.data_dir = self.temp_root / "Data"
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.settings_path = str(self.data_dir / "settings.json")
+        self.settings_path = str(self.data_dir / "NeoJiYuTrainer.ini")
         # 正常构建只写 WARNING 及以上，而这些用例验证 INFO 记录的内容与联动，
         # 所以整个用例期间把默认阈值放宽到 INFO。必须在建窗口之前换掉，
         # LogStore 在构造时读取该常量；发版阈值由
@@ -1471,31 +1470,23 @@ class GuiTests(unittest.TestCase):
             .endswith(settings_data.SETTINGS_FILE_NAME)
         )
 
-    def test_settings_json_keeps_core_and_gui_groups(self):
+    def test_settings_ini_uses_upstream_sections(self):
         self.alias_store.add("配置分组", "10.0.0.9")
         self.window.set_close_behavior(settings_data.CLOSE_BEHAVIOR_QUIT)
         path = self.data_dir / settings_data.SETTINGS_FILE_NAME
         self.assertTrue(path.exists())
-        text = path.read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("// "))
-        data = shared_config.loads(text)
-        self.assertEqual(data["core"]["device_aliases"], {"配置分组": "10.0.0.9"})
-        self.assertEqual(
-            data["gui"]["window"]["close_behavior"], settings_data.CLOSE_BEHAVIOR_QUIT
-        )
-        self.assertIn("gui", data)
-        self.assertIn("core", data)
+        text = path.read_text(encoding="utf-16")
+        self.assertIn("[JTSettings]", text)
+        self.assertIn("CloseBehavior=quit", text)
+        self.assertIn("[DeviceAliases]", text)
+        self.assertIn("配置分组=10.0.0.9", text)
 
-    def test_settings_json_accepts_handwritten_comments(self):
+    def test_settings_ini_accepts_handwritten_comments(self):
         path = self.data_dir / settings_data.SETTINGS_FILE_NAME
         self.alias_store.add("手写注释", "10.0.0.8")
-        text = path.read_text(encoding="utf-8")
-        edited = text.replace(
-            '"core": {',
-            "// 手写的分组说明" + chr(10) + '  "core": {',
-            1,
-        )
-        path.write_text(edited, encoding="utf-8")
+        text = path.read_text(encoding="utf-16")
+        edited = text.replace("[JTSettings]", "; 手写的段说明\r\n[JTSettings]", 1)
+        path.write_text(edited, encoding="utf-16")
         reloaded = settings_store.SettingsStore(path)
         self.assertEqual(reloaded.status(), settings_store.STATUS_NO_ERROR)
         self.assertEqual(

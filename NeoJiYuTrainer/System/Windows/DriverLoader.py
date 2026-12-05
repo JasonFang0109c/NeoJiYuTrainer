@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
+import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -27,6 +30,11 @@ ERROR_SERVICE_ALREADY_RUNNING = 1056
 ERROR_SERVICE_DOES_NOT_EXIST = 1060
 ERROR_SERVICE_MARKED_FOR_DELETE = 1072
 SERVICE_KEY = rf"SYSTEM\CurrentControlSet\Services\{SERVICE_NAME}"
+# 驱动安装副本放在 ProgramData：PyInstaller 的 _MEIPASS 每次启动都会重建，
+# 服务 ImagePath 指向那里会在进程退出后失效。ProgramData 需要管理员写入，
+# 而安装内核驱动本来就要求管理员权限。
+DRIVER_STORE_ROOT = "NeoJiYuTrainer"
+DRIVER_STORE_DIR = "Driver"
 # Windows Driver Policy（26H2 起内置）的审核与强制策略 GUID。来源：
 # Microsoft Support《The Windows Driver Policy》，用 CiTool -lp -json 查询。
 DRIVER_POLICY_AUDIT = "784c4414-79f4-4c32-a6a5-f0fb42a51d0d"
@@ -98,13 +106,33 @@ def _is_admin():
     """判断当前进程是否具备管理员权限。"""
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except (AttributeError, OSError):
+    except AttributeError, OSError:
         return False
 
 
 def default_driver_path() -> Path:
     """返回随程序分发的驱动文件路径。"""
     return resource_path("Native", "Driver", "JiYuGuardDriver.sys")
+
+
+def installed_driver_dir() -> Path:
+    """返回驱动安装副本的固定目录（ProgramData 下）。"""
+    root = os.environ.get("PROGRAMDATA")
+    base = Path(root) if root else Path(r"C:\ProgramData")
+    return base / DRIVER_STORE_ROOT / DRIVER_STORE_DIR
+
+
+def installed_driver_path(sys_path: Path | None = None) -> Path:
+    """返回驱动安装副本的路径，文件名与随包文件保持一致。"""
+    name = Path(sys_path).name if sys_path else "JiYuGuardDriver.sys"
+    return installed_driver_dir() / name
+
+
+def _same_file_path(left, right) -> bool:
+    """判断两个路径是否指向同一个文件（Windows 下大小写不敏感）。"""
+    return os.path.normcase(os.path.abspath(str(left))) == os.path.normcase(
+        os.path.abspath(str(right))
+    )
 
 
 def available(sys_path: Path | None = None) -> bool:
@@ -135,7 +163,7 @@ def windows_driver_policy():
             timeout=10,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return "unknown"
     if completed.returncode != 0:
         return "unknown"
@@ -180,12 +208,20 @@ def driver_policy_note():
 class DriverSession:
     """安装、打开并控制 JiyuGuard 驱动。
 
-    驱动是可选组件，只有用户显式启用时才安装；停止时可选择保留服务，
-    便于下次快速启动。所有系统级操作都通过 sc.exe 完成，不写注册表。
+    驱动是可选组件，默认随启动自保护自动安装，可在设置里关闭。安装时先把
+    SYS 复制到 ``%ProgramData%\\NeoJiYuTrainer\\Driver``，服务 ImagePath 指向
+    该固定文件，避免 PyInstaller 临时解包目录被清理后服务无法再次启动。
     """
 
-    def __init__(self, sys_path: Path | None = None) -> None:
+    def __init__(
+        self, sys_path: Path | None = None, install_path: Path | None = None
+    ) -> None:
         self.sys_path = Path(sys_path or default_driver_path())
+        self.install_path = (
+            Path(install_path)
+            if install_path is not None
+            else installed_driver_path(self.sys_path)
+        )
         self.handle: int | None = None
 
     @staticmethod
@@ -222,13 +258,13 @@ class DriverSession:
         """递归删除服务注册表键，用于清理被标记删除的残留服务。"""
         force_delete_service_key(SERVICE_NAME)
 
-    def _create_service(self) -> None:
+    def _create_service(self, image_path: Path) -> None:
         """创建内核服务；遇到「标记删除」残留时清理后重试一次。"""
         args = (
             "create",
             SERVICE_NAME,
             "binPath=",
-            str(self.sys_path),
+            str(image_path),
             "type=",
             "kernel",
             "start=",
@@ -246,11 +282,102 @@ class DriverSession:
             return
         raise OSError(f"创建驱动服务失败：{output.strip()}")
 
+    def _ensure_driver_file(self) -> Path:
+        """把随包 SYS 复制到 ProgramData 的固定位置，返回该路径。
+
+        服务 ImagePath 必须指向一个进程退出后仍然存在的文件，否则下次启动
+        会因为映像丢失而无法启动服务。内容一致时跳过复制，避免每次启动都
+        写盘。
+        """
+        if not self.sys_path.is_file():
+            raise OSError(f"驱动文件不存在：{self.sys_path}")
+        target = self.install_path
+        if _same_file_path(self.sys_path, target):
+            return target
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            unchanged = (
+                target.is_file()
+                and target.stat().st_size == self.sys_path.stat().st_size
+                and target.read_bytes() == self.sys_path.read_bytes()
+            )
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            shutil.copyfile(self.sys_path, target)
+        return target
+
+    def _remove_driver_file(self) -> None:
+        """删除安装副本；文件被占用或目录不空时只记日志。"""
+        try:
+            self.install_path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            runtime.warning(
+                "驱动",
+                "删除驱动安装副本失败",
+                "文件：%s；原因：%s" % (self.install_path, error),
+            )
+            return
+        with contextlib.suppress(OSError):
+            # 目录里可能还有其它文件，或删目录失败；不影响卸载结果。
+            self.install_path.parent.rmdir()
+
+    def _service_image_path(self) -> str | None:
+        """读取服务注册表里的 ImagePath，读不到时返回 None。"""
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                SERVICE_KEY,
+                0,
+                winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
+            ) as key:
+                value, _ = winreg.QueryValueEx(key, "ImagePath")
+        except OSError:
+            return None
+        text = str(value).strip()
+        if text.startswith('"') and text.endswith('"'):
+            text = text[1:-1]
+        return os.path.expandvars(text)
+
+    def _stop_service(self) -> None:
+        """停止服务；服务不存在或已停止时静默继续。"""
+        code, output = self._run_sc("stop", SERVICE_NAME)
+        if code != 0 and not any(
+            str(value) in output
+            for value in (ERROR_SERVICE_DOES_NOT_EXIST, 1062)  # 1062：服务未启动
+        ):
+            runtime.warning("驱动", "停止驱动服务失败", output.strip())
+
+    def _delete_service(self) -> None:
+        """删除服务；服务不存在或已被标记删除时静默继续。"""
+        code, output = self._run_sc("delete", SERVICE_NAME)
+        if code != 0 and str(ERROR_SERVICE_DOES_NOT_EXIST) not in output:
+            runtime.warning("驱动", "删除驱动服务失败", output.strip())
+
     def install(self) -> None:
-        """创建并启动内核服务。"""
-        runtime.info("驱动", "安装并启动驱动服务", "文件：%s" % self.sys_path)
-        if self.service_state() == "absent":
-            self._create_service()
+        """安装并启动内核服务。
+
+        先把 SYS 复制到 ProgramData 的固定目录，再检查现有服务的 ImagePath；
+        旧版本把服务指向 PyInstaller 的临时解包目录，检测到路径不一致时重建
+        服务，避免重启后服务起不来。
+        """
+        target = self._ensure_driver_file()
+        runtime.info("驱动", "安装并启动驱动服务", "文件：%s" % target)
+        state = self.service_state()
+        if state != "absent":
+            current = self._service_image_path()
+            if current is not None and not _same_file_path(current, target):
+                runtime.info(
+                    "驱动", "驱动服务指向旧路径，重建服务", "旧路径：%s" % current
+                )
+                self._stop_service()
+                self._delete_service()
+                self._force_delete_service_key()
+                state = "absent"
+        if state == "absent":
+            self._create_service(target)
         code, output = self._run_sc("start", SERVICE_NAME)
         if code != 0 and str(ERROR_SERVICE_ALREADY_RUNNING) not in output:
             note = driver_policy_note()
@@ -264,21 +391,18 @@ class DriverSession:
         runtime.info("驱动", "驱动服务已启动")
 
     def uninstall(self) -> None:
-        """停止并删除内核服务。"""
+        """停止并删除内核服务，最后删除 ProgramData 下的安装副本。"""
         runtime.info("驱动", "停止并卸载驱动服务")
-        stop_code, stop_output = self._run_sc("stop", SERVICE_NAME)
-        if stop_code != 0 and not any(
-            str(code) in stop_output
-            for code in (ERROR_SERVICE_DOES_NOT_EXIST, 1062)  # 1062：服务未启动
-        ):
-            raise OSError(f"停止驱动服务失败：{stop_output.strip()}")
+        self._stop_service()
         code, output = self._run_sc("delete", SERVICE_NAME)
         if code != 0 and str(ERROR_SERVICE_DOES_NOT_EXIST) not in output:
             if str(ERROR_SERVICE_MARKED_FOR_DELETE) in output:
                 self._force_delete_service_key()
+                self._remove_driver_file()
                 return
             raise OSError(f"删除驱动服务失败：{output.strip()}")
         self._force_delete_service_key()
+        self._remove_driver_file()
         runtime.info("驱动", "驱动服务已卸载")
 
     def _open(self) -> int:

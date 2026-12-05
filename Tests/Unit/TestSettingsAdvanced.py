@@ -1,16 +1,16 @@
 """高级配置读写的回归测试。"""
 
-import pathlib
 import tempfile
 import unittest
 from pathlib import Path
 
+from NeoJiYuTrainer.Features.Classroom.Data import SETTINGS_GUARD_FLAGS
 from NeoJiYuTrainer.Features.Settings import Data as settings_data
 from NeoJiYuTrainer.Features.Settings import Service as settings_service
 
 
 class AdvancedOptionsTests(unittest.TestCase):
-    """验证十二项高级配置的默认值、规范化与落盘。"""
+    """验证高级配置的默认值、规范化与 INI 落盘。"""
 
     def setUp(self):
         Path("Build").mkdir(exist_ok=True)
@@ -19,6 +19,10 @@ class AdvancedOptionsTests(unittest.TestCase):
 
     def tearDown(self):
         self._dir.cleanup()
+
+    def _ini_text(self):
+        path = self.data_dir / settings_data.SETTINGS_FILE_NAME
+        return path.read_text(encoding="utf-16")
 
     def test_defaults_match_the_upstream_config_window(self):
         options = settings_service.advanced_options(self.data_dir)
@@ -36,7 +40,6 @@ class AdvancedOptionsTests(unittest.TestCase):
                 "kill_mode": settings_data.KILL_MODE_NT,
                 "inject_mode": settings_data.DEFAULT_INJECT_MODE,
                 "top_most": False,
-                "antivirus_disable_driver": True,
                 "auto_guard": True,
             },
         )
@@ -51,7 +54,6 @@ class AdvancedOptionsTests(unittest.TestCase):
             (settings_data.INJECT_PROC_HELPER_SETTINGS_KEY, True),
             (settings_data.AUTO_FORCE_KILL_SETTINGS_KEY, True),
             (settings_data.TOP_MOST_SETTINGS_KEY, True),
-            (settings_data.ANTIVIRUS_DRIVER_SETTINGS_KEY, False),
             (settings_data.AUTO_GUARD_SETTINGS_KEY, False),
             (settings_data.KILL_MODE_SETTINGS_KEY, settings_data.KILL_MODE_KERNEL),
             (
@@ -72,7 +74,6 @@ class AdvancedOptionsTests(unittest.TestCase):
         self.assertTrue(options["top_most"])
         self.assertEqual(options["kill_mode"], settings_data.KILL_MODE_KERNEL)
         self.assertEqual(options["inject_mode"], settings_data.INJECT_MODE_QUEUE_APC)
-        self.assertFalse(options["antivirus_disable_driver"])
 
     def test_unknown_kill_mode_falls_back_to_default(self):
         settings_service.portable_settings(self.data_dir).set_value(
@@ -90,16 +91,62 @@ class AdvancedOptionsTests(unittest.TestCase):
 
     def test_broken_file_is_backed_up_before_rewrite(self):
         path = self.data_dir / settings_data.SETTINGS_FILE_NAME
-        path.write_text('{"core": ', encoding="utf-8")
+        path.write_bytes("没有段的坏配置".encode("utf-8"))
         store = settings_service.portable_settings(self.data_dir)
         self.assertNotEqual(store.status(), 0)
         backup = path.with_name(path.name + ".bad")
         self.assertTrue(backup.is_file())
-        self.assertEqual(backup.read_text(encoding="utf-8"), '{"core": ')
+        self.assertEqual(backup.read_bytes(), "没有段的坏配置".encode("utf-8"))
         store.set_value(settings_data.AUTO_GUARD_SETTINGS_KEY, False)
         store.sync()
         self.assertEqual(store.status(), 0)
         self.assertTrue(path.is_file())
+
+    def test_ini_uses_upstream_key_names(self):
+        for key, value in (
+            (settings_data.DISABLE_DRIVER_SETTINGS_KEY, True),
+            (settings_data.SELF_PROTECT_SETTINGS_KEY, False),
+            (settings_data.KILL_MODE_SETTINGS_KEY, settings_data.KILL_MODE_NT),
+        ):
+            result = settings_service.save_advanced_option(key, value, self.data_dir)
+            self.assertTrue(result["ok"], result["message"])
+        text = self._ini_text()
+        self.assertIn("[JTSettings]", text)
+        self.assertIn("DisableDriver=TRUE", text)
+        self.assertIn("SelfProtect=FALSE", text)
+        self.assertIn("KillProcess=NtTerminateProcess", text)
+
+    def test_guard_flags_stay_in_four_upstream_switches(self):
+        result = settings_service.save_advanced_option(
+            SETTINGS_GUARD_FLAGS, 2 | 4 | 8, self.data_dir
+        )
+        self.assertTrue(result["ok"], result["message"])
+        text = self._ini_text()
+        self.assertIn("AllowMonitor=TRUE", text)
+        self.assertIn("AllowControl=FALSE", text)
+        self.assertIn("ProhibitCloseWindow=TRUE", text)
+        self.assertIn("ProhibitKillProcess=TRUE", text)
+
+    def test_aliases_live_in_their_own_section(self):
+        store = settings_service.portable_settings(self.data_dir)
+        store.set_value("core/device_aliases", {"教室机": "10.0.0.5"})
+        store.sync()
+        self.assertEqual(store.status(), 0)
+        text = self._ini_text()
+        self.assertIn("[DeviceAliases]", text)
+        self.assertIn("教室机=10.0.0.5", text)
+        reloaded = settings_service.portable_settings(self.data_dir)
+        self.assertEqual(reloaded.value("core/device_aliases"), {"教室机": "10.0.0.5"})
+
+    def test_saved_option_only_writes_ini(self):
+        result = settings_service.save_advanced_option(
+            settings_data.DISABLE_DRIVER_SETTINGS_KEY, True, self.data_dir
+        )
+        self.assertTrue(result["ok"], result["message"])
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertTrue(store.value(settings_data.DISABLE_DRIVER_SETTINGS_KEY))
+        self.assertTrue((self.data_dir / "NeoJiYuTrainer.ini").is_file())
+        self.assertFalse((self.data_dir / "settings.json").exists())
 
     def test_inject_mode_labels_cover_every_mode(self):
         self.assertEqual(
@@ -122,15 +169,6 @@ class AdvancedOptionsTests(unittest.TestCase):
             sorted(settings_data.KILL_MODE_LABELS),
         )
         self.assertEqual(len(set(settings_data.KILL_MODE_LABELS.values())), 3)
-
-    def test_saved_option_only_writes_json(self):
-        result = settings_service.save_advanced_option(
-            settings_data.DISABLE_DRIVER_SETTINGS_KEY, True, self.data_dir
-        )
-        self.assertTrue(result["ok"], result["message"])
-        store = settings_service.portable_settings(self.data_dir)
-        self.assertTrue(store.value(settings_data.DISABLE_DRIVER_SETTINGS_KEY))
-        self.assertFalse((pathlib.Path(self.data_dir) / "NeoJiYuTrainer.ini").exists())
 
 
 if __name__ == "__main__":

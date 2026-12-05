@@ -20,7 +20,7 @@ class PortableDataDirTests(unittest.TestCase):
     def _make_legacy(self, name):
         legacy = self.root / name
         legacy.mkdir()
-        (legacy / "settings.json").write_text("{}", encoding="utf-8")
+        (legacy / "NeoJiYuTrainer.ini").write_text("{}", encoding="utf-8")
         return legacy
 
     def test_portable_data_dir_renames_previous_name(self):
@@ -33,7 +33,9 @@ class PortableDataDirTests(unittest.TestCase):
         )
         self.assertTrue(result.is_dir())
         self.assertFalse(legacy.exists())
-        self.assertEqual((result / "settings.json").read_text(encoding="utf-8"), "{}")
+        self.assertEqual(
+            (result / "NeoJiYuTrainer.ini").read_text(encoding="utf-8"), "{}"
+        )
 
     def test_portable_data_dir_renames_oldest_name(self):
         legacy = self._make_legacy("JiYuAttackNextData")
@@ -44,7 +46,7 @@ class PortableDataDirTests(unittest.TestCase):
             result.resolve(), (self.root / paths.DATA_DIRECTORY_NAME).resolve()
         )
         self.assertFalse(legacy.exists())
-        self.assertTrue((result / "settings.json").is_file())
+        self.assertTrue((result / "NeoJiYuTrainer.ini").is_file())
 
     def test_portable_data_dir_keeps_both_directories_when_target_exists(self):
         legacy = self._make_legacy("NeoJiYuTrainerData")
@@ -55,13 +57,13 @@ class PortableDataDirTests(unittest.TestCase):
         result = paths.portable_data_dir(self.root / "NeoJiYuTrainer.exe")
 
         self.assertEqual(result.resolve(), target.resolve())
-        self.assertTrue((legacy / "settings.json").is_file())
+        self.assertTrue((legacy / "NeoJiYuTrainer.ini").is_file())
         self.assertTrue((target / "new.txt").is_file())
 
     def test_portable_data_dir_fixes_lowercase_directory_name(self):
         lowercase = self.root / "data"
         lowercase.mkdir()
-        (lowercase / "settings.json").write_text("{}", encoding="utf-8")
+        (lowercase / "NeoJiYuTrainer.ini").write_text("{}", encoding="utf-8")
 
         result = paths.portable_data_dir(self.root / "NeoJiYuTrainer.exe")
 
@@ -69,7 +71,7 @@ class PortableDataDirTests(unittest.TestCase):
         self.assertIn(paths.DATA_DIRECTORY_NAME, entries)
         self.assertNotIn("data", entries)
         self.assertEqual(result.name, paths.DATA_DIRECTORY_NAME)
-        self.assertTrue((result / "settings.json").is_file())
+        self.assertTrue((result / "NeoJiYuTrainer.ini").is_file())
 
     def test_log_paths_live_in_log_directory(self):
         data = self.root / paths.DATA_DIRECTORY_NAME

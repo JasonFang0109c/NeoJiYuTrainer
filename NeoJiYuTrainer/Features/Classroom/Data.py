@@ -4,9 +4,12 @@
 实际读取的设置键、默认值与防护位。
 """
 
-# 设置键沿用仓库的 core/<功能>/<项> 分组，写入同一份 settings.json。
+# 设置键沿用仓库的 core/<功能>/<项> 分组，落在 NeoJiYuTrainer.ini 的
+# [JTSettings] 段；键名与上游同名，实际映射见 Shared/Settings.py。
 SETTINGS_AUTO_REPAIR = "core/classroom/auto_repair"
 SETTINGS_INTERVAL = "core/classroom/interval"
+# 给原生宿主的 CKInterval（毫秒），由看护开关与间隔换算，界面不直接编辑。
+SETTINGS_HOST_INTERVAL = "core/classroom/host_interval"
 SETTINGS_ALLOW_TOP = "core/classroom/allow_top"
 SETTINGS_INCLUDE_FULLSCREEN = "core/classroom/include_fullscreen"
 SETTINGS_HIDE_BLACK_SCREEN = "core/classroom/hide_black_screen"
