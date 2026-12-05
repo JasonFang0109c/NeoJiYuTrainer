@@ -318,8 +318,16 @@ class MainWindow(FluentWindow):
             self._notify("运行日志", self.logs.storage_error, "警告")
         if self._settings_error:
             self.logs.warning("设置", self._settings_error)
-        self._start_self_protect()
         self._start_auto_guard()
+
+    def start_background_tasks(self):
+        """遮罩显示后再安装驱动自保护。
+
+        ``_start_self_protect`` 会连续调用 ``sc.exe`` 与 ``CiTool.exe``；
+        即使子进程已经用 ``CREATE_NO_WINDOW``，也不该让它抢在启动遮罩前面
+        执行，否则用户会先看到主窗口空壳或一串短暂的系统窗口。
+        """
+        self._start_self_protect()
 
     def _start_auto_guard(self):
         """按高级配置决定是否自动接管学生端；开关关掉时什么也不做。"""

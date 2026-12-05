@@ -175,6 +175,7 @@ def windows_driver_policy():
             errors="replace",
             timeout=10,
             check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
     except OSError, subprocess.SubprocessError:
         return "unknown"
@@ -246,6 +247,7 @@ class DriverSession:
             encoding="mbcs",
             errors="replace",
             check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
         code = completed.returncode
         output = (completed.stdout or "") + (completed.stderr or "")

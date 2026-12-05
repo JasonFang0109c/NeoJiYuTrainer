@@ -61,6 +61,16 @@ class DriverProtocolTests(unittest.TestCase):
         fake.kill.assert_not_called()
         fake.close.assert_called_once_with()
 
+    def test_run_sc_hides_console_window(self):
+        session = driver.DriverSession(Path("C:/driver.sys"))
+        completed = unittest.mock.MagicMock(returncode=0, stdout="", stderr="")
+        with patch.object(driver.subprocess, "run", return_value=completed) as run:
+            session._run_sc("query", driver.SERVICE_NAME)
+        self.assertEqual(
+            run.call_args.kwargs.get("creationflags"),
+            driver.subprocess.CREATE_NO_WINDOW,
+        )
+
     def test_install_creates_missing_service(self):
         install_path = Path("C:/ProgramData/NeoJiYuTrainer/Driver/JiYuGuardDriver.sys")
         session = driver.DriverSession(Path("C:/driver.sys"))

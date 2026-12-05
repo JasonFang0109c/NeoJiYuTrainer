@@ -448,6 +448,9 @@ def main(notice=None, skip_single_instance=False):
     window.show()
     if splash is not None:
         splash.start()
+    # 驱动自保护会拉起 sc.exe / CiTool.exe；等遮罩画出首帧后再执行，
+    # 避免启动瞬间先闪出几个系统窗口。子进程本身也加了 CREATE_NO_WINDOW。
+    QTimer.singleShot(120, window.start_background_tasks)
     window.logs.info(
         "应用",
         "主窗口已显示，进入事件循环",

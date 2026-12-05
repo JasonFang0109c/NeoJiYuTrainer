@@ -3122,6 +3122,11 @@ class GuiTests(unittest.TestCase):
             settings_data.INJECT_MODES[1],
         )
 
+    def test_start_background_tasks_starts_driver_protection(self):
+        with patch.object(self.window, "_start_self_protect") as start:
+            self.window.start_background_tasks()
+        start.assert_called_once_with()
+
     def test_auto_guard_defaults_to_on_and_waits_for_student(self):
         self.assertTrue(self.window.advanced["auto_guard"])
         self.assertTrue(self.window._auto_guard_timer.isActive())
