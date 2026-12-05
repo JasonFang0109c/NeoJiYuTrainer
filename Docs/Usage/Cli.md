@@ -47,6 +47,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `names list/add/update/remove/resolve` | 设备备注 | 管理备注名；`remote` 各命令的 `-ip` 也可直接写备注名 |
 | `logs tail/export/clear/delete` | 运行日志 | 查看 / 导出日志，清空日志或按等级、分类、关键词删除记录 |
 | `settings show/set/appearance/hotkey/log-level/driver/clear-data/uninstall` | 设置 | 查看与修改 `core`/`gui` 配置、外观、快捷键、日志等级，安装/停止驱动或内核强杀，清除本地数据或卸载软件 |
+| `debug ...` | 调试 | 复刻上游调试控制台：结束/启动学生端、爆破注入端、关机重启、驱动与极域驱动卸载、读密码等 |
 
 ### 常见疑问
 
@@ -146,6 +147,7 @@ start /wait NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Hello"
 | `names` | `names list`、`names add 讲台机 192.168.1.10`、`names resolve 讲台机` |
 | `logs` | `logs tail -n 50 --level ERROR`、`logs export --file out.log`、`logs clear --yes` |
 | `settings` | `settings show --json`、`settings set --kill-mode kernel`、`settings driver --start` |
+| `debug` | `debug killst`、`debug ss`、`debug fuljydrv`、`debug unload-netfilter` |
 | `remote message` | `remote message -ip 192.168.1.10 -msg "下课了"` |
 | `remote file` | `remote file -ip 192.168.1.10 --file 报告.pdf` |
 | `remote device` | `remote device -ip 192.168.1.10 --shutdown` |
@@ -353,6 +355,26 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 `settings uninstall` 会停止课堂防护与驱动服务，并在本命令退出后删除 EXE，
 Data 目录保留。主题深浅模式（浅色/深色/跟随系统）本身不持久化，仍由 GUI
 当前会话控制。
+
+### debug（调试）
+
+复刻上游 JiYuTrainer 调试控制台的命令集，只有 `ssss` / `sssr`（内核关机/重启）不提供。所有命令都在本机执行；`attack`、`config`、`hide` 需要图形界面，命令行会提示改用界面。
+
+| 子命令 | 作用 |
+| --- | --- |
+| `debug help` | 列出全部调试命令 |
+| `debug killst` / `rerunst` | 结束 / 重新运行极域学生端 |
+| `debug kill <pid> [--force]` | 结束指定进程；失败时可用 `--force` 走内核强杀 |
+| `debug findps <进程名>` | 按进程名查找 PID |
+| `debug ss` / `debug ckend` / `debug uj` | 通知注入端爆破 / 卸载注入端 / 爆破并强制卸载 |
+| `debug sss` / `ssr` | 立即关机 / 重启（先尝试卸载注入端） |
+| `debug sst <秒>`、`debug sst --cancel` | 定时关机 / 取消 |
+| `debug unloaddrv` / `floaddrv` | 停止并卸载 / 安装并加载本软件驱动 |
+| `debug fuljydrv` | 停止并删除极域保护驱动 `TDFileFilter` |
+| `debug unload-netfilter` | 停止并删除极域网络驱动 `TDNetFilter` |
+| `debug jypasswd [--force-knock]` | 读取极域解锁密码 |
+| `debug attack` / `config` / `hide` / `exit` | 打开重放攻击页 / 设置页 / 隐藏主界面 / 退出（需要图形界面） |
+| `debug version` / `whereisi` / `testupdate` / `crash` | 版本、程序目录、Releases 页面、写入调试崩溃报告 |
 
 ### 从旧命令迁移
 

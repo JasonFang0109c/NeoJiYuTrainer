@@ -4,6 +4,7 @@ import argparse
 
 from NeoJiYuTrainer.Features.Classroom import Cli as classroom_cli
 from NeoJiYuTrainer.Features.Command import Cli as command_cli
+from NeoJiYuTrainer.Features.Debug import Cli as debug_cli
 from NeoJiYuTrainer.Features.Device import Cli as device_cli
 from NeoJiYuTrainer.Features.Files import Cli as files_cli
 from NeoJiYuTrainer.Features.Logs import Cli as logs_cli
@@ -22,6 +23,7 @@ GROUPS = {
     "names": "设备备注",
     "logs": "运行日志",
     "settings": "设置",
+    "debug": "调试",
 }
 
 # 每个分组下的子命令，同样对应图形界面的页面。
@@ -62,6 +64,32 @@ COMMANDS = {
         "driver": "安装、停止驱动或内核强杀",
         "clear-data": "删除本地 Data 数据目录",
         "uninstall": "停止防护与驱动并删除 EXE",
+    },
+    "debug": {
+        "help": "列出调试命令",
+        "killst": "结束学生端",
+        "rerunst": "重新运行学生端",
+        "kill": "结束指定进程",
+        "findps": "按名称查找进程",
+        "ss": "通知注入端爆破",
+        "sss": "立即关机",
+        "ssr": "立即重启",
+        "sst": "定时关机或取消",
+        "ckend": "卸载注入端",
+        "unloaddrv": "卸载本软件驱动",
+        "floaddrv": "加载本软件驱动",
+        "fuljydrv": "卸载极域保护驱动",
+        "unload-netfilter": "卸载极域网络驱动",
+        "uj": "爆破并强制卸载注入端",
+        "jypasswd": "读取极域密码",
+        "attack": "打开重放攻击页",
+        "config": "打开设置页",
+        "version": "显示版本",
+        "whereisi": "显示程序目录",
+        "testupdate": "打开 Releases 页面",
+        "crash": "写入调试崩溃报告",
+        "hide": "隐藏主界面",
+        "exit": "退出程序",
     },
 }
 
@@ -123,7 +151,7 @@ def build_group_parser():
         prog="NeoJiYuTrainer",
         description="NeoJiYuTrainer：对抗极域电子教室的课堂工具，命令按图形界面的分组组织",
         epilog="分组：classroom 课堂助手、remote 重放攻击、names 设备备注、"
-        "logs 运行日志、settings 设置。每条子命令对应图形界面里的一个页面，"
+        "logs 运行日志、settings 设置、debug 调试。每条子命令对应图形界面里的一个页面，"
         "例如 remote message 对应“文本消息”。",
     )
     parser.add_argument(
@@ -172,5 +200,11 @@ def build_group_parser():
         title="子命令", dest="command", metavar="子命令", required=True
     )
     settings_cli.register(settings_commands, _base_defaults())
+
+    debug = groups.add_parser("debug", help="调试")
+    debug_commands = debug.add_subparsers(
+        title="子命令", dest="command", metavar="子命令", required=True
+    )
+    debug_cli.register(debug_commands, _base_defaults())
 
     return parser

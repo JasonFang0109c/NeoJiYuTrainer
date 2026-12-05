@@ -1,0 +1,171 @@
+"""调试命令的离线测试：命令表、参数映射与危险操作的调用链。"""
+
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from NeoJiYuTrainer.Features.Debug import Cli as debug_cli
+from NeoJiYuTrainer.Features.Debug import Service as debug
+from NeoJiYuTrainer.Features.Debug.Data import COMMANDS
+
+
+class DebugHelpTests(unittest.TestCase):
+    def test_help_lists_all_supported_commands(self):
+        text = debug.help_text()
+        for command in COMMANDS:
+            self.assertIn(command.name, text)
+        self.assertNotIn("ssss", text)
+        self.assertNotIn("sssr", text)
+
+    def test_unknown_and_empty_commands_report_usage(self):
+        self.assertFalse(debug.run_command("")["ok"])
+        unknown = debug.run_command("no-such-command")
+        self.assertFalse(unknown["ok"])
+        self.assertIn("未知命令", unknown["message"])
+
+
+class DebugProcessTests(unittest.TestCase):
+    def test_kill_uses_native_terminate(self):
+        outcome = {"success": True, "output": "已结束"}
+        with patch.object(debug.process, "nt_terminate_process", return_value=outcome):
+            result = debug.run_command("kill 1234")
+        self.assertTrue(result["ok"])
+        self.assertIn("1234", result["message"])
+
+    def test_kill_force_falls_back_to_kernel(self):
+        outcome = {"success": False, "output": "拒绝访问"}
+        with (
+            patch.object(debug.process, "nt_terminate_process", return_value=outcome),
+            patch.object(debug.driver_loader, "kernel_kill", return_value=True) as kill,
+        ):
+            result = debug.run_command("kill 1234 force")
+        self.assertTrue(result["ok"])
+        kill.assert_called_once_with(1234)
+
+    def test_findps_matches_exact_name(self):
+        rows = [
+            {"pid": 1, "name": "explorer.exe"},
+            {"pid": 2, "name": "StudentMain.exe"},
+        ]
+        with patch.object(debug.process, "list_processes", return_value=rows):
+            result = debug.run_command("findps StudentMain.exe")
+        self.assertTrue(result["ok"])
+        self.assertIn("PID 2", result["message"])
+
+    def test_sst_schedules_and_cancels(self):
+        completed = SimpleNamespace(returncode=0, stdout="", stderr="")
+        with patch.object(
+            debug.windows_command, "run_windows_command", return_value=completed
+        ) as run:
+            self.assertTrue(debug.run_command("sst 60")["ok"])
+            self.assertTrue(debug.run_command("sst -c")["ok"])
+        self.assertEqual(
+            run.call_args_list[0].args[0][:3], ["shutdown.exe", "/s", "/f"]
+        )
+        self.assertEqual(run.call_args_list[1].args[0], ["shutdown.exe", "/a"])
+
+    def test_fuljydrv_calls_generic_service_removal(self):
+        with patch.object(
+            debug, "_stop_delete_service", return_value="已停止并删除 TDFileFilter 服务"
+        ) as remove:
+            result = debug.run_command("fuljydrv")
+        self.assertTrue(result["ok"])
+        remove.assert_called_once_with("TDFileFilter")
+
+
+class _FakeSession:
+    def __init__(self):
+        self.boomed = 0
+        self.stopped = 0
+        self.forced = 0
+        self.detached = 0
+
+    def boom(self, cancel_event=None):
+        self.boomed += 1
+        return True
+
+    def stop(self, cancel_event=None):
+        self.stopped += 1
+
+    def force_stop(self, cancel_event=None):
+        self.forced += 1
+        return True
+
+
+class DebugGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.session = _FakeSession()
+        self.cleared = 0
+
+        def clear():
+            self.cleared += 1
+
+        self.context = debug.DebugContext(
+            guard_sessions=(self.session,), on_guard_stopped=clear
+        )
+
+    def test_ss_booms_and_clears(self):
+        result = debug.run_command("ss", self.context)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.session.boomed, 1)
+        self.assertEqual(self.cleared, 1)
+
+    def test_ckend_stops_and_clears(self):
+        result = debug.run_command("ckend", self.context)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.session.stopped, 1)
+        self.assertEqual(self.cleared, 1)
+
+    def test_uj_force_stops_and_clears(self):
+        with patch.object(
+            debug.classroom,
+            "force_stop_guard",
+            return_value={"boomed": 1, "stopped": 1},
+        ):
+            result = debug.run_command("uj", self.context)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.cleared, 1)
+
+    def test_attack_and_config_navigate_pages(self):
+        opened = []
+        context = debug.DebugContext(open_page=opened.append)
+        self.assertTrue(debug.run_command("attack", context)["ok"])
+        self.assertTrue(debug.run_command("config", context)["ok"])
+        self.assertEqual(opened, ["remote", "settings"])
+
+    def test_gui_only_commands_report_without_context(self):
+        for name in ("attack", "config", "hide"):
+            with self.subTest(name=name):
+                result = debug.run_command(name, debug.DebugContext())
+                self.assertFalse(result["ok"])
+                self.assertIn("图形界面", result["message"])
+
+
+class DebugCliTests(unittest.TestCase):
+    def _run(self, arguments):
+        output = StringIO()
+        with redirect_stdout(output):
+            code = debug_cli.run_command(arguments)
+        return code, output.getvalue()
+
+    def test_help_prints_command_table(self):
+        code, output = self._run(SimpleNamespace(command="help"))
+        self.assertEqual(code, 0)
+        self.assertIn("killst", output)
+        self.assertIn("fuljydrv", output)
+
+    def test_kill_maps_arguments_to_command_line(self):
+        arguments = SimpleNamespace(command="kill", pid=42, force=True)
+        with patch.object(
+            debug, "run_command", return_value={"ok": True, "message": "ok"}
+        ) as run:
+            code, output = self._run(arguments)
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.args[0], "kill 42 force")
+        self.assertIn("ok", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

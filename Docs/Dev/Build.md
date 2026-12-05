@@ -135,7 +135,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 
 - 源码在 `NeoJiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `NeoJiYuTrainerDriver`）：`Driver.c` 是 WDM 驱动入口，`Protect.c` 用 `ObRegisterCallbacks` 阻止其它进程结束受保护进程，`UnExp.c` 定位 `PspTerminateThreadByPointer`/`PspExitThread` 并用 APC 或逐线程调用强杀，`IoCtl.h` 定义设备名与请求结构；`0x903` 对应上游 ZeroKill。
 - 在同一个 `jiyu-native` 容器内执行 `NeoJiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集。
-- 驱动是可选组件，GUI 启动时按高级配置自动安装并保护本进程（`disable_driver=false`、`self_protect=true`，默认如此），可在设置页关闭。安装时先把 SYS 复制到 `%ProgramData%\NeoJiYuTrainer\Driver\JiYuGuardDriver.sys`，再调用 `sc.exe` 创建服务，ImagePath 指向这个固定文件；不要指向 PyInstaller 的临时解包目录，进程退出后会被清理，服务下次就起不来。测试时必须使用可丢弃的隔离虚拟机或启用了测试签名的环境，宿主机不要加载未通过微软正式签名的驱动。
+- 驱动是可选组件，GUI 启动时按高级配置自动安装并保护本进程（`disable_driver=false`、`self_protect=true`，默认如此），可在设置页关闭。安装时先把 SYS 复制到 `%ProgramData%\NeoJiYuTrainer\Driver\JiYuGuardDriver.sys`，再调用 `sc.exe` 创建服务，ImagePath 指向这个固定文件；不要指向 PyInstaller 的临时解包目录，进程退出后会被清理，服务下次就起不来。卸载时同时清理 `Services\JiyuGuardDriver` 与 `Enum\Root\LEGACY_JIYUGUARDDRIVER` 残留。测试时必须使用可丢弃的隔离虚拟机或启用了测试签名的环境，宿主机不要加载未通过微软正式签名的驱动。
 - 测试签名用 `Pack/SignDriver.ps1`：脚本在当前用户证书库生成 `CN=JiYuGuard Test` 代码签名证书，导出到 `Build/Signing/`，再调用容器内的 x86 `signtool.exe` 给 `NeoJiYuTrainer/Resources/Native/Driver/JiYuGuardDriver.sys` 签名；签名后重新执行 `Pack/Build.ps1` 打包。整个 `Build/` 被删除后重新签名会得到一张新证书（指纹随之改变），目标机器要重新导入新的 cer。目标机器需要管理员导入 `Build/Signing/JiYuGuardTest.cer` 到 `LocalMachine\Root` 与 `LocalMachine\TrustedPublisher`，并以管理员执行 `bcdedit /set Testsigning on` 后重启，Secure Boot 必须关闭。
 - 驱动加载失败、系统未开启测试签名或权限不足时，课堂防护与其它纯用户态功能不受影响。
 

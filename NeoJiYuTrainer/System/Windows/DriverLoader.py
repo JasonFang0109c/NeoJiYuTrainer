@@ -58,39 +58,52 @@ IOCTL_STATUS = ctl_code(0x803)
 IOCTL_CLEAR = ctl_code(0x804)
 
 
-def force_delete_service_key(service_name: str) -> None:
-    """递归删除指定服务的注册表键（含子键与全部值）。"""
-    path = rf"SYSTEM\CurrentControlSet\Services\{service_name}"
+def legacy_service_key(service_name: str) -> str:
+    """返回某个内核服务的 LEGACY 枚举注册表键路径。"""
+    return rf"SYSTEM\CurrentControlSet\Enum\Root\LEGACY_{service_name.upper()}"
 
-    def delete_tree(current: str) -> None:
-        try:
-            handle = winreg.OpenKey(
-                winreg.HKEY_LOCAL_MACHINE,
-                current,
-                0,
-                winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY,
-            )
-        except FileNotFoundError:
-            return
-        with handle:
-            while True:
-                try:
-                    child = winreg.EnumKey(handle, 0)
-                except OSError:
-                    break
-                delete_tree(f"{current}\\{child}")
-            while True:
-                try:
-                    name, _, _ = winreg.EnumValue(handle, 0)
-                except OSError:
-                    break
-                winreg.DeleteValue(handle, name)
-        winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, current)
 
+def _delete_registry_tree(current: str) -> None:
+    """递归删除一个注册表键（含子键与全部值）。"""
     try:
-        delete_tree(path)
+        handle = winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            current,
+            0,
+            winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY,
+        )
+    except FileNotFoundError:
+        return
+    with handle:
+        while True:
+            try:
+                child = winreg.EnumKey(handle, 0)
+            except OSError:
+                break
+            _delete_registry_tree(f"{current}\\{child}")
+        while True:
+            try:
+                name, _, _ = winreg.EnumValue(handle, 0)
+            except OSError:
+                break
+            winreg.DeleteValue(handle, name)
+    winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, current)
+
+
+def force_delete_service_key(service_name: str) -> None:
+    """递归删除指定服务的注册表键（含子键与全部值）。
+
+    除了 ``Services`` 下的服务键，还清理 ``Enum\\Root\\LEGACY_*``：残留的
+    LEGACY 键会让下次安装内核驱动遇到 1072“标记删除”或复用旧服务。
+    """
+    path = rf"SYSTEM\CurrentControlSet\Services\{service_name}"
+    try:
+        _delete_registry_tree(path)
     except OSError as error:
         raise OSError(f"清理驱动服务注册表失败：{error}") from error
+    # LEGACY 键可能本来就不存在，删除失败不影响服务卸载结果。
+    with contextlib.suppress(OSError):
+        _delete_registry_tree(legacy_service_key(service_name))
 
 
 @dataclass(frozen=True)

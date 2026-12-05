@@ -52,6 +52,12 @@ class NavigationService:
             window.pages["settings"], FIF.SETTING, "设置", NavigationItemPosition.BOTTOM
         )
         window.addSubInterface(
+            window.pages["debug"],
+            FIF.DEVELOPER_TOOLS,
+            "调试",
+            NavigationItemPosition.BOTTOM,
+        )
+        window.addSubInterface(
             window.pages["about"], FIF.INFO, "关于", NavigationItemPosition.BOTTOM
         )
         panel.expandedChanged.connect(window._save_navigation_expanded)

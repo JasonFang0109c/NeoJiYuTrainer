@@ -1759,9 +1759,167 @@ namespace
                _wcsicmp(name, L"pythonw.exe") != 0;
     }
 
+    // 上游失联对话框的 7 秒倒计时：倒计时归零按“重启主程序”处理。
+    constexpr UINT kLostRestartButton = 1001;
+    constexpr UINT kLostKillButton = 1002;
+    constexpr UINT kLostCancelButton = 1003;
+    constexpr UINT_PTR kLostCountdownTimer = 1;
+    constexpr int kLostCountdownSeconds = 7;
+    constexpr wchar_t kLostDialogClass[] = L"NeoJiYuTrainerLostDialog";
+
+    LONG g_lost_dialog_choice = 0;
+    int g_lost_countdown = kLostCountdownSeconds;
+    HWND g_lost_restart_button = nullptr;
+    bool g_lost_class_registered = false;
+
+    void UpdateLostRestartButton()
+    {
+        if (g_lost_restart_button == nullptr || !IsWindow(g_lost_restart_button))
+        {
+            return;
+        }
+        wchar_t text[48] = {};
+        swprintf_s(text, L"重启主程序 (%d)", g_lost_countdown);
+        SetWindowTextW(g_lost_restart_button, text);
+    }
+
+    LRESULT CALLBACK LostDialogProc(HWND hwnd, UINT message, WPARAM wParam,
+                                    LPARAM lParam)
+    {
+        switch (message)
+        {
+        case WM_TIMER:
+            if (wParam == kLostCountdownTimer)
+            {
+                if (g_lost_countdown > 0)
+                {
+                    --g_lost_countdown;
+                    UpdateLostRestartButton();
+                }
+                if (g_lost_countdown <= 0)
+                {
+                    // 上游在 7 秒后自动点“重启主程序”。
+                    g_lost_dialog_choice = IDYES;
+                    DestroyWindow(hwnd);
+                }
+            }
+            return 0;
+        case WM_COMMAND:
+            g_lost_dialog_choice = static_cast<LONG>(LOWORD(wParam));
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_CLOSE:
+            g_lost_dialog_choice = IDCANCEL;
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            KillTimer(hwnd, kLostCountdownTimer);
+            PostQuitMessage(0);
+            return 0;
+        default:
+            break;
+        }
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
+    // 与上游 VShowOutOfControlDlg 对应的三选一：重启主程序 / 结束学生端 /
+    // 暂不处理。窗口建不起来（例如没有交互桌面）时退回系统 MessageBox。
+    int AskHostLostChoice()
+    {
+        HINSTANCE instance = GetModuleHandleW(nullptr);
+        if (!g_lost_class_registered)
+        {
+            WNDCLASSEXW window_class = {};
+            window_class.cbSize = sizeof(window_class);
+            window_class.style = CS_HREDRAW | CS_VREDRAW;
+            window_class.lpfnWndProc = LostDialogProc;
+            window_class.hInstance = instance;
+            // IDI_WARNING / IDC_ARROW 在本工程未定义 UNICODE 宏时展开成 ANSI，
+            // 这里用宽字符版的资源整数值，避免 Load*W 的参数类型不匹配。
+            window_class.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32515));
+            window_class.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+            window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+            window_class.lpszClassName = kLostDialogClass;
+            g_lost_class_registered = RegisterClassExW(&window_class) != 0 ||
+                                      GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+        }
+        if (!g_lost_class_registered)
+        {
+            return MessageBoxW(nullptr,
+                               L"与主程序失去联系。\n\n"
+                               L"是：重启主程序\n"
+                               L"否：结束学生端进程\n"
+                               L"取消：暂不处理",
+                               L"NeoJiYuTrainer 防护警告",
+                               MB_YESNOCANCEL | MB_ICONERROR | MB_TOPMOST);
+        }
+        g_lost_dialog_choice = 0;
+        g_lost_countdown = kLostCountdownSeconds;
+        g_lost_restart_button = nullptr;
+        HWND window = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, kLostDialogClass,
+            L"NeoJiYuTrainer 防护警告",
+            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, CW_USEDEFAULT,
+            CW_USEDEFAULT, 430, 210, nullptr, nullptr, instance, nullptr);
+        if (window == nullptr)
+        {
+            return MessageBoxW(nullptr,
+                               L"与主程序失去联系。\n\n"
+                               L"是：重启主程序\n"
+                               L"否：结束学生端进程\n"
+                               L"取消：暂不处理",
+                               L"NeoJiYuTrainer 防护警告",
+                               MB_YESNOCANCEL | MB_ICONERROR | MB_TOPMOST);
+        }
+        HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+        RECT work = {};
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+        const int width = 430;
+        const int height = 210;
+        const int left = work.left + (work.right - work.left - width) / 2;
+        const int top = work.top + (work.bottom - work.top - height) / 2;
+        SetWindowPos(window, HWND_TOPMOST, left, top, width, height, SWP_SHOWWINDOW);
+        HWND text = CreateWindowExW(
+            0, L"STATIC",
+            L"与主程序失去联系。\n\n"
+            L"7 秒后将自动重启主程序；也可以立即选择结束学生端或暂不处理。",
+            WS_CHILD | WS_VISIBLE | SS_LEFT, 24, 18, 382, 60, window, nullptr, instance,
+            nullptr);
+        SendMessageW(text, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        g_lost_restart_button = CreateWindowExW(
+            0, L"BUTTON", L"重启主程序 (7)",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 24, 104, 140, 34,
+            window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLostRestartButton)),
+            instance, nullptr);
+        HWND kill = CreateWindowExW(
+            0, L"BUTTON", L"结束学生端",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 172, 104, 110, 34,
+            window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLostKillButton)),
+            instance, nullptr);
+        HWND cancel = CreateWindowExW(
+            0, L"BUTTON", L"暂不处理",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 290, 104, 110, 34,
+            window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLostCancelButton)),
+            instance, nullptr);
+        SendMessageW(g_lost_restart_button, WM_SETFONT, reinterpret_cast<WPARAM>(font),
+                     TRUE);
+        SendMessageW(kill, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        SendMessageW(cancel, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        SetFocus(g_lost_restart_button);
+        SetTimer(window, kLostCountdownTimer, 1000, nullptr);
+        MSG message = {};
+        while (GetMessageW(&message, nullptr, 0, 0) > 0)
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        g_lost_restart_button = nullptr;
+        return g_lost_dialog_choice != 0 ? g_lost_dialog_choice : IDCANCEL;
+    }
+
     // 上游 VSendMessageBack 的失联分支：主程序窗口不见了才处理。
     // forceKill 位打开时直接 ShellExecute -r2 后自杀；否则弹三选一，
-    // “不理会”真正取消（上游把它误判成重启，这里按文案修正）。
+    // 倒计时归零按“重启主程序”处理。
     void HandleHostLost()
     {
         if (InterlockedCompareExchange(&g_disconnect_handled, 1, 0) != 0)
@@ -1778,13 +1936,7 @@ namespace
             }
             ExitProcess(0);
         }
-        const int choice = MessageBoxW(g_guard_hwnd,
-                                       L"与主程序失去联系。\n\n"
-                                       L"是：重启主程序\n"
-                                       L"否：结束学生端进程\n"
-                                       L"取消：暂不处理",
-                                       L"NeoJiYuTrainer 防护警告",
-                                       MB_YESNOCANCEL | MB_ICONERROR | MB_TOPMOST);
+        const int choice = AskHostLostChoice();
         if (choice == IDYES)
         {
             if (CanRestartMain())

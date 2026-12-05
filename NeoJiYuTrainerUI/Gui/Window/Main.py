@@ -70,6 +70,8 @@ from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
 )
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Service import ClassroomService
 from NeoJiYuTrainerUI.Features.Command.Gui.Page import CommandPage
+from NeoJiYuTrainerUI.Features.Debug.Gui.Page import DebugPage
+from NeoJiYuTrainerUI.Features.Debug.Gui.Service import DebugGuiService
 from NeoJiYuTrainerUI.Features.Device.Gui.Page import DevicePage
 from NeoJiYuTrainerUI.Features.Files.Gui.Page import FilePage
 from NeoJiYuTrainerUI.Features.Files.Gui.Service import FileService
@@ -148,6 +150,7 @@ class MainWindow(FluentWindow):
         self._log_service = LogService(self)
         self._scan_service = ScanService(self)
         self._gui_service = GuiService(self)
+        self._debug_service = DebugGuiService(self)
         self.data_dir = (
             Path(data_dir).resolve() if data_dir is not None else portable_data_dir()
         )
@@ -261,6 +264,7 @@ class MainWindow(FluentWindow):
             "classroompassword": ClassroomPasswordPage(self),
             "studentproc": StudentProcessPage(self),
             "logs": LogPage(self.logs, self),
+            "debug": DebugPage(self),
             "settings": SettingsPage(
                 self.logs,
                 self.close_behavior,
@@ -575,6 +579,13 @@ class MainWindow(FluentWindow):
         self._driver_session.close()
         self._driver_session = None
 
+    def _debug_driver_changed(self):
+        """调试页的驱动命令执行后，清掉本窗口的旧驱动会话并刷新状态。"""
+        self._stop_driver()
+        self.pages["settings"].set_driver_status(
+            "驱动状态已由调试命令更新，详见运行日志", False
+        )
+
     def _apply_advanced_driver(self):
         """按高级配置启用或停用驱动自保护，无需重启程序。"""
         if self.advanced["disable_driver"] or not self.advanced["self_protect"]:
@@ -740,6 +751,10 @@ class MainWindow(FluentWindow):
         self.pages["settings"].hotkeyRequested.connect(self._set_hotkey)
         self.pages["settings"].driverRequested.connect(self._driver_action)
         self.pages["settings"].advancedRequested.connect(self._change_advanced_option)
+        self.pages["debug"].commandRequested.connect(self._debug_service.execute)
+        self.pages["debug"].quickCommandRequested.connect(
+            lambda command: self._debug_service.execute(command, quick=True)
+        )
         self.pages["home"].pageRequested.connect(self._open_home_link)
         self._scan_service.attach(self.pages["scan"])
 

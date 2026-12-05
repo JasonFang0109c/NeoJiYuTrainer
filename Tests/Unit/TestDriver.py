@@ -190,6 +190,23 @@ class DriverProtocolTests(unittest.TestCase):
         force.assert_called_once_with()
         remove.assert_called_once_with()
 
+    def test_legacy_service_key_is_uppercased(self):
+        self.assertEqual(
+            driver.legacy_service_key("JiyuGuardDriver"),
+            r"SYSTEM\CurrentControlSet\Enum\Root\LEGACY_JIYUGUARDDRIVER",
+        )
+
+    def test_force_delete_cleans_services_and_legacy_key(self):
+        with patch.object(driver, "_delete_registry_tree") as delete:
+            driver.force_delete_service_key("JiyuGuardDriver")
+        self.assertEqual(
+            [call.args[0] for call in delete.call_args_list],
+            [
+                r"SYSTEM\CurrentControlSet\Services\JiyuGuardDriver",
+                r"SYSTEM\CurrentControlSet\Enum\Root\LEGACY_JIYUGUARDDRIVER",
+            ],
+        )
+
 
 class DriverPolicyTests(unittest.TestCase):
     """Windows Driver Policy 状态解析。"""

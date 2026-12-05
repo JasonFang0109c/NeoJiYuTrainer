@@ -240,8 +240,6 @@ class ClassroomPageTests(unittest.TestCase):
             self.password_page.read_password_button,
             self.guard_page.guard_start_button,
             self.guard_page.guard_stop_button,
-            self.guard_page.guard_boom_button,
-            self.guard_page.guard_force_stop_button,
         ):
             self.assertFalse(button.isEnabled())
         self.page.set_snapshot({"injected": True, "options": {}, "windows": []})
@@ -269,43 +267,19 @@ class ClassroomPageTests(unittest.TestCase):
         ):
             self.assertTrue(button.isEnabled())
 
-    def test_net_filter_button_emits_request(self):
-        requests = []
-        self.guard_page.netFilterRequested.connect(lambda: requests.append(True))
-        self.assertIn("解除网络控制", self.guard_page.netfilter_button.text())
-        self.guard_page.netfilter_button.click()
-        self.assertEqual(requests, [True])
-
     def test_views_expose_force_knock_switch(self):
         self.assertFalse(self.views.force_knock)
         self.password_page.force_knock_switch.setChecked(True)
         self.assertTrue(self.views.force_knock)
 
-    def test_guard_force_buttons_follow_guard_state(self):
-        # 爆破与强制卸载只在防护启用时可点，任务期间与服务复位后都要跟着变。
-        booms = []
-        forces = []
-        self.guard_page.guardBoomRequested.connect(lambda: booms.append(True))
-        self.guard_page.guardForceStopRequested.connect(lambda: forces.append(True))
-        self.assertIn("爆破注入端", self.guard_page.guard_boom_button.text())
-        self.assertIn("强制卸载注入端", self.guard_page.guard_force_stop_button.text())
-        self.assertFalse(self.guard_page.guard_boom_button.isEnabled())
-        self.assertFalse(self.guard_page.guard_force_stop_button.isEnabled())
-        self.guard_page.set_guard_state(True, 5, 17600)
-        self.assertTrue(self.guard_page.guard_boom_button.isEnabled())
-        self.assertTrue(self.guard_page.guard_force_stop_button.isEnabled())
-        self.guard_page.guard_boom_button.click()
-        self.guard_page.guard_force_stop_button.click()
-        self.assertEqual(booms, [True])
-        self.assertEqual(forces, [True])
-        self.guard_page.set_busy(True)
-        self.assertFalse(self.guard_page.guard_boom_button.isEnabled())
-        self.assertFalse(self.guard_page.guard_force_stop_button.isEnabled())
-        self.guard_page.set_busy(False)
-        self.assertTrue(self.guard_page.guard_boom_button.isEnabled())
-        self.guard_page.set_guard_state(False)
-        self.assertFalse(self.guard_page.guard_boom_button.isEnabled())
-        self.assertFalse(self.guard_page.guard_force_stop_button.isEnabled())
+    def test_emergency_actions_moved_to_debug_page(self):
+        # 爆破、强制卸载与解除网络控制统一放到侧边栏“调试”页。
+        for name in (
+            "guard_boom_button",
+            "guard_force_stop_button",
+            "netfilter_button",
+        ):
+            self.assertFalse(hasattr(self.guard_page, name))
 
     def test_views_forward_guard_and_password(self):
         self.views.set_guard_state(True, 3, 17600)

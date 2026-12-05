@@ -87,10 +87,11 @@
       </ul>
     </td>
     <td width="33%" valign="top" style="padding: 16px 16px 32px;">
-      <h3 style="margin: 0 0 10px 0;">⚙️ 设置与关于</h3>
+      <h3 style="margin: 0 0 10px 0;">⚙️ 设置、调试与关于</h3>
       <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
         <li>切换主题、窗口材质与关闭行为</li>
         <li>六张卡片分组：界面主题、程序配置、快捷键、内核驱动、软件高级配置（高级/调试两个标签页）、本地数据</li>
+        <li><b>调试</b>：复刻上游调试控制台，命令与应急操作集中在一页</li>
         <li>设置紧急全屏与显示窗口的热键，可在设置里关闭内核驱动自保护</li>
         <li>确认后清除本地数据</li>
         <li>查看作者、仓库与构建信息</li>
@@ -111,7 +112,7 @@
 | GUI | 双击 EXE；源码 `python -m NeoJiYuTrainer` | 无参数启动，首次启动显示使用须知，确认后打开图形界面 |
 | CLI | `NeoJiYuTrainer.exe remote message -ip ...`；源码 `python -m NeoJiYuTrainer remote message -ip ...` | 带参数启动，在终端显示输出 |
 
-命令行按图形界面的分组组织，一个页面一条子命令：`classroom`（课堂助手）、`remote`（重放攻击）、`names`（设备备注）、`logs`（运行日志）、`settings`（设置），例如 `classroom student --start`、`remote message`、`classroom guard --status`。`-ip` 也可以直接写设备备注名。旧的扁平写法已移除，请迁移到分组子命令。
+命令行按图形界面的分组组织，一个页面一条子命令：`classroom`（课堂助手）、`remote`（重放攻击）、`names`（设备备注）、`logs`（运行日志）、`settings`（设置）、`debug`（调试），例如 `classroom student --start`、`remote message`、`classroom guard --status`、`debug fuljydrv`。`-ip` 也可以直接写设备备注名。旧的扁平写法已移除，请迁移到分组子命令。
 
 EXE 无需安装 Python；从源码运行 CLI 需要按 `requirements.txt` 安装依赖。两者共用同一套报文实现，默认通信为 UDP，目标端口 `4705`。EXE 为窗口化程序，双击不会创建控制台窗口，带参数运行时把输出写回启动它的终端、不会另开窗口；由于它不占用控制台，提示符会立即返回——需要等命令执行完再继续时用 `start /wait NeoJiYuTrainer.exe ...`。PowerShell 中若 EXE 不在 `PATH`，需写成 `.\NeoJiYuTrainer.exe ...`；cmd 可直接运行。
 

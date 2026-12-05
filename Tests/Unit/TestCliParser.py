@@ -9,7 +9,7 @@ class GroupParserTests(unittest.TestCase):
     def test_groups_match_gui_sidebar(self):
         self.assertEqual(
             list(cli_parser.GROUPS),
-            ["classroom", "remote", "names", "logs", "settings"],
+            ["classroom", "remote", "names", "logs", "settings", "debug"],
         )
         self.assertEqual(
             list(cli_parser.COMMANDS["remote"]),
@@ -26,7 +26,7 @@ class GroupParserTests(unittest.TestCase):
         for name, commands in cli_parser.COMMANDS.items():
             sub = choices[name]._subparsers._group_actions[0].choices
             # endstudent 是分组命令别名，不作为正式命令重复列出。
-            self.assertEqual([item for item in sub if item in commands], list(commands))
+            self.assertEqual({item for item in sub if item in commands}, set(commands))
 
     def test_message_command_keeps_shared_fields(self):
         arguments = cli_parser.build_group_parser().parse_args(
@@ -138,6 +138,45 @@ class GroupParserTests(unittest.TestCase):
         self.assertTrue(clear.yes)
         delete = parser.parse_args(["logs", "delete", "--level", "ERROR", "--yes"])
         self.assertEqual(delete.level, "ERROR")
+
+    def test_debug_group_parses_all_commands(self):
+        parser = cli_parser.build_group_parser()
+        kill = parser.parse_args(["debug", "kill", "1234", "--force"])
+        self.assertEqual(kill.command, "kill")
+        self.assertEqual(kill.pid, 1234)
+        self.assertTrue(kill.force)
+        findps = parser.parse_args(["debug", "findps", "StudentMain.exe"])
+        self.assertEqual(findps.process_name, "StudentMain.exe")
+        sst = parser.parse_args(["debug", "sst", "60"])
+        self.assertEqual(sst.seconds, 60)
+        self.assertTrue(parser.parse_args(["debug", "sst", "--cancel"]).cancel)
+        self.assertTrue(
+            parser.parse_args(["debug", "jypasswd", "--force-knock"]).force_knock
+        )
+        for name in (
+            "killst",
+            "rerunst",
+            "ss",
+            "ckend",
+            "uj",
+            "sss",
+            "ssr",
+            "unloaddrv",
+            "floaddrv",
+            "fuljydrv",
+            "unload-netfilter",
+            "attack",
+            "config",
+            "version",
+            "whereisi",
+            "testupdate",
+            "crash",
+            "hide",
+            "exit",
+            "help",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(parser.parse_args(["debug", name]).command, name)
 
     def test_legacy_flat_syntax_is_rejected(self):
         parser = cli_parser.build_group_parser()

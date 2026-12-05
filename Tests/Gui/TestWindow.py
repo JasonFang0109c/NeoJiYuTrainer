@@ -52,6 +52,7 @@ from qfluentwidgets import (
     NavigationDisplayMode,
     NavigationItemHeader,
     Pivot,
+    PushButton,
     SmoothScrollArea,
     StrongBodyLabel,
     SubtitleLabel,
@@ -235,8 +236,8 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.window.windowTitle(), gui.APP_NAME)
         self.assertFalse(self.window.windowIcon().isNull())
         # 首页、两个顶部导航容器（课堂助手与重放攻击）、设备备注、
-        # 运行日志、设置与关于，共 7 个一级页面。
-        self.assertEqual(self.window.stackedWidget.count(), 7)
+        # 运行日志、设置、调试与关于，共 8 个一级页面。
+        self.assertEqual(self.window.stackedWidget.count(), 8)
         self.assertEqual(self.window.current_page(), "home")
         self.assertEqual(self.state.values["target"], "")
         self.assertEqual(self.state.values["port"], 4705)
@@ -773,7 +774,7 @@ class GuiTests(unittest.TestCase):
             item.routeKey
             for item in panel.items.values()
             if not item.parentRouteKey
-            and item.routeKey not in ("logs", "settings", "about")
+            and item.routeKey not in ("logs", "settings", "debug", "about")
         ]
         self.assertEqual(top, ["home", "classroomhub", "remote", "aliases"])
         for route in ("classroomhub", "remote", "aliases"):
@@ -1321,6 +1322,7 @@ class GuiTests(unittest.TestCase):
             - {
                 "home",
                 "settings",
+                "debug",
                 "about",
                 "aliases",
                 "remote",
@@ -1333,6 +1335,31 @@ class GuiTests(unittest.TestCase):
             self.assertTrue(card.description_label.alignment() & Qt.AlignLeft)
         home.cards["logs"].clicked.emit()
         self.assertEqual(self.window.current_page(), "logs")
+
+    def test_debug_page_has_console_and_moved_actions(self):
+        page = self.window.pages["debug"]
+        self.assertEqual(page.objectName(), "debug")
+        self.assertTrue(hasattr(page, "input"))
+        self.assertTrue(hasattr(page, "execute_button"))
+        self.assertTrue(hasattr(page, "help_button"))
+        commands = []
+        page.commandRequested.connect(commands.append)
+        page.input.setText("version")
+        page._submit()
+        self.assertEqual(commands, ["version"])
+        self.assertEqual(page.input.text(), "")
+        page.append_output("warning", "测试警告")
+        self.assertIn("[W]", page.output.toPlainText())
+        labels = {button.text() for button in page.findChildren(PushButton)}
+        for text in (
+            "爆破注入端",
+            "强制卸载注入端",
+            "解除网络控制",
+            "卸载极域保护驱动",
+        ):
+            self.assertIn(text, labels)
+        self.window.show_page("debug")
+        self.assertEqual(self.window.current_page(), "debug")
 
     def test_home_shortcut_opens_page_or_external_link(self):
         home = self.window.pages["home"]
