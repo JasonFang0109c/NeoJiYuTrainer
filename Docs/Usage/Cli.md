@@ -364,7 +364,7 @@ Data 目录保留。主题深浅模式（浅色/深色/跟随系统）本身不�
 | --- | --- |
 | `debug help` | 列出全部调试命令 |
 | `debug killst` / `rerunst` | 结束 / 重新运行极域学生端 |
-| `debug kill <pid> [--force]` | 结束指定进程；失败时可用 `--force` 走内核强杀 |
+| `debug kill <pid> [--force\|--kernel]` | 结束指定进程；`--force` 失败后走内核强杀，`--kernel` 直接走内核驱动 |
 | `debug findps <进程名>` | 按进程名查找 PID |
 | `debug ss` / `debug ckend` / `debug uj` | 通知注入端爆破 / 卸载注入端 / 爆破并强制卸载 |
 | `debug sss` / `ssr` | 立即关机 / 重启（先尝试卸载注入端） |

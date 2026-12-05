@@ -6,12 +6,13 @@ import time
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout
-from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import (
+    CaptionLabel,
     LineEdit,
     PushButton,
     TextEdit,
 )
+from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Features.Debug.Data import HELP_WARNING
 from NeoJiYuTrainer.Features.Debug.Service import help_text
@@ -37,6 +38,9 @@ QUICK_BUTTONS = (
     ("unloaddrv", "停止本软件驱动", FIF.CANCEL_MEDIUM),
     ("floaddrv", "加载本软件驱动", FIF.PLAY),
     ("crash", "写入调试崩溃报告", FIF.SAVE),
+    ("rerunst", "启动学生端", FIF.PLAY),
+    ("killst", "结束学生端", FIF.POWER_BUTTON),
+    ("jypasswd", "读取极域密码", FIF.FINGERPRINT),
 )
 
 
@@ -101,7 +105,7 @@ class DebugPage(Page):
         card_heading(
             card,
             "调试操作",
-            "这些按钮与上方命令等价；危险操作会在执行前二次确认。",
+            "包括从其它页面复制的功能按钮，原页面仍保留；危险操作会在执行前二次确认。",
             card,
         )
         row = QGridLayout()
@@ -115,7 +119,29 @@ class DebugPage(Page):
             row.addWidget(button, index // 4, index % 4)
         row.setColumnStretch(4, 1)
         card.body.addLayout(row)
+        pid_row = QHBoxLayout()
+        pid_row.setSpacing(8)
+        pid_row.addWidget(CaptionLabel("按 PID 内核强杀", card))
+        self.kill_pid_input = LineEdit(card)
+        self.kill_pid_input.setPlaceholderText("PID")
+        self.kill_pid_input.setFixedWidth(90)
+        pid_row.addWidget(self.kill_pid_input)
+        self.kill_pid_button = PushButton(FIF.CANCEL_MEDIUM, "内核强杀", card)
+        self.kill_pid_button.clicked.connect(self._emit_kill_pid)
+        pid_row.addWidget(self.kill_pid_button)
+        pid_row.addStretch()
+        card.body.addLayout(pid_row)
         self.vbox.addWidget(card)
+
+    def _emit_kill_pid(self):
+        """把 PID 输入框里的进程号转成内核强杀命令。"""
+        text = self.kill_pid_input.text().strip()
+        try:
+            pid = int(text)
+        except ValueError:
+            return
+        if pid > 0:
+            self.quickCommandRequested.emit("kill %d kernel" % pid)
 
     def _submit(self):
         """把输入框里的命令发出去，并记入上下键历史。"""

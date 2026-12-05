@@ -44,6 +44,16 @@ class DebugProcessTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         kill.assert_called_once_with(1234)
 
+    def test_kill_kernel_mode_uses_driver_directly(self):
+        with (
+            patch.object(debug.driver_loader, "kernel_kill", return_value=True) as kill,
+            patch.object(debug.process, "nt_terminate_process") as native,
+        ):
+            result = debug.run_command("kill 42 kernel")
+        self.assertTrue(result["ok"])
+        kill.assert_called_once_with(42)
+        native.assert_not_called()
+
     def test_findps_matches_exact_name(self):
         rows = [
             {"pid": 1, "name": "explorer.exe"},
@@ -157,7 +167,7 @@ class DebugCliTests(unittest.TestCase):
         self.assertIn("fuljydrv", output)
 
     def test_kill_maps_arguments_to_command_line(self):
-        arguments = SimpleNamespace(command="kill", pid=42, force=True)
+        arguments = SimpleNamespace(command="kill", pid=42, force=True, kernel=False)
         with patch.object(
             debug, "run_command", return_value={"ok": True, "message": "ok"}
         ) as run:
@@ -165,6 +175,15 @@ class DebugCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(run.call_args.args[0], "kill 42 force")
         self.assertIn("ok", output)
+
+    def test_kill_kernel_flag_maps_to_kernel_mode(self):
+        arguments = SimpleNamespace(command="kill", pid=42, force=False, kernel=True)
+        with patch.object(
+            debug, "run_command", return_value={"ok": True, "message": "ok"}
+        ) as run:
+            code, _output = self._run(arguments)
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.args[0], "kill 42 kernel")
 
 
 if __name__ == "__main__":

@@ -18,9 +18,9 @@ class DebugCommand:
 
 # 顺序与上游调试帮助一致；ssss/sssr 明确不提供，故不在此表。
 COMMANDS = (
-    DebugCommand("killst", "", "结束极域电子教室"),
+    DebugCommand("killst", "", "结束极域电子教室", True),
     DebugCommand("rerunst", "", "重新运行极域电子教室"),
-    DebugCommand("kill", "<pid> [force]", "结束指定 pid 的进程", True),
+    DebugCommand("kill", "<pid> [force|kernel]", "结束指定 pid 的进程", True),
     DebugCommand("findps", "<processName>", "查找指定名称的进程 pid"),
     DebugCommand("ss", "", "通知极域病毒端强制爆破", True),
     DebugCommand("sss", "", "立即关机", True),

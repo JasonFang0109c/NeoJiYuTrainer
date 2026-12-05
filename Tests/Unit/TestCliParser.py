@@ -145,6 +145,8 @@ class GroupParserTests(unittest.TestCase):
         self.assertEqual(kill.command, "kill")
         self.assertEqual(kill.pid, 1234)
         self.assertTrue(kill.force)
+        kernel = parser.parse_args(["debug", "kill", "1234", "--kernel"])
+        self.assertTrue(kernel.kernel)
         findps = parser.parse_args(["debug", "findps", "StudentMain.exe"])
         self.assertEqual(findps.process_name, "StudentMain.exe")
         sst = parser.parse_args(["debug", "sst", "60"])

@@ -198,11 +198,13 @@ def _kill(arguments, _context):
         pid = int(arguments[0])
     except ValueError:
         return _result(False, "pid 必须是数字")
-    force = len(arguments) > 1 and arguments[1].casefold() in (
-        "true",
-        "force",
-        "1",
-    )
+    mode = arguments[1].casefold() if len(arguments) > 1 else ""
+    if mode in ("kernel", "driver", "驱动"):
+        # 与设置页的“按 PID 内核强杀”一致：直接走 JiyuGuard 驱动。
+        if driver_loader.kernel_kill(pid):
+            return _result(True, "已通过内核驱动结束 PID %d" % pid)
+        return _result(False, "内核强杀 PID %d 失败：驱动未加载或权限不足" % pid)
+    force = mode in ("true", "force", "1")
     try:
         outcome = process.nt_terminate_process(pid)
     except OSError as error:

@@ -1356,8 +1356,14 @@ class GuiTests(unittest.TestCase):
             "强制卸载注入端",
             "解除网络控制",
             "卸载极域保护驱动",
+            "启动学生端",
+            "结束学生端",
+            "读取极域密码",
+            "内核强杀",
         ):
             self.assertIn(text, labels)
+        self.assertTrue(hasattr(page, "kill_pid_input"))
+        self.assertTrue(hasattr(page, "kill_pid_button"))
         self.window.show_page("debug")
         self.assertEqual(self.window.current_page(), "debug")
 

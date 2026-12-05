@@ -43,6 +43,7 @@ def register(commands, defaults):
     kill.set_defaults(**dict(defaults))
     kill.add_argument("pid", type=int, help="目标进程号")
     kill.add_argument("--force", action="store_true", help="失败后改用内核强杀")
+    kill.add_argument("--kernel", action="store_true", help="直接走内核驱动强杀")
 
     findps = commands.add_parser("findps", help="按进程名查找 pid")
     findps.set_defaults(**dict(defaults))
@@ -69,7 +70,9 @@ def _command_line(arguments):
     name = arguments.command
     if name == "kill":
         parts = [name, str(arguments.pid)]
-        if arguments.force:
+        if arguments.kernel:
+            parts.append("kernel")
+        elif arguments.force:
             parts.append("force")
         return " ".join(parts)
     if name == "findps":
