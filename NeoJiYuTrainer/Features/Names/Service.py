@@ -1,5 +1,6 @@
 """设备备注校验、持久化及变更通知，保持与界面框架无关。"""
 
+import ipaddress
 import json
 
 import NeoJiYuTrainer.System.Net.Targets as system_net_targets
@@ -71,6 +72,9 @@ class DeviceAliasService:
         if "=" in value:
             # 备注名是 INI 的键，等号会把键值拆开，必须拒绝。
             raise ValueError("备注名不能包含等号")
+        if value.startswith(("#", ";")):
+            # INI 里 # 与 ; 开头的行会被当成注释，写进去也不会被读回。
+            raise ValueError("备注名不能以 # 或 ; 开头")
         try:
             # 备注名不能与地址混淆，这里只校验格式，不展开地址列表。
             system_net_targets.count_targets(value)
@@ -85,12 +89,15 @@ class DeviceAliasService:
         if not value:
             raise ValueError("请填写 IP 地址")
         try:
-            hosts = system_net_targets.get_ip(value)
+            # 只做格式校验，不展开 /24 或末段范围；单个地址再规范化一次。
+            system_net_targets.count_targets(value)
+            if "-" in value or "/" in value:
+                return value
+            return str(ipaddress.IPv4Address(value))
         except ValueError as error:
             raise ValueError(
                 "IP 地址格式错误，请填写单个 IPv4 地址、末段范围或 /24 网段"
             ) from error
-        return value if "-" in value or "/" in value else hosts[0]
 
     def items(self):
         """返回 (备注名, 地址) 列表，供下拉框与表格使用。"""

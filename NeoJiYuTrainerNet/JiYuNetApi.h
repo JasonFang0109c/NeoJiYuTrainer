@@ -103,7 +103,8 @@ __declspec(dllexport) int __stdcall JiyuNetSendBatch(const JiyuNetPayload* paylo
  * @param progress     可选轮次进度回调，可能从工作线程调用。
  * @param user         回传给 progress 的上下文。
  * @return 实际发送的报文总条数；参数非法或 Winsock 初始化失败返回 -1。
- * @note out 按 hosts 顺序写入；没有对应结果的目标不会出现在缓冲区里。
+ * @note out 按 hosts 顺序写入全部行：无效地址也写 host，并把 state 标成
+ *       JIYU_DELIVERY_UNREACHABLE，调用方可以逐行读取。
  */
 __declspec(dllexport) int __stdcall JiyuNetSendTracked(
     const JiyuNetPayload* payloads, int payloadCount, const char* const* hosts,
@@ -124,7 +125,7 @@ __declspec(dllexport) int __stdcall JiyuNetSendTracked(
  * @param progress  可选逐地址进度回调，可能从工作线程调用。
  * @param user      回传给 progress 的上下文。
  * @param cancel    可选取消标志；非空时轮询，置 1 后尽快停止。
- * @return 找到的主机数量；参数非法或 Winsock 初始化失败返回 -1。
+ * @return 找到的主机数量；参数非法或 Winsock 初始化失败返回 0。
  */
 __declspec(dllexport) int __stdcall JiyuNetScanARP(const wchar_t* localIp,
                                                    const wchar_t* const* hosts,
@@ -178,9 +179,9 @@ __declspec(dllexport) void* __stdcall JiyuScriptServerStartEx(
 __declspec(dllexport) int __stdcall JiyuScriptServerServed(void* handle);
 
 /**
- * @brief 查询取走脚本的不同客户端数量。
+ * @brief 查询成功发送脚本后、按客户端 IP 去重的数量。
  * @param handle 脚本服务句柄。
- * @return 不同客户端数量。
+ * @return 已经完整取走脚本的不同客户端数量。
  */
 __declspec(dllexport) int __stdcall JiyuScriptServerServedCount(void* handle);
 

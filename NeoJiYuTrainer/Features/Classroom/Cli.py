@@ -42,10 +42,11 @@ def _on_off(value):
 def _set_option_if_given(name, value, data_dir):
     """命令行显式给出开关时保存到 NeoJiYuTrainer.ini。"""
     if value is None:
-        return
+        return False
     result = classroom.save_option(name, value, data_dir)
     if not result["ok"]:
         raise RuntimeError(result["message"] or "设置保存失败")
+    return True
 
 
 def _flags_from_args(arguments, data_dir):
@@ -68,11 +69,16 @@ def _flags_from_args(arguments, data_dir):
 
 
 def _apply_policy_settings(arguments, data_dir):
-    """保存课堂防护里不属于 flags 的开关。"""
-    _set_option_if_given(
+    """保存课堂防护里不属于 flags 的开关；返回是否给出了任一开关。"""
+    changed = _set_option_if_given(
         SETTINGS_HIDE_CONTROL_WINDOW, _on_off(arguments.hide_window), data_dir
     )
-    _set_option_if_given(SETTINGS_BAND_ALL_RUN, _on_off(arguments.band_all), data_dir)
+    changed = (
+        _set_option_if_given(
+            SETTINGS_BAND_ALL_RUN, _on_off(arguments.band_all), data_dir
+        )
+        or changed
+    )
     monitor = _on_off(arguments.monitor_run)
     if monitor is not None:
         result = classroom.save_option(
@@ -80,6 +86,8 @@ def _apply_policy_settings(arguments, data_dir):
         )
         if not result["ok"]:
             raise RuntimeError(result["message"] or "设置保存失败")
+        changed = True
+    return changed
 
 
 def _extend_from_options(data_dir):
@@ -150,22 +158,24 @@ def _window_command(arguments, data_dir):
     with _window_session(data_dir, flags):
         if arguments.repair:
             result = classroom.repair(data_dir)
-            repaired = result.get("repaired", 0)
-            print("已修复 %d 个课堂窗口" % repaired)
             if arguments.json:
                 _print_json(result)
+            else:
+                print("已修复 %d 个课堂窗口" % result.get("repaired", 0))
             return 0
         if arguments.fake_full is not None:
             result = classroom.toggle_fake_full(arguments.fake_full, data_dir)
-            print("假全屏：%s" % ("已开启" if arguments.fake_full else "已还原"))
             if arguments.json:
                 _print_json(result)
+            else:
+                print("假全屏：%s" % ("已开启" if arguments.fake_full else "已还原"))
             return 0
         if arguments.topmost is not None:
             result = classroom.set_topmost(arguments.topmost, data_dir)
-            print("窗口置顶：%s" % ("已开启" if arguments.topmost else "已关闭"))
             if arguments.json:
                 _print_json(result)
+            else:
+                print("窗口置顶：%s" % ("已开启" if arguments.topmost else "已关闭"))
             return 0
         snapshot = classroom.snapshot(data_dir)
     if arguments.json:
@@ -193,7 +203,7 @@ def _window_command(arguments, data_dir):
 
 def _guard_command(arguments, data_dir):
     """课堂防护页的启停、策略、状态、爆破与网络控制。"""
-    _apply_policy_settings(arguments, data_dir)
+    option_changed = _apply_policy_settings(arguments, data_dir)
     flags = _flags_from_args(arguments, data_dir)
     flags_given = arguments.flags is not None or any(
         value is not None
@@ -204,32 +214,40 @@ def _guard_command(arguments, data_dir):
             arguments.block_terminate,
         )
     )
+    terminal = (
+        arguments.start
+        or arguments.stop
+        or arguments.boom
+        or arguments.force_stop
+        or arguments.unload_netfilter
+    )
     if flags_given:
         result = classroom.save_option(SETTINGS_GUARD_FLAGS, flags, data_dir)
         if not result["ok"]:
             raise RuntimeError(result["message"] or "防护位保存失败")
-        # 已经注入时立即下发，和 GUI 切换开关的行为一致。
-        if not (
-            arguments.start
-            or arguments.stop
-            or arguments.boom
-            or arguments.force_stop
-            or arguments.unload_netfilter
-        ):
-            status = classroom.guard_status()
-            if status.get("loaded"):
-                session = classroom.attach_guard(status.get("pid"), data_dir)
-                try:
-                    session.update(flags, classroom.guard_extend(data_dir))
-                finally:
-                    session.detach()
+    # 已注入时把 flags 与其它策略开关立即下发；任意一项变化都要刷新，
+    # 否则命令行改了界面选项，运行中的 DLL 仍按旧策略工作。
+    if (flags_given or option_changed) and not terminal:
+        status = classroom.guard_status()
+        if status.get("loaded"):
+            session = classroom.attach_guard(status.get("pid"), data_dir)
+            try:
+                session.update(flags, classroom.guard_extend(data_dir))
+            finally:
+                session.detach()
     if arguments.unload_netfilter:
         result = classroom.uninstall_net_filter()
-        print(result["message"])
+        if arguments.json:
+            _print_json(result)
+        else:
+            print(result["message"])
         return 0 if result["ok"] else 1
     if arguments.stop:
         pid = classroom.stop_guard_pid(None, data_dir)
-        print("已停止课堂防护（PID %d）" % pid)
+        if arguments.json:
+            _print_json({"stopped": True, "pid": pid})
+        else:
+            print("已停止课堂防护（PID %d）" % pid)
         return 0
     if arguments.status:
         status = classroom.guard_status()
@@ -254,11 +272,24 @@ def _guard_command(arguments, data_dir):
                 boomed = 1 if session.force_stop() else 0
         finally:
             session.detach()
-        print("已爆破注入端" if boomed else "注入端未响应")
+        if arguments.json:
+            _print_json({"boomed": bool(boomed), "forced": bool(arguments.force_stop)})
+        else:
+            print("已爆破注入端" if boomed else "注入端未响应")
         return 0
     flags = _flags_from_args(arguments, data_dir)
     if arguments.start:
         result = classroom.start_guard(flags, data_dir)
+        if arguments.json:
+            _print_json(
+                {
+                    "pid": result.get("pid"),
+                    "flags": result.get("flags"),
+                    "inject_mode": result.get("inject_mode"),
+                    "running": True,
+                }
+            )
+            return 0
         print(
             "课堂防护已启用：PID %s，策略位 %s，注入方式 %s"
             % (result.get("pid"), result.get("flags"), result.get("inject_mode"))

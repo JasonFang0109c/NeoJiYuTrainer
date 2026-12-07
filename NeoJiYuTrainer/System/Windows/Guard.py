@@ -7,6 +7,7 @@ DLL 源码在 ``NeoJiYuTrainerHooks``，做五类进程内拦截：屏幕监视�
 
 import contextlib
 import ctypes
+import os
 import struct
 import sys
 import time
@@ -94,10 +95,6 @@ HEARTBEAT_MAGIC = 0x3148474A
 HEARTBEAT_VERSION = 1
 HEARTBEAT_SIZE = 16
 HEARTBEAT_INTERVAL_MS = 6666
-HEARTBEAT_OK = 0
-HEARTBEAT_LOST = 1
-# ``reserved`` 在结构里的偏移，用于写入失联标记。
-HEARTBEAT_RESERVED_OFFSET = 12
 
 REMOTE_MAGIC = 0x3152474A
 REMOTE_VERSION = 2
@@ -157,9 +154,20 @@ def _kernel32():
         ctypes.POINTER(wintypes.DWORD),
     )
     kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
     kernel32.UnmapViewOfFile.argtypes = (ctypes.c_void_p,)
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     kernel32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    kernel32.Module32NextW.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(_ModuleEntry32W),
+    )
+    kernel32.Module32NextW.restype = wintypes.BOOL
+    kernel32.IsWow64Process.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.BOOL),
+    )
+    kernel32.IsWow64Process.restype = wintypes.BOOL
     kernel32.OpenThread.restype = wintypes.HANDLE
     kernel32.OpenThread.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     # dwData 是 ULONG_PTR：64 位下必须按 c_size_t 传，否则参数被截断。
@@ -220,7 +228,7 @@ def pack_policy(flags, extend=0):
     """把策略位与扩展位打包成 DLL 读取的 16 字节结构。
 
     Args:
-        flags: ``GUARD_*`` 五个防护位。
+        flags: ``GUARD_*`` 四个防护位。
         extend: ``GUARD_EXT_*`` 扩展位，落在结构里的 ``reserved`` 字段。
     """
     return struct.pack(
@@ -604,7 +612,9 @@ def _kernel32_export_address(pid, name):
     """取目标进程中 kernel32 指定导出的绝对地址，兼容 32/64 位。"""
     base = _module_base(pid, "kernel32.dll")
     folder = "SysWOW64" if _is_wow64(pid) else "System32"
-    path = Path("C:/Windows") / folder / "kernel32.dll"
+    # Windows 不一定装在 C: 盘；用系统自己的目录而不是写死路径。
+    windir = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows"
+    path = Path(windir) / folder / "kernel32.dll"
     return base + export_rva(path.read_bytes(), name)
 
 
@@ -765,7 +775,11 @@ class RemoteProcess:
             # 线程退出码只有 32 位，不能承载 x64 模块基址，改查模块快照。
             return _module_base(self.pid, module_name)
         finally:
-            kernel32.VirtualFreeEx(self.handle, address, 0, MEM_RELEASE)
+            # APC 投递给了目标的所有线程，模块已加载不代表其余 APC 已执行；
+            # 此时释放路径缓冲区，排队的 APC 之后会读到已释放内存。这块
+            # 远程内存最多一个 DLL 路径大小，留给目标进程退出时回收。
+            if self.inject_mode != INJECT_QUEUE_APC:
+                kernel32.VirtualFreeEx(self.handle, address, 0, MEM_RELEASE)
 
     def call_export(self, module, dll_path, name):
         """按模块基址 + 导出 RVA 调用 DLL 导出函数。"""
@@ -835,20 +849,6 @@ class HeartbeatChannel:
             return None
         return int(counter), int(reserved)
 
-    def mark_lost(self, lost=True):
-        """把 ``reserved`` 写成 ``HEARTBEAT_LOST``（或改回正常）。
-
-        DLL 在下一次心跳里看到这个标记，就按 ``forceKill`` / ``autoForceKill``
-        扩展位决定是否自杀退出，对应上游“与主程序失联”的那条路径。
-        """
-        if not self.view:
-            return False
-        value = HEARTBEAT_LOST if lost else HEARTBEAT_OK
-        ctypes.memmove(
-            int(self.view) + HEARTBEAT_RESERVED_OFFSET, struct.pack("<I", value), 4
-        )
-        return True
-
     def close(self):
         """释放视图与句柄；重复调用无副作用。"""
         kernel32 = _kernel32()
@@ -895,6 +895,10 @@ class GuardSession:
             self.heartbeat = HeartbeatChannel(self.pid)
         with contextlib.suppress(OSError, RuntimeError):
             self.remote = RemoteCommandChannel(self.pid)
+        # 策略区在注入方退出后可能已不存在；这里尽力重建，供 update() 使用。
+        if self.channel is None:
+            with contextlib.suppress(OSError, RuntimeError):
+                self.channel = PolicyChannel(self.pid)
         return self
 
     def start(self, flags, extend=0):
@@ -947,8 +951,17 @@ class GuardSession:
 
     def update(self, flags, extend=0):
         """更新策略位与扩展位，并让 DLL 立即重读。"""
-        if self.channel is None or not self.module:
+        if not self.module:
             raise RuntimeError("课堂防护尚未启用")
+        if self.process is None:
+            self.process = RemoteProcess(self.pid, self.inject_mode)
+        if self.channel is None:
+            # CLI 通过 attach() 复用另一个进程注入的 DLL 时，策略区可能
+            # 还没打开；在同一名字上建映射会打开已有对象，不会覆盖内容。
+            try:
+                self.channel = PolicyChannel(self.pid)
+            except OSError as error:
+                raise RuntimeError("无法打开课堂防护策略区：%s" % error) from error
         if self.remote is None:
             with contextlib.suppress(OSError, RuntimeError):
                 self.remote = RemoteCommandChannel(self.pid)
@@ -1026,6 +1039,9 @@ class GuardSession:
 
     def detach(self):
         """关闭本会话打开的句柄，但不卸载目标进程里的 DLL。"""
+        if self.channel is not None:
+            self.channel.close()
+            self.channel = None
         if self.heartbeat is not None:
             self.heartbeat.close()
             self.heartbeat = None
@@ -1036,7 +1052,6 @@ class GuardSession:
             self.process.close()
             self.process = None
         self.module = 0
-        self.channel = None
         runtime.info("课堂防护", "已释放防护会话（未卸载 DLL）", "PID：%d" % self.pid)
 
     def stop(self, cancel_event=None):

@@ -9,6 +9,33 @@ from unittest.mock import patch
 
 from NeoJiYuTrainer.Features.Classroom import Native
 
+_EXPORTED_FUNCTIONS = {
+    "JiyuClassroomAnnounce",
+    "JiyuClassroomAttach",
+    "JiyuClassroomClose",
+    "JiyuClassroomDetach",
+    "JiyuClassroomFakeFull",
+    "JiyuClassroomInit",
+    "JiyuClassroomKill",
+    "JiyuClassroomPassword",
+    "JiyuClassroomReloadSettings",
+    "JiyuClassroomRepairWindows",
+    "JiyuClassroomRerun",
+    "JiyuClassroomRunning",
+    "JiyuClassroomSetInterval",
+    "JiyuClassroomStart",
+    "JiyuClassroomStop",
+    "JiyuClassroomStudentPath",
+    "JiyuClassroomStudentPid",
+    "JiyuClassroomTakeWindowCount",
+    "JiyuClassroomTopmost",
+    "JiyuClassroomUnloadNetFilter",
+    "JiyuClassroomUnloadVirus",
+    "JiyuTrainerInit",
+    "JiyuTrainerSetHookerPath",
+    "JiyuTrainerVersion",
+}
+
 
 class _FakeLibrary:
     """记录调用顺序的假 DLL；属性按需生成可调用的桩函数。"""
@@ -47,7 +74,9 @@ class _FakeLibrary:
         return call
 
     def __getattr__(self, name):
-        if name.startswith("Jiyu"):
+        # 只接受 Native.py 真正调用的导出名；拼错或漏导出时直接失败，
+        # 不能靠“任意 Jiyu 开头都能造桩”把错误吞掉。
+        if name in _EXPORTED_FUNCTIONS:
             stub = self._stub(name)
             object.__setattr__(self, name, stub)
             return stub

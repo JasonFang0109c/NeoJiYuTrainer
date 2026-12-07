@@ -201,6 +201,11 @@ class MainWindow(FluentWindow):
         self._first_close_dialog_open = False
         # 退出三分支的选择只问一次：取消后再次关闭时重新询问。
         self._exit_student_choice = None
+        # 页面没打开过时列表可能为空，退出前先异步探测一次学生端。
+        self._exit_probe_pending = False
+        self._exit_probe_done = False
+        # 学生端处理推迟到所有“稍后重试关闭”的检查之后，避免半清理状态。
+        self._pending_exit_student_action = None
         self.tray_icon = None
         self.tray_menu = None
         self.connection_state = ConnectionState(alias_store, parent=self)
@@ -358,7 +363,7 @@ class MainWindow(FluentWindow):
 
     def _auto_guard_probe_done(self, pid):
         """后台枚举结束：确实有学生端时才启用防护。"""
-        if not pid or self._classroom_service.guard_active:
+        if self._quit_requested or not pid or self._classroom_service.guard_active:
             return
         if not self.advanced.get("auto_guard"):
             self._auto_guard_timer.stop()
@@ -377,8 +382,10 @@ class MainWindow(FluentWindow):
         """释放探针线程；下一次定时器拍点会重新检查。"""
         if self._auto_guard_probe is worker:
             self._auto_guard_probe = None
-        # 不在 finished 里销毁线程对象：completed 信号可能仍在事件队列里。
-        # QThread 已结束，对象随窗口退出由 Qt 回收。
+        # 不在 finished 里立即销毁线程对象：completed 信号可能仍在事件队列里。
+        QTimer.singleShot(0, worker.deleteLater)
+        if self._quit_requested:
+            QTimer.singleShot(0, self.close)
 
     def _load_close_behavior(self):
         return self._window_service._load_close_behavior()
@@ -515,15 +522,20 @@ class MainWindow(FluentWindow):
             return
         if self._driver_session is not None:
             return
+        if not os.path.exists(str(self._driver_path())):
+            self.logs.warning("驱动", "驱动文件不存在，跳过启动自保护")
+            return
+        session = DriverSession()
         try:
-            if not os.path.exists(str(self._driver_path())):
-                self.logs.warning("驱动", "驱动文件不存在，跳过启动自保护")
-                return
-            session = DriverSession()
             session.install()
             session.open()
             session.protect(os.getpid())
-        except OSError as error:
+        except (OSError, ValueError) as error:
+            # 安装到一半失败时清掉半初始化的服务与设备句柄，避免之后
+            # “卸载软件”因为 session 为空而漏掉残留。
+            with contextlib.suppress(OSError):
+                session.close()
+                session.uninstall()
             note = driver_policy_note()
             self.logs.warning(
                 "驱动", "启动自保护失败", "%s%s" % (error, "；" + note if note else "")
@@ -601,6 +613,25 @@ class MainWindow(FluentWindow):
             self.pages["settings"].set_driver_status("已按高级配置停用驱动。", False)
             return
         self._start_self_protect()
+
+    def _apply_advanced_state(self, apply_driver=True):
+        """把高级配置里立即生效的项应用到当前窗口。
+
+        清除数据后设置回到默认值，需要重新应用窗顶、自动看护与托盘，
+        否则内存里仍是旧状态。``apply_driver`` 为 False 时不动驱动，避免
+        清除数据后突然弹出 UAC 安装驱动。
+        """
+        top_most = bool(self.advanced.get("top_most"))
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, top_most)
+        if self.isVisible():
+            self.show()
+        if self.advanced.get("auto_guard"):
+            self._start_auto_guard()
+        else:
+            self._auto_guard_timer.stop()
+        self._apply_tray_setting(bool(self.advanced.get("show_tray_icon")))
+        if apply_driver:
+            self._apply_advanced_driver()
 
     def _driver_path(self):
         from NeoJiYuTrainer.System.Windows.DriverLoader import default_driver_path
@@ -1001,9 +1032,6 @@ class MainWindow(FluentWindow):
     def _save_text(self, filename, text):
         return self._gui_service._save_text(filename, text)
 
-    def copy_local_ip(self):
-        return self._local_service.copy_local_ip()
-
     @Slot(object)
     def set_theme(self, theme):
         return self._window_service.set_theme(theme)
@@ -1103,15 +1131,21 @@ class MainWindow(FluentWindow):
         self.pages["settings"].set_theme_accent(self.theme_accent)
         self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
         self.pages["settings"].set_advanced(self.advanced)
+        self._apply_advanced_state(apply_driver=False)
         self._register_hotkeys()
         # 设置文件已删除，窗口材质与窗口位置一并回到默认状态。
         self.window_material = DEFAULT_WINDOW_MATERIAL
         self.apply_window_material(self.window_material)
         self.pages["settings"].set_window_material(self.window_material)
         self.resize(1180, 1000)
+        self._clamp_to_screen()
         self._center_on_screen()
         self.pages["settings"].set_close_behavior(DEFAULT_CLOSE_BEHAVIOR)
-        if self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable():
+        if (
+            self.enable_tray
+            and self.tray_icon is None
+            and QSystemTrayIcon.isSystemTrayAvailable()
+        ):
             self._setup_tray()
         self.logs.warning(
             "关于",
@@ -1207,33 +1241,45 @@ class MainWindow(FluentWindow):
             event.ignore()
             return
 
+        if (
+            not self._quit_requested
+            and not self._exit_student_choice
+            and not self.pages["studentproc"].processes
+            and not self._exit_probe_done
+        ):
+            # 学生端页可能从未打开，页面列表为空不代表本机没有学生端；
+            # 退出前在后台探测一次，结束后重新走关闭流程。
+            self._exit_probe_done = True
+            self._exit_probe_pending = True
+            if self._student_probe_thread is None:
+                self._probe_student_processes("exit")
+            event.ignore()
+            return
+
         if not self._exit_student_choice and self.pages["studentproc"].processes:
             self._first_close_dialog_open = True
             self._exit_student_choice = self._ask_student_exit_choice()
             if self._exit_student_choice == "cancel":
                 # 取消后把选择清空，下次关闭窗口时重新询问。
                 self._exit_student_choice = None
+                self._exit_probe_done = False
                 event.ignore()
                 return
+            # 结束学生端/卸载防护会改系统状态，推迟到所有可等待检查之后，
+            # 避免扫描或查询线程让关闭延后时窗口停在半清理状态。
             if self._exit_student_choice == "kill":
-                self.logs.info("应用", "退出前结束学生端", "按用户选择杀死极域")
-                self._student_service.kill_before_exit()
+                self._pending_exit_student_action = "kill"
             else:
-                self.logs.info("应用", "退出前分离极域", "按用户选择只卸载课堂防护")
-                self._classroom_service.detach_guard()
+                self._pending_exit_student_action = "detach"
         self._quit_requested = True
         self.close_after_task = True
-        self._studentproc_timer.stop()
+        if self._debug_service.busy():
+            # 调试命令可能正在等 UAC 助手或 sc.exe；等它结束后 _finished
+            # 会按 close_after_task 重新触发关闭，避免销毁仍在运行的线程。
+            self.logs.warning("应用", "调试命令仍在执行，延后退出", "")
+            event.ignore()
+            return
         self._student_probe_queued = None
-        self._hotkeys.shutdown()
-        if self._driver_session is not None:
-            with contextlib.suppress(OSError):
-                self._driver_session.unprotect(os.getpid())
-            self._driver_session.close()
-            self._driver_session = None
-        # 课堂助手自带查询/自动看护线程；退出流程可能因任务线程提前 return，
-        # 必须在这里先停掉，避免窗口销毁时仍有 QThread 在运行。
-        self._classroom_service.stop()
         if self.thread is not None and self.thread.isRunning():
             # 任务可能在设置开始时间之前就被关闭，取不到时按 0 秒记录。
             elapsed = (
@@ -1253,12 +1299,42 @@ class MainWindow(FluentWindow):
         if self._student_probe_thread is not None:
             event.ignore()
             return
-        self.pages["shell"].stop_listen()
         if not self._scan_service.shutdown():
             # 扫描线程还在收尾，等它结束再关窗口，避免销毁运行中的 QThread。
             self.logs.warning("应用", "扫描线程仍在运行，延后退出", "")
             event.ignore()
             return
+        # 到这里关闭不会再被推迟，执行退出前的学生端处理与不可逆清理。
+        self._auto_guard_timer.stop()
+        if not self._file_service.shutdown():
+            self.logs.warning("应用", "文件展开线程仍在运行，延后退出", "")
+            event.ignore()
+            return
+        if self._auto_guard_probe is not None:
+            # 探针很快结束；finished 处理会重新触发关闭。
+            event.ignore()
+            return
+        if self._pending_exit_student_action == "kill":
+            self.logs.info("应用", "退出前结束学生端", "按用户选择杀死极域")
+            self._student_service.kill_before_exit()
+        elif self._pending_exit_student_action == "detach":
+            self.logs.info("应用", "退出前分离极域", "按用户选择只卸载课堂防护")
+            self._classroom_service.detach_guard()
+        self._pending_exit_student_action = None
+        self._studentproc_timer.stop()
+        self._hotkeys.shutdown()
+        if self._driver_session is not None:
+            with contextlib.suppress(OSError):
+                self._driver_session.unprotect(os.getpid())
+            self._driver_session.close()
+            self._driver_session = None
+        # 课堂助手自带查询/自动看护线程；退出流程可能因任务线程提前 return，
+        # 必须在这里先停掉，避免窗口销毁时仍有 QThread 在运行。
+        if not self._classroom_service.stop():
+            self.logs.warning("应用", "课堂助手线程仍在运行，延后退出", "")
+            event.ignore()
+            return
+        self.pages["shell"].stop_listen()
         for page in self.task_pages:
             page.footer.ring.stop()
         self.logs.info("应用", "应用退出", "关闭行为：%s" % self.close_behavior)

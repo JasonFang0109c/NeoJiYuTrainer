@@ -27,6 +27,12 @@ HICON HIconDef = NULL;
 void MLoadNt()
 {
     hNtdll = GetModuleHandle(L"ntdll.dll");
+    if (hNtdll == NULL)
+    {
+        if (currentLogger != nullptr)
+            currentLogger->LogError(L"无法获取 ntdll.dll 模块句柄");
+        return;
+    }
     NtSuspendThread = (NtSuspendThreadFun)GetProcAddress(hNtdll, "NtSuspendThread");
     NtResumeThread = (NtResumeThreadFun)GetProcAddress(hNtdll, "NtResumeThread");
     NtTerminateThread =
@@ -53,6 +59,9 @@ NTSTATUS MQueryProcessVariableSize(_In_ HANDLE ProcessHandle,
     NTSTATUS status;
     PVOID buffer;
     ULONG returnLength = 0;
+
+    if (NtQueryInformationProcess == nullptr)
+        return STATUS_UNSUCCESSFUL;
 
     status = NtQueryInformationProcess(ProcessHandle, ProcessInformationClass, NULL, 0,
                                        &returnLength);
@@ -92,13 +101,25 @@ NTSTATUS MGetProcessImageFileNameWin32(HANDLE ProcessHandle, LPWSTR FileNameBuff
     NTSTATUS status;
     PUNICODE_STRING fileName;
 
+    if (FileNameBuffer == nullptr || FileNameBufferSize == 0)
+        return STATUS_INVALID_PARAMETER;
+
     status = MQueryProcessVariableSize(ProcessHandle, ProcessImageFileNameWin32,
                                        (PVOID*)&fileName);
 
     if (!NT_SUCCESS(status))
         return status;
 
-    wcscpy_s(FileNameBuffer, FileNameBufferSize, fileName->Buffer);
+    // 返回的 Buffer 不保证以 NUL 结尾，按 Length 复制并自行补结尾，
+    // 避免 wcscpy_s 越界读或把后面的垃圾字节当成路径。
+    ULONG chars = fileName->Length / sizeof(WCHAR);
+    if (chars >= FileNameBufferSize)
+        chars = FileNameBufferSize - 1;
+    if (chars > 0 && fileName->Buffer != nullptr)
+        wmemcpy(FileNameBuffer, fileName->Buffer, chars);
+    else
+        chars = 0;
+    FileNameBuffer[chars] = L'\0';
 
     free(fileName);
 
@@ -106,6 +127,8 @@ NTSTATUS MGetProcessImageFileNameWin32(HANDLE ProcessHandle, LPWSTR FileNameBuff
 }
 NTSTATUS MSuspendProcessNt(DWORD dwPId, HANDLE handle)
 {
+    if (NtSuspendProcess == nullptr)
+        return STATUS_UNSUCCESSFUL;
     if (dwPId != 0 && dwPId != 4 && dwPId > 0)
     {
         HANDLE hProcess;
@@ -194,6 +217,11 @@ NTSTATUS MOpenProcessNt(DWORD dwId, PHANDLE pLandle)
     OBJECT_ATTRIBUTES ObjectAttributes;
     _CLIENT_ID ClientId;
 
+    if (NtOpenProcess == nullptr || pLandle == nullptr)
+        return STATUS_UNSUCCESSFUL;
+    if (dwId == 0 || dwId == 4)
+        return STATUS_ACCESS_DENIED;
+
     ObjectAttributes.Length = sizeof(OBJECT_ATTRIBUTES);
     ObjectAttributes.RootDirectory = NULL;
     ObjectAttributes.ObjectName = NULL;
@@ -217,6 +245,8 @@ NTSTATUS MOpenProcessNt(DWORD dwId, PHANDLE pLandle)
 }
 NTSTATUS MTerminateProcessNt(DWORD dwId, HANDLE handle)
 {
+    if (NtTerminateProcess == nullptr)
+        return STATUS_UNSUCCESSFUL;
     if (handle)
     {
         NTSTATUS rs = NtTerminateProcess(handle, 0);

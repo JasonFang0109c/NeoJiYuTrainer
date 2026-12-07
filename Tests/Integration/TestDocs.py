@@ -1,6 +1,7 @@
 """文档链接校验:确保文档之间的相对链接与锚点都能真正打开。"""
 
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -52,21 +53,41 @@ def relative_target(document, href):
 
 
 def tracked_paths():
-    """列出仓库里受 Git 跟踪的文件与目录的相对路径。"""
+    """列出仓库里受 Git 跟踪的文件与目录的相对路径。
+
+    用 ``git ls-files`` 而不是遍历工作区：``Build/``、``Output/`` 与缓存
+    都被 .gitignore 排除，遍历会把它们也算成“存在的链接目标”，文档指向
+    本地生成物时测试反而发现不了。
+    """
     if _path_cache:
         return sorted(_path_cache)
-    for path in ROOT.rglob("*"):
-        if ".venv" in path.parts or ".git" in path.parts:
-            continue
-        try:
-            relative = path.relative_to(ROOT).as_posix()
-        except ValueError:
+    try:
+        completed = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+        )
+        entries = completed.stdout.decode("utf-8", "replace").split("\0")
+    except OSError, subprocess.CalledProcessError:
+        entries = []
+    for relative in entries:
+        if not relative:
             continue
         _path_cache.add(relative)
-        parent = path.parent
-        while parent != ROOT and ROOT in parent.parents:
-            _path_cache.add(parent.relative_to(ROOT).as_posix())
+        parent = Path(relative).parent
+        while parent != Path("."):
+            _path_cache.add(parent.as_posix())
             parent = parent.parent
+    if not _path_cache:
+        # 没有 git（例如源码压缩包）时退回文件系统遍历，至少保证文档可读。
+        for path in ROOT.rglob("*"):
+            if ".venv" in path.parts or ".git" in path.parts:
+                continue
+            try:
+                _path_cache.add(path.relative_to(ROOT).as_posix())
+            except ValueError:
+                continue
     return sorted(_path_cache)
 
 

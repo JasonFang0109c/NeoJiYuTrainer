@@ -423,19 +423,21 @@ def _normalize_set_value(key, raw):
         if level not in LOG_LEVELS:
             raise ValueError("正常版本只支持 INFO、WARNING、ERROR")
         return str(level)
-    value = _parse_value(raw)
-    if key in BOOL_KEYS:
-        if not isinstance(value, bool):
-            raise ValueError("%s 需要 on/off（或 true/false）" % key)
-        return value
     if key in INT_KEYS:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise ValueError("%s 需要整数" % key)
+        try:
+            value = int(str(raw).strip())
+        except (TypeError, ValueError) as error:
+            raise ValueError("%s 需要整数" % key) from error
         if key == SETTINGS_INTERVAL:
             if not INTERVAL_RANGE[0] <= value <= INTERVAL_RANGE[1]:
                 raise ValueError("看护间隔必须在 %d-%d 秒之间" % INTERVAL_RANGE)
         elif not 0 <= value <= 15:
             raise ValueError("guard_flags 必须在 0-15 之间")
+        return value
+    value = _parse_value(raw)
+    if key in BOOL_KEYS:
+        if not isinstance(value, bool):
+            raise ValueError("%s 需要 on/off（或 true/false）" % key)
         return value
     raise ValueError("未知设置键：%s" % key)
 

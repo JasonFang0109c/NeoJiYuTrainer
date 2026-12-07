@@ -241,11 +241,11 @@ def run_elevated_helper(
 ):
     """启动提权助手进程，读回它写在临时文件里的结果。
 
-    防火墙与学生端两个助手只差入口参数与结果语义，这段“起进程、等退出、
+    学生端助手只差入口参数与结果语义，这段“起进程、等退出、
     读 JSON、清理临时文件”的骨架完全一样。
 
     Args:
-        helper_argument: 助手入口参数，例如 ``"--firewall-helper"``。
+        helper_argument: 助手入口参数，例如 ``"--student-helper"``。
         parameters: 传给助手的业务参数。
         result_argument: 结果文件路径参数的开关。
         action: 报错与进度里显示的动作名称。

@@ -274,18 +274,6 @@ def card_heading(card, title, hint=None, parent=None):
     return label
 
 
-def hint_row(text, hint, parent):
-    """小标题行：说明标签在左，信息图标在右，整行作为一个控件返回。"""
-    holder = QWidget(parent)
-    row = QHBoxLayout(holder)
-    row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(6)
-    row.addWidget(CaptionLabel(text, holder))
-    row.addWidget(info_button(hint, holder))
-    row.addStretch()
-    return holder
-
-
 class FluentCard(SimpleCardWidget):
     """按 WinUI 3 的卡片资源绘制圆角、填充与描边。
 

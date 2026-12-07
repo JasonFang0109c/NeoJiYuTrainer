@@ -16,6 +16,9 @@ from NeoJiYuTrainer.System.Net.Local import detect_local_ip, validate_listen_ip
 from NeoJiYuTrainer.System.Net.Targets import count_targets, get_ip
 from NeoJiYuTrainer.System.Net.Udp import send
 
+# 原生文件服务报错后等待 curl --retry 重新请求的时间，期间有进度就不判失败。
+ERROR_GRACE_SECONDS = 3.0
+
 
 def format_size(size):
     """把字节数格式化为带单位的中文界面文本。"""
@@ -136,20 +139,42 @@ def build_transfer_command(bootstrap_url):
 
 
 def _iter_files_sorted(directory):
-    """逐层按路径顺序遍历普通文件，不缓存整棵目录树。"""
+    """逐层按路径顺序遍历普通文件，不缓存整棵目录树。
+
+    跳过符号链接、junction（目录联接）与已经访问过的目录，避免链接指回
+    祖先目录时无限下钻，或把整块系统盘纳入传送列表。
+    """
+    seen = set()
+
+    def push(folder):
+        try:
+            info = folder.stat()
+            key = (int(info.st_dev), int(info.st_ino))
+            if key in seen:
+                return False
+            seen.add(key)
+            stack.append(iter(sorted(folder.iterdir())))
+            return True
+        except OSError as error:
+            raise ValueError("无法读取文件夹：%s" % error) from error
+
+    stack = []
+    push(directory)
     try:
-        stack = [iter(sorted(directory.iterdir()))]
         while stack:
             try:
                 child = next(stack[-1])
             except StopIteration:
                 stack.pop()
                 continue
-            if child.is_dir():
-                if not child.is_symlink():
-                    stack.append(iter(sorted(child.iterdir())))
-            elif child.is_file():
-                yield child
+            try:
+                if child.is_dir():
+                    if not child.is_symlink() and not child.is_junction():
+                        push(child)
+                elif child.is_file():
+                    yield child
+            except OSError as error:
+                raise ValueError("无法读取文件夹：%s" % error) from error
     except OSError as error:
         raise ValueError("无法读取文件夹：%s" % error) from error
 
@@ -265,6 +290,8 @@ class FileTransferServer(HostedHttpServer):
         self._native_file = None
         self._watch_stop = Event()
         self._watch_thread = None
+        self._error_since = None
+        self._error_bytes = -1
         self._port = 0
         self._closed = False
         self._started = False
@@ -341,13 +368,26 @@ class FileTransferServer(HostedHttpServer):
                 2: "目标下载中断：连接被目标关闭",
                 3: "文件源在传送期间被截短，目标只收到部分内容",
             }
-            self.fail(
-                messages.get(
-                    status["error"],
-                    "目标下载中断：原生文件服务错误码 %d" % status["error"],
-                )
+            message = messages.get(
+                status["error"],
+                "目标下载中断：原生文件服务错误码 %d" % status["error"],
             )
+            if status["error"] == 3:
+                # 源文件被截短属于确定性错误，重试也拿不到完整内容。
+                self.fail(message)
+                return False
+            # 其它错误码只写不清零，而 curl --retry 要过约一秒才会重新请求；
+            # 先给一段宽限期，期间有进度或完成计数就继续等，避免把“即将
+            # 重试成功”的传送直接判成失败。
+            now = monotonic()
+            if self._error_since is None or status["bytes"] != self._error_bytes:
+                self._error_since = now
+                self._error_bytes = status["bytes"]
+            if now - self._error_since < ERROR_GRACE_SECONDS:
+                return True
+            self.fail(message)
             return False
+        self._error_since = None
         return True
 
     def stop(self):

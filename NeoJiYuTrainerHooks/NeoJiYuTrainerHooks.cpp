@@ -232,8 +232,8 @@ namespace
             const LONG ex_style = GetWindowLongW(window, GWL_EXSTYLE);
             SetWindowLongW(window, GWL_EXSTYLE,
                            ex_style ^ (WS_EX_APPWINDOW | WS_EX_NOACTIVATE));
-            SetWindowPos(window, nullptr, 20, 20, 90, 150,
-                         SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
+            GuardTrueSetWindowPos(window, nullptr, 20, 20, 90, 150,
+                                  SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
             ShowWindow(window, SW_HIDE);
             return;
         }
@@ -242,8 +242,8 @@ namespace
         if (!allow_top && (ex_style & WS_EX_TOPMOST) != 0)
         {
             SetWindowLongW(window, GWL_EXSTYLE, ex_style & ~WS_EX_TOPMOST);
-            SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            GuardTrueSetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0,
+                                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
 
         // 上游 gbFullManual 为假时补回标题栏与边框，否则窗口没法拖动缩放。
@@ -261,15 +261,16 @@ namespace
         {
             const int width = GetSystemMetrics(SM_CXSCREEN) * 3 / 4;
             const int height = GetSystemMetrics(SM_CYSCREEN) * 4 / 5;
-            SetWindowPos(window, nullptr, (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
-                         (GetSystemMetrics(SM_CYSCREEN) - height) / 2, width, height,
-                         SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
+            GuardTrueSetWindowPos(
+                window, nullptr, (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
+                (GetSystemMetrics(SM_CYSCREEN) - height) / 2, width, height,
+                SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
         }
         else
         {
-            SetWindowPos(window, nullptr, 0, 0, 0, 0,
-                         SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_DRAWFRAME |
-                             SWP_NOACTIVATE);
+            GuardTrueSetWindowPos(window, nullptr, 0, 0, 0, 0,
+                                  SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE |
+                                      SWP_DRAWFRAME | SWP_NOACTIVATE);
         }
     }
 
@@ -283,7 +284,8 @@ namespace
         SetWindowLongW(window, GWL_STYLE, style & ~(WS_BORDER | WS_OVERLAPPEDWINDOW));
         const int width = GetSystemMetrics(SM_CXSCREEN);
         const int height = GetSystemMetrics(SM_CYSCREEN);
-        SetWindowPos(window, HWND_TOPMOST, 0, 0, width, height, SWP_SHOWWINDOW);
+        GuardTrueSetWindowPos(window, HWND_TOPMOST, 0, 0, width, height,
+                              SWP_SHOWWINDOW);
         SendMessageW(window, WM_SIZE, 0, MAKEWPARAM(width, height));
     }
 
@@ -297,8 +299,8 @@ namespace
         {
             SetWindowLongW(window, GWL_EXSTYLE, wanted);
         }
-        SetWindowPos(window, enabled ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        GuardTrueSetWindowPos(window, enabled ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0,
+                              0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
 } // namespace

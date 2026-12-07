@@ -198,6 +198,8 @@ def _kill(arguments, _context):
         pid = int(arguments[0])
     except ValueError:
         return _result(False, "pid 必须是数字")
+    if pid <= 0:
+        return _result(False, "pid 必须大于 0")
     mode = arguments[1].casefold() if len(arguments) > 1 else ""
     if mode in ("kernel", "driver", "驱动"):
         # 与设置页的“按 PID 内核强杀”一致：直接走 JiyuGuard 驱动。

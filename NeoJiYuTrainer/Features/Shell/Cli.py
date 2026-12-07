@@ -51,6 +51,9 @@ def register(commands, defaults):
 def run_shell(arguments):
     """启动反弹终端：本机监听、下发连接命令，并把本机终端接到会话上。"""
     log = cli_log.LOG
+    if not 1 <= int(arguments.p) <= 65535:
+        print("[-] 目标端口必须在 1-65535 之间")
+        return 1
     hosts = get_ip(arguments.ip)
     if len(hosts) != 1:
         print("[-] 反弹终端一次只能连接一个目标地址")

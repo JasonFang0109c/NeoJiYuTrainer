@@ -82,7 +82,7 @@ docker exec jiyu-native clang-format --version
 | 命令行帮助 | `python -m NeoJiYuTrainer -h` |
 | 虚拟环境启动脚本 | `powershell -ExecutionPolicy Bypass -File .\Scripts\RunGui.ps1` |
 
-`NeoJiYuTrainer/__main__.py` 保留统一入口，并交给 `NeoJiYuTrainer/Start/Service.py` 分流：无参数时调用 `NeoJiYuTrainer/Start/Gui.py`，带参数时调用 `NeoJiYuTrainer/Start/Cli.py`。运行时代码集中在 `NeoJiYuTrainer/`：`Features/` 按功能组织业务与 CLI/GUI 适配，`Packets/` 负责报文编解码，`System/` 负责网络和 Windows 适配，`Shared/` 保存配置、日志与版本等公共基础。界面代码在 `NeoJiYuTrainerUI/`，`Gui/` 提供通用界面组件与装配，`Features/` 放各页面。EXE 以普通用户权限启动，避免在终端运行 CLI 时另开提升窗口；只有防火墙等操作在未提升时按需通过 UAC 启动隐藏助手。
+`NeoJiYuTrainer/__main__.py` 保留统一入口，并交给 `NeoJiYuTrainer/Start/Service.py` 分流：无参数时调用 `NeoJiYuTrainer/Start/Gui.py`，带参数时调用 `NeoJiYuTrainer/Start/Cli.py`。运行时代码集中在 `NeoJiYuTrainer/`：`Features/` 按功能组织业务与 CLI/GUI 适配，`Packets/` 负责报文编解码，`System/` 负责网络和 Windows 适配，`Shared/` 保存配置、日志与版本等公共基础。界面代码在 `NeoJiYuTrainerUI/`，`Gui/` 提供通用界面组件与装配，`Features/` 放各页面。EXE 以普通用户权限启动，避免在终端运行 CLI 时另开提升窗口；只有启动/结束学生端等操作在未提升时按需通过 UAC 启动隐藏助手。
 
 ## 构建 EXE
 
@@ -124,7 +124,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 
 ### 原生主程序层
 
-- 源码在 `NeoJiYuTrainerHost/`（对应上游 `JiYuTrainer/` 里的同名文件）：`TrainerWorker.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp`、`CAutoLock.cpp`、`TxtUtils.cpp` 从上游复制或按本项目接口收敛；上游的 `DriverLoader.cpp`、`KernelUtils.cpp`（旧设备名 `JKRK`、只支持 32 位）已删除，内核强杀统一由 `System/Windows/DriverLoader.py` 操作 JiyuGuard 设备。`App.cpp` 是去掉界面的宿主（建一个 0×0 的隐藏顶层窗口承载 `WM_COPYDATA`，另有一个 message-only 热键窗口），`JiYuApi.cpp` 只把课堂助手函数导出成 C 接口。
+- 源码在 `NeoJiYuTrainerHost/`（对应上游 `JiYuTrainer/` 里的同名文件）：`TrainerWorker.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp` 从上游复制或按本项目接口收敛；上游的 `DriverLoader.cpp`、`KernelUtils.cpp`（旧设备名 `JKRK`、只支持 32 位）已删除，内核强杀统一由 `System/Windows/DriverLoader.py` 操作 JiyuGuard 设备。`App.cpp` 是去掉界面的宿主（建一个 0×0 的隐藏顶层窗口承载 `WM_COPYDATA`，另有一个 message-only 热键窗口），`JiYuApi.cpp` 只把课堂助手函数导出成 C 接口。
 - 导出的 C 接口：`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuTrainerSetHookerPath`，课堂助手的 `JiyuClassroomInit/Start/Stop/Running/StudentPid/Kill/Rerun/FakeFull/Topmost/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`、`JiyuClassroomAttach/Detach/Announce/ReloadSettings`，以及窗口重扫的 `JiyuClassroomRepairWindows`、`JiyuClassroomSetInterval`、`JiyuClassroomTakeWindowCount`。不再导出任何 `JiyuDriver*` / `JiyuKernelKill`。
 - 窗口修复与上游一致：`TrainerWorker.cpp` 的 `Start()` 按 `CKInterval` 建 `TIMER_CK` 定时器，`TimerProc` 到点调 `RunCk()`；间隔由界面的“自动看护间隔”经 `JiyuClassroomSetInterval` 下推，0 表示停掉定时重扫。“立即修复”与 `immck` 消息也走同一个 `RunCk()`，累计修复数由 `JiyuClassroomTakeWindowCount` 取走给界面显示；注入的 Hook DLL 继续负责防回弹与右键菜单。
 - 重新编译：执行 `NeoJiYuTrainerHost/Build.ps1`，脚本会把 `NeoJiYuTrainerHost/` 拷进容器，产物落在 `Build/Native/NeoJiYuTrainerHost/`，脚本会自动同步到 `NeoJiYuTrainer/Resources/Native/`。
@@ -145,7 +145,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 | --- | --- | --- |
 | `Output/NeoJiYuTrainer-<显示版本>.exe` | 单文件程序，GUI 与 CLI 共用；只写 `WARNING` 及以上的日志 | 保留用于运行和分发，旧版本号的删除 |
 | `Output/NeoJiYuTrainer_Debug-<显示版本>.exe` | 同上，但日志从 `DEBUG` 起记录 | 保留，供排查问题使用，旧版本号的删除 |
-| `Build/` | 全部生成物：两个变体的 PyInstaller 中间文件（`Release/`、`Debug/`）、打包资源（`Assets/`）、测试与截图临时目录（`TestData/`、`VerifyGuiData/`、`Previews/`），以及驱动签名临时材料（`Signing/`） | 下次构建前整目录删除 |
+| `Build/` | 全部生成物：两个变体的 PyInstaller 中间文件（`Release/`、`Debug/`）、打包资源（`Assets/`）、测试与截图临时目录（`TestData/`、`VerifyGuiData/`），以及驱动签名临时材料（`Signing/`） | 下次构建前整目录删除 |
 
 整个 `Build/` 都是生成物：删除不影响已生成的 EXE，构建会按需重建；其中 `Assets/` 由 `Pack/Build.ps1` 生成，`Signing/` 由 `Pack/SignDriver.ps1` 重新签发测试证书并导出。`Build/`、`Output/` 与 `.venv/` 均由 `.gitignore` 排除，不提交 Git。构建前请关闭正在运行的同名程序。项目生成的是未签名 EXE，首次启动需数秒解压资源；EXE 只允许同时运行一个实例，再次启动会唤醒已有窗口。
 
@@ -160,7 +160,7 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1
 powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 ```
 
-清理脚本只接受包含 `Pack/Build.ps1` 与 `NeoJiYuTrainerHost/` 的项目根目录，并按下表删除固定目标。构建前请关闭正在运行的 EXE；若检测到项目旧 EXE 仍在运行，脚本会报错并中止构建。
+清理脚本只接受包含 `Pack/Build.ps1` 与 `NeoJiYuTrainer/` 的项目根目录，并按下表删除固定目标。构建前请关闭正在运行的 EXE；若检测到项目旧 EXE 仍在运行，脚本会报错并中止构建。
 
 | 清理目标 | 说明 |
 | --- | --- |
@@ -169,7 +169,7 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 | `Output/Data/Log/`（整个目录） | 清理 EXE 数据目录中的运行日志与崩溃报告 |
 | `Data/Log/`（整个目录） | 清理源码运行目录中的运行日志与崩溃报告 |
 | `.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/` | 清除工具缓存与覆盖率结果 |
-| `NeoJiYuTrainerHost/`、`Pack/`、`Scripts/`、`Tests/` 下的 `__pycache__/` | 清除源码字节码缓存，不遍历 `.venv/` |
+| `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`Tests/` 下的 `__pycache__/` | 清除源码字节码缓存，不遍历 `.venv/` |
 
 **明确保留 `NeoJiYuTrainer.ini`、备注和其他运行数据**：脚本仅删除上表列出的 `Log` 目录，不删除 `Data/` 目录，也不会递归清理 `Output/`。由于脚本会删除旧 EXE，不要在构建完成后再次运行；验证产生的截图、脚本与数据目录按下一节处理。需要干净的验证环境时改用临时数据目录（截图验证用 `Build/VerifyGuiData`）。
 
@@ -206,7 +206,7 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 
 ## 运行数据
 
-EXE 在其所在目录创建 `data` 子文件夹，目录内容与不可写时的表现见[运行数据](../Usage/Gui.md#运行数据)。与构建相关的差异只有日志等级：正常版本默认从 `WARNING` 起记录，GUI 可在设置页选择 `INFO`、`WARNING` 或 `ERROR`，CLI 始终采用默认阈值；调试版本固定从 `DEBUG` 起记录。两个 EXE 放在同一目录时共用这个文件夹，调试版本产生的记录与正常版本写进同一份日志。该目录由 `.gitignore` 排除，源码运行时位于项目根目录。
+EXE 在其所在目录创建 `Data` 子文件夹，目录内容与不可写时的表现见[运行数据](../Usage/Gui.md#运行数据)。与构建相关的差异只有日志等级：正常版本默认从 `WARNING` 起记录，GUI 可在设置页选择 `INFO`、`WARNING` 或 `ERROR`，CLI 始终采用默认阈值；调试版本固定从 `DEBUG` 起记录。两个 EXE 放在同一目录时共用这个文件夹，调试版本产生的记录与正常版本写进同一份日志。该目录由 `.gitignore` 排除，源码运行时位于项目根目录。
 
 - 日志包含毫秒时间、规范级别、线程、输出位置、功能分类、消息与异常详情，便于从用户环境回传排查。
 - 只移动 EXE 而不移动该文件夹时，新位置按默认配置启动。
@@ -250,10 +250,12 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 
 ### 内核特征码
 
-- 未导出例程定位只验证了 19041–26100 的 `ntoskrnl` 形态；26H2 是 26300，若序言变化，`PspTerminateThreadByPointer` 解析会失败并自动回退到 `ZwTerminateProcess`。回退对调用方是透明的，只有 `DbgPrint` 里能看到解析结果；排查时用 DebugView 或 WinDbg 查看 `JiyuGuard:` 开头的输出。
+- 未导出例程定位只验证了 19041–26100 的 `ntoskrnl` 形态；26H2 是 26300，若序言变化，`PspTerminateThreadByPointer` 解析会失败并回退到 `ZwTerminateProcess`。线程号扫描漏扫时也会退回进程终止；受第三方保护的目标会以失败结束，Python 侧 `kernel_kill` 得到失败结果。排查时用 DebugView 或 WinDbg 查看 `JiyuGuard:` 开头的输出。
 - 新增系统版本时先在虚拟机确认特征码解析成功，再更新 `UnExp.c` 的注释与测试矩阵。
 
 
+
+## 工作流
 
 工作流分为三层，版本号规则见[版本规范](Versioning.md)：
 
@@ -301,4 +303,4 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 .\.venv\Scripts\python.exe -B .\Scripts\TestLocalIp.py
 ```
 
-生成的 EXE 无参数时打开图形界面，带参数时运行命令行模式；两种模式都无需安装 Python。EXE 打包为窗口化子系统（`console=False`），双击启动不会出现控制台窗口；带参数运行时由 `NeoJiYuTrainer/Start/Service.py` 调用 `NeoJiYuTrainer/Start/Console.py` 的 `_show_cli_console()` 把标准流接回调用方的终端：优先沿用调用方传入的句柄（命令提示符的控制台句柄、Windows Terminal 的伪控制台管道、重定向到的文件），取不到时再挂到父进程的控制台，任何情况下都不新建控制台窗口；确实拿不到终端时丢弃输出，命令本身照常执行。因此从终端启动不会阻塞提示符，需要等待命令结束时用 `start /wait`。EXE 不强制请求管理员权限；防火墙操作在需要时单独弹出 UAC，并由隐藏助手执行。
+生成的 EXE 无参数时打开图形界面，带参数时运行命令行模式；两种模式都无需安装 Python。EXE 打包为窗口化子系统（`console=False`），双击启动不会出现控制台窗口；带参数运行时由 `NeoJiYuTrainer/Start/Service.py` 调用 `NeoJiYuTrainer/Start/Console.py` 的 `_show_cli_console()` 把标准流接回调用方的终端：优先沿用调用方传入的句柄（命令提示符的控制台句柄、Windows Terminal 的伪控制台管道、重定向到的文件），取不到时再挂到父进程的控制台，任何情况下都不新建控制台窗口；确实拿不到终端时丢弃输出，命令本身照常执行。因此从终端启动不会阻塞提示符，需要等待命令结束时用 `start /wait`。EXE 不强制请求管理员权限；启动/结束学生端等操作在需要时单独弹出 UAC，并由隐藏助手执行。

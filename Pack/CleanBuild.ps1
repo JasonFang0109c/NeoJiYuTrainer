@@ -14,7 +14,7 @@ if (
     -not (Test-Path -LiteralPath (Join-Path $root "Pack/Build.ps1") -PathType Leaf) -or
     -not (Test-Path -LiteralPath (Join-Path $root "NeoJiYuTrainer") -PathType Container)
 ) {
-    throw "ProjectRoot 必须指向包含 Pack/Build.ps1 与 NeoJiYuTrainerHost/ 的项目根目录。"
+    throw "ProjectRoot 必须指向包含 Pack/Build.ps1 与 NeoJiYuTrainer/ 的项目根目录。"
 }
 $outputRoot = Join-Path $root "Output"
 
@@ -73,7 +73,7 @@ if (-not $KeepExecutables -and (Test-Path -LiteralPath $outputRoot -PathType Con
 # Removing it as a whole cannot miss a new target added later.
 Remove-CleanupTarget -LiteralPath (Join-Path $root "Build")
 
-# Remove logs while preserving settings.json and all other user data.
+# Remove logs while preserving NeoJiYuTrainer.ini and all other user data.
 foreach ($dataDirectory in @(
     (Join-Path $root "Data"),
     (Join-Path $outputRoot "Data")
@@ -109,4 +109,4 @@ foreach ($sourceDirectory in @("NeoJiYuTrainer", "Pack", "Scripts", "Tests")) {
         ForEach-Object { Remove-CleanupTarget -LiteralPath $_.FullName }
 }
 
-Write-Host "Build cleanup completed; settings.json and user data were preserved." -ForegroundColor Green
+Write-Host "Build cleanup completed; NeoJiYuTrainer.ini and user data were preserved." -ForegroundColor Green

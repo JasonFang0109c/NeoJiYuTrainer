@@ -119,16 +119,17 @@ class ElevatedServer(ScriptHttpServer):
         """返回目标下载脚本用的地址，未启动时端口为 0。"""
         return self.url_for()
 
-    def wait(self, timeout=WAIT_SECONDS):
+    def wait(self, timeout=WAIT_SECONDS, expected=1):
         """等目标把脚本取走。
 
         Args:
             timeout: 最长等待秒数。
+            expected: 需要取回脚本的不同目标数量。
 
         Returns:
             bool: 目标已取回脚本时为 True，超时或提前关闭时为 False。
         """
-        return super().wait(timeout)
+        return super().wait(timeout, expected)
 
 
 def _running_server(target, command):

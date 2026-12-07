@@ -302,6 +302,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("NeoJiYuTrainerHost/core/constants.py", self.workflow)
         self.assertIn("正式版版本号不能带预发布后缀", self.workflow)
 
+    def test_release_uses_lowercase_dev_null(self):
+        # Ubuntu runner 区分大小写，/Dev/null 不存在会让重定向失败，
+        # 标签校验与 previous_tag 取值都会被静默跳过。
+        self.assertIn("/dev/null", self.workflow)
+        self.assertNotIn("/Dev/", self.workflow)
+
     def test_release_creates_semver_tag_and_marks_latest(self):
         self.assertIn("tag_name: v${{ needs.build.outputs.version }}", self.workflow)
         self.assertIn("prerelease: false", self.workflow)

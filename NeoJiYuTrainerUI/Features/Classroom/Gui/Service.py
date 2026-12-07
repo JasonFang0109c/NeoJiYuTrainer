@@ -61,6 +61,15 @@ def _guard_start_task(flags, data_dir, report=None):
     return classroom.start_guard(flags, data_dir)
 
 
+def _guard_update_task(session, flags, data_dir, report=None):
+    """后台任务包装：把策略位下发给已注入的 DLL。
+
+    远程导出调用最长等待 15 秒，不能放在界面线程里执行。
+    """
+    session.update(flags, classroom.guard_extend(data_dir))
+    return {"guard_updated": True, "flags": flags}
+
+
 def _guard_progress(action, index, total, started):
     """生成“第 X/Y 条 + 百分比 + 预计剩余”的进度文本。"""
     completed = max(0, index - 1)
@@ -102,6 +111,7 @@ class ClassroomService:
         self._probe = None
         self._action = None
         self._guard_cancel = None
+        self._pending_policy = False
         self._quit = False
         self._fake_full = False
         self._topmost = False
@@ -157,7 +167,12 @@ class ClassroomService:
         views.window.deactivated.connect(self._stop_polling)
 
     def stop(self):
-        """窗口关闭前停掉定时器，避免回调打到已销毁的页面。"""
+        """窗口关闭前停掉定时器，避免回调打到已销毁的页面。
+
+        Returns:
+            bool: 查询/动作线程是否都已结束；仍有一个在跑时返回 False，
+            调用方应推迟关闭窗口，等 finished 信号再次触发。
+        """
         self._quit = True
         self._poll_timer.stop()
         self._care_timer.stop()
@@ -177,11 +192,17 @@ class ClassroomService:
             classroom.set_window_session(None)
             self._stop_classroom_host()
         # 关闭时等待查询/动作线程结束，避免 QThread 在运行中被析构导致进程退出。
+        safe = True
         for name in ("_probe", "_action"):
             worker = getattr(self, name)
-            if worker is not None and worker.isRunning():
-                worker.wait(10000)
-            setattr(self, name, None)
+            if worker is not None:
+                if worker.isRunning() and not worker.wait(10000):
+                    # 不能丢掉仍在运行的线程引用：finished 处理里还会用到，
+                    # 窗口关闭也由它结束后再次触发。
+                    safe = False
+                    continue
+                setattr(self, name, None)
+        return safe
 
     # ---- 轮询 -------------------------------------------------------------
 
@@ -262,6 +283,8 @@ class ClassroomService:
         """查询线程结束后释放引用；finished 已表示线程真正停止。"""
         if self._probe is worker:
             self._probe = None
+        if getattr(self.window, "_quit_requested", False):
+            QTimer.singleShot(0, self.window.close)
 
     # ---- 动作 -------------------------------------------------------------
 
@@ -330,6 +353,13 @@ class ClassroomService:
     def _action_done(self, result):
         """动作完成：更新按钮状态、写日志并刷新列表。"""
         if self._quit or self.page is None:
+            return
+        if result.get("guard_updated"):
+            flags = int(result.get("flags") or 0)
+            self.page.set_busy(False)
+            self.page.set_guard_state(True, flags)
+            self._sync_remote_timer(flags)
+            self.window.logs.debug(CATEGORY, "课堂防护策略已更新", "策略位：%d" % flags)
             return
         if result.get("guard_forced") or result.get("guard_stopped"):
             self._clear_guard_runtime()
@@ -408,6 +438,11 @@ class ClassroomService:
         if self._action is worker:
             self._action = None
             self._guard_cancel = None
+            if self._pending_policy:
+                self._pending_policy = False
+                self._push_guard_policy()
+            if getattr(self.window, "_quit_requested", False):
+                QTimer.singleShot(0, self.window.close)
 
     def _action_progress(self, message):
         """把后台动作的阶段写到课堂防护页。"""
@@ -431,17 +466,11 @@ class ClassroomService:
         if self.page is None or self._quit:
             return
         if self._guard is not None:
-            try:
-                self._guard.update(
-                    int(flags), classroom.guard_extend(self.window.data_dir)
-                )
-            except Exception as error:
-                self.window.logs.error(CATEGORY, "更新课堂防护失败", str(error))
-                self.window._notify("课堂助手", "更新课堂防护失败", "错误")
-                return
-            self.options["guard_flags"] = int(flags)
-            self.page.set_guard_state(True, int(flags))
-            self._sync_remote_timer(int(flags))
+            flags = int(flags)
+            self.options["guard_flags"] = flags
+            self.page.set_guard_state(True, flags)
+            self._sync_remote_timer(flags)
+            self._push_guard_policy()
             self.window._notify("课堂助手", "课堂防护策略已更新", "成功")
             return
         if self._action is not None:
@@ -554,13 +583,31 @@ class ClassroomService:
         """高级配置变化后把扩展位重新下发给已注入的 DLL。"""
         if self._guard is None:
             return
+        self._push_guard_policy()
+
+    def _push_guard_policy(self):
+        """把当前策略位交给后台线程下发，避免远程调用冻结界面。
+
+        同一时刻只允许一个动作线程；正在停止/爆破时记下待办，等它结束后
+        再补发一次，用户连续切换开关不会被吞掉。
+        """
+        if self._quit or self.page is None or self._guard is None:
+            return
+        if self._action is not None:
+            self._pending_policy = True
+            return
+        self._pending_policy = False
         flags_now = int(self.options.get("guard_flags") or 0)
-        try:
-            self._guard.update(flags_now, classroom.guard_extend(self.window.data_dir))
-            self.page.set_guard_state(True, flags_now)
-            self._sync_remote_timer(flags_now)
-        except Exception as error:
-            self.window.logs.warning(CATEGORY, "刷新课堂防护策略失败", str(error))
+        self._run_action(
+            TaskWorker(
+                _guard_update_task,
+                self._guard,
+                flags_now,
+                self.window.data_dir,
+                logs=self.window.logs,
+                category=CATEGORY,
+            )
+        )
 
     def _sync_remote_timer(self, flags=0):
         """按当前策略启停远程命令轮询，同时决定心跳看护是否开启。
@@ -847,15 +894,7 @@ class ClassroomService:
             SETTINGS_ALLOW_RUN,
             SETTINGS_BAND_ALL_RUN,
         ) and (self._guard is not None):
-            try:
-                flags_now = int(self.options.get("guard_flags") or 0)
-                self._guard.update(
-                    flags_now, classroom.guard_extend(self.window.data_dir)
-                )
-                self.page.set_guard_state(True, flags_now)
-                self._sync_remote_timer(flags_now)
-            except Exception as error:
-                self.window.logs.warning(CATEGORY, "课堂防护策略更新失败", str(error))
+            self._push_guard_policy()
         if key == SETTINGS_AUTO_REPAIR and value:
             self._auto_tick()
 

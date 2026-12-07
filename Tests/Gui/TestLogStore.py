@@ -78,6 +78,43 @@ class _LogObserver(QObject):
         self.events.append(("cleared", None))
 
 
+class LogStoreMigrationTests(unittest.TestCase):
+    """旧版 JSONL 日志迁移不能丢掉内存窗口之外的记录。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.application = QApplication.instance() or QApplication([])
+
+    def test_jsonl_migration_keeps_records_beyond_memory_window(self):
+        import json
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "Runtime.log"
+            rows = [
+                json.dumps(
+                    {
+                        "time": "2026-01-01 00:00:00.000",
+                        "category": "迁移",
+                        "level": "INFO",
+                        "message": "旧记录 %d" % index,
+                    },
+                    ensure_ascii=False,
+                )
+                for index in range(2005)
+            ]
+            path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            store = LogStore(limit=2000, log_path=path)
+            self.addCleanup(store.close)
+            self.assertEqual(len(store.entries), 2000)
+            self.assertEqual(store.entries[0].message, "旧记录 5")
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("旧记录 0", text)
+            self.assertIn("旧记录 2004", text)
+            self.assertEqual(
+                sum(1 for line in text.splitlines() if LOG_HEADER_RE.match(line)), 2005
+            )
+
+
 class LogStoreConcurrencyTests(unittest.TestCase):
     """用显式屏障控制句柄关闭和迭代期间的后台写入。"""
 

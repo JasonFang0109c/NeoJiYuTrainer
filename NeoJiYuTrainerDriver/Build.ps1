@@ -35,6 +35,8 @@ docker exec $Container cmd /c "xcopy /E /I /Y C:\src\NeoJiYuTrainerDriver $work 
 if ($LASTEXITCODE -ne 0) {
     throw "驱动程序源码复制失败:$LASTEXITCODE"
 }
+# 先删掉上一轮产物：构建失败时不能把旧 SYS 当成本轮结果签名打包。
+docker exec $Container cmd /c "if exist $out\JiYuGuardDriver.sys del /f /q $out\JiYuGuardDriver.sys"
 docker exec $Container cmd /c "call C:\src\NeoJiYuTrainerDriver\Build.bat $work $out"
 if ($LASTEXITCODE -ne 0) {
     throw "驱动程序构建失败:$LASTEXITCODE"

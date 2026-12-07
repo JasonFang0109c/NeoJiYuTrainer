@@ -3,6 +3,7 @@
 
 #include <shellapi.h>
 
+#include "NtHlp.h"
 #include "TrainerWorker.h"
 
 #include <vector>
@@ -430,6 +431,9 @@ void JiyuTrainerCreateHost()
     {
         return;
     }
+    // 宿主线程会通过 ntdll 原生接口枚举进程、打开/结束目标；不先解析函数
+    // 指针，课堂助手 Start 后的定时器会调用空指针并带走加载 DLL 的进程。
+    MLoadNt();
     JTAppInternal* host = new JTAppInternal();
     currentApp = host;
 

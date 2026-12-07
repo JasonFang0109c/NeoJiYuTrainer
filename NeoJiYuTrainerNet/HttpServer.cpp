@@ -122,7 +122,7 @@ namespace
         return 2;
     }
 
-    void ServeScript(ScriptServer* server, SOCKET client)
+    bool ServeScript(ScriptServer* server, SOCKET client)
     {
         std::vector<char> body;
         EnterCriticalSection(&server->lock);
@@ -138,13 +138,18 @@ namespace
                       (int)body.size());
         if (SendAll(client, header, headerLength) &&
             SendAll(client, body.data(), (int)body.size()))
+        {
             InterlockedExchange(&server->served, 1);
+            return true;
+        }
+        return false;
     }
 
     struct ScriptClientArgument
     {
         ScriptServer* server = nullptr;
         SOCKET client = INVALID_SOCKET;
+        char clientIp[16] = {};
     };
 
     DWORD WINAPI ScriptClientThread(void* data)
@@ -152,6 +157,7 @@ namespace
         auto argument = (ScriptClientArgument*)data;
         ScriptServer* server = argument->server;
         SOCKET client = argument->client;
+        std::string clientIp = argument->clientIp;
         delete argument;
 
         DWORD recvTimeout = 1000;
@@ -171,7 +177,29 @@ namespace
         const bool pathOk =
             server->path.empty() || strcmp(requestPath, server->path.c_str()) == 0;
         if (isGet && pathOk)
-            ServeScript(server, client);
+        {
+            // 只有脚本真正发送成功才算“已取走”；404、探测端口和半途断开
+            // 都不能让 Python 侧的 wait() 提前认为目标已经拿到脚本。
+            if (ServeScript(server, client))
+            {
+                EnterCriticalSection(&server->lock);
+                bool fresh = true;
+                for (const std::string& known : server->clients)
+                {
+                    if (known == clientIp)
+                    {
+                        fresh = false;
+                        break;
+                    }
+                }
+                if (fresh)
+                {
+                    server->clients.push_back(clientIp);
+                    InterlockedIncrement(&server->servedCount);
+                }
+                LeaveCriticalSection(&server->lock);
+            }
+        }
         else
             SendFileNotFound(client);
         shutdown(client, SD_BOTH);
@@ -187,6 +215,23 @@ namespace
         }
         LeaveCriticalSection(&server->lock);
         return 0;
+    }
+
+    void PruneScriptWorkers(ScriptServer* server)
+    {
+        // 连接线程结束后回收句柄，否则长时间监听时 workers 只增不减。
+        EnterCriticalSection(&server->lock);
+        for (auto it = server->workers.begin(); it != server->workers.end();)
+        {
+            if (WaitForSingleObject(*it, 0) == WAIT_OBJECT_0)
+            {
+                CloseHandle(*it);
+                it = server->workers.erase(it);
+            }
+            else
+                ++it;
+        }
+        LeaveCriticalSection(&server->lock);
     }
 
     DWORD WINAPI ScriptServeThread(void* data)
@@ -206,24 +251,11 @@ namespace
             SOCKET client = accept(server->listener, (sockaddr*)&peer, &peerLength);
             if (client == INVALID_SOCKET)
                 continue;
+            PruneScriptWorkers(server);
 
             char clientIp[16] = {};
             InetNtopA(AF_INET, &peer.sin_addr, clientIp, sizeof(clientIp));
             EnterCriticalSection(&server->lock);
-            bool fresh = true;
-            for (const std::string& known : server->clients)
-            {
-                if (known == clientIp)
-                {
-                    fresh = false;
-                    break;
-                }
-            }
-            if (fresh)
-            {
-                server->clients.push_back(clientIp);
-                InterlockedIncrement(&server->servedCount);
-            }
             server->sockets.push_back(client);
             LeaveCriticalSection(&server->lock);
 
@@ -231,6 +263,7 @@ namespace
             auto argument = new ScriptClientArgument();
             argument->server = server;
             argument->client = client;
+            strcpy_s(argument->clientIp, clientIp);
             HANDLE worker =
                 CreateThread(nullptr, 0, ScriptClientThread, argument, 0, nullptr);
             if (worker == nullptr)
@@ -483,9 +516,11 @@ void __stdcall JiyuScriptServerStop(void* handle)
     LeaveCriticalSection(&server->lock);
     for (SOCKET client : sockets)
         shutdown(client, SD_BOTH);
+    bool safeToDelete = true;
     if (server->thread != nullptr)
     {
-        WaitForSingleObject(server->thread, 2000);
+        if (WaitForSingleObject(server->thread, 5000) != WAIT_OBJECT_0)
+            safeToDelete = false;
         CloseHandle(server->thread);
         server->thread = nullptr;
     }
@@ -500,9 +535,14 @@ void __stdcall JiyuScriptServerStop(void* handle)
     LeaveCriticalSection(&server->lock);
     for (HANDLE worker : workers)
     {
-        WaitForSingleObject(worker, 5000);
+        if (WaitForSingleObject(worker, 5000) != WAIT_OBJECT_0)
+            safeToDelete = false;
         CloseHandle(worker);
     }
+    // 仍有线程没退出时不能删除 server 与临界区，否则线程会访问已释放
+    // 内存。宁可少回收这一块，也不能让宿主在退出时崩溃。
+    if (!safeToDelete)
+        return;
     DeleteCriticalSection(&server->lock);
     delete server;
     WSACleanup();
@@ -603,7 +643,13 @@ void __stdcall JiyuFileServerStop(void* handle)
         shutdown(client, SD_BOTH);
     if (server->thread != nullptr)
     {
-        WaitForSingleObject(server->thread, 2000);
+        if (WaitForSingleObject(server->thread, 5000) != WAIT_OBJECT_0)
+        {
+            // 发送线程还在读 server 字段，此时不能 delete。
+            CloseHandle(server->thread);
+            server->thread = nullptr;
+            return;
+        }
         CloseHandle(server->thread);
         server->thread = nullptr;
     }

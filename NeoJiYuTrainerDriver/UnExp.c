@@ -12,7 +12,6 @@ JIYU_PSP_TERMINATE_THREAD g_JiyuGuardTerminateThread = NULL;
 JIYU_PSP_EXIT_THREAD g_JiyuGuardExitThread = NULL;
 JIYU_PS_SUSPEND_PROCESS g_JiyuGuardSuspendProcess = NULL;
 JIYU_PS_SUSPEND_PROCESS g_JiyuGuardResumeProcess = NULL;
-JIYU_PS_NEXT_PROCESS_THREAD g_JiyuGuardNextProcessThread = NULL;
 
 static PVOID g_JiyuGuardKernelBase = NULL;
 static ULONG g_JiyuGuardKernelSize = 0;
@@ -235,16 +234,11 @@ VOID JiyuGuardResolveUnexported(VOID)
         RtlInitUnicodeString(&name, L"PsResumeProcess");
         *(PVOID*)&g_JiyuGuardResumeProcess = MmGetSystemRoutineAddress(&name);
     }
-    if (g_JiyuGuardNextProcessThread == NULL)
-    {
-        RtlInitUnicodeString(&name, L"PsGetNextProcessThread");
-        *(PVOID*)&g_JiyuGuardNextProcessThread = MmGetSystemRoutineAddress(&name);
-    }
 
     DbgPrint("JiyuGuard: PspTerminateThreadByPointer 0x%p, PsSuspendProcess 0x%p, "
-             "PsResumeProcess 0x%p, PsGetNextProcessThread 0x%p\n",
+             "PsResumeProcess 0x%p\n",
              g_JiyuGuardTerminateThread, g_JiyuGuardSuspendProcess,
-             g_JiyuGuardResumeProcess, g_JiyuGuardNextProcessThread);
+             g_JiyuGuardResumeProcess);
 }
 
 // 这版 WDK 的 ntifs.h 没有带出 APC 的公开声明，按内核真实 ABI 自行声明；
@@ -281,6 +275,14 @@ VOID JiyuGuardExitThreadApc(_In_ PKAPC Apc, _Inout_ PVOID* NormalRoutine,
 
 static NTSTATUS JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG ExitCode)
 {
+    // 与上游 KxTerminateThreadApc 相同的三道检查：不能结束自己、正在退出的
+    // 线程和系统线程；PID 4 的内核工作线程号很小，漏掉检查会误杀。
+    if (Thread == PsGetCurrentThread())
+        return STATUS_ACCESS_DENIED;
+    if (PsIsThreadTerminating(Thread))
+        return STATUS_THREAD_IS_TERMINATING;
+    if (PsIsSystemThread(Thread))
+        return STATUS_ACCESS_DENIED;
     if (g_JiyuGuardExitThread != NULL)
     {
         PKAPC apc = (PKAPC)ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(KAPC),
@@ -300,16 +302,14 @@ static NTSTATUS JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG Exi
 }
 
 // 逐个线程调用未导出的 PspTerminateThreadByPointer。
-// 线程链拿不到时退回按线程 ID 探测，两条路径都以“至少结束一个线程”为成功。
+// 线程链没有导出可用，按线程 ID 探测；至少结束一个线程才算成功。
 NTSTATUS
 JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode,
                                  _Out_ PULONG TerminatedCount)
 {
     PETHREAD thread;
-    PETHREAD next;
     ULONG count = 0;
     ULONG index;
-    BOOLEAN suspended = FALSE;
 
     if (TerminatedCount == NULL)
     {
@@ -320,53 +320,43 @@ JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode,
     {
         return STATUS_INVALID_PARAMETER;
     }
+    // System 进程（PID 4）只允许由内核自己动，用户请求一律拒绝。
+    if (PsGetProcessId(Process) == (HANDLE)4)
+    {
+        return STATUS_ACCESS_DENIED;
+    }
     if (g_JiyuGuardTerminateThread == NULL)
     {
         return STATUS_NOT_SUPPORTED;
     }
 
-    // 先挂起，避免目标在遍历线程时又开出新线程。
-    if (g_JiyuGuardSuspendProcess != NULL &&
-        NT_SUCCESS(g_JiyuGuardSuspendProcess(Process)))
+    // 先挂起，避免目标在遍历线程时又开出新线程。上游无论挂起是否成功，
+    // 结束遍历后都会恢复一次，这里保持一致。
+    BOOLEAN suspendAttempted = FALSE;
+    if (g_JiyuGuardSuspendProcess != NULL)
     {
-        suspended = TRUE;
+        suspendAttempted = TRUE;
+        g_JiyuGuardSuspendProcess(Process);
     }
 
-    if (g_JiyuGuardNextProcessThread != NULL)
+    for (index = 8; index < 0x10000; index += 4)
     {
-        thread = g_JiyuGuardNextProcessThread(Process, NULL);
-        for (index = 0; thread != NULL && index < 0x1000; ++index)
+        thread = NULL;
+        if (!NT_SUCCESS(PsLookupThreadByThreadId(ULongToHandle(index), &thread)))
         {
-            next = g_JiyuGuardNextProcessThread(Process, thread);
+            continue;
+        }
+        if (IoThreadToProcess(thread) == Process)
+        {
             if (NT_SUCCESS(JiyuGuardTerminateOneThread(thread, ExitCode)))
             {
                 ++count;
             }
-            ObDereferenceObject(thread);
-            thread = next;
         }
-    }
-    else
-    {
-        for (index = 8; index < 0x10000; index += 4)
-        {
-            thread = NULL;
-            if (!NT_SUCCESS(PsLookupThreadByThreadId(ULongToHandle(index), &thread)))
-            {
-                continue;
-            }
-            if (IoThreadToProcess(thread) == Process)
-            {
-                if (NT_SUCCESS(JiyuGuardTerminateOneThread(thread, ExitCode)))
-                {
-                    ++count;
-                }
-            }
-            ObDereferenceObject(thread);
-        }
+        ObDereferenceObject(thread);
     }
 
-    if (suspended && g_JiyuGuardResumeProcess != NULL)
+    if (suspendAttempted && g_JiyuGuardResumeProcess != NULL)
     {
         g_JiyuGuardResumeProcess(Process);
     }

@@ -45,7 +45,6 @@ SIDEBAR_BUTTON_TOP = 6
 # 素加条目 2 像素）。
 SIDEBAR_HEADER_INSET = 47
 
-LOCAL_IP_PLACEHOLDERS = ("未查询", "未获取")
 
 TRAY_MESSAGE_ICONS = {
     "错误": QSystemTrayIcon.MessageIcon.Critical,

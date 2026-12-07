@@ -76,16 +76,16 @@ class AdvancedOptionsTests(unittest.TestCase):
         self.assertEqual(options["inject_mode"], settings_data.INJECT_MODE_QUEUE_APC)
 
     def test_unknown_kill_mode_falls_back_to_default(self):
-        settings_service.portable_settings(self.data_dir).set_value(
-            settings_data.KILL_MODE_SETTINGS_KEY, "NoSuchMode"
-        )
+        store = settings_service.portable_settings(self.data_dir)
+        store.set_value(settings_data.KILL_MODE_SETTINGS_KEY, "NoSuchMode")
+        store.sync()
         options = settings_service.advanced_options(self.data_dir)
         self.assertEqual(options["kill_mode"], settings_data.DEFAULT_KILL_MODE)
 
     def test_unknown_inject_mode_falls_back_to_default(self):
-        settings_service.portable_settings(self.data_dir).set_value(
-            settings_data.INJECT_MODE_SETTINGS_KEY, "NoSuchMode"
-        )
+        store = settings_service.portable_settings(self.data_dir)
+        store.set_value(settings_data.INJECT_MODE_SETTINGS_KEY, "NoSuchMode")
+        store.sync()
         options = settings_service.advanced_options(self.data_dir)
         self.assertEqual(options["inject_mode"], settings_data.DEFAULT_INJECT_MODE)
 

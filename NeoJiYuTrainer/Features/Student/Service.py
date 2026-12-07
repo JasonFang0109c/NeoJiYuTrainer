@@ -449,17 +449,23 @@ def kill_before_exit() -> bool:
     """退出前按当前设置结束本机学生端，不再询问，只写日志。
 
     对应上游“杀死极域退出”分支：直接复用正常结束流程（含提权与内核强杀），
-    但如果连提权都失败也不阻塞退出，返回 False 交给调用方记录。
+    但只处理真身或占用 4705 端口的候选，避免误杀名字含 student 的无关进程。
+    如果连提权都失败也不阻塞退出，返回 False 交给调用方记录。
 
     Returns:
-        bool: 所有发现的进程都已结束时为 True。
+        bool: 要处理的进程都已结束时为 True；没有可处理进程也算 True。
     """
     found = find_student_processes()
-    if not found:
+    targets = [
+        item
+        for item in found
+        if item.get("genuine") or STUDENT_PORT in item.get("ports", ())
+    ]
+    if not targets:
         return True
     try:
         outcomes = stop_student_processes(
-            [item["pid"] for item in found], guardian=False
+            [item["pid"] for item in targets], guardian=False
         )
     except OSError, RuntimeError, ValueError:
         return False
