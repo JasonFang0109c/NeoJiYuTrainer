@@ -239,7 +239,7 @@ class WindowService:
             return
         try:
             stored = QByteArray(base64.b64decode(raw.encode("ascii"), validate=True))
-        except (ValueError, UnicodeEncodeError):
+        except ValueError, UnicodeEncodeError:
             window.logs.warning("设置", "窗口位置记录已损坏，使用默认大小")
             window._clamp_to_screen()
             window._center_on_screen()

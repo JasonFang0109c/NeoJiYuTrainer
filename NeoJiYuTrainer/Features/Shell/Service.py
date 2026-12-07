@@ -133,7 +133,7 @@ class ShellServer:
             from NeoJiYuTrainer.System.Net import Native as native
 
             self._native_shell = native.shell_server_start(bind_ip, port)
-        except (OSError, AttributeError):
+        except OSError, AttributeError:
             self._native_shell = None
         if self._native_shell is not None:
             self._port = self._native_shell.port

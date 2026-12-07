@@ -146,7 +146,7 @@ class ScriptHttpServer(HostedHttpServer):
             from NeoJiYuTrainer.System.Net import Native as native
 
             self._native = native.script_server_start("0.0.0.0", self.body, path)
-        except (OSError, AttributeError):
+        except OSError, AttributeError:
             self._native = None
         if self._native is not None:
             self._port = self._native.port

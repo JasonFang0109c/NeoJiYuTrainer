@@ -57,7 +57,7 @@ def _thread_dump():
             faulthandler.dump_traceback(file=stream, all_threads=True)
             stream.seek(0)
             return stream.read().decode("utf-8", errors="replace")
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return ""
 
 

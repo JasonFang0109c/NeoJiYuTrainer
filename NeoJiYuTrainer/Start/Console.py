@@ -118,7 +118,7 @@ def _silence_streams():
                 stream = open(  # noqa: SIM115
                     os.devnull, "w", encoding="utf-8"
                 )
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 import io
 
                 stream = io.StringIO()

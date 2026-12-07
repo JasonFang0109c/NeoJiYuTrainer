@@ -268,7 +268,7 @@ def _collect_icmp_errors(sockets, states, timeout=0.2):
                 readable, _, _ = select.select(
                     [sockets[host] for host in batch], [], [], 0.05
                 )
-            except (OSError, TypeError, ValueError):
+            except OSError, TypeError, ValueError:
                 return
             for host in batch:
                 client = sockets[host]

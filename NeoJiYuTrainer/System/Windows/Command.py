@@ -15,7 +15,7 @@ def _decode_windows_output(output):
         pass
     try:
         return output.decode("mbcs")
-    except (UnicodeDecodeError, LookupError):
+    except UnicodeDecodeError, LookupError:
         return output.decode("utf-8", errors="replace")
 
 

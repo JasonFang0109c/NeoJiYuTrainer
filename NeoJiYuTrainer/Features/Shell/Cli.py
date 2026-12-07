@@ -158,7 +158,7 @@ def _read_stdin(lines):
     try:
         for line in stream:
             lines.put(line)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         pass
     lines.put(None)
 

@@ -278,7 +278,7 @@ class FileTransferServer(HostedHttpServer):
                 [str(path) for path, _ in self.sources],
                 [size for _, _, size in self.items],
             )
-        except (OSError, AttributeError):
+        except OSError, AttributeError:
             self._native_file = None
         if self._native_file is not None:
             self._port = self._native_file.port

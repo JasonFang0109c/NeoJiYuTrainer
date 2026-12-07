@@ -92,7 +92,7 @@ def _rows():
     """
     try:
         return list_processes(include_path=False)
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         pass
     process = run_windows_command(["tasklist", "/FO", "CSV", "/NH"])
     if process.returncode:
@@ -461,7 +461,7 @@ def kill_before_exit() -> bool:
         outcomes = stop_student_processes(
             [item["pid"] for item in found], guardian=False
         )
-    except (OSError, RuntimeError, ValueError):
+    except OSError, RuntimeError, ValueError:
         return False
     return all(item.get("success") for item in outcomes)
 
@@ -546,7 +546,7 @@ def _registry_list(command):
     """执行一段 PowerShell 并返回非空输出行，失败时返回空列表。"""
     try:
         process = run_windows_command(["powershell", "-NoProfile", "-Command", command])
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         return []
     if process.returncode:
         return []

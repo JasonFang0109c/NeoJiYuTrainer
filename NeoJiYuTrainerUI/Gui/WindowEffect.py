@@ -52,7 +52,7 @@ def _effect(window):
         return None
     try:
         handle = int(window.winId())
-    except (AttributeError, RuntimeError, TypeError):
+    except AttributeError, RuntimeError, TypeError:
         return None
     if not handle:
         return None
@@ -84,7 +84,7 @@ def apply_acrylic(window, dark_theme=False):
             byref(c_int(SYSTEMBACKDROP_NONE)),
             4,
         )
-    except (OSError, ValueError, AttributeError):
+    except OSError, ValueError, AttributeError:
         return False
     return True
 
@@ -106,7 +106,7 @@ def apply_mica(window, dark_theme=False):
     try:
         effect.disableBlurBehindWindow(handle)
         effect.setMicaEffect(handle, dark_theme)
-    except (OSError, ValueError, AttributeError):
+    except OSError, ValueError, AttributeError:
         return False
     return True
 
@@ -131,5 +131,5 @@ def clear_material(window):
             4,
         )
         effect.DwmExtendFrameIntoClientArea(handle, byref(MARGINS(0, 0, 0, 0)))
-    except (OSError, ValueError, AttributeError):
+    except OSError, ValueError, AttributeError:
         pass

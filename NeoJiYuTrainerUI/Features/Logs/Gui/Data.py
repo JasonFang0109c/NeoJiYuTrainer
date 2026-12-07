@@ -119,7 +119,7 @@ class LogStore(QObject):
                 return
             try:
                 parsed.append(LogEntry.from_text("\n".join(pending)))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 invalid += 1
             pending.clear()
 
@@ -133,7 +133,7 @@ class LogStore(QObject):
                 try:
                     parsed.append(LogEntry.from_record(json.loads(line)))
                     migrated = True
-                except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                except KeyError, TypeError, ValueError, json.JSONDecodeError:
                     invalid += 1
             elif _LOG_HEADER_RE.match(line):
                 flush_pending()

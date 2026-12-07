@@ -54,7 +54,7 @@ def emit(level, category, message, details="", skip=2):
             frame.f_code.co_name,
         )
         line_number = frame.f_lineno
-    except (AttributeError, ValueError):
+    except AttributeError, ValueError:
         logger_name, line_number = "NeoJiYuTrainer", 0
     with suppress(Exception):
         sink(level, category, message, details, logger_name, line_number)

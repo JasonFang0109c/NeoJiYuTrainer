@@ -883,7 +883,7 @@ class GuardSession:
         module_name = Path(self.dll_path).name
         try:
             self.module = _module_base(self.pid, module_name)
-        except (OSError, RuntimeError):
+        except OSError, RuntimeError:
             self.process.close()
             self.process = None
             raise
