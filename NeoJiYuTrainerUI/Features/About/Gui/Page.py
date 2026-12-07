@@ -27,7 +27,34 @@ from NeoJiYuTrainerUI.Gui.Widgets.Common import SectionCard, page_heading
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
 
-class AboutInfoCard(SectionCard):
+class _ValueInsetMixin:
+    """为纯文字行计算与超链接内边距等宽的右侧留白。"""
+
+    # 超链接按钮左右各有内边距，文字并不贴住按钮边缘；纯文字行按同样的
+    # 留白往回缩，两类行的右端才会落在同一条竖线上。
+    LINK_TEXT_GAP = 4
+
+    def value_inset(self):
+        """超链接文字距按钮右缘的留白，纯文字行据此对齐右端。"""
+        if getattr(self, "_value_inset", None) is None:
+            probe = HyperlinkButton(
+                "https://example.invalid", "示例", self, icon=FIF.LINK
+            )
+            # 探针只量尺寸，留在界面上会在卡片标题上叠一行“示例”。
+            probe.hide()
+            metrics = QFontMetrics(probe.font())
+            spare = (
+                probe.sizeHint().width()
+                - metrics.horizontalAdvance("示例")
+                - probe.iconSize().width()
+                - self.LINK_TEXT_GAP
+            )
+            self._value_inset = max(0, spare // 2)
+            probe.deleteLater()
+        return self._value_inset
+
+
+class AboutInfoCard(_ValueInsetMixin, SectionCard):
     """关于页中每一项独立的信息卡片。"""
 
     def __init__(self, label, value, parent=None, url=None, icon=None):
@@ -68,14 +95,11 @@ def package_version(package):
         return "未知"
 
 
-class AboutDetailCard(SectionCard):
+class AboutDetailCard(_ValueInsetMixin, SectionCard):
     """关于页中带标题的多行信息卡片，行样式与组件信息一致。"""
 
     # 标题与内容行之间额外留白，比行与行之间更大，形成分组层次。
     HEADING_GAP = 6
-    # 超链接按钮左右各有内边距，文字并不贴住按钮边缘；纯文字行按同样的
-    # 留白往回缩，两类行的右端才会落在同一条竖线上。
-    LINK_TEXT_GAP = 4
 
     def __init__(self, heading, parent=None):
         super().__init__(parent, spacing=8, margins=(18, 12, 18, 12))
@@ -100,25 +124,6 @@ class AboutDetailCard(SectionCard):
             self._row_height = probe.sizeHint().height()
             probe.deleteLater()
         return self._row_height
-
-    def value_inset(self):
-        """超链接文字距按钮右缘的留白，纯文字行据此对齐右端。"""
-        if self._value_inset is None:
-            probe = HyperlinkButton(
-                "https://example.invalid", "示例", self, icon=FIF.LINK
-            )
-            # 同上：探针只量尺寸，留在界面上会在卡片标题上叠一行“示例”。
-            probe.hide()
-            metrics = QFontMetrics(probe.font())
-            spare = (
-                probe.sizeHint().width()
-                - metrics.horizontalAdvance("示例")
-                - probe.iconSize().width()
-                - self.LINK_TEXT_GAP
-            )
-            self._value_inset = max(0, spare // 2)
-            probe.deleteLater()
-        return self._value_inset
 
     def add_row(self, key, label, value, url=None, icon=None, tooltip=None):
         """追加一行“名称 + 值”，值可以是纯文本或超链接。"""

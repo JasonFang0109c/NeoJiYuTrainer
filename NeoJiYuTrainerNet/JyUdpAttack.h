@@ -32,5 +32,5 @@ public:
                              volatile LONG* cancel);
 };
 
-// 当前进程的目标端口数量上限，Python 侧不会再问更多。
+// 当前进程一次能处理的目标主机数量上限，Python 侧不会再问更多。
 #define JIYU_NET_HOST_MAX 4096

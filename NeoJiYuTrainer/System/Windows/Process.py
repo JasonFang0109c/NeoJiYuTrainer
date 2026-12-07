@@ -389,7 +389,18 @@ def terminate_process(pid, creation=None, timeout=2.5, taskkill=True):
         else:
             output = "无法打开进程（错误码 %d）" % error
             if taskkill:
-                output = _taskkill(pid, output)
+                killed, output = _taskkill(pid, output)
+                if killed:
+                    gone = not is_process_alive(pid, creation)
+                    return {
+                        "pid": pid,
+                        "code": 0,
+                        "output": output if gone else "已请求结束，但进程仍在运行",
+                        "success": gone,
+                        "forced": True,
+                        "gone": gone,
+                        "elevatable": False,
+                    }
         return {
             "pid": pid,
             "code": error,
@@ -495,29 +506,19 @@ def nt_terminate_process(pid, creation=None, exit_code=1, timeout=2.5):
 
 
 def _taskkill(pid, fallback):
-    """用 ``taskkill /F`` 再试一次，返回可读的结果说明。
-
-    只作为原生接口出意外错误时的兜底，正常路径不会走到这里。
-
-    Args:
-        pid: 进程号。
-        fallback: 兜底也失败时返回的说明。
-
-    Returns:
-        str: 结束成功或失败的中文说明。
-    """
+    """用 ``taskkill /F`` 再试一次，返回 (是否成功, 可读说明)。"""
     with suppress(OSError, RuntimeError, subprocess.SubprocessError):
         process = run_windows_command(["taskkill", "/PID", str(pid), "/F"])
         if process.returncode in (0, 128):
-            return "已强制结束"
+            return True, "已强制结束"
         text = (process.stderr or process.stdout).strip()
         if text:
-            return text
-    return fallback
+            return False, text
+    return False, fallback
 
 
-def list_processes(include_path=True):
-    """枚举本机全部进程，可按需跳过每个进程的映像路径。
+def list_processes(include_path=False):
+    """枚举本机全部进程，可按需读取每个进程的映像路径。
 
     用 ``CreateToolhelp32Snapshot`` 而不是 ``EnumProcesses``：后者在
     ``kernel32`` 里并不导出，读取映像名也要先用快照拿到列表。

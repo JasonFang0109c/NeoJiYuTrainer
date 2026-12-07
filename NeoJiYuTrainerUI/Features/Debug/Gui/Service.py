@@ -1,24 +1,57 @@
 """调试页的界面协调：构造上下文、执行命令并回写输出。"""
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 
 from NeoJiYuTrainer.Features.Debug import Service as debug
 from NeoJiYuTrainer.Features.Debug.Data import COMMAND_BY_NAME, DANGEROUS_COMMANDS
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import TaskWorker
 
 CATEGORY = "调试"
 
 
-class DebugGuiService:
-    """把调试命令接到当前窗口的页面、防护会话与驱动状态。"""
+def _run_debug_task(line, context, report=None):
+    """后台任务包装：执行一条调试命令并返回结果字典。"""
+    return debug.run_command(line, context)
+
+
+class DebugGuiService(QObject):
+    """把调试命令接到当前窗口的页面、防护会话与驱动状态。
+
+    命令在后台线程执行：结束学生端进程、停止/卸载驱动等操作会等待 UAC
+    助手或系统命令，最长可达十几秒，放在界面线程里会让整个窗口无响应。
+    需要操作界面的回调通过 ``uiCall`` 排队回界面线程执行。
+    """
+
+    uiCall = Signal(object)
 
     def __init__(self, window):
+        super().__init__(window)
         self.window = window
+        self._worker = None
+        self.uiCall.connect(self._run_ui_call, Qt.ConnectionType.QueuedConnection)
+
+    def _run_ui_call(self, callback):
+        """在界面线程执行命令的回调；回调失败只记日志。"""
+        try:
+            callback()
+        except Exception as error:
+            self.window.logs.warning(CATEGORY, "调试命令界面回调失败", str(error))
+
+    def _ui(self, callback):
+        """把回调排到界面线程，供后台线程里的命令调用。"""
+        self.uiCall.emit(callback)
+
+    def busy(self):
+        """是否有调试命令仍在后台执行。"""
+        return self._worker is not None and self._worker.isRunning()
 
     def execute(self, line, quick=False):
         """执行一条命令；快捷按钮触发的危险命令先二次确认。"""
         window = self.window
-        page = window.pages["debug"]
+        page = window.pages.get("debug")
+        if page is None:
+            return
         name = str(line or "").strip().split(maxsplit=1)
         name = name[0].casefold() if name else ""
         if quick and name in DANGEROUS_COMMANDS:
@@ -30,22 +63,72 @@ class DebugGuiService:
                 "执行",
             ):
                 return
+        if self._worker is not None:
+            page.append_output("warning", "上一条调试命令还在执行，请稍候")
+            return
         context = debug.DebugContext(
             data_dir=window.data_dir,
             guard_sessions=tuple(window._classroom_service.debug_guard_sessions()),
-            on_guard_stopped=window._classroom_service.debug_clear_guard,
-            open_page=window.show_page,
-            open_url=lambda url: QDesktopServices.openUrl(QUrl(url)),
-            hide_window=window.hide,
-            quit_app=window.quit_application,
-            refresh_student=lambda: window.refresh_student_processes("debug"),
-            refresh_driver=window._debug_driver_changed,
+            on_guard_stopped=self._ui(window._classroom_service.debug_clear_guard),
+            open_page=lambda path: self._ui(lambda: window.show_page(path)),
+            open_url=lambda url: self._ui(lambda: QDesktopServices.openUrl(QUrl(url))),
+            hide_window=self._ui(window.hide),
+            quit_app=self._ui(window.quit_application),
+            refresh_student=lambda: self._ui(
+                lambda: window.refresh_student_processes("debug")
+            ),
+            refresh_driver=self._ui(window._debug_driver_changed),
         )
-        result = debug.run_command(line, context)
-        page.append_output("info" if result.get("ok") else "error", result["message"])
+        worker = TaskWorker(
+            _run_debug_task,
+            str(line or ""),
+            context,
+            logs=window.logs,
+            category=CATEGORY,
+        )
+        worker.setObjectName("debug-command")
+        worker.completed.connect(
+            lambda result, text=str(line or ""): self._done(text, result)
+        )
+        worker.failed.connect(self._failed)
+        worker.finished.connect(lambda item=worker: self._finished(item))
+        worker.finished.connect(worker.deleteLater)
+        self._worker = worker
+        page.set_busy(True)
+        worker.start()
+
+    def _done(self, line, result):
+        """命令完成：把结果写进调试页并记录日志。"""
+        page = self.window.pages.get("debug")
+        if page is not None:
+            page.append_output(
+                "info" if result.get("ok") else "error", result.get("message", "")
+            )
         if result.get("ok"):
-            window.logs.info(CATEGORY, "调试命令执行完成", line)
+            self.window.logs.info(CATEGORY, "调试命令执行完成", line)
         else:
-            window.logs.warning(CATEGORY, "调试命令执行失败", line)
+            self.window.logs.warning(CATEGORY, "调试命令执行失败", line)
         if result.get("action") == "exit":
-            window.quit_application()
+            self.window.quit_application()
+
+    def _failed(self, message, details):
+        """命令异常：显示原因并写日志。"""
+        page = self.window.pages.get("debug")
+        if page is not None:
+            page.append_output("error", message)
+        self.window.logs.error(
+            CATEGORY, "调试命令异常结束", "%s\n%s" % (message, details)
+        )
+
+    def _finished(self, worker):
+        """线程真正结束后释放引用并恢复输入。"""
+        if self._worker is worker:
+            self._worker = None
+        page = self.window.pages.get("debug")
+        if page is not None:
+            page.set_busy(False)
+        # 关闭请求因调试命令未结束被推迟时，命令结束后重新走一遍关闭流程。
+        if getattr(self.window, "_quit_requested", False) and getattr(
+            self.window, "close_after_task", False
+        ):
+            self.window.close()

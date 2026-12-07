@@ -24,7 +24,6 @@ pushd "%SRC%"
 cl /nologo /LD /MT /O2 /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE /DUNICODE /D_UNICODE /DJTEXPORT /utf-8 ^
     App.cpp JiYuApi.cpp TrainerWorker.cpp Logger.cpp NtHlp.cpp RegHlp.cpp ^
     StringHlp.cpp StringSplit.cpp PathHelper.cpp SysHlp.cpp SettingHlp.cpp MsgCenter.cpp ^
-    CAutoLock.cpp TxtUtils.cpp ^
     /Fe:JiYuTrainer.dll ^
     /link Ntdll.lib Iphlpapi.lib Shlwapi.lib Shell32.lib Comdlg32.lib Comctl32.lib Advapi32.lib User32.lib Gdi32.lib
 if errorlevel 1 goto failed_pop

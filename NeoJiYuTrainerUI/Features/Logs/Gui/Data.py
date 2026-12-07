@@ -119,7 +119,7 @@ class LogStore(QObject):
                 return
             try:
                 parsed.append(LogEntry.from_text("\n".join(pending)))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 invalid += 1
             pending.clear()
 
@@ -133,7 +133,7 @@ class LogStore(QObject):
                 try:
                     parsed.append(LogEntry.from_record(json.loads(line)))
                     migrated = True
-                except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                except KeyError, TypeError, ValueError, json.JSONDecodeError:
                     invalid += 1
             elif _LOG_HEADER_RE.match(line):
                 flush_pending()
@@ -144,11 +144,16 @@ class LogStore(QObject):
                 invalid += 1
         flush_pending()
 
-        for entry in parsed:
+        # 先把全部旧记录按规范文本写回磁盘，再把最近的一段放进内存窗口。
+        # 此前用内存窗口（最多 limit 条）覆盖整个文件，超过窗口的旧记录
+        # 会在第一次启动时被永久删除。
+        if migrated:
+            self._write_blocks([entry.as_text() for entry in parsed])
+        limit = self.entries.maxlen
+        window = parsed if not limit else parsed[-limit:]
+        for entry in window:
             self.entries.append(replace(entry, uid=self._next_uid))
             self._next_uid += 1
-        if migrated:
-            self._rewrite_file()
         if invalid:
             self.storage_error = "运行日志中有 %d 条记录无法读取" % invalid
 

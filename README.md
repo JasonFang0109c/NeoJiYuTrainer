@@ -101,7 +101,7 @@
 </table>
 </div>
 
-目标地址与 UDP 端口会在文本消息、文件传送、设备操作和远程命令页面之间同步，局域网扫描页的“设为当前目标”也写这同一份地址。
+目标地址与 UDP 端口会在文本消息、文件传送、设备操作、远程命令和反弹终端页面之间同步，局域网扫描页的“设为当前目标”也写这同一份地址。
 
 ## 操作模式
 
@@ -128,7 +128,7 @@ EXE 无需安装 Python；从源码运行 CLI 需要按 `requirements.txt` 安�
 - EXE：`NeoJiYuTrainer.exe`，同一个文件支持 GUI 与 CLI，无需安装 Python
 - CLI 不再单独发布脚本；需要从源码调试时使用 `python -m NeoJiYuTrainer ...`
 
-推送 `main` 且改动涉及 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件时，会自动构建并滚动更新 `nightly` 预发布版本；纯文档改动不触发构建。正式版需在 Actions 页面手动运行 `Release`，版本号规则见[版本规范](Docs/Dev/Versioning.md)。
+推送 `main` 且改动涉及 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件时，会自动构建并滚动更新 `nightly` 预发布版本；纯文档改动不触发构建。正式版需在 Actions 页面手动运行 `Release`，版本号规则见[版本规范](Docs/Dev/Versioning.md)。
 
 ## 文档
 

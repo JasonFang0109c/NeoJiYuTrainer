@@ -6,7 +6,7 @@ import ctypes
 from ctypes import wintypes
 from typing import Callable
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer
 
 from NeoJiYuTrainer.System.Windows.Hotkey import (
     MOD_WIN,
@@ -109,23 +109,14 @@ class HotkeyManager(QObject):
     否则退回本项目自建的隐藏窗口。
     """
 
-    triggered = Signal(str)
-
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._callbacks: dict[int, Callable[[], None]] = {}
         self._host_bits: dict[int, int] = {}
         self._next_id = 0x4A59
-        self._next_host_id = 1
         self._installed = False
-        self._failed: list[str] = []
         self._hwnd: int | None = None
         self._poll: QTimer | None = None
-
-    @property
-    def failed(self) -> list[str]:
-        """返回最近一次注册失败的热键文本。"""
-        return list(self._failed)
 
     def _dispatch(self, hotkey_id: int) -> None:
         callback = self._callbacks.get(hotkey_id)
@@ -211,16 +202,13 @@ class HotkeyManager(QObject):
                     self._ensure_poll()
                     return True
         if not self._installed and not self._ensure_window():
-            self._failed.append(text)
             return False
         if not self._ensure_window():
-            self._failed.append(text)
             return False
         hotkey_id = self._next_id
         if not _USER32.RegisterHotKey(
             self._hwnd, hotkey_id, parsed.modifiers, parsed.virtual_key
         ):
-            self._failed.append(text)
             return False
         self._callbacks[hotkey_id] = callback
         self._next_id += 1
@@ -235,7 +223,6 @@ class HotkeyManager(QObject):
             elif self._hwnd is not None:
                 _USER32.UnregisterHotKey(self._hwnd, hotkey_id)
         self._callbacks.clear()
-        self._failed.clear()
 
     def shutdown(self) -> None:
         """注销热键并释放隐藏窗口。"""

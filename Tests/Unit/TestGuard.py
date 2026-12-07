@@ -175,6 +175,26 @@ class GuardSessionTests(unittest.TestCase):
         self.assertTrue(process.closed)
         self.assertEqual(process.freed, [0x1000])
 
+    def test_force_stop_reports_unconfirmed_boom(self):
+        # 真实 DLL 的爆破通过 ExitProcess(0) 结束，远程线程退出码是 0；
+        # 此时 boom() 为 False，但卸载与本地清理仍必须继续。
+        session, channel, process = self._session()
+
+        def call(module, dll_path, name):
+            process.calls.append(("call", name))
+            return 0 if name == "JiyuGuardBoom" else 1
+
+        process.call_export = call
+        with (
+            patch.object(guard, "PolicyChannel", return_value=channel),
+            patch.object(guard, "RemoteProcess", return_value=process),
+        ):
+            session.start(1)
+            self.assertFalse(session.force_stop())
+        names = [name for kind, name in process.calls if kind == "call"]
+        self.assertIn("JiyuGuardUninstall", names)
+        self.assertTrue(process.closed)
+
     def test_force_stop_survives_failures(self):
         # 目标进程已退出时爆破与卸载都会抛异常，本地状态仍然要清干净。
         session, channel, process = self._session()

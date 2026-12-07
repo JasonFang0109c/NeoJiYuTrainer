@@ -39,8 +39,6 @@ namespace
         bool system_menu_added;
         LONG original_style;
         LONG original_exstyle;
-        RECT original_rect;
-        bool has_original_rect;
     };
 
     MenuWindow g_menu_windows[kMaxMenuWindows] = {};
@@ -263,8 +261,6 @@ namespace
             static_cast<LONG>(GetWindowLongPtrW(item->hwnd, GWL_STYLE));
         item->original_exstyle =
             static_cast<LONG>(GetWindowLongPtrW(item->hwnd, GWL_EXSTYLE));
-        item->has_original_rect =
-            GetWindowRect(item->hwnd, &item->original_rect) != FALSE;
     }
 
     void ApplyFullscreenLocal(MenuWindow* item, bool fullscreen)
@@ -618,6 +614,10 @@ namespace
             break;
         }
         case WM_DESTROY:
+        {
+            // 先保存原窗口过程，再把自己从数组里移除：移除会用末尾元素
+            // 覆盖当前槽位，之后 item 可能已指向另一个窗口。
+            WNDPROC original = item->original;
             EnterCriticalSection(&g_menu_lock);
             RemoveWindowNoRestore(hwnd);
             LeaveCriticalSection(&g_menu_lock);
@@ -627,7 +627,12 @@ namespace
                 g_tddesk_tool_wnd = nullptr;
                 g_tddesk_tool_height = 0;
             }
-            return 0;
+            if (original != nullptr)
+            {
+                return CallWindowProcW(original, hwnd, message, wparam, lparam);
+            }
+            return DefWindowProcW(hwnd, message, wparam, lparam);
+        }
         default:
             break;
         }
@@ -721,6 +726,18 @@ void StopGuardMenu()
             RemoveWindowAt(g_menu_count - 1);
         }
         LeaveCriticalSection(&g_menu_lock);
+    }
+    // TDDesk 子窗口不在菜单窗口数组里，必须单独换回原窗口过程；否则 DLL
+    // 卸载后它再收到消息会跳到已经释放的代码。
+    if (g_tddesk_wnd != nullptr && IsWindow(g_tddesk_wnd))
+    {
+        WNDPROC current =
+            reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_tddesk_wnd, GWLP_WNDPROC));
+        if (current == TdDeskWndProc && g_tddesk_original != nullptr)
+        {
+            SetWindowLongPtrW(g_tddesk_wnd, GWLP_WNDPROC,
+                              reinterpret_cast<LONG_PTR>(g_tddesk_original));
+        }
     }
     g_tddesk_wnd = nullptr;
     g_tddesk_tool_wnd = nullptr;

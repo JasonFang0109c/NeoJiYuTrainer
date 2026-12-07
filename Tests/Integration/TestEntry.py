@@ -94,7 +94,7 @@ for arguments in (['-h'], ['--version'], ['remote', 'message', '-h']):
         show.assert_not_called()
 
     def test_cli_arguments_dispatch_to_cli(self):
-        arguments = ["-ip", "10.49.151.29", "-msg", "Hello"]
+        arguments = ["remote", "message", "-ip", "10.49.151.29", "-msg", "Hello"]
         with (
             patch("NeoJiYuTrainer.Start.Service._show_cli_console") as show,
             patch("NeoJiYuTrainer.Start.Cli.main", return_value=3) as run_cli,

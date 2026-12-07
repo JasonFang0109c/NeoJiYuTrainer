@@ -36,15 +36,10 @@ typedef VOID(NTAPI* JIYU_PSP_EXIT_THREAD)(_In_ NTSTATUS ExitStatus);
 
 typedef NTSTATUS(NTAPI* JIYU_PS_SUSPEND_PROCESS)(_In_ PEPROCESS Process);
 
-typedef PETHREAD(NTAPI* JIYU_PS_NEXT_PROCESS_THREAD)(_In_ PEPROCESS Process,
-                                                     _In_opt_ PETHREAD Thread);
-
 // 由 UnExp.c 在驱动加载时填充，未解析到时保持 NULL。
 extern JIYU_PSP_TERMINATE_THREAD g_JiyuGuardTerminateThread;
 extern JIYU_PSP_EXIT_THREAD g_JiyuGuardExitThread;
 extern JIYU_PS_SUSPEND_PROCESS g_JiyuGuardSuspendProcess;
 extern JIYU_PS_SUSPEND_PROCESS g_JiyuGuardResumeProcess;
-extern JIYU_PS_NEXT_PROCESS_THREAD g_JiyuGuardNextProcessThread;
 
 // Driver.c
-NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode);

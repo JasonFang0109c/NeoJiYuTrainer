@@ -71,17 +71,8 @@ def _as_interval(value):
     return min(max(interval, low), high)
 
 
-def load_options(data_dir=None):
-    """读取课堂助手设置。
-
-    Args:
-        data_dir: 数据目录，测试可指向临时目录；None 用默认数据目录。
-
-    Returns:
-        dict: ``auto_repair``、``interval``、``allow_top``、
-        ``include_fullscreen`` 与 ``hide_black_screen``。
-    """
-    store = portable_settings(data_dir)
+def _options_from_store(store):
+    """从已加载的设置对象读出课堂助手全部选项。"""
     return {
         "auto_repair": _as_bool(
             store.value(SETTINGS_AUTO_REPAIR, DEFAULT_AUTO_REPAIR),
@@ -116,6 +107,19 @@ def load_options(data_dir=None):
     }
 
 
+def load_options(data_dir=None):
+    """读取课堂助手设置。
+
+    Args:
+        data_dir: 数据目录，测试可指向临时目录；None 用默认数据目录。
+
+    Returns:
+        dict: ``auto_repair``、``interval``、``allow_top``、
+        ``include_fullscreen`` 与 ``hide_black_screen``。
+    """
+    return _options_from_store(portable_settings(data_dir))
+
+
 def save_option(key, value, data_dir=None):
     """写入一项课堂助手设置并立即落盘。
 
@@ -130,27 +134,27 @@ def save_option(key, value, data_dir=None):
         value = _as_flags(value)
     store = portable_settings(data_dir)
     store.set_value(key, value)
-    store.sync()
+    # 同一份设置对象内补齐宿主键并只落盘一次；此前这里会重新读盘两三次，
+    # 还忽略了宿主键写入失败，界面会把失败报成成功。
+    options = _options_from_store(store)
+    ok = _write_host_values(store, options)
+    Native.reload_settings()
     if key in (SETTINGS_INTERVAL, SETTINGS_AUTO_REPAIR):
-        sync_repair_interval(data_dir)
-    else:
-        write_host_ini(data_dir)
-        Native.reload_settings()
+        milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
+        Native.set_interval(milliseconds)
     return {
-        "ok": store.status() == STATUS_NO_ERROR,
+        "ok": ok,
         "message": store.message,
     }
 
 
-def write_host_ini(data_dir=None):
-    """把宿主与注入端要读的关键项写进同一份 NeoJiYuTrainer.ini。
+def _write_host_values(store, options):
+    """把宿主与注入端要读的关键项写进 store 并落盘。
 
     上游 TrainerWorker 与 Hook DLL 都读 ``JiYuTrainer.ini`` 的
-    ``[JTSettings]``；本项目的主配置文件已经改成同名的 INI，这里只负责在
-    保存课堂设置时把上游键补齐，并换算宿主要用的 ``CKInterval``。
+    ``[JTSettings]``；本项目的主配置文件已经改成同名的 INI，这里只负责
+    在保存课堂设置时把上游键补齐，并换算宿主要用的 ``CKInterval``。
     """
-    options = load_options(data_dir)
-    store = portable_settings(data_dir)
     interval = int(options["interval"]) * 1000 if options["auto_repair"] else 0
     values = (
         (SETTINGS_AUTO_REPAIR, options["auto_repair"]),
@@ -164,8 +168,8 @@ def write_host_ini(data_dir=None):
         (SETTINGS_BAND_ALL_RUN, options["band_all_run_operations"]),
         (SETTINGS_HOST_INTERVAL, interval),
     )
-    for key, value in values:
-        store.set_value(key, value)
+    for name, item in values:
+        store.set_value(name, item)
     store.sync()
     if store.status() != STATUS_NO_ERROR:
         runtime.warning(
@@ -178,6 +182,12 @@ def write_host_ini(data_dir=None):
     return True
 
 
+def write_host_ini(data_dir=None):
+    """把宿主与注入端要读的关键项补齐到设置文件。"""
+    store = portable_settings(data_dir)
+    return _write_host_values(store, _options_from_store(store))
+
+
 def sync_repair_interval(data_dir=None):
     """把「自动看护间隔」下推给宿主的 CKInterval 定时器。
 
@@ -188,10 +198,11 @@ def sync_repair_interval(data_dir=None):
     options = load_options(data_dir)
     milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
     Native.reload_settings()
-    return Native.set_interval(milliseconds)
+    return Native.set_interval(
+        milliseconds
+    )  # DLL 自检拒绝过的 PID：不是 StudentMain.exe 或同目录没有 LibTDMaster.dll。
 
 
-# DLL 自检拒绝过的 PID：不是 StudentMain.exe 或同目录没有 LibTDMaster.dll。
 # 记住后不再作为学生端目标，对应上游 hkb:wtf 的 PID 拉黑。
 _invalid_targets = set()
 _window_session = None
@@ -318,33 +329,31 @@ def repair(data_dir=None, options=None, session=None):
     }
 
 
-def auto_tick(data_dir=None):
+def auto_tick(data_dir=None, include_windows=False):
     """自动看护的一次轮询，关闭看护或没有注入时直接返回。
 
+    Args:
+        data_dir: 数据目录。
+        include_windows: 是否顺带采集窗口快照。界面自动看护只需要累计修复数，
+            默认不采集，避免每 3 秒在目标进程创建一次远程线程。
+
     Returns:
-        dict: ``repaired`` 改动数量，``enabled`` 看护是否开启。
+        dict: ``repaired`` 改动数量，``enabled`` 看护是否开启；显式要求时
+        额外带 ``windows`` 与 ``student_pid``。
     """
     options = load_options(data_dir)
     if not options["auto_repair"]:
         return {"repaired": 0, "enabled": False}
     pid = student_pid()
-    if _session_for(pid) is None:
+    active = _session_for(pid)
+    if active is None:
         return {"repaired": 0, "enabled": True}
     # 重扫由宿主按 CKInterval 自己跑，这里只把累计数取走给界面。
     repaired = Native.take_window_count()
-    if repaired:
-        return {
-            "repaired": repaired,
-            "windows": collect(pid, options),
-            "student_pid": pid,
-            "enabled": True,
-        }
-    result = {
-        "repaired": 0,
-        "windows": collect(pid, options),
-        "student_pid": pid,
-    }
-    result["enabled"] = True
+    result = {"repaired": repaired, "enabled": True}
+    if include_windows:
+        result["windows"] = collect(pid, options, active)
+        result["student_pid"] = pid
     return result
 
 

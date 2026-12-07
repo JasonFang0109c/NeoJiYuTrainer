@@ -2,6 +2,7 @@
 
 from threading import Event
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFileDialog
 
 import NeoJiYuTrainer.Features.Files.Service as files_service
@@ -70,16 +71,33 @@ class FileService:
         if self._add_worker is worker:
             self._add_worker = None
         worker.deleteLater()
+        # 关闭流程曾因目录展开未结束被推迟，线程停止后重新触发关闭。
+        if getattr(self.window, "_quit_requested", False):
+            QTimer.singleShot(0, self.window.close)
+
+    def shutdown(self, timeout_ms=5000):
+        """等待目录展开线程结束；返回是否已经安全退出。"""
+        worker = self._add_worker
+        if worker is None or not worker.isRunning():
+            return True
+        if worker.wait(timeout_ms):
+            self._add_worker = None
+            return True
+        return False
 
     def _add_paths_failed(self, message, details):
         """展开失败时写日志并提示，与同步版本文案一致。"""
         window = self.window
+        if window._quit_requested:
+            return
         window.logs.error(CATEGORIES["file"], "无法添加待传送文件", details or message)
         window._notify("无法添加文件", message, "错误")
 
     def _add_paths_done(self, paths, entries):
         """后台展开完成：并入列表并按同步版本的规则提示结果。"""
         window = self.window
+        if window._quit_requested:
+            return
         page = window.pages["file"]
         try:
             count, size = page.add_entries(entries)

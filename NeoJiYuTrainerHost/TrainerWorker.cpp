@@ -76,7 +76,8 @@ void TrainerWorkerInternal::InitSettings()
     setCkInterval = currentApp->GetSettings()->GetSettingInt(L"CKInterval", 3100);
     setAllowGbTop = settings->GetSettingBool(L"AllowGbTop", false);
     setHideBlackScreen = settings->GetSettingBool(L"HideBlackScreen", true);
-    if (setCkInterval < 1000 || setCkInterval > 10000)
+    // 0 是合法值：表示关掉定时重扫（界面关闭自动看护时写入）。
+    if (setCkInterval != 0 && (setCkInterval < 1000 || setCkInterval > 10000))
         setCkInterval = 3000;
 
     if (_StudentMainControlled)
@@ -192,8 +193,20 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
                 _Callback->OnShowHelp();
             else if (arr[1] == L"wtf")
             {
-                // 插入了错误的目标，现在重置状态
+                // 插入了错误的目标，现在重置状态。消息来自任意窗口，
+                // 字段不足或 PID 非法时直接忽略，避免越界读 arr[2]。
+                if (arr.size() < 3)
+                {
+                    currentLogger->LogWarn2(L"hkb:wtf 消息缺少 PID，已忽略");
+                    return;
+                }
                 DWORD pid = _wtol(arr[2].c_str());
+                if (pid == 0 || pid == 4)
+                {
+                    currentLogger->LogWarn2(L"hkb:wtf 消息的 PID 无效：%s",
+                                            arr[2].c_str());
+                    return;
+                }
                 AddFilterdPid(pid);
 
                 if (_StudentMainFileLocatedByProcess)
@@ -509,6 +522,12 @@ bool TrainerWorkerInternal::FlushProcess()
 {
     ClearProcess();
 
+    if (NtQuerySystemInformation == nullptr)
+    {
+        currentLogger->LogError2(L"NtQuerySystemInformation 未加载，无法枚举进程");
+        return false;
+    }
+
     DWORD dwSize = 0;
     NTSTATUS status =
         NtQuerySystemInformation(SystemProcessInformation, NULL, 0, &dwSize);
@@ -669,7 +688,8 @@ bool TrainerWorkerInternal::LocateStudentMainLocation()
         Path::Exists(appointStudentMainPath))
     {
         wstring fileName = Path::GetFileName(appointStudentMainPath);
-        if (StrEqual(fileName.c_str(), L"StudentMain.exe"))
+        if (StrEqual(fileName.c_str(), L"StudentMain.exe") ||
+            StrEqual(fileName.c_str(), L"StudentMain64.exe"))
         {
             _StudentMainPath = appointStudentMainPath;
             _StudentMainFileLocated = true;
@@ -722,6 +742,10 @@ bool TrainerWorkerInternal::LocateStudentMain(DWORD* outFirstPid)
                     WCHAR buffer[MAX_PATH];
                     if (MGetProcessFullPathEx(hProcess, buffer))
                     {
+                        // 先把 exe 全路径保存下来：下面要把它改成同目录
+                        // LibTDMaster.dll 的路径做检查，不能再用作启动路径。
+                        WCHAR exePath[MAX_PATH];
+                        wcscpy_s(exePath, buffer);
                         // 检查exe相同目录下是否存在 LibTDMaster.dll 不存在则排除
                         PathRemoveFileSpec(buffer);
                         wcscat_s(buffer, L"\\LibTDMaster.dll");
@@ -738,8 +762,8 @@ bool TrainerWorkerInternal::LocateStudentMain(DWORD* outFirstPid)
                         {
                             currentLogger->Log(
                                 L"通过进程 StudentMain.exe [%d] 定位到位置： %s",
-                                (DWORD)p->ProcessId, _StudentMainPath);
-                            _StudentMainPath = buffer;
+                                (DWORD)p->ProcessId, exePath);
+                            _StudentMainPath = exePath;
                             _StudentMainFileLocated = true;
                             _StudentMainFileLocatedByProcess = true;
                         }
@@ -984,9 +1008,12 @@ bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
     else
         currentLogger->LogError(L"注入失败：等待远程 LoadLibraryW 超时");
 
-    // 释放句柄
-
-    VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
+    // 超时说明远程线程可能仍在加载器里读 DLL 路径；这时释放缓冲区会让
+    // 目标进程访问违例。宁可留下一个路径大小的远程内存，等进程退出回收。
+    if (waitResult == WAIT_OBJECT_0)
+        VirtualFreeEx(hRemoteProcess, pszLibFileRemote, 0, MEM_RELEASE);
+    else
+        currentLogger->LogWarn2(L"注入超时：保留远程路径缓冲区，避免释放后仍被读取");
     CloseHandle(hRemoteProcess);
     CloseHandle(hRemoteThread);
 
@@ -1077,7 +1104,8 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
     {
         currentLogger->LogError2(L"卸载病毒失败：GetModuleHandle 超时");
         CloseHandle(hThread);
-        VirtualFreeEx(hProcess, pszLibFileRemote, 0, MEM_RELEASE);
+        // 远程线程可能仍在读路径，不能在这里释放。
+        currentLogger->LogWarn2(L"卸载超时：保留远程路径缓冲区，避免释放后仍被读取");
         CloseHandle(hProcess);
         return FALSE;
     }

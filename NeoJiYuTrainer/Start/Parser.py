@@ -93,8 +93,6 @@ COMMANDS = {
     },
 }
 
-GROUP_NAMES = tuple(GROUPS)
-
 
 def _base_defaults():
     """子命令共用的属性默认值。
@@ -117,7 +115,6 @@ def _base_defaults():
         "shell": False,
         "file_ip": None,
         "file_timeout": 120,
-        "firewall": None,
         "endstudent": False,
         "start_student": False,
         "student_exe": None,

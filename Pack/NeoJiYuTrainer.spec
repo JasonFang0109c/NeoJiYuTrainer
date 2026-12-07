@@ -130,7 +130,7 @@ exe = EXE(
     # NeoJiYuTrainer/Start/Console.py 把输出接回调用方的控制台。
     console=False,
     # 不随程序启动请求管理员权限，避免终端启动时另开提升的控制台；
-    # 防火墙操作在需要时通过 UAC 启动隐藏助手。
+    # 启动/结束学生端等操作在需要时通过 UAC 启动隐藏助手。
     uac_admin=False,
     icon=str(icon) if icon.exists() else None,
     version=str(version_info) if version_info.exists() else None,

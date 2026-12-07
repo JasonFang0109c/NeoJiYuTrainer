@@ -51,8 +51,6 @@ namespace
     // 上游那几条控制指令，避免两条链路各说各话。
     HWND g_host_hwnd = nullptr;
     std::wstring g_main_exe_path;
-    std::wstring g_host_ini_path;
-    volatile LONG g_allow_fake_full = 0;
     volatile LONG g_host_seen = 0;
     volatile LONG g_disconnect_handled = 0;
     extern HWND g_guard_hwnd;
@@ -143,7 +141,6 @@ namespace
         }
         if (command.rfind(L"inipath:", 0) == 0)
         {
-            g_host_ini_path = command.substr(8);
             ReadPolicy();
             LoadWhitelist();
             return;
@@ -169,7 +166,6 @@ namespace
         {
             const bool enabled = command.substr(7) == L"true";
             InterlockedExchange(&g_jiyu_fake_full, enabled ? 1 : 0);
-            InterlockedExchange(&g_allow_fake_full, enabled ? 1 : 0);
         }
     }
 
@@ -324,11 +320,6 @@ namespace
     bool ContainsText(const std::wstring& text, const wchar_t* needle)
     {
         return text.find(needle) != std::wstring::npos;
-    }
-
-    bool EqualsNoCase(const wchar_t* left, const wchar_t* right)
-    {
-        return left != nullptr && right != nullptr && _wcsicmp(left, right) == 0;
     }
 
     std::wstring TrimString(const std::wstring& text)
@@ -859,7 +850,6 @@ namespace
     struct ConfirmResult
     {
         HANDLE done;
-        volatile LONG state;    // 0 等待，2 已完成
         volatile LONG decision; // ConfirmDecision
     };
 
@@ -935,7 +925,6 @@ namespace
             return;
         }
         request->result->decision = decision;
-        InterlockedExchange(&request->result->state, 2);
         SetEvent(request->result->done);
     }
 
@@ -1106,9 +1095,17 @@ namespace
         return true;
     }
 
-    void PushConfirmRequest(ConfirmRequest* request)
+    bool PushConfirmRequest(ConfirmRequest* request)
     {
         EnterCriticalSection(&g_confirm_lock);
+        // 与 StopConfirmThread 用同一把锁判定 stop：检查通过后不可能再被
+        // Stop 抢先关闭事件，请求也不会落在 Drain 之后永远无人处理。
+        if (g_confirm_thread == nullptr ||
+            InterlockedCompareExchange(&g_confirm_stop, 0, 0) != 0)
+        {
+            LeaveCriticalSection(&g_confirm_lock);
+            return false;
+        }
         request->next = nullptr;
         if (g_confirm_tail != nullptr)
         {
@@ -1119,8 +1116,12 @@ namespace
             g_confirm_head = request;
         }
         g_confirm_tail = request;
+        if (g_confirm_event != nullptr)
+        {
+            SetEvent(g_confirm_event);
+        }
         LeaveCriticalSection(&g_confirm_lock);
-        SetEvent(g_confirm_event);
+        return true;
     }
 
     ConfirmRequest* PopConfirmRequest()
@@ -1270,7 +1271,9 @@ namespace
     {
         if (g_confirm_thread != nullptr)
         {
+            EnterCriticalSection(&g_confirm_lock);
             InterlockedExchange(&g_confirm_stop, 1);
+            LeaveCriticalSection(&g_confirm_lock);
             if (g_confirm_event != nullptr)
             {
                 SetEvent(g_confirm_event);
@@ -1312,7 +1315,6 @@ namespace
             return kConfirmUnavailable;
         }
         result->done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        result->state = 0;
         result->decision = kConfirmDeny;
         if (result->done == nullptr)
         {
@@ -1330,7 +1332,13 @@ namespace
         wcsncpy_s(request->params, params.c_str(), _TRUNCATE);
         request->result = result;
         request->next = nullptr;
-        PushConfirmRequest(request);
+        if (!PushConfirmRequest(request))
+        {
+            delete request;
+            CloseHandle(result->done);
+            delete result;
+            return kConfirmUnavailable;
+        }
 
         // 与上游一致：没有超时，没人处理就一直等。注入线程退出时
         // StopConfirmThread 会把队列里的请求按拒绝收尾。
@@ -1653,13 +1661,14 @@ namespace
                 return std::wstring();
             }
         }
-        std::wstring directory(base);
-        if (!directory.empty() && directory.back() != L'\\')
+        std::wstring root(base);
+        if (!root.empty() && root.back() != L'\\')
         {
-            directory += L'\\';
+            root += L'\\';
         }
-        directory += L"NeoJiYuTrainer\\Log";
-        CreateDirectoryW((std::wstring(base) + L"NeoJiYuTrainer").c_str(), nullptr);
+        root += L"NeoJiYuTrainer";
+        std::wstring directory = root + L"\\Log";
+        CreateDirectoryW(root.c_str(), nullptr);
         CreateDirectoryW(directory.c_str(), nullptr);
         return directory + L"\\Guard-" + std::to_wstring(GetCurrentProcessId()) +
                L".log";
@@ -1805,9 +1814,19 @@ namespace
             }
             return 0;
         case WM_COMMAND:
-            g_lost_dialog_choice = static_cast<LONG>(LOWORD(wParam));
+        {
+            // 按钮 ID 是 1001/1002/1003，而 HandleHostLost 按 IDYES/IDNO/
+            // IDCANCEL 判断；这里统一映射，手动点击三个按钮才会生效。
+            const UINT id = LOWORD(wParam);
+            if (id == kLostRestartButton)
+                g_lost_dialog_choice = IDYES;
+            else if (id == kLostKillButton)
+                g_lost_dialog_choice = IDNO;
+            else
+                g_lost_dialog_choice = IDCANCEL;
             DestroyWindow(hwnd);
             return 0;
+        }
         case WM_CLOSE:
             g_lost_dialog_choice = IDCANCEL;
             DestroyWindow(hwnd);

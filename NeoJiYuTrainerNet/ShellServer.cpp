@@ -19,7 +19,7 @@ namespace
     {
         SOCKET listener = INVALID_SOCKET;
         HANDLE acceptThread = nullptr;
-        HANDLE readerThread = nullptr;
+        std::vector<HANDLE> readers;
         volatile LONG stop = 0;
         CRITICAL_SECTION lock;
         SOCKET client = INVALID_SOCKET;
@@ -127,21 +127,16 @@ namespace
 
             if (previous != INVALID_SOCKET)
             {
+                // 读线程独占关闭自己的 client；这里只 shutdown 唤醒它。
+                // 先关闭再让旧读线程也关一次会造成重复关闭/句柄复用。
                 shutdown(previous, SD_BOTH);
-                closesocket(previous);
-            }
-            if (server->readerThread != nullptr)
-            {
-                WaitForSingleObject(server->readerThread, 1000);
-                CloseHandle(server->readerThread);
-                server->readerThread = nullptr;
             }
             auto argument = new ReaderArgument();
             argument->server = server;
             argument->client = client;
-            server->readerThread =
+            HANDLE reader =
                 CreateThread(nullptr, 0, ReaderThread, argument, 0, nullptr);
-            if (server->readerThread == nullptr)
+            if (reader == nullptr)
             {
                 delete argument;
                 EnterCriticalSection(&server->lock);
@@ -150,7 +145,22 @@ namespace
                 LeaveCriticalSection(&server->lock);
                 shutdown(client, SD_BOTH);
                 closesocket(client);
+                continue;
             }
+            EnterCriticalSection(&server->lock);
+            // 回收已经结束的读线程句柄，长时间监听时不会只增不减。
+            for (auto it = server->readers.begin(); it != server->readers.end();)
+            {
+                if (WaitForSingleObject(*it, 0) == WAIT_OBJECT_0)
+                {
+                    CloseHandle(*it);
+                    it = server->readers.erase(it);
+                }
+                else
+                    ++it;
+            }
+            server->readers.push_back(reader);
+            LeaveCriticalSection(&server->lock);
         }
         return 0;
     }
@@ -260,8 +270,10 @@ int __stdcall JiyuShellServerSend(void* handle, const char* text, int length)
         return 0;
     EnterCriticalSection(&server->lock);
     SOCKET client = server->client;
-    const bool sent = client != INVALID_SOCKET && SendAll(client, text, length);
     LeaveCriticalSection(&server->lock);
+    // 发送可能被慢客户端阻塞到超时，不能一直占着锁：轮询与状态查询
+    // 还要用同一把锁。连接被替换时这里会得到错误，按发送失败处理。
+    const bool sent = client != INVALID_SOCKET && SendAll(client, text, length);
     return sent ? 1 : 0;
 }
 
@@ -272,33 +284,38 @@ void __stdcall JiyuShellServerStop(void* handle)
         return;
     InterlockedExchange(&server->stop, 1);
     shutdown(server->listener, SD_BOTH);
+    bool safeToDelete = true;
     if (server->acceptThread != nullptr)
     {
-        WaitForSingleObject(server->acceptThread, 2000);
+        if (WaitForSingleObject(server->acceptThread, 2000) != WAIT_OBJECT_0)
+            safeToDelete = false;
         CloseHandle(server->acceptThread);
         server->acceptThread = nullptr;
-    }
-    EnterCriticalSection(&server->lock);
-    SOCKET client = server->client;
-    server->client = INVALID_SOCKET;
-    server->address.clear();
-    LeaveCriticalSection(&server->lock);
-    if (client != INVALID_SOCKET)
-    {
-        shutdown(client, SD_BOTH);
-        closesocket(client);
-    }
-    if (server->readerThread != nullptr)
-    {
-        WaitForSingleObject(server->readerThread, 2000);
-        CloseHandle(server->readerThread);
-        server->readerThread = nullptr;
     }
     if (server->listener != INVALID_SOCKET)
     {
         closesocket(server->listener);
         server->listener = INVALID_SOCKET;
     }
+    EnterCriticalSection(&server->lock);
+    SOCKET client = server->client;
+    server->client = INVALID_SOCKET;
+    server->address.clear();
+    std::vector<HANDLE> readers = server->readers;
+    server->readers.clear();
+    LeaveCriticalSection(&server->lock);
+    if (client != INVALID_SOCKET)
+        // 读线程负责关闭自己的 client，这里只唤醒它。
+        shutdown(client, SD_BOTH);
+    for (HANDLE reader : readers)
+    {
+        if (WaitForSingleObject(reader, 2000) != WAIT_OBJECT_0)
+            safeToDelete = false;
+        CloseHandle(reader);
+    }
+    // 有线程未退出时不能销毁 server/临界区，否则线程会访问已释放内存。
+    if (!safeToDelete)
+        return;
     DeleteCriticalSection(&server->lock);
     delete server;
     WSACleanup();

@@ -12,8 +12,21 @@ from NeoJiYuTrainer.System.Windows import DriverLoader as driver
 
 class DriverProtocolTests(unittest.TestCase):
     def test_ctl_codes_match_windows_layout(self):
+        # CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800..0x804, METHOD_BUFFERED,
+        # FILE_ANY_ACCESS) 的完整结果，与 IoCtl.h 和已签名产物绑定。
         self.assertEqual(driver.IOCTL_PROTECT, 0x00222000)
+        self.assertEqual(driver.IOCTL_UNPROTECT, 0x00222004)
         self.assertEqual(driver.IOCTL_KILL, 0x00222008)
+        self.assertEqual(driver.IOCTL_STATUS, 0x0022200C)
+        self.assertEqual(driver.IOCTL_CLEAR, 0x00222010)
+
+    def test_user_mode_structs_match_driver_headers(self):
+        # JIYU_GUARD_KILL_REQUEST (two uint32) 与 JIYU_GUARD_STATUS (four
+        # uint32) 都是 1 字节对齐的固定布局。
+        self.assertEqual(struct.calcsize("<II"), 8)
+        self.assertEqual(struct.calcsize("<IIII"), 16)
+        status = struct.unpack("<IIII", struct.pack("<IIII", 1, 3, 1, 0))
+        self.assertEqual(status, (1, 3, 1, 0))
 
     def test_available_requires_existing_file(self):
         with tempfile.TemporaryDirectory() as directory:

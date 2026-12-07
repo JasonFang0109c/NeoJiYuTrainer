@@ -2,6 +2,8 @@
 
 from functools import partial
 
+from PySide6.QtCore import QTimer
+
 import NeoJiYuTrainer.Features.Student.Service as student_service
 from NeoJiYuTrainer.Features.Student.Data import STUDENT_PORT
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
@@ -60,6 +62,12 @@ class StudentService:
         """查询结束后释放引用；退出时丢弃排队请求并继续关闭窗口。"""
         window = self.window
         window._student_probe_thread = None
+        if window._exit_probe_pending:
+            # 退出前的补探测结束，重新走关闭流程；丢掉落后的轮询/动作请求。
+            window._exit_probe_pending = False
+            window._student_probe_queued = None
+            QTimer.singleShot(0, window.close)
+            return
         purpose, window._student_probe_queued = window._student_probe_queued, None
         if window._quit_requested:
             window._task_dispatch_timer.start(0)

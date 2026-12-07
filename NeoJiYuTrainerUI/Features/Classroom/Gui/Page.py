@@ -511,7 +511,7 @@ class ClassroomGuardPage(ClassroomPane):
         return card
 
     def _guard_flags(self):
-        """把五个开关合成一个防护位掩码。
+        """把四个开关合成一个防护位掩码。
 
         上游“允许教师监视/控制”两个开关是允许语义，勾选表示去掉防护位；
         其余三个是禁止语义，勾选表示加上防护位。

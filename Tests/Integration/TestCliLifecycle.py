@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from NeoJiYuTrainer.Start import Cli as cli
-from NeoJiYuTrainer.Start.Parser import COMMANDS, GROUP_NAMES
+from NeoJiYuTrainer.Start.Parser import COMMANDS, GROUPS
 
 
 class CliLifecycleTests(unittest.TestCase):
@@ -29,11 +29,17 @@ class CliLifecycleTests(unittest.TestCase):
         self.dispatch = self.enterContext(
             patch.object(cli, "run_from_cmd", return_value=0)
         )
+        # 日志初始化不能迁移或创建仓库里的真实 Data/Log，启动特权也不能
+        # 真的去打开本进程令牌。
+        self.enterContext(patch.object(cli, "migrate_legacy_logs", return_value=None))
+        self.enterContext(
+            patch.object(cli.Privileges, "enable_startup_privileges", return_value={})
+        )
         self.output = self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(redirect_stderr(io.StringIO()))
 
     def test_help_at_every_depth_has_no_log_side_effect(self):
-        prefixes = [[], *([group] for group in GROUP_NAMES)]
+        prefixes = [[], *([group] for group in GROUPS)]
         prefixes.extend(
             [group, command]
             for group, commands in COMMANDS.items()

@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 <#
 .SYNOPSIS
-    在 Windows 容器内构建课堂防护 DLL 与自测夹具。
+    在 Windows 容器内构建课堂防护 DLL。
 
 .DESCRIPTION
     对应 JiYuTrainer 上游的 NeoJiYuTrainerHooks 工程。宿主机不安装 MSVC 与

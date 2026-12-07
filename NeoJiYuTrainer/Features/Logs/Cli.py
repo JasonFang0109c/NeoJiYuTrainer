@@ -25,13 +25,21 @@ def _log_path(source):
     return portable_log_path() if source == "runtime" else portable_cli_log_path()
 
 
-def _matches(line, level, category, grep):
-    """按等级、分类与关键词过滤一条日志的头部。"""
-    if level and (" %-7s " % level) not in line:
+def _matches(block, level, category, grep):
+    """按等级、分类与关键词过滤一个日志块。
+
+    等级与分类按头部字段精确比较，关键词在整块（含续行与异常堆栈）里
+    查找；正文恰好出现“ERROR”之类文字时不会再被误判为对应等级。
+    """
+    head = block[0] if block else ""
+    match = LOG_HEADER_RE.match(head)
+    if level and (match is None or match.group("level") != level):
         return False
-    if category and ("[%s]" % category) not in line:
+    if category and (match is None or match.group("category") != category):
         return False
-    return not (grep and grep.casefold() not in line.casefold())
+    if grep:
+        return grep.casefold() in "\n".join(block).casefold()
+    return True
 
 
 def _iter_blocks(handle):
@@ -56,7 +64,7 @@ def _matching_blocks(path, level, category, grep):
     """按条件产出匹配的日志块。"""
     with path.open("r", encoding="utf-8", errors="replace") as handle:
         for block in _iter_blocks(handle):
-            if _matches(block[0], level, category, grep):
+            if _matches(block, level, category, grep):
                 yield block
 
 
@@ -156,14 +164,14 @@ def _delete_in_file(path, arguments):
     removed = [
         block
         for block in blocks
-        if _matches(block[0], arguments.level, arguments.category, arguments.grep)
+        if _matches(block, arguments.level, arguments.category, arguments.grep)
     ]
     if not removed:
         return 0
     kept = [
         block
         for block in blocks
-        if not _matches(block[0], arguments.level, arguments.category, arguments.grep)
+        if not _matches(block, arguments.level, arguments.category, arguments.grep)
     ]
     _write_blocks(path, kept)
     return len(removed)

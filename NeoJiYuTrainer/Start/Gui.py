@@ -388,8 +388,13 @@ def main(notice=None, skip_single_instance=False):
     """
     data_directory = portable_data_dir()
     migrate_legacy_logs(data_directory)
-    # 崩溃钩子要尽早装：界面搭建期间的异常同样需要留下报告。
-    Crash.install(data_directory)
+    # 崩溃钩子要尽早装：界面搭建期间的异常同样需要留下报告。数据目录不可写
+    # 时不能让程序在提示前退出，留给后面的 LogStore/设置提示统一说明。
+    crash_error = None
+    try:
+        Crash.install(data_directory)
+    except OSError as error:
+        crash_error = str(error)
     # 上游进入主循环前先尝试启用调试/关机/加载驱动三项特权；普通权限
     # 启动失败属于正常情况，只写日志，不阻止启动。
     startup_privileges = Privileges.enable_startup_privileges()
@@ -430,6 +435,8 @@ def main(notice=None, skip_single_instance=False):
         )
     else:
         window.logs.debug("应用", "启动特权已启用", "调试/关机/加载驱动")
+    if crash_error is not None:
+        window.logs.warning("崩溃报告", "崩溃钩子初始化失败", crash_error)
     # 关闭清理完成后再退出事件循环：从托盘退出时窗口是隐藏的，
     # 仅靠 Qt 的“最后一个窗口关闭”规则不足以让 exec() 返回。
     window.quitRequested.connect(application.quit)

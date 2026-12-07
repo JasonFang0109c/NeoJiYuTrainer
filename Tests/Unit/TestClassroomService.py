@@ -220,12 +220,12 @@ class ClassroomServiceTests(OfflineCase):
         with (
             patch.object(classroom, "_session_for", return_value=object()),
             patch.object(classroom.Native, "take_window_count", return_value=2),
-            patch.object(classroom, "collect", return_value=[_window()]),
+            patch.object(classroom, "collect", return_value=[_window()]) as collect,
         ):
             result = classroom.auto_tick(self.data_dir)
-        self.assertEqual(result["repaired"], 2)
-        self.assertTrue(result["enabled"])
-        self.assertEqual(len(result["windows"]), 1)
+        self.assertEqual(result, {"repaired": 2, "enabled": True})
+        # 自动看护默认不采集窗口，避免每次轮询都在目标进程创建远程线程。
+        collect.assert_not_called()
 
     def test_auto_tick_passes_student_pid_to_collect(self):
         classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
@@ -234,10 +234,12 @@ class ClassroomServiceTests(OfflineCase):
             patch.object(classroom, "student_pid", return_value=17600),
             patch.object(classroom, "_session_for", return_value=object()),
             patch.object(classroom.Native, "take_window_count", return_value=0),
-            patch.object(classroom, "collect", return_value=[]) as collect,
+            patch.object(classroom, "collect", return_value=[_window()]) as collect,
         ):
-            classroom.auto_tick(self.data_dir)
-        collect.assert_called_once_with(17600, options)
+            result = classroom.auto_tick(self.data_dir, include_windows=True)
+        collect.assert_called_once_with(17600, options, mock.ANY)
+        self.assertEqual(result["student_pid"], 17600)
+        self.assertEqual(len(result["windows"]), 1)
 
     def test_repair_uses_the_native_loop(self):
         session = mock.Mock()
@@ -347,7 +349,7 @@ class ClassroomServiceTests(OfflineCase):
             patch.object(classroom, "student_pid", return_value=0),
             self.assertRaisesRegex(RuntimeError, "学生端未运行"),
         ):
-            classroom.start_guard(1)
+            classroom.start_guard(1, self.data_dir)
 
     def test_start_and_stop_guard_use_session(self):
         class FakeSession:
@@ -378,7 +380,7 @@ class ClassroomServiceTests(OfflineCase):
             patch.object(classroom.guard, "GuardSession", side_effect=factory),
             patch.object(classroom.guard, "supported", return_value=True),
         ):
-            result = classroom.start_guard(0xFF)
+            result = classroom.start_guard(0xFF, self.data_dir)
             self.assertEqual(result["flags"], 15)
             self.assertEqual(created[0].flags, 15)
             self.assertEqual(created[0].inject_mode, settings_data.DEFAULT_INJECT_MODE)
@@ -429,10 +431,6 @@ class ClassroomServiceTests(OfflineCase):
         self.assertIn("Interval=5", text)
         self.assertIn("AutoIncludeFullWindow=TRUE", text)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_guard_status_reports_not_loaded_when_module_missing(self):
         with (
             patch.object(classroom, "student_pid", return_value=1234),
@@ -447,3 +445,7 @@ if __name__ == "__main__":
         self.assertEqual(status["pid"], 1234)
         self.assertFalse(status["loaded"])
         self.assertIsNone(status["heartbeat"])
+
+
+if __name__ == "__main__":
+    unittest.main()

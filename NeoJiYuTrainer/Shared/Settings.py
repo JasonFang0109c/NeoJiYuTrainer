@@ -10,6 +10,7 @@ import contextlib
 import copy
 import os
 import shutil
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -196,8 +197,18 @@ GUARD_COMMENTS = {
 
 
 def _shared_state(path):
-    """返回该配置文件在所有实例间共享的取值与未识别段。"""
-    return _SHARED_STATE.setdefault(str(path), {"values": {}, "extra": {}})
+    """返回该配置文件在所有实例间共享的取值、未识别段与锁。"""
+    return _SHARED_STATE.setdefault(
+        str(path),
+        {
+            "values": {},
+            "extra": {},
+            "lock": threading.RLock(),
+            "dirty": False,
+            "loaded": False,
+            "mtime": None,
+        },
+    )
 
 
 def _coerce_bool(value, default):
@@ -320,6 +331,7 @@ class SettingsStore:
         self._backup_path = None
         self.exists = False
         self._state = _shared_state(self.path)
+        self._lock = self._state["lock"]
         self._data = self._state["values"]
         self.load()
 
@@ -336,40 +348,64 @@ class SettingsStore:
         return self._status
 
     def load(self):
-        """读取配置文件；文件缺失时按空配置处理，格式错误时只记录原因。"""
-        self.exists = self.path.exists()
-        self.message = ""
-        self._status = STATUS_NO_ERROR
-        self._load_failed = False
-        self._backup_path = None
-        values = self._shared()
-        values.clear()
-        self._state["extra"].clear()
-        if not self.exists:
-            return
-        try:
-            sections = _parse_ini(_read_text(self.path))
-        except ValueError as error:
-            self._status = STATUS_FORMAT_ERROR
-            self.message = "配置文件读取失败：%s" % error
-            self._remember_broken_file()
-            return
-        except OSError as error:
-            self._status = STATUS_ACCESS_ERROR
-            self.message = "配置文件读取失败：%s" % error
-            self._remember_broken_file()
-            return
-        self._state["extra"].update(copy.deepcopy(sections))
-        for key, spec in KEY_SPECS.items():
-            raw = sections.get(spec.section, {}).get(spec.name)
-            if raw is not None:
-                values[key] = raw
-        guard_section = sections.get(SECTION_SETTINGS, {})
-        if any(name in guard_section for name in GUARD_KEYS):
-            values[GUARD_FLAGS_PATH] = _decode_guard(sections)
-        aliases = sections.get(SECTION_ALIASES)
-        if aliases is not None:
-            values[ALIASES_PATH] = dict(aliases)
+        """读取配置文件；文件缺失时按空配置处理，格式错误时只记录原因。
+
+        同一文件的多个实例共享内存数据：磁盘没变时不重读，有未保存的修改
+        时也不重读，避免轮询用的新实例把界面刚改的值清掉。
+        """
+        with self._lock:
+            self.exists = self.path.exists()
+            self.message = ""
+            self._status = STATUS_NO_ERROR
+            self._load_failed = False
+            self._backup_path = None
+            values = self._shared()
+            if not self.exists:
+                if not self._state["dirty"]:
+                    values.clear()
+                    self._state["extra"].clear()
+                    self._state["loaded"] = False
+                    self._state["mtime"] = None
+                return
+            try:
+                mtime = self.path.stat().st_mtime_ns
+            except OSError:
+                mtime = None
+            if self._state["dirty"]:
+                return
+            if (
+                self._state["loaded"]
+                and mtime is not None
+                and self._state.get("mtime") == mtime
+            ):
+                return
+            try:
+                sections = _parse_ini(_read_text(self.path))
+            except ValueError as error:
+                self._status = STATUS_FORMAT_ERROR
+                self.message = "配置文件读取失败：%s" % error
+                self._remember_broken_file()
+                return
+            except OSError as error:
+                self._status = STATUS_ACCESS_ERROR
+                self.message = "配置文件读取失败：%s" % error
+                self._remember_broken_file()
+                return
+            values.clear()
+            self._state["extra"].clear()
+            self._state["extra"].update(copy.deepcopy(sections))
+            for key, spec in KEY_SPECS.items():
+                raw = sections.get(spec.section, {}).get(spec.name)
+                if raw is not None:
+                    values[key] = raw
+            guard_section = sections.get(SECTION_SETTINGS, {})
+            if any(name in guard_section for name in GUARD_KEYS):
+                values[GUARD_FLAGS_PATH] = _decode_guard(sections)
+            aliases = sections.get(SECTION_ALIASES)
+            if aliases is not None:
+                values[ALIASES_PATH] = dict(aliases)
+            self._state["loaded"] = True
+            self._state["mtime"] = mtime
 
     def _remember_broken_file(self):
         """读取失败时备份原文件；备份失败则拒绝后续保存，避免覆盖用户数据。"""
@@ -387,33 +423,33 @@ class SettingsStore:
 
     def value(self, key, default=None):
         """按 ``a/b/c`` 形式的键路径取值，缺失时返回默认值。"""
-        key = str(key)
-        raw = self._data.get(key)
-        if key == ALIASES_PATH:
-            return default if raw is None else dict(raw)
-        if key == GUARD_FLAGS_PATH:
-            return default if raw is None else _coerce_int(raw, default)
-        spec = KEY_SPECS.get(key)
-        if raw is None:
-            return default
-        if spec is None:
-            return raw
-        if spec.kind == "bool":
-            return _coerce_bool(raw, default)
-        if spec.kind == "int":
-            return _coerce_int(raw, default)
-        return str(raw)
+        with self._lock:
+            key = str(key)
+            raw = self._data.get(key)
+            if key == ALIASES_PATH:
+                return default if raw is None else dict(raw)
+            if key == GUARD_FLAGS_PATH:
+                return default if raw is None else _coerce_int(raw, default)
+            spec = KEY_SPECS.get(key)
+            if raw is None:
+                return default
+            if spec is None:
+                return raw
+            if spec.kind == "bool":
+                return _coerce_bool(raw, default)
+            if spec.kind == "int":
+                return _coerce_int(raw, default)
+            return str(raw)
 
     def set_value(self, key, value):
         """写入一个配置值；布尔、整数、字符串与备注字典都按原类型保存。"""
-        key = str(key)
-        if key == ALIASES_PATH:
-            self._data[key] = dict(value or {})
-            return
-        if key == GUARD_FLAGS_PATH:
-            self._data[key] = value
-            return
-        self._data[key] = value
+        with self._lock:
+            key = str(key)
+            if key == ALIASES_PATH:
+                self._data[key] = dict(value or {})
+            else:
+                self._data[key] = value
+            self._state["dirty"] = True
 
     def _render(self, sections):
         """把段与键写成带注释的 INI 文本。"""
@@ -448,56 +484,64 @@ class SettingsStore:
 
     def sync(self):
         """把内存中的配置写回文件，失败时只更新状态与原因。"""
-        if self._load_failed and self._backup_path is None:
-            self._status = STATUS_ACCESS_ERROR
-            self.message = "配置文件读取失败且无法备份原文，已拒绝覆盖：%s" % self.path
-            return
-        self.message = ""
-        self._status = STATUS_NO_ERROR
-        sections = copy.deepcopy(self._state["extra"])
-        for key, value in self._data.items():
-            if key == ALIASES_PATH:
-                if isinstance(value, dict):
-                    sections[SECTION_ALIASES] = {
-                        str(name): _encode_value("str", address)
-                        for name, address in value.items()
-                    }
-                continue
-            if key == GUARD_FLAGS_PATH:
-                flags = _coerce_int(value, 0)
-                section = sections.setdefault(SECTION_SETTINGS, {})
-                section["AllowMonitor"] = "FALSE" if flags & 1 else "TRUE"
-                section["AllowControl"] = "FALSE" if flags & 2 else "TRUE"
-                section["ProhibitCloseWindow"] = "TRUE" if flags & 4 else "FALSE"
-                section["ProhibitKillProcess"] = "TRUE" if flags & 8 else "FALSE"
-                continue
-            spec = KEY_SPECS.get(key)
-            if spec is None:
-                section = sections.setdefault(SECTION_FALLBACK, {})
-                section[key.replace("/", ".")] = _encode_unknown(value)
-                continue
-            sections.setdefault(spec.section, {})[spec.name] = _encode_value(
-                spec.kind, value
-            )
-        temp_path = None
-        try:
-            text = self._render(sections)
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            temp_path = self.path.with_name(self.path.name + ".tmp")
-            temp_path.write_bytes(text.encode("utf-16"))
-            for attempt in range(3):
-                try:
-                    os.replace(temp_path, self.path)
-                    break
-                except PermissionError:
-                    if attempt == 2:
-                        raise
-                    time.sleep(0.05)
-        except (OSError, UnicodeEncodeError) as error:
-            self._status = STATUS_ACCESS_ERROR
-            self.message = "配置文件保存失败：%s" % error
-        finally:
-            if temp_path is not None:
+        with self._lock:
+            if self._load_failed and self._backup_path is None:
+                self._status = STATUS_ACCESS_ERROR
+                self.message = (
+                    "配置文件读取失败且无法备份原文，已拒绝覆盖：%s" % self.path
+                )
+                return
+            self.message = ""
+            self._status = STATUS_NO_ERROR
+            sections = copy.deepcopy(self._state["extra"])
+            for key, value in list(self._data.items()):
+                if key == ALIASES_PATH:
+                    if isinstance(value, dict):
+                        sections[SECTION_ALIASES] = {
+                            str(name): _encode_value("str", address)
+                            for name, address in value.items()
+                        }
+                    continue
+                if key == GUARD_FLAGS_PATH:
+                    flags = _coerce_int(value, 0)
+                    section = sections.setdefault(SECTION_SETTINGS, {})
+                    section["AllowMonitor"] = "FALSE" if flags & 1 else "TRUE"
+                    section["AllowControl"] = "FALSE" if flags & 2 else "TRUE"
+                    section["ProhibitCloseWindow"] = "TRUE" if flags & 4 else "FALSE"
+                    section["ProhibitKillProcess"] = "TRUE" if flags & 8 else "FALSE"
+                    continue
+                spec = KEY_SPECS.get(key)
+                if spec is None:
+                    section = sections.setdefault(SECTION_FALLBACK, {})
+                    section[key.replace("/", ".")] = _encode_unknown(value)
+                    continue
+                sections.setdefault(spec.section, {})[spec.name] = _encode_value(
+                    spec.kind, value
+                )
+            temp_path = None
+            try:
+                text = self._render(sections)
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                temp_path = self.path.with_name(self.path.name + ".tmp")
+                temp_path.write_bytes(text.encode("utf-16"))
+                for attempt in range(3):
+                    try:
+                        os.replace(temp_path, self.path)
+                        break
+                    except PermissionError:
+                        if attempt == 2:
+                            raise
+                        time.sleep(0.05)
+            except (OSError, UnicodeEncodeError) as error:
+                self._status = STATUS_ACCESS_ERROR
+                self.message = "配置文件保存失败：%s" % error
+            finally:
+                if temp_path is not None:
+                    with contextlib.suppress(OSError):
+                        temp_path.unlink(missing_ok=True)
+            self.exists = self.path.exists()
+            if self._status == STATUS_NO_ERROR:
+                self._state["dirty"] = False
+                self._state["loaded"] = True
                 with contextlib.suppress(OSError):
-                    temp_path.unlink(missing_ok=True)
-        self.exists = self.path.exists()
+                    self._state["mtime"] = self.path.stat().st_mtime_ns

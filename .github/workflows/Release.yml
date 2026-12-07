@@ -65,7 +65,7 @@ jobs:
             echo "::error::正式版版本号不能带预发布后缀：${version}"
             exit 1
           fi
-          if git rev-parse -q --verify "refs/tags/v${version}" >/Dev/null; then
+          if git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
             echo "::error::标签 v${version} 已存在；已发布的版本不可覆盖，请提升版本号。"
             exit 1
           fi
@@ -79,7 +79,7 @@ jobs:
           exe_sha256="$(sha256sum dist/NeoJiYuTrainer.exe | awk '{print $1}')"
           debug_sha256="$(sha256sum dist/NeoJiYuTrainer_Debug.exe | awk '{print $1}')"
           built_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-          previous_tag="$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/Dev/null || true)"
+          previous_tag="$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)"
           if [[ -n "${previous_tag}" ]]; then
             changes="$(git log --pretty='- %s' "${previous_tag}..HEAD")"
           else

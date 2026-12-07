@@ -67,14 +67,17 @@ BOOL MRegReadKeyString64And32(HKEY hRootKey, LPCWSTR path32, LPCWSTR path64,
     {
         DWORD dwType = REG_SZ;
         WCHAR* Data = new WCHAR[count];
-        DWORD cbData = count;
+        // RegQueryValueEx 的 cbData 单位是字节；传字符数会让长值直接
+        // ERROR_MORE_DATA，解出来的路径也被截断。
+        DWORD cbData = (DWORD)(count * sizeof(WCHAR));
         lastError = RegQueryValueEx(hKey, keyName, 0, &dwType, (LPBYTE)Data, &cbData);
         if (lastError == ERROR_SUCCESS)
         {
+            Data[count - 1] = L'\0';
             wcscpy_s(buffer, count, Data);
             rs = TRUE;
         }
-        delete Data;
+        delete[] Data;
         RegCloseKey(hKey);
     }
     SetLastError(lastError);
@@ -90,14 +93,15 @@ BOOL MRegReadKeyString(HKEY hRootKey, LPCWSTR path, LPCWSTR keyName, LPWSTR buff
     {
         DWORD dwType = REG_SZ;
         WCHAR* Data = new WCHAR[count];
-        DWORD cbData = count;
+        DWORD cbData = (DWORD)(count * sizeof(WCHAR));
         lastError = RegQueryValueEx(hKey, keyName, 0, &dwType, (LPBYTE)Data, &cbData);
         if (lastError == ERROR_SUCCESS)
         {
+            Data[count - 1] = L'\0';
             wcscpy_s(buffer, count, Data);
             rs = TRUE;
         }
-        delete Data;
+        delete[] Data;
         RegCloseKey(hKey);
     }
     SetLastError(lastError);

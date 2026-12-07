@@ -8,8 +8,8 @@
 - 阻止远程控制：拦截低级鼠标、键盘、CBT 钩子与 `SendInput`/`mouse_event`，拒绝极域键鼠与网络过滤驱动句柄。
 - 禁止关闭窗口：拒绝其它进程发来的 `WM_CLOSE` / `WM_DESTROY`，并拦截关闭菜单与 `CS_NOCLOSE` 清除。
 - 禁止结束进程：拒绝其它进程对本进程调用 `TerminateProcess`。
-- 监控远程命令：拦截 `CreateProcessW/A`、`WinExec` 与 `ExitWindowsEx`，在被控进程内弹出确认窗口；同一时刻只显示一个对话框，没人处理就一直等待（与上游一致）。
-- 运行白名单：确认窗口的“允许全部运行”会写入 DLL 同目录的 `JiYuKillerOpWhiteList.txt`，下次启动自动放行。
+- 监控远程命令：拦截 `CreateProcessW/A`、`WinExec` 与 `ExitWindowsEx`，在被控进程内弹出确认窗口；同一时刻只显示一个对话框，30 秒无人处理会自动按拒绝收尾。
+- 运行白名单：确认窗口的“允许全部运行”会写入主程序目录的 `JiYuKillerOpWhiteList.txt`（拿不到主程序路径时退回 DLL 同目录），下次启动自动放行。
 - 广播窗口右键菜单：在注入进程内子类化标题含“广播/演示/共享”的窗口，提供全屏、还原、置顶与关闭。
 - 课堂窗口：`NeoJiYuTrainerHooks.cpp` 在注入进程内枚举窗口，按上游 `FixWindow` 的规则取消置顶、补上标题栏与边框、把黑屏窗口挪走并隐藏，以及 `FakeFull` 的铺满屏幕与恢复，并把结果写进 `Local\JiyuGuardWindow_<pid>` 共享内存，供桌面端读取；共享内存头里的五个开关（允许置顶、隐藏黑屏、置顶、假全屏、把铺满屏幕的其它窗口一起处理）也由 DLL 读走，桌面端只负责写。
 

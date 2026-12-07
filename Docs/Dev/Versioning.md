@@ -56,7 +56,7 @@ nightly 的后缀符合 SemVer 第 9 条“先行版本号”的约定：标识�
 | `NeoJiYuTrainer/__init__.py` | 重新导出 `__version__`，供运行时代码和“关于”页使用 |
 | `Build/Assets/version.txt` | 构建时写入并打包进 EXE，供“关于”页与命令行显示；测试版写带提交哈希的显示版本 |
 
-`NeoJiYuTrainer/Shared/Version.py` 负责把提交哈希拼到版本号上（`display_version`）并读取打包内的显示版本（`runtime_version`），`NeoJiYuTrainer/Shared/BuildInfo.py` 转调它。
+`NeoJiYuTrainer/Shared/Version.py` 提供 `display_version` 供测试与工具拼接显示版本，并读取打包内的显示版本（`runtime_version`），`NeoJiYuTrainer/Shared/BuildInfo.py` 转调它。实际产物的提交哈希由 `Pack/Build.ps1` 与 `.github/workflows/Build.yml` 在构建时各自拼接（两处逻辑一致），产物名、版本资源与界面都使用拼接后的显示版本。
 
 `Tests/Pack/TestVersioning.py` 校验版本号格式、包导出值与命令行 `--version` 输出一致；`Pack/Build.ps1` 会拒绝不符合 SemVer 的版本号，`Release.yml` 会拒绝与源码不一致或已存在标签的版本号。
 

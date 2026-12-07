@@ -265,7 +265,7 @@ def _load():
         try:
             library = ctypes.WinDLL(str(resource_path("Native", _dll_name())))
             _declare(library)
-        except (OSError, AttributeError):
+        except OSError, AttributeError:
             _load_failed = True
             return None
         _library = library

@@ -2,7 +2,7 @@
 
 import threading
 
-from PySide6.QtCore import QObject, Slot
+from PySide6.QtCore import QObject, QTimer, Slot
 
 import NeoJiYuTrainer.System.Net.Scanner as net_scanner
 from NeoJiYuTrainer.Features.Scan import Service as scan_service
@@ -153,7 +153,7 @@ class ScanService(QObject):
     def _scan_done(self, result):
         """扫描结束：回填列表，并在日志里记下范围与在线数。"""
         page = self.page
-        if page is None:
+        if page is None or getattr(self.window, "_quit_requested", False):
             return
         hosts = result.get("hosts") or []
         total = int(result.get("total") or 0)
@@ -183,6 +183,8 @@ class ScanService(QObject):
     def _scan_failed(self, message, details=""):
         """扫描失败：写日志并弹一次错误提示。"""
         page = self.page
+        if getattr(self.window, "_quit_requested", False):
+            return
         if page is not None:
             page.set_busy(False)
             page.count_label.setText("扫描失败")
@@ -198,3 +200,6 @@ class ScanService(QObject):
         page = self.page
         if page is not None:
             page.set_busy(False)
+        # 关闭流程曾因扫描未结束被推迟，线程真正停止后重新触发关闭。
+        if getattr(self.window, "_quit_requested", False):
+            QTimer.singleShot(0, self.window.close)

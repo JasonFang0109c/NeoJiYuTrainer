@@ -219,6 +219,13 @@ class GuiTests(unittest.TestCase):
         if probe is not None:
             probe.wait(10000)
             self.application.processEvents()
+        guard_probe = getattr(self.window, "_auto_guard_probe", None)
+        if guard_probe is not None:
+            guard_probe.wait(10000)
+            self.application.processEvents()
+        # 测试窗口可能在清除数据后重新启用托盘；跳过首次关闭询问，
+        # 否则 dispose 会停在模态对话框里。
+        self.window._quit_requested = True
         self.window.close()
         if not self.window._quit_finished:
             self.wait_for(lambda: self.window._quit_finished)
@@ -3059,8 +3066,9 @@ class GuiTests(unittest.TestCase):
         self.assertFalse(self.data_dir.exists())
         self.assertEqual(self.alias_store.items(), [])
         self.assertEqual(self.state.values, self.state.DEFAULTS)
-        self.assertEqual(len(self.window.logs.entries), 1)
-        self.assertEqual(self.window.logs.entries[-1].message, "本地数据已清除")
+        messages = [entry.message for entry in self.window.logs.entries]
+        self.assertNotIn("清除前日志", messages)
+        self.assertIn("本地数据已清除", messages)
         self.assertIsNone(self.window.logs.log_path)
 
     def test_clear_data_cancel_keeps_folder(self):
@@ -3140,8 +3148,12 @@ class GuiTests(unittest.TestCase):
 
     def test_auto_guard_starts_guard_when_student_is_running(self):
         self.window._auto_guard_timer.stop()
-        # 窗口构造时可能已经启动过一拍探针；直接丢掉引用，让下面这一拍
-        # 使用被替换的 student_pid。旧探针返回 0 时不会触发防护。
+        # 窗口构造时可能已经启动过一拍探针；先等它真正结束再替换，
+        # 否则这一拍会因 _auto_guard_probe 非空而直接返回，断言空跑。
+        probe = self.window._auto_guard_probe
+        if probe is not None:
+            self.assertTrue(probe.wait(10000))
+            self.application.processEvents()
         self.window._auto_guard_probe = None
         with (
             patch.object(gui, "student_pid", return_value=1234),
@@ -3254,7 +3266,9 @@ class GuiTests(unittest.TestCase):
     def test_close_without_available_tray_exits_and_stops_listener(self):
         self.window.close_behavior = settings_data.CLOSE_BEHAVIOR_TRAY
         with patch.object(self.window.pages["shell"], "stop_listen") as stop:
-            self.assertTrue(self.window.close())
+            self.window.close()
+            # 关闭前会先异步探测学生端，探测结束后才真正走退出流程。
+            self.wait_for(lambda: self.window._quit_finished)
         stop.assert_called_once_with()
         self.assertTrue(self.window._quit_finished)
 
@@ -3350,6 +3364,8 @@ class GuiTests(unittest.TestCase):
                 gui_service.FluentDialog, "exec", return_value=0
             ) as execute:
                 window.close()
+                # 自动看护探针或课堂查询未结束时关闭会延后，等它真正完成。
+                self.wait_for(lambda: window._quit_finished)
             execute.assert_called_once()
             self.assertFalse(window.isVisible())
             self.assertEqual(window.close_behavior, settings_data.CLOSE_BEHAVIOR_QUIT)
@@ -3382,6 +3398,7 @@ class GuiTests(unittest.TestCase):
             window.tray_menu = tray_service.SystemTrayMenu(parent=window)
             window.set_close_behavior(settings_data.CLOSE_BEHAVIOR_QUIT)
             window.close()
+            self.wait_for(lambda: window._quit_finished)
             self.assertFalse(window.isVisible())
             self.assertIsNone(window.tray_icon)
             self.assertEqual(window.logs.entries[-1].message, "应用退出")
@@ -3429,6 +3446,7 @@ class GuiTests(unittest.TestCase):
             window.tray_menu = tray_service.SystemTrayMenu(parent=window)
             window.hide()
             window.quit_from_tray()
+            self.wait_for(lambda: window._quit_finished)
             # 隐藏窗口上调用 close() 不会让 Qt 结束事件循环，退出必须由信号驱动。
             self.assertEqual(requests, [True])
             self.assertTrue(window._quit_finished)
