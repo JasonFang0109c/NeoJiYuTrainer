@@ -1,13 +1,11 @@
-"""课堂助手业务层：识别课堂窗口、按设置批量修复并读取解锁密码。
+"""课堂助手业务层：课堂防护、假全屏与解锁密码。
 
 本模块不依赖 Qt，界面服务与单元测试都直接调用这些函数。窗口的枚举与修复
-全部由注入学生端进程的 ``NeoJiYuTrainerHooks.dll`` 完成（与上游做法一致），
-桌面端只写开关、读快照，不直接调用 user32 改别人的窗口；没有启用课堂防护
-时课堂窗口功能不可用。
+全部由常驻的 ``NeoJiYuTrainerHost`` 完成（与上游 TrainerWorker 一致），
+不再经过注入端 DLL，也不依赖课堂防护是否启用。
 """
 
 from NeoJiYuTrainer.Features.Classroom import Native
-from NeoJiYuTrainer.Features.Classroom import Windows as windows
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_ALLOW_RUN,
     DEFAULT_ALLOW_TOP,
@@ -143,8 +141,7 @@ def save_option(key, value, data_dir=None):
     ok = _write_host_values(store, options)
     Native.reload_settings()
     if key in (SETTINGS_INTERVAL, SETTINGS_AUTO_REPAIR):
-        milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
-        Native.set_interval(milliseconds)
+        Native.set_interval(int(options["interval"]) * 1000)
     return {
         "ok": ok,
         "message": store.message,
@@ -158,13 +155,10 @@ def _write_host_values(store, options):
     ``[JTSettings]``；本项目的主配置文件已经改成同名的 INI，这里只负责
     在保存课堂设置时把上游键补齐，并换算宿主要用的 ``CKInterval``。
     """
-    interval = int(options["interval"]) * 1000 if options["auto_repair"] else 0
+    interval = int(options["interval"]) * 1000
     values = (
-        (SETTINGS_AUTO_REPAIR, options["auto_repair"]),
-        (SETTINGS_INTERVAL, options["interval"]),
-        (SETTINGS_INCLUDE_FULLSCREEN, options["include_fullscreen"]),
-        (SETTINGS_ALLOW_TOP, options["allow_top"]),
-        (SETTINGS_HIDE_BLACK_SCREEN, options["hide_black_screen"]),
+        # 上游 AutoIncludeFullWindow 默认关闭；隐藏黑屏没有开关。
+        (SETTINGS_INCLUDE_FULLSCREEN, False),
         (SETTINGS_GUARD_FLAGS, options["guard_flags"]),
         (SETTINGS_HIDE_CONTROL_WINDOW, options["hide_control_window"]),
         (SETTINGS_ALLOW_RUN, options["allow_run_operations"]),
@@ -199,7 +193,7 @@ def sync_repair_interval(data_dir=None):
     """
     write_host_ini(data_dir)
     options = load_options(data_dir)
-    milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
+    milliseconds = int(options["interval"]) * 1000
     Native.reload_settings()
     return Native.set_interval(
         milliseconds
@@ -208,7 +202,6 @@ def sync_repair_interval(data_dir=None):
 
 # 记住后不再作为学生端目标，对应上游 hkb:wtf 的 PID 拉黑。
 _invalid_targets = set()
-_window_session = None
 
 
 def student_pid(processes=None):
@@ -227,200 +220,14 @@ def student_pid(processes=None):
     return int((genuine or rows)[0]["pid"])
 
 
-def set_window_session(session):
-    """登记当前注入的 Hook 会话，None 表示没有注入。
-
-    Args:
-        session: ``Guard.GuardSession``。界面在防护启动成功后登记，停止或
-            退出时清空。
-    """
-    global _window_session
-    _window_session = session
-
-
-def window_session():
-    """返回当前登记的会话，供界面与测试查询。"""
-    return _window_session
-
-
-def _session_for(pid, session=None):
-    """挑出与 ``pid`` 匹配的会话；没有注入或进程不同时返回 None。"""
-    active = _window_session if session is None else session
-    if active is None:
-        return None
-    return active if int(getattr(active, "pid", 0)) == int(pid) else None
-
-
-def _require_session(pid, session=None):
-    """取与 ``pid`` 匹配的注入会话；没有则抛出可直接展示给用户的错误。"""
-    if not pid:
-        raise RuntimeError("没有找到学生端进程，课堂窗口功能需要学生端正在运行")
-    active = _session_for(pid, session)
-    if active is None:
-        raise RuntimeError(
-            "课堂窗口由注入学生端的 DLL 执行，请先在“课堂防护”里启用防护"
-        )
-    return active
-
-
-def collect(pid, options, session=None):
-    """按设置收集某进程的课堂窗口。
-
-    只有 DLL 已经注入时才返回数据：枚举、判定与修复都在学生端进程内完成，
-    未启用课堂防护时返回空列表。
-
-    Args:
-        pid: 学生端进程号。
-        options: ``load_options`` 的返回值。
-        session: 可选的注入会话，默认用界面上登记的那个。
-    """
-    active = _session_for(pid, session)
-    if not pid or active is None:
-        return []
-    return windows.dll_snapshot(
-        active,
-        pid,
-        options["allow_top"],
-        options["hide_black_screen"],
-        options["include_fullscreen"],
-    )
-
-
-def snapshot(data_dir=None):
-    """一次拿到页面需要的全部状态。
-
-    Returns:
-        dict: ``supported`` 当前系统是否支持窗口操作，``injected`` 课堂防护
-        是否已注入，``student_running`` 是否有学生端进程，``student_pid``
-        选中的进程号，``windows`` 窗口列表，``options`` 当前设置。
-    """
-    options = load_options(data_dir)
-    processes = find_student_processes()
-    pid = student_pid(processes)
-    active = _session_for(pid)
-    return {
-        "supported": windows.available(),
-        "injected": active is not None,
-        "student_running": bool(processes),
-        "student_pid": pid,
-        "windows": collect(pid, options, active),
-        "options": options,
-    }
-
-
-def repair(data_dir=None, options=None, session=None):
-    """立即修复所有需要处理的课堂窗口。
-
-    由 DLL 在学生端进程内改样式，极域再也改不回去。
-
-    Returns:
-        dict: ``repaired`` 改动数量，``windows`` 修复后的窗口列表，
-        ``student_pid`` 学生端进程号。
-    """
-    options = options if options is not None else load_options(data_dir)
-    pid = student_pid()
-    active = _require_session(pid, session)
-    repaired = Native.repair_windows()
-    if repaired < 0:
-        repaired = windows.dll_repair(
-            active,
-            pid,
-            options["allow_top"],
-            options["hide_black_screen"],
-            options["include_fullscreen"],
-        )
-    return {
-        "repaired": repaired,
-        "windows": collect(pid, options, active),
-        "student_pid": pid,
-    }
-
-
-def auto_tick(data_dir=None, include_windows=False):
-    """自动看护的一次轮询，关闭看护或没有注入时直接返回。
-
-    Args:
-        data_dir: 数据目录。
-        include_windows: 是否顺带采集窗口快照。界面自动看护只需要累计修复数，
-            默认不采集，避免每 3 秒在目标进程创建一次远程线程。
-
-    Returns:
-        dict: ``repaired`` 改动数量，``enabled`` 看护是否开启；显式要求时
-        额外带 ``windows`` 与 ``student_pid``。
-    """
-    options = load_options(data_dir)
-    if not options["auto_repair"]:
-        return {"repaired": 0, "enabled": False}
-    pid = student_pid()
-    active = _session_for(pid)
-    if active is None:
-        return {"repaired": 0, "enabled": True}
-    # 重扫由宿主按 CKInterval 自己跑，这里只把累计数取走给界面。
-    repaired = Native.take_window_count()
-    result = {"repaired": repaired, "enabled": True}
-    if include_windows:
-        result["windows"] = collect(pid, options, active)
-        result["student_pid"] = pid
-    return result
-
-
 def toggle_fake_full(enabled, data_dir=None):
-    """开关假全屏。
-
-    上游只在极域已经锁屏/锁键时才允许进入假全屏；宿主没有启动时退回
-    注入端直接铺满，保留没有宿主时的可用性。
-
-    Args:
-        enabled: True 把广播窗口铺满并置顶，False 还原成居中窗口。
-
-    Returns:
-        dict: ``enabled`` 目标状态，``windows`` 操作后的窗口列表。
-    """
-    options = load_options(data_dir)
-    pid = student_pid()
-    active = _require_session(pid)
-    if Native.available() and Native.running():
-        actual = Native.fake_full(enabled)
-        if enabled and not actual:
-            raise RuntimeError("极域尚未锁屏/锁键，按上游规则不能开启假全屏")
-    else:
-        windows.dll_set_fake_full(
-            active,
-            pid,
-            enabled,
-            options["allow_top"],
-            options["hide_black_screen"],
-            options["include_fullscreen"],
-        )
-    return {
-        "enabled": bool(enabled),
-        "windows": collect(pid, options, active),
-        "student_pid": pid,
-    }
-
-
-def set_topmost(enabled, data_dir=None):
-    """批量设置广播窗口置顶。"""
-    options = load_options(data_dir)
-    pid = student_pid()
-    active = _require_session(pid)
-    if Native.available() and Native.running():
-        actual = Native.topmost(enabled)
-        if enabled and not actual:
-            raise RuntimeError("没有可置顶的广播窗口，请先刷新课堂窗口")
-    else:
-        windows.dll_set_topmost(
-            active,
-            pid,
-            enabled,
-            options["allow_top"],
-            options["hide_black_screen"],
-            options["include_fullscreen"],
-        )
-    return {
-        "topmost": bool(enabled),
-        "windows": collect(pid, options, active),
-    }
+    """开关假全屏；与上游 SwitchFakeFull 一样只走宿主并要求已锁屏/锁键。"""
+    if not Native.available():
+        raise RuntimeError(Native.missing_message() or "课堂助手原生组件不可用")
+    actual = Native.fake_full(bool(enabled))
+    if enabled and not actual:
+        raise RuntimeError("极域尚未锁屏/锁键，按上游规则不能开启假全屏")
+    return {"enabled": bool(actual)}
 
 
 def uninstall_net_filter():

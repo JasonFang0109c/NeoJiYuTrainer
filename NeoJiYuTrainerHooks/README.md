@@ -1,6 +1,6 @@
 ﻿# 课堂防护原生组件(NeoJiYuTrainerHooks)
 
-本目录对应 JiYuTrainer 上游的 `NeoJiYuTrainerHooks` 工程,是独立的原生项目边界:只放课堂防护 DLL、课堂窗口修复、广播窗口菜单的 C++ 源码,不依赖 Python 代码即可编译。
+本目录对应 JiYuTrainer 上游的 `NeoJiYuTrainerHooks` 工程,是独立的原生项目边界:只放课堂防护 DLL、广播窗口菜单的 C++ 源码,不依赖 Python 代码即可编译。
 
 `Hooks.dll` 是课堂助手的可选进程内防护模块，提供五类窄接口拦截与一个广播窗口菜单：
 
@@ -10,13 +10,10 @@
 - 禁止结束进程：拒绝其它进程对本进程调用 `TerminateProcess`。
 - 监控远程命令：拦截 `CreateProcessW/A`、`WinExec` 与 `ExitWindowsEx`，在被控进程内弹出确认窗口；同一时刻只显示一个对话框，30 秒无人处理会自动按拒绝收尾。
 - 运行白名单：确认窗口的“允许全部运行”会写入主程序目录的 `JiYuKillerOpWhiteList.txt`（拿不到主程序路径时退回 DLL 同目录），下次启动自动放行。
-- 广播窗口右键菜单：在注入进程内子类化标题含“广播/演示/共享”的窗口，提供全屏、还原、置顶与关闭。
-- 课堂窗口：`NeoJiYuTrainerHooks.cpp` 在注入进程内枚举窗口，按上游 `FixWindow` 的规则取消置顶、补上标题栏与边框、把黑屏窗口挪走并隐藏，以及 `FakeFull` 的铺满屏幕与恢复，并把结果写进 `Local\JiyuGuardWindow_<pid>` 共享内存，供桌面端读取；共享内存头里的五个开关（允许置顶、隐藏黑屏、置顶、假全屏、把铺满屏幕的其它窗口一起处理）也由 DLL 读走，桌面端只负责写。
+- 广播窗口右键菜单：在注入进程内子类化标题含“广播/演示/共享”的窗口，提供全屏、还原、置顶与关闭；窗口的枚举、修复、假全屏与置顶由主程序宿主 `TrainerWorker.cpp` 执行，与上游分工一致。
 
 策略通过命名共享内存 `Local\JiyuGuardPolicy_<pid>` 传递，Python 侧见
-`NeoJiYuTrainer/System/Windows/Guard.py`；窗口记录与开关放在
-`Local\JiyuGuardWindow_<pid>`，布局见 `NeoJiYuTrainerHooks.h`，Python 侧见
-`NeoJiYuTrainer/Features/Classroom/Windows.py`。DLL 不安装驱动、不写注册表、不改系统设置，
+`NeoJiYuTrainer/System/Windows/Guard.py`。DLL 不安装驱动、不写注册表、不改系统设置，
 卸载时恢复全部钩子并释放自身。
 
 ## 注入目标与模式

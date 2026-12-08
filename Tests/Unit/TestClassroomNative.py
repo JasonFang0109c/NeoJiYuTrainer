@@ -30,7 +30,6 @@ _EXPORTED_FUNCTIONS = {
     "JiyuClassroomKill",
     "JiyuClassroomPassword",
     "JiyuClassroomReloadSettings",
-    "JiyuClassroomRepairWindows",
     "JiyuClassroomRerun",
     "JiyuClassroomRunning",
     "JiyuClassroomSetInterval",
@@ -38,10 +37,11 @@ _EXPORTED_FUNCTIONS = {
     "JiyuClassroomStop",
     "JiyuClassroomStudentPath",
     "JiyuClassroomStudentPid",
-    "JiyuClassroomTakeWindowCount",
-    "JiyuClassroomTopmost",
+    "JiyuClassroomTakeBlackScreenNotice",
+    "JiyuClassroomTakeHelpNotice",
     "JiyuClassroomUnloadNetFilter",
     "JiyuClassroomUnloadVirus",
+    "JiyuClassroomWatch",
     "JiyuTrainerInit",
     "JiyuTrainerSetHookerPath",
     "JiyuTrainerVersion",
@@ -140,10 +140,11 @@ class NativeTests(unittest.TestCase):
 
     def test_actions_forward_booleans_as_one_and_zero(self):
         self.assertTrue(Native.fake_full(True))
-        self.assertTrue(Native.topmost(False))
+        self.library.action_result = 0
+        self.assertFalse(Native.fake_full(False))
         self.assertEqual(
             self.library.calls,
-            [("JiyuClassroomFakeFull", 1), ("JiyuClassroomTopmost", 0)],
+            [("JiyuClassroomFakeFull", 1), ("JiyuClassroomFakeFull", 0)],
         )
 
     def test_kill_and_rerun_return_booleans(self):
@@ -161,17 +162,24 @@ class NativeTests(unittest.TestCase):
             ["JiyuClassroomUnloadVirus", "JiyuClassroomUnloadNetFilter"],
         )
 
-    def test_repair_and_count_use_the_native_loop(self):
-        self.assertEqual(Native.repair_windows(), 1)
-        self.assertEqual(Native.take_window_count(), 1)
+    def test_watch_starts_the_host_without_injecting(self):
+        self.assertTrue(Native.watch("D:/data", "D:/data/GuardX64.dll"))
         self.assertEqual(
             [call[0] for call in self.library.calls],
-            ["JiyuClassroomRepairWindows", "JiyuClassroomTakeWindowCount"],
+            [
+                "JiyuTrainerInit",
+                "JiyuTrainerSetHookerPath",
+                "JiyuClassroomWatch",
+            ],
         )
 
-    def test_repair_reports_missing_host(self):
-        self.library.action_result = -1
-        self.assertEqual(Native.repair_windows(), -1)
+    def test_host_notices_are_read_once(self):
+        self.assertTrue(Native.take_black_screen_notice())
+        self.assertTrue(Native.take_help_notice())
+        self.assertEqual(
+            [call[0] for call in self.library.calls],
+            ["JiyuClassroomTakeBlackScreenNotice", "JiyuClassroomTakeHelpNotice"],
+        )
 
     def test_set_interval_clamps_negative_values(self):
         self.assertTrue(Native.set_interval(4000))

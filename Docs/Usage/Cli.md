@@ -41,7 +41,6 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `remote shell` | 反弹终端 | 在学生机上建立可持续交互的命令行会话 |
 | `remote scan` | 局域网扫描 | 扫描一段地址，列出在线主机的 IP 与 MAC；`--start` / `--end` 不写时按本机地址推整个网段 |
 | `classroom student` | 启停学生端 | 按当前状态启动或结束本机极域学生端，腾出被独占的 4705 端口；也可只查看、只保存路径或只查回环端口 |
-| `classroom window` | 课堂窗口 | 列出课堂窗口，执行修复、假全屏、置顶，或保存自动看护设置 |
 | `classroom guard` | 课堂防护 | 启动/停止/查看防护，调整四个防护位与 BandAllRunOp，爆破注入端或解除 TDNetFilter |
 | `classroom password` | 破解极域的密码 | 读取学生端保存的解锁/卸载密码，必要时强制按 Knock1 解密 |
 | `names list/add/update/remove/resolve` | 设备备注 | 管理备注名；`remote` 各命令的 `-ip` 也可直接写备注名 |
@@ -60,7 +59,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 
 | 来源 | 对应功能 |
 | --- | --- |
-| `JiYuTrainer` | 课堂助手、课堂防护与广播窗口右键菜单所依据的窗口处理规则、反监视/防控制 Hook 思路、远程命令确认流程和内核强杀思路；命令行通过 `classroom window/guard/password` 使用这些能力 |
+| `JiYuTrainer` | 课堂助手、课堂防护与广播窗口右键菜单所依据的窗口处理规则、反监视/防控制 Hook 思路、远程命令确认流程和内核强杀思路；命令行通过 `classroom guard/password` 使用这些能力 |
 | `Jiyu_udp_attack` | 文本消息（`remote message`）、远程命令（`remote command`）、重启与关机（`remote device`）的报文结构 |
 | 本程序新增 | 注销（`remote device --logoff`）、蓝屏（`remote device --bluescreen`）、文件传送（`remote file`）、反弹终端（`remote shell`）、局域网扫描（`remote scan`）、课堂助手全部子命令、设备备注、日志查看/导出/删除/清空与设置修改 |
 
@@ -110,7 +109,7 @@ Windows 10/11。EXE 已包含 Python 运行时，命令行模式无需安装 Pyt
 NeoJiYuTrainer.exe <分组> <子命令> [-ip <目标地址>] [-p <目标端口>] <该页面的参数>
 ```
 
-先写分组与子命令，再跟这个页面的参数。`-ip` 只有需要目标的功能才要求，默认 UDP 端口为 `4705`；`classroom student`、`classroom window/guard/password`、`names`、`logs` 与 `settings` 不面向远端目标。`-ip` 除地址外也可以写“设备备注”里的备注名，程序在分发前自动换成地址。无参数启动会打开 GUI，带 `-h`、`--version` 或其他参数时运行 CLI；GUI 的启动与操作见 [GUI 模式使用说明](Gui.md)。
+先写分组与子命令，再跟这个页面的参数。`-ip` 只有需要目标的功能才要求，默认 UDP 端口为 `4705`；`classroom student`、`classroom guard/password`、`names`、`logs` 与 `settings` 不面向远端目标。`-ip` 除地址外也可以写“设备备注”里的备注名，程序在分发前自动换成地址。无参数启动会打开 GUI，带 `-h`、`--version` 或其他参数时运行 CLI；GUI 的启动与操作见 [GUI 模式使用说明](Gui.md)。
 
 在命令提示符（cmd）中可直接运行：
 
@@ -141,7 +140,6 @@ start /wait NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Hello"
 | 子命令 | 例子 |
 | --- | --- |
 | `classroom student` | `classroom student --list`、`classroom student --path`、`classroom student --start` |
-| `classroom window` | `classroom window --list`、`classroom window --repair`、`classroom window --fake-full` |
 | `classroom guard` | `classroom guard --start`、`classroom guard --status`、`classroom guard --block-terminate on` |
 | `classroom password` | `classroom password`、`classroom password --force-knock` |
 | `names` | `names list`、`names add 讲台机 192.168.1.10`、`names resolve 讲台机` |
@@ -253,26 +251,6 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--no-guardian` | 开关 | 关 | 结束后不等待复查，直接返回；默认为停留 2 秒确认没有被守护服务重新拉起 |
 
 在交互终端里结束学生端时，如果课堂防护已经接管，会先问是否使用注入端爆破；如果驱动服务正在运行，会再问是否允许内核驱动强杀。非交互环境（管道、脚本）不提问，默认允许这两条路径，以免命令卡在输入上。
-
-### classroom window（课堂窗口）
-
-不带动作时列出已识别的课堂窗口。一次性动作需要课堂防护 DLL：程序优先连接已注入的 DLL，没有注入时临时注入，执行完再按归属决定是否卸载。
-
-| 参数 | 类型 | 默认值 | 用途与说明 |
-| --- | --- | --- | --- |
-| `--list` | 开关 | 关 | 列出课堂窗口（默认动作） |
-| `--repair` | 开关 | 关 | 立即修复课堂窗口位置与样式 |
-| `--fake-full` | 开关 | — | 开启广播窗口假全屏 |
-| `--no-fake-full` | 开关 | — | 还原假全屏 |
-| `--topmost` / `--no-topmost` | 开关 | — | 置顶/取消置顶广播窗口 |
-| `--auto-repair on/off` | 选项 | 不改 | 自动看护开关 |
-| `--interval N` | 整数秒 | 不改 | 自动看护间隔 |
-| `--allow-top on/off` | 选项 | 不改 | 是否允许广播窗口置顶 |
-| `--include-fullscreen on/off` | 选项 | 不改 | 是否一并处理全屏窗口 |
-| `--hide-black on/off` | 选项 | 不改 | 是否隐藏黑屏窗口 |
-| `--json` | 开关 | 关 | 以 JSON 输出结果 |
-
-动作互斥；只给设置项（如 `--auto-repair on`）时不需要注入 DLL，直接保存并回显当前设置。
 
 ### classroom guard（课堂防护）
 

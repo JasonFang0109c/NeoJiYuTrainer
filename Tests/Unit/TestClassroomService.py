@@ -2,11 +2,9 @@
 
 import pathlib
 import unittest
-from unittest import mock
 from unittest.mock import patch
 
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
-import NeoJiYuTrainer.Features.Classroom.Windows as windows
 import NeoJiYuTrainer.Features.Settings.Data as settings_data
 import NeoJiYuTrainer.Features.Settings.Service as settings_service
 from NeoJiYuTrainer.Features.Classroom.Data import (
@@ -30,20 +28,6 @@ def _record(pid=17600, genuine=True):
         "path": "C:/Program Files/mythware/StudentMain.exe",
         "genuine": genuine,
         "creation": 1,
-    }
-
-
-def _window(hwnd=11, kind=windows.KIND_BROADCAST):
-    """构造一条课堂窗口记录。"""
-    return {
-        "hwnd": hwnd,
-        "title": "屏幕广播",
-        "kind": kind,
-        "pid": 17600,
-        "visible": True,
-        "fullscreen": True,
-        "topmost": True,
-        "sizable": False,
     }
 
 
@@ -80,7 +64,7 @@ class ClassroomServiceTests(OfflineCase):
                 "auto_repair": True,
                 "interval": DEFAULT_INTERVAL,
                 "allow_top": False,
-                "include_fullscreen": True,
+                "include_fullscreen": False,
                 "hide_black_screen": True,
                 "guard_flags": classroom.DEFAULT_GUARD_FLAGS,
                 "hide_control_window": True,
@@ -171,173 +155,20 @@ class ClassroomServiceTests(OfflineCase):
         self.assertEqual(classroom.student_pid([_record(9, False)]), 9)
         self.assertEqual(classroom.student_pid([]), 0)
 
-    def test_snapshot_reports_state_without_injection(self):
+    def test_fake_full_requires_the_host_to_accept_the_lock(self):
         with (
-            patch.object(classroom, "find_student_processes", return_value=[_record()]),
-            patch.object(windows, "available", return_value=True),
-        ):
-            snapshot = classroom.snapshot(self.data_dir)
-        self.assertTrue(snapshot["supported"])
-        self.assertFalse(snapshot["injected"])
-        self.assertTrue(snapshot["student_running"])
-        self.assertEqual(snapshot["student_pid"], 17600)
-        self.assertEqual(snapshot["windows"], [])
-        self.assertTrue(snapshot["options"]["auto_repair"])
-
-    def test_snapshot_reads_windows_from_the_dll(self):
-        session = mock.Mock()
-        session.pid = 17600
-        classroom.set_window_session(session)
-        self.addCleanup(classroom.set_window_session, None)
-        with (
-            patch.object(classroom, "find_student_processes", return_value=[_record()]),
-            patch.object(
-                windows, "dll_snapshot", return_value=[_window()]
-            ) as snapshot_windows,
-        ):
-            snapshot = classroom.snapshot(self.data_dir)
-        self.assertTrue(snapshot["injected"])
-        self.assertEqual(snapshot["windows"], [_window()])
-        args = snapshot_windows.call_args.args
-        self.assertEqual(args[0], session)
-        self.assertEqual(args[1], 17600)
-        self.assertEqual(args[2:], (False, True, True))
-
-    def test_repair_requires_injection(self):
-        with (
-            patch.object(classroom, "student_pid", return_value=17600),
-            self.assertRaisesRegex(RuntimeError, "启用防护"),
-        ):
-            classroom.repair(self.data_dir)
-
-    def test_repair_without_student_reports(self):
-        with (
-            patch.object(classroom, "student_pid", return_value=0),
-            self.assertRaisesRegex(RuntimeError, "学生端"),
-        ):
-            classroom.repair(self.data_dir)
-
-    def test_auto_tick_respects_switch(self):
-        classroom.save_option(SETTINGS_AUTO_REPAIR, False, self.data_dir)
-        with patch.object(classroom, "repair") as repair:
-            self.assertEqual(
-                classroom.auto_tick(self.data_dir), {"repaired": 0, "enabled": False}
-            )
-        repair.assert_not_called()
-
-    def test_auto_tick_skips_without_injection(self):
-        classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
-        with (
-            patch.object(classroom, "_session_for", return_value=None),
-            patch.object(classroom.Native, "take_window_count") as take,
-        ):
-            self.assertEqual(
-                classroom.auto_tick(self.data_dir), {"repaired": 0, "enabled": True}
-            )
-        take.assert_not_called()
-
-    def test_auto_tick_reports_the_native_counter(self):
-        classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
-        with (
-            patch.object(classroom, "_session_for", return_value=object()),
-            patch.object(classroom.Native, "take_window_count", return_value=2),
-            patch.object(classroom, "collect", return_value=[_window()]) as collect,
-        ):
-            result = classroom.auto_tick(self.data_dir)
-        self.assertEqual(result, {"repaired": 2, "enabled": True})
-        # 自动看护默认不采集窗口，避免每次轮询都在目标进程创建远程线程。
-        collect.assert_not_called()
-
-    def test_auto_tick_passes_student_pid_to_collect(self):
-        classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
-        options = classroom.load_options(self.data_dir)
-        with (
-            patch.object(classroom, "student_pid", return_value=17600),
-            patch.object(classroom, "_session_for", return_value=object()),
-            patch.object(classroom.Native, "take_window_count", return_value=0),
-            patch.object(classroom, "collect", return_value=[_window()]) as collect,
-        ):
-            result = classroom.auto_tick(self.data_dir, include_windows=True)
-        collect.assert_called_once_with(17600, options, mock.ANY)
-        self.assertEqual(result["student_pid"], 17600)
-        self.assertEqual(len(result["windows"]), 1)
-
-    def test_repair_uses_the_native_loop(self):
-        session = mock.Mock()
-        session.pid = 17600
-        classroom.set_window_session(session)
-        self.addCleanup(classroom.set_window_session, None)
-        with (
-            patch.object(classroom, "student_pid", return_value=17600),
-            patch.object(classroom.Native, "repair_windows", return_value=3) as repair,
-            patch.object(windows, "dll_repair") as fallback,
-            patch.object(windows, "dll_snapshot", return_value=[_window()]) as snapshot,
-        ):
-            result = classroom.repair(self.data_dir)
-        repair.assert_called_once()
-        fallback.assert_not_called()
-        snapshot.assert_called_once()
-        self.assertEqual(result["repaired"], 3)
-
-    def test_repair_falls_back_to_the_dll(self):
-        session = mock.Mock()
-        session.pid = 17600
-        classroom.set_window_session(session)
-        self.addCleanup(classroom.set_window_session, None)
-        with (
-            patch.object(classroom, "student_pid", return_value=17600),
-            patch.object(classroom.Native, "repair_windows", return_value=-1),
-            patch.object(windows, "dll_repair", return_value=2) as fallback,
-            patch.object(windows, "dll_snapshot", return_value=[_window()]),
-        ):
-            result = classroom.repair(self.data_dir)
-        fallback.assert_called_once()
-        self.assertEqual(result["repaired"], 2)
-
-    def test_collect_is_empty_without_session(self):
-        session = mock.Mock()
-        session.pid = 999
-        classroom.set_window_session(session)
-        self.addCleanup(classroom.set_window_session, None)
-        options = {
-            "allow_top": False,
-            "hide_black_screen": True,
-            "include_fullscreen": True,
-        }
-        with patch.object(windows, "dll_snapshot") as snapshot:
-            result = classroom.collect(17600, options)
-        snapshot.assert_not_called()
-        self.assertEqual(result, [])
-
-    def test_set_topmost_and_fake_full_use_the_dll(self):
-        session = mock.Mock()
-        session.pid = 17600
-        classroom.set_window_session(session)
-        self.addCleanup(classroom.set_window_session, None)
-        with (
-            patch.object(classroom, "student_pid", return_value=17600),
-            patch.object(windows, "dll_set_topmost", return_value=1) as topmost,
-            patch.object(windows, "dll_set_fake_full", return_value=1) as fake,
-            patch.object(windows, "dll_snapshot", return_value=[]),
-        ):
-            classroom.set_topmost(True, self.data_dir)
-            classroom.toggle_fake_full(True, self.data_dir)
-        topmost.assert_called_once()
-        fake.assert_called_once()
-        self.assertEqual(topmost.call_args.args[2], True)
-        self.assertEqual(topmost.call_args.args[3:], (False, True, True))
-
-    def test_window_actions_require_injection(self):
-        with (
-            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "fake_full", return_value=False),
             self.assertRaises(RuntimeError),
         ):
             classroom.toggle_fake_full(True, self.data_dir)
         with (
-            patch.object(classroom, "student_pid", return_value=17600),
-            self.assertRaises(RuntimeError),
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "fake_full", return_value=True),
         ):
-            classroom.set_topmost(True, self.data_dir)
+            self.assertEqual(
+                classroom.toggle_fake_full(True, self.data_dir), {"enabled": True}
+            )
 
     def test_read_password_uses_the_native_layer(self):
         with (
@@ -450,7 +281,7 @@ class ClassroomServiceTests(OfflineCase):
         self.assertIn("[JTSettings]", text)
         self.assertIn("CKInterval=5000", text)
         self.assertIn("Interval=5", text)
-        self.assertIn("AutoIncludeFullWindow=TRUE", text)
+        self.assertIn("AutoIncludeFullWindow=FALSE", text)
 
     def test_guard_status_reports_not_loaded_when_module_missing(self):
         with (

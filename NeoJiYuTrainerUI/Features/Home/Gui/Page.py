@@ -110,12 +110,6 @@ SECTIONS = (
                 "结束或启动本机极域学生端，处理被它独占的 4705 端口",
             ),
             (
-                "classroom",
-                FIF.SCROLL,
-                "课堂窗口",
-                "把极域广播窗口恢复成可移动的窗口，支持假全屏与置顶",
-            ),
-            (
                 "classroomguard",
                 FIF.CERTIFICATE,
                 "课堂防护",

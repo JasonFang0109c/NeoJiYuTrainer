@@ -46,10 +46,13 @@ __declspec(dllexport) int __stdcall JiyuHotkeyRegister(int id, unsigned int modi
                                                        unsigned int key);
 __declspec(dllexport) int __stdcall JiyuHotkeyUnregister(int id);
 __declspec(dllexport) int __stdcall JiyuHotkeyTake(void);
-__declspec(dllexport) int __stdcall JiyuClassroomRepairWindows(void);
+// 只启动上游那套窗口扫描/修复，不自动注入 Hook DLL；Python 仍用自己的
+// 注入方式管理课堂防护。窗口修复因此不再依赖课堂防护是否开启。
+__declspec(dllexport) int __stdcall JiyuClassroomWatch(void);
+// 取走并清空“第一次隐藏黑屏窗口”与“右键菜单请求帮助”的通知。
+__declspec(dllexport) int __stdcall JiyuClassroomTakeBlackScreenNotice(void);
+__declspec(dllexport) int __stdcall JiyuClassroomTakeHelpNotice(void);
 __declspec(dllexport) int __stdcall JiyuClassroomSetInterval(int ms);
-__declspec(dllexport) int __stdcall JiyuClassroomTakeWindowCount(void);
-__declspec(dllexport) int __stdcall JiyuClassroomTopmost(int enable);
 __declspec(dllexport) int __stdcall JiyuClassroomStudentPath(const wchar_t* fullPath);
 __declspec(dllexport) int __stdcall JiyuClassroomUnloadVirus(void);
 __declspec(dllexport) int __stdcall JiyuClassroomUnloadNetFilter(void);
