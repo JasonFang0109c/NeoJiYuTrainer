@@ -1,5 +1,7 @@
 """学生端进程的命令行参数与交互输出。"""
 
+import sys
+
 from NeoJiYuTrainer.Features.Student.Service import (
     find_student_executable,
     find_student_processes,
@@ -120,10 +122,43 @@ def _start_student(arguments):
     return 0
 
 
+def _interactive_choice(question, default=True):
+    """终端里询问是/否；非交互环境直接返回默认值，避免脚本被输入卡住。"""
+    stream = sys.stdin
+    if stream is None or not getattr(stream, "isatty", lambda: False)():
+        return default
+    try:
+        answer = input(question + (" [Y/n] " if default else " [y/N] ")).strip().lower()
+    except EOFError, OSError:
+        return default
+    if not answer:
+        return default
+    return answer in ("y", "yes", "1", "true", "是")
+
+
 def _stop_student(pids, guardian=True):
-    """结束学生端，返回退出码。"""
+    """结束学生端，返回退出码；交互终端里按上游先确认爆破与驱动。"""
     log = cli_log.LOG
-    results = stop_student_processes(pids, guardian=guardian)
+    allow_blast = True
+    allow_driver = True
+    if getattr(sys.stdin, "isatty", lambda: False)():
+        from NeoJiYuTrainer.Features.Classroom import Service as classroom
+        from NeoJiYuTrainer.System.Windows.DriverLoader import driver_ready
+
+        if classroom.guard_status().get("loaded"):
+            allow_blast = _interactive_choice(
+                "课堂防护已经接管学生端，是否使用注入端爆破结束？", True
+            )
+        if driver_ready():
+            allow_driver = _interactive_choice(
+                "普通结束被拒绝时，是否允许使用内核驱动强杀？", False
+            )
+    results = stop_student_processes(
+        pids,
+        guardian=guardian,
+        allow_blast=allow_blast,
+        allow_driver=allow_driver,
+    )
     for item in results:
         if item.get("respawned"):
             print("[-] %s" % item["output"])

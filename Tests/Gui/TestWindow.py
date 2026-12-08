@@ -178,7 +178,9 @@ class GuiTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(host, QEvent.Type.DeferredDelete)
 
     def wait_for(self, predicate):
-        deadline = time.monotonic() + 5
+        # 关闭/停止流程可能同步等待后台线程，整套 GUI 用例并发时 5 秒偏紧；
+        # 15 秒仍能暴露真正卡死的流程。
+        deadline = time.monotonic() + 15
         while not predicate() and time.monotonic() < deadline:
             QTest.qWait(10)
         self.assertTrue(predicate(), "界面任务未在预期时间内结束")

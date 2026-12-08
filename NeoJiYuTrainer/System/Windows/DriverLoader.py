@@ -158,6 +158,16 @@ def available(sys_path: Path | None = None) -> bool:
     return sys.platform == "win32" and Path(sys_path or default_driver_path()).is_file()
 
 
+def driver_ready() -> bool:
+    """驱动服务是否已经安装并运行，可直接接收强杀 IOCTL。"""
+    if not available():
+        return False
+    try:
+        return DriverSession().service_state() == "running"
+    except OSError:
+        return False
+
+
 def windows_driver_policy():
     """读取 Windows Driver Policy 的状态。
 

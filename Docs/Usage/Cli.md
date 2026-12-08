@@ -93,7 +93,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 
 Windows 10/11。EXE 已包含 Python 运行时，命令行模式无需安装 Python 或 PySide6；只有从源码运行 CLI 时才需要 Python 3.14，在项目根目录执行 `python -m NeoJiYuTrainer ...` 即可。
 
-启动时与图形界面一样尝试启用 `SeDebugPrivilege`、`SeShutdownPrivilege` 与 `SeLoadDriverPrivilege`；普通权限下未全部启用属正常情况，只写一条 `INFO` 日志并在需要时改走 UAC 助手。安装/启动 JiyuGuard 内核驱动仍需要管理员权限。
+启动时与图形界面一样尝试启用 `SeDebugPrivilege`、`SeShutdownPrivilege` 与 `SeLoadDriverPrivilege`；普通权限下未全部启用属正常情况，只写一条 `INFO` 日志；需要管理员权限的命令会明确失败并提示提升权限。安装/启动 JiyuGuard 内核驱动仍需要管理员权限。
 
 以下示例默认在保存 `NeoJiYuTrainer.exe` 的目录中执行 PowerShell。PowerShell 需要 `.\` 前缀；命令提示符（cmd）可直接写 `NeoJiYuTrainer.exe`。
 
@@ -251,6 +251,8 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--ports` | 开关 | 关 | 只打印学生端在 `127.0.0.1` 上监听的端口，不做任何改动 |
 | `--pid PID` | 整数 | 无 | 只结束指定进程，可重复 |
 | `--no-guardian` | 开关 | 关 | 结束后不等待复查，直接返回；默认为停留 2 秒确认没有被守护服务重新拉起 |
+
+在交互终端里结束学生端时，如果课堂防护已经接管，会先问是否使用注入端爆破；如果驱动服务正在运行，会再问是否允许内核驱动强杀。非交互环境（管道、脚本）不提问，默认允许这两条路径，以免命令卡在输入上。
 
 ### classroom window（课堂窗口）
 
