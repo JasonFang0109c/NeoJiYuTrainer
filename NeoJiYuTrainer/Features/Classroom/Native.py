@@ -14,6 +14,7 @@ import ctypes
 import sys
 from pathlib import Path
 
+from NeoJiYuTrainer.Shared.NativeLoader import LibraryProxy
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "rerun",
     "running",
     "set_hooker_path",
+    "set_student_path",
     "start",
     "stop",
     "topmost",
@@ -122,7 +124,7 @@ def _load():
             return None
         name = _dll_name()
         try:
-            library = ctypes.WinDLL(str(resource_path("Native", name)))
+            library = LibraryProxy(ctypes.WinDLL(str(resource_path("Native", name))))
         except OSError as error:
             _LOAD_FAILED = "缺少原生课堂助手 %s：%s" % (name, error)
             return None
@@ -147,7 +149,11 @@ def missing_message() -> str:
 
 
 def version() -> str:
-    """DLL 的版本字符串，不可用时为空串。"""
+    """DLL 的版本字符串，不可用时为空串。
+
+    仅测试/外部兼容：产品代码不调用；保留该包装，避免仓库外脚本 import
+    时失效。
+    """
     library = _load()
     if library is None:
         return ""
@@ -255,7 +261,11 @@ def kill() -> bool:
 
 
 def rerun() -> bool:
-    """重新拉起学生端。"""
+    """重新拉起学生端。
+
+    仅测试/外部兼容：产品走 ``Student.Service.start_student_process``；
+    保留该包装，避免仓库外脚本 import 时失效。
+    """
     library = _load()
     if library is None:
         return False
@@ -307,7 +317,11 @@ def topmost(enable: bool) -> bool:
 
 
 def set_student_path(full_path) -> bool:
-    """手工指定学生端位置，对应上游 ``AppointStudentMainLocation``。"""
+    """手工指定学生端位置，对应上游 ``AppointStudentMainLocation``。
+
+    仅测试/外部兼容：产品代码不调用；保留该包装，避免仓库外脚本 import
+    时失效。
+    """
     library = _load()
     if library is None or not full_path:
         return False
@@ -315,7 +329,11 @@ def set_student_path(full_path) -> bool:
 
 
 def unload_virus() -> bool:
-    """强制卸载已经注入学生端的 Hook DLL。"""
+    """强制卸载已经注入学生端的 Hook DLL。
+
+    仅测试/外部兼容：产品代码不调用；保留该包装，避免仓库外脚本 import
+    时失效。
+    """
     library = _load()
     if library is None:
         return False

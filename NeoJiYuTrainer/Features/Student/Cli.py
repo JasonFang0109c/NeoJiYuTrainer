@@ -3,6 +3,7 @@
 from NeoJiYuTrainer.Features.Student.Service import (
     find_student_executable,
     find_student_processes,
+    operable_student_processes,
     save_executable,
     start_student_process,
     stop_student_processes,
@@ -223,7 +224,7 @@ def run_student_command(arguments):
         print("结束指定的 %d 个学生端进程" % len(arguments.pid))
         return _stop_student(arguments.pid, guardian)
     # 只有按当前状态决定方向时才需要枚举进程，其余分支不必重复查询。
-    processes = find_student_processes()
+    processes = operable_student_processes()
     if processes:
         print("检测到 %d 个学生端进程，按当前状态执行结束" % len(processes))
         _print_student_list(processes)

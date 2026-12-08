@@ -42,6 +42,9 @@ namespace
     volatile LONG g_is_gb_founded = 0;
     HWND g_fake_desktop = nullptr;
     bool g_installed = false;
+    // 助手进程只装上游 VirusModeMaster 的钩子子集，不启动状态窗、菜单、
+    // 看门狗、伪桌面等学生端专用子系统。
+    bool g_helper_mode = false;
     HMODULE g_module = nullptr;
     DWORD g_current_pid = 0;
 
@@ -2002,7 +2005,7 @@ namespace
     // 这里刻意不拉起主程序：GetModuleFileNameW(nullptr) 拿到的是被注入进程
     // （StudentMain.exe）的路径，不是主程序路径，猜出来只会拉起错的目标。拉起主程序
     // 加 -r2 由 Python 侧在判定失联时完成，DLL 只提供"被要求自杀"的能力。
-    void BoomProcess()
+    void BoomProcess(UINT exit_code = 0)
     {
         if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd))
         {
@@ -2021,7 +2024,7 @@ namespace
             }
         }
         PostQuitMessage(0);
-        ExitProcess(0);
+        ExitProcess(exit_code);
     }
 
     void SlideGuardWindowOut(HWND window)
@@ -3403,17 +3406,19 @@ namespace
             SetLastError(ERROR_ACCESS_DENIED);
             return nullptr;
         }
+        // 线程级钩子（thread != 0）按文档应传 NULL；全局钩子才传本 DLL 模块。
+        HINSTANCE hook_module = thread == 0 ? g_module : nullptr;
         if (hook == WH_KEYBOARD_LL)
         {
             g_saved_keyboard_proc = procedure;
             g_keyboard_hook =
                 wide ? (TrueSetWindowsHookExW
                             ? TrueSetWindowsHookExW(hook, GuardLowLevelKeyboardProc,
-                                                    module, thread)
+                                                    hook_module, thread)
                             : nullptr)
                      : (TrueSetWindowsHookExA
                             ? TrueSetWindowsHookExA(hook, GuardLowLevelKeyboardProc,
-                                                    module, thread)
+                                                    hook_module, thread)
                             : nullptr);
             return reinterpret_cast<HHOOK>(kPseudoKeyboardHook);
         }
@@ -3423,11 +3428,11 @@ namespace
             g_mouse_hook =
                 wide ? (TrueSetWindowsHookExW
                             ? TrueSetWindowsHookExW(hook, GuardLowLevelMouseProc,
-                                                    module, thread)
+                                                    hook_module, thread)
                             : nullptr)
                      : (TrueSetWindowsHookExA
                             ? TrueSetWindowsHookExA(hook, GuardLowLevelMouseProc,
-                                                    module, thread)
+                                                    hook_module, thread)
                             : nullptr);
             return reinterpret_cast<HHOOK>(kPseudoMouseHook);
         }
@@ -3490,23 +3495,25 @@ namespace
         const ULONG_PTR value = reinterpret_cast<ULONG_PTR>(hook);
         if (value == kPseudoMouseHook)
         {
+            BOOL result = TRUE;
             if (g_mouse_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
             {
-                TrueUnhookWindowsHookEx(g_mouse_hook);
+                result = TrueUnhookWindowsHookEx(g_mouse_hook);
             }
             g_mouse_hook = nullptr;
             g_saved_mouse_proc = nullptr;
-            return TRUE;
+            return result;
         }
         if (value == kPseudoKeyboardHook)
         {
+            BOOL result = TRUE;
             if (g_keyboard_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
             {
-                TrueUnhookWindowsHookEx(g_keyboard_hook);
+                result = TrueUnhookWindowsHookEx(g_keyboard_hook);
             }
             g_keyboard_hook = nullptr;
             g_saved_keyboard_proc = nullptr;
-            return TRUE;
+            return result;
         }
         return TrueUnhookWindowsHookEx ? TrueUnhookWindowsHookEx(hook) : FALSE;
     }
@@ -3749,6 +3756,30 @@ namespace
         }
 
         bool ok = true;
+        if (g_helper_mode)
+        {
+            // 上游 VirusModeMaster：助手只安装关机、进程启动与输入钩子，
+            // 不碰窗口/屏幕/设备/进程结束等学生端专用防护。
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW),
+                         reinterpret_cast<PVOID>(HookSetWindowsHookExW), 1ull << 4) &&
+                 ok;
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExA),
+                         reinterpret_cast<PVOID>(HookSetWindowsHookExA), 1ull << 5) &&
+                 ok;
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateProcessW),
+                         reinterpret_cast<PVOID>(HookCreateProcessW), 1ull << 11) &&
+                 ok;
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateProcessA),
+                         reinterpret_cast<PVOID>(HookCreateProcessA), 1ull << 12) &&
+                 ok;
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueWinExec),
+                         reinterpret_cast<PVOID>(HookWinExec), 1ull << 13) &&
+                 ok;
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueExitWindowsEx),
+                         reinterpret_cast<PVOID>(HookExitWindowsEx), 1ull << 28) &&
+                 ok;
+            return ok;
+        }
         ok = HookOne(reinterpret_cast<PVOID*>(&TrueGetDesktopWindow),
                      reinterpret_cast<PVOID>(HookGetDesktopWindow), 1ull << 0) &&
              ok;
@@ -4030,19 +4061,37 @@ extern "C" __declspec(dllexport) const char* JiyuGuardVersion()
     return "1.3.0";
 }
 
-// 上游 DllMain 的自检：宿主必须是 StudentMain.exe，且同目录有
+// 上游 DllMain 的自检：宿主必须是极域主程序或它加载的助手进程，且同目录有
 // LibTDMaster.dll，否则回 hkb:wtf 并把 PID 拉黑。本项目改成在 Install 时检查，
 // 返回 -2 让 Python 记下这个 PID，下一次不再选它；消息通道可用时同时通知宿主。
 bool IsExpectedStudentTarget()
 {
+    static const wchar_t* const kTargetNames[] = {
+        L"StudentMain.exe", L"StudentMain64.exe", L"MasterHelper.exe",
+        L"ProcHelper64.exe"};
     wchar_t path[MAX_PATH] = {};
     if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0)
     {
         return false;
     }
     wchar_t* name = wcsrchr(path, L'\\');
-    if (name == nullptr || (_wcsicmp(name + 1, L"StudentMain.exe") != 0 &&
-                            _wcsicmp(name + 1, L"StudentMain64.exe") != 0))
+    if (name == nullptr)
+    {
+        return false;
+    }
+    bool matched = false;
+    g_helper_mode = false;
+    for (const wchar_t* expected : kTargetNames)
+    {
+        if (_wcsicmp(name + 1, expected) == 0)
+        {
+            matched = true;
+            g_helper_mode = _wcsicmp(expected, L"StudentMain.exe") != 0 &&
+                            _wcsicmp(expected, L"StudentMain64.exe") != 0;
+            break;
+        }
+    }
+    if (!matched)
     {
         return false;
     }
@@ -4061,14 +4110,20 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     {
         ReadPolicy();
         LoadWhitelist();
-        SendHostMessage(L"hkb:succ");
+        if (!g_helper_mode)
+        {
+            SendHostMessage(L"hkb:succ");
+        }
         return TRUE;
     }
     if (!IsExpectedStudentTarget())
     {
-        const std::wstring reject =
-            L"hkb:wtf:" + std::to_wstring(GetCurrentProcessId());
-        SendHostMessage(reject.c_str());
+        if (!g_helper_mode)
+        {
+            const std::wstring reject =
+                L"hkb:wtf:" + std::to_wstring(GetCurrentProcessId());
+            SendHostMessage(reject.c_str());
+        }
         return -2;
     }
     g_current_pid = GetCurrentProcessId();
@@ -4076,13 +4131,19 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     ReadPolicy();
     LoadWhitelist();
     EnsureRemoteChannel();
-    g_fake_desktop = CreateFakeDesktop();
-    OpenProtectedDeviceHandles();
-    EnsureHeartbeat();
+    if (!g_helper_mode)
+    {
+        g_fake_desktop = CreateFakeDesktop();
+        OpenProtectedDeviceHandles();
+        EnsureHeartbeat();
+    }
     StartConfirmThread();
-    StartGuardWindow();
-    g_scan_stop = 0;
-    g_scan_thread = CreateThread(nullptr, 0, WindowScanThread, nullptr, 0, nullptr);
+    if (!g_helper_mode)
+    {
+        StartGuardWindow();
+        g_scan_stop = 0;
+        g_scan_thread = CreateThread(nullptr, 0, WindowScanThread, nullptr, 0, nullptr);
+    }
     g_installed = HookAll();
     if (!g_installed)
     {
@@ -4108,17 +4169,26 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
         return FALSE;
     }
     // 右键菜单与防护同生命周期：guard 已注入学生端时才能安全子类化窗口。
-    StartGuardMenu();
+    if (!g_helper_mode)
+    {
+        StartGuardMenu();
+        SendHostMessage(L"hkb:succ");
+    }
     GuardLog(L"防护已安装");
-    SendHostMessage(L"hkb:succ");
     return TRUE;
 }
 
 extern "C" __declspec(dllexport) void JiyuGuardUninstall()
 {
+    const bool was_installed = g_installed;
     g_installed = false;
     GuardLog(L"防护已卸载");
-    SendHostMessage(L"hkb:quit");
+    // 助手卸载不能通知学生端宿主，否则会把 _StudentMainControlled 清掉；
+    // 注入失败回滚时 was_installed 为假，也不能发 quit。
+    if (was_installed && !g_helper_mode)
+    {
+        SendHostMessage(L"hkb:quit");
+    }
     if (g_scan_thread != nullptr)
     {
         InterlockedExchange(&g_scan_stop, 1);
@@ -4131,6 +4201,21 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall()
     StopGuardMenu();
     UnhookAll();
     CloseProtectedDeviceHandles();
+    // LibTDMaster 的锁键钩子指向本 DLL 的回调；卸载前必须由这里主动解除，
+    // 否则 FreeLibrary 后下一次输入事件会跳到已释放的代码。
+    if (g_keyboard_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
+    {
+        TrueUnhookWindowsHookEx(g_keyboard_hook);
+    }
+    if (g_mouse_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
+    {
+        TrueUnhookWindowsHookEx(g_mouse_hook);
+    }
+    g_keyboard_hook = nullptr;
+    g_mouse_hook = nullptr;
+    g_saved_keyboard_proc = nullptr;
+    g_saved_mouse_proc = nullptr;
+    UnlockKeyboardWithLibTDMaster();
     CloseRemoteChannel();
     CloseHeartbeat();
     if (g_fake_desktop != nullptr)
@@ -4156,45 +4241,23 @@ extern "C" __declspec(dllexport) void JiyuGuardRefresh()
     LoadWhitelist();
 }
 
-// 仅供本机自测夹具使用：没有共享内存时也能切换策略位。
-extern "C" __declspec(dllexport) void JiyuGuardSetPolicy(unsigned int flags)
-{
-    InterlockedExchange(&g_flags, static_cast<LONG>(flags));
-}
-
-extern "C" __declspec(dllexport) unsigned int JiyuGuardGetPolicy()
-{
-    return static_cast<unsigned int>(g_flags);
-}
-
-extern "C" __declspec(dllexport) unsigned int JiyuGuardHookMask()
-{
-    return static_cast<unsigned int>(g_hooked & 0xFFFFFFFFull);
-}
-
-// 看门狗心跳当前计数：Python 轮询这个值是否变化，也供自测夹具直接读取。
-extern "C" __declspec(dllexport) unsigned int JiyuGuardHeartbeat()
-{
-    if (!EnsureHeartbeat())
-    {
-        return static_cast<unsigned int>(
-            InterlockedCompareExchange(&g_guard_wd_count, 0, 0));
-    }
-    return g_heartbeat->counter;
-}
-
 // 被要求自杀时等价上游 VBoom：先拆状态窗口再 ExitProcess。
 // 拉起主程序 -r2 由 Python 侧负责，见 BoomProcess 的注释。
 // 返回 1 表示已发起自杀（函数不会返回），返回 0 表示 forceKill /
 // autoForceKill 两个扩展位都没打开，因此按未启用处理、不动宿主进程。
 extern "C" __declspec(dllexport) int JiyuGuardBoom()
 {
+    if (g_helper_mode)
+    {
+        // 助手进程只卸载 DLL，不能把教师的 MasterHelper/ProcHelper64 杀掉。
+        return 0;
+    }
     if (!HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL) &&
         !HasReservedFlag(JIYU_GUARD_RESERVED_AUTO_FORCE_KILL))
     {
         return 0;
     }
-    BoomProcess();
+    BoomProcess(1);
     return 1;
 }
 

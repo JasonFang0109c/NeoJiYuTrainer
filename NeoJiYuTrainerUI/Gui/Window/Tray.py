@@ -32,7 +32,15 @@ class TrayService:
             window.logs.debug("系统托盘", "关闭行为为直接退出，未创建托盘图标")
             return
         if not QSystemTrayIcon.isSystemTrayAvailable():
-            window.logs.warning("系统托盘", "系统托盘不可用，关闭窗口将直接退出")
+            # 托盘不可用时不能保留“关闭到托盘”的行为，否则窗口隐藏后没有
+            # 恢复入口；自动退回直接退出，并在设置页说明原因。
+            window.enable_tray = False
+            window.close_behavior = CLOSE_BEHAVIOR_QUIT
+            window.logs.warning("系统托盘", "系统托盘不可用，关闭行为已退回直接退出")
+            pages = getattr(window, "pages", None) or {}
+            if "settings" in pages:
+                pages["settings"].set_close_behavior(CLOSE_BEHAVIOR_QUIT)
+                pages["settings"].set_tray_available(False)
             return
 
         window.tray_icon = QSystemTrayIcon(window.windowIcon(), window)
@@ -95,8 +103,9 @@ class TrayService:
             return False
         if not QSystemTrayIcon.isSystemTrayAvailable():
             window.logs.warning(
-                "系统托盘", "托盘已不可用，取消隐藏窗口", "否则窗口将没有恢复入口"
+                "系统托盘", "托盘已不可用，取消隐藏窗口", "关闭行为已退回直接退出"
             )
+            window._apply_tray_setting(False)
             return False
         window.tray_icon.show()
         # 真实桌面上 show() 之后图标可能仍在溢出区；只要系统托盘本身可用就

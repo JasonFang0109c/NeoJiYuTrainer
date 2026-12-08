@@ -452,6 +452,8 @@ def main(notice=None, skip_single_instance=False):
     # 遮罩在窗口显示前创建：它会自动跟随父窗口尺寸并置顶，
     # 界面搭建期间的半成品布局不会露出来。
     splash = create_splash(window)
+    # 后台安装驱动时遮罩要显示“正在安装驱动”，主窗口需要拿到遮罩对象。
+    window.splash = splash
     window.show()
     if splash is not None:
         splash.start()

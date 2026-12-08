@@ -230,11 +230,13 @@ def _guard_command(arguments, data_dir):
     if (flags_given or option_changed) and not terminal:
         status = classroom.guard_status()
         if status.get("loaded"):
-            session = classroom.attach_guard(status.get("pid"), data_dir)
+            sessions = classroom.attach_guard_sessions(data_dir)
             try:
-                session.update(flags, classroom.guard_extend(data_dir))
+                for session in sessions:
+                    session.update(flags, classroom.guard_extend(data_dir))
             finally:
-                session.detach()
+                for session in sessions:
+                    session.detach()
     if arguments.unload_netfilter:
         result = classroom.uninstall_net_filter()
         if arguments.json:
@@ -243,11 +245,24 @@ def _guard_command(arguments, data_dir):
             print(result["message"])
         return 0 if result["ok"] else 1
     if arguments.stop:
-        pid = classroom.stop_guard_pid(None, data_dir)
+        sessions = classroom.attach_guard_sessions(data_dir)
+        if not sessions:
+            print("[-] 没有找到已注入的课堂防护")
+            return 1
+        try:
+            for session in sessions:
+                session.stop()
+        finally:
+            for session in sessions:
+                session.detach()
+        pid = next(
+            (item.pid for item in sessions if item.role == "student"),
+            sessions[0].pid,
+        )
         if arguments.json:
-            _print_json({"stopped": True, "pid": pid})
+            _print_json({"stopped": True, "pid": pid, "sessions": len(sessions)})
         else:
-            print("已停止课堂防护（PID %d）" % pid)
+            print("已停止课堂防护（PID %d，共 %d 个会话）" % (pid, len(sessions)))
         return 0
     if arguments.status:
         status = classroom.guard_status()
@@ -264,16 +279,28 @@ def _guard_command(arguments, data_dir):
             )
         return 0
     if arguments.boom or arguments.force_stop:
-        session = classroom.attach_guard(None, data_dir)
+        sessions = classroom.attach_guard_sessions(data_dir)
+        if not sessions:
+            print("[-] 没有找到已注入的课堂防护")
+            return 1
+        boomed = 0
         try:
-            if arguments.boom:
-                boomed = 1 if session.boom() else 0
-            else:
-                boomed = 1 if session.force_stop() else 0
+            for session in sessions:
+                if arguments.boom:
+                    boomed += 1 if session.boom() else 0
+                else:
+                    boomed += 1 if session.force_stop() else 0
         finally:
-            session.detach()
+            for session in sessions:
+                session.detach()
         if arguments.json:
-            _print_json({"boomed": bool(boomed), "forced": bool(arguments.force_stop)})
+            _print_json(
+                {
+                    "boomed": bool(boomed),
+                    "forced": bool(arguments.force_stop),
+                    "sessions": len(sessions),
+                }
+            )
         else:
             print("已爆破注入端" if boomed else "注入端未响应")
         return 0
@@ -286,14 +313,23 @@ def _guard_command(arguments, data_dir):
                     "pid": result.get("pid"),
                     "flags": result.get("flags"),
                     "inject_mode": result.get("inject_mode"),
+                    "sessions": len(result.get("sessions") or ()),
+                    "skipped": list(result.get("skipped") or ()),
                     "running": True,
                 }
             )
             return 0
         print(
-            "课堂防护已启用：PID %s，策略位 %s，注入方式 %s"
-            % (result.get("pid"), result.get("flags"), result.get("inject_mode"))
+            "课堂防护已启用：PID %s，策略位 %s，注入方式 %s，会话数 %s"
+            % (
+                result.get("pid"),
+                result.get("flags"),
+                result.get("inject_mode"),
+                len(result.get("sessions") or ()),
+            )
         )
+        for item in result.get("skipped") or ():
+            print("[-] 助手进程注入失败：%s" % item)
         print("CLI 退出后防护继续运行；用 classroom guard --stop 停止")
         return 0
     # 没有动作时只保存/显示策略。

@@ -31,7 +31,10 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainer.Features.Settings.Service import advanced_options, portable_settings
-from NeoJiYuTrainer.Features.Student.Service import find_student_processes
+from NeoJiYuTrainer.Features.Student.Service import (
+    find_student_processes,
+    is_operable_student,
+)
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
@@ -213,7 +216,11 @@ def student_pid(processes=None):
     rows = find_student_processes() if processes is None else processes
     # 已经退出的 PID 不再保留在拉黑表里，避免 PID 复用后误跳过新的学生端。
     _invalid_targets.intersection_update(int(row.get("pid", 0)) for row in rows)
-    rows = [row for row in rows if int(row.get("pid", 0)) not in _invalid_targets]
+    rows = [
+        row
+        for row in rows
+        if int(row.get("pid", 0)) not in _invalid_targets and is_operable_student(row)
+    ]
     if not rows:
         return 0
     genuine = [row for row in rows if row.get("genuine")]
@@ -486,7 +493,7 @@ PROC_HELPER_NAME = "ProcHelper64.exe"
 
 
 def _helper_pids(names):
-    """按映像名找注入目标；读不到进程列表时返回空列表，不影响学生端。"""
+    """按映像名找注入目标，返回 ``(pid, 映像名)``；失败时返回空列表。"""
     try:
         rows = process.list_processes(include_path=False)
     except OSError:
@@ -494,10 +501,11 @@ def _helper_pids(names):
     wanted = {name.casefold() for name in names}
     seen = []
     for row in rows:
-        if str(row.get("name") or "").casefold() in wanted:
+        name = str(row.get("name") or "")
+        if name.casefold() in wanted:
             pid = int(row["pid"])
-            if pid > 0 and pid not in seen:
-                seen.append(pid)
+            if pid > 0 and all(item[0] != pid for item in seen):
+                seen.append((pid, name))
     return seen
 
 
@@ -539,9 +547,9 @@ def _inject_targets(data_dir=None):
     if options.get("inject_proc_helper"):
         names.append(PROC_HELPER_NAME)
     if names:
-        for helper_pid in _helper_pids(names):
+        for helper_pid, helper_name in _helper_pids(names):
             if helper_pid not in [item[0] for item in targets]:
-                targets.append((helper_pid, "助手进程"))
+                targets.append((helper_pid, helper_name))
     return targets
 
 
@@ -572,8 +580,8 @@ def start_guard(flags, data_dir=None):
     except guard.InvalidGuardTarget as error:
         _invalid_targets.add(pid)
         raise RuntimeError(
-            "进程 %d 不是极域学生端（StudentMain.exe 同目录缺少 LibTDMaster.dll），已拉黑"
-            % pid
+            "进程 %d 不是极域主程序（StudentMain.exe/StudentMain64.exe），"
+            "或同目录缺少 LibTDMaster.dll，已拉黑" % pid
         ) from error
     sessions = [session]
     skipped = []
@@ -581,10 +589,12 @@ def start_guard(flags, data_dir=None):
         if target_pid == pid:
             continue
         try:
-            extra = guard.GuardSession(target_pid, str(_guard_dll(target_pid)), mode)
+            extra = guard.GuardSession(
+                target_pid, str(_guard_dll(target_pid)), mode, role="helper"
+            )
             extra.start(masked, extend)
-        except Exception:
-            skipped.append("%s（进程 %d）" % (label, target_pid))
+        except Exception as error:
+            skipped.append("%s（进程 %d）：%s" % (label, target_pid, error))
             continue
         sessions.append(extra)
     return {
@@ -663,6 +673,23 @@ def attach_guard(pid=None, data_dir=None):
     session = guard.GuardSession(target, str(_guard_dll(target)))
     session.attach()
     return session
+
+
+def attach_guard_sessions(data_dir=None):
+    """连接学生端与已注入助手的全部会话，供 CLI 停止/爆破使用。
+
+    目标按当前注入设置枚举；没有加载 Guard DLL 的目标会跳过，不报错。
+    """
+    sessions = []
+    for target, label in _inject_targets(data_dir):
+        role = "student" if label == "学生端" else "helper"
+        try:
+            session = guard.GuardSession(target, str(_guard_dll(target)), role=role)
+            session.attach(role=role)
+        except OSError, RuntimeError, ValueError:
+            continue
+        sessions.append(session)
+    return sessions
 
 
 def stop_guard_pid(pid=None, data_dir=None):

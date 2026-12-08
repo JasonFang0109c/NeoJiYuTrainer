@@ -168,6 +168,22 @@ def find_student_processes():
     return [_describe(row, ports) for row in rows]
 
 
+def is_operable_student(item):
+    """判断一条进程记录是否是可以操作的学生端。
+
+    真身（同目录有 ``LibTDMaster.dll``）或占用极域默认端口 4705 的进程才是
+    学生端；只因为名字带 ``student`` 的冒牌进程不能阻止真身启动，也不参与
+    自动切换。显式 ``--pid``/``--exe`` 仍然可以覆盖这个判断。
+    """
+    return bool(item.get("genuine") or STUDENT_PORT in item.get("ports", ()))
+
+
+def operable_student_processes(processes=None):
+    """返回当前真正可操作的学生端进程列表。"""
+    rows = find_student_processes() if processes is None else processes
+    return [item for item in rows if is_operable_student(item)]
+
+
 def _saved_executable():
     """读取设置里记住的学生端路径，读取失败时返回空字符串。"""
     with suppress(OSError, ValueError):
@@ -211,7 +227,14 @@ def student_status(exe_path=None):
     return {
         "processes": processes,
         "exe_path": saved
-        or next((item["path"] for item in processes if item["path"]), ""),
+        or next(
+            (
+                item["path"]
+                for item in processes
+                if item["path"] and is_operable_student(item)
+            ),
+            "",
+        ),
         "saved_path": saved,
         "port": STUDENT_PORT,
         "port_owner": owner,
@@ -653,7 +676,11 @@ def find_student_executable(explicit=None):
         # 记住的路径即使暂时不在（比如外接盘没插上）也直接沿用用户的意图，
         # 是否真的存在由启动时的 ShellExecute 报错说明。
         return str(Path(saved).resolve())
-    running = [item["path"] for item in find_student_processes() if item.get("path")]
+    running = [
+        item["path"]
+        for item in find_student_processes()
+        if item.get("path") and is_operable_student(item)
+    ]
     for path in running:
         if _is_genuine(path):
             return path
@@ -800,7 +827,7 @@ def start_student_process(exe_path=None, report=None, remember=True):
         RuntimeError: 找不到学生端、已经有实例在跑、提权被取消或提权进程
             没有回传结果。
     """
-    before = find_student_processes()
+    before = operable_student_processes()
     if before:
         raise RuntimeError("本机已经有学生端在运行，先结束再启动")
     resolved = find_student_executable(exe_path)

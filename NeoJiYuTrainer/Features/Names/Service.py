@@ -133,21 +133,25 @@ class DeviceAliasService:
             return "%s（%s）" % matched
         return str(target).strip()
 
+    def _commit(self):
+        """落盘并按合并后的磁盘内容重新载入备注。"""
+        self._settings.sync()
+        if self._settings.status() != STATUS_NO_ERROR:
+            raise OSError(
+                "设备备注保存失败：%s" % (self._settings.message or "写入失败")
+            )
+        self._load()
+        self.load_error = ""
+
     def _save(self, aliases):
-        """写入设置文件；读取阶段出错时拒绝写入，避免覆盖原数据。"""
+        """整表写入备注；保留给设备备注页的批量替换入口。"""
         if self._readonly:
             raise OSError(
                 "%s；为避免覆盖原数据，请先修复或清除该配置项"
                 % (self.load_error or "设备备注配置不可写")
             )
         self._settings.set_value(self.SETTINGS_KEY, dict(aliases))
-        self._settings.sync()
-        if self._settings.status() != STATUS_NO_ERROR:
-            raise OSError(
-                "设备备注保存失败：%s" % (self._settings.message or "写入失败")
-            )
-        self._aliases = aliases
-        self.load_error = ""
+        self._commit()
 
     def add(self, name, address):
         """新增一条备注，重名或地址非法时抛出 ValueError。"""
@@ -155,13 +159,17 @@ class DeviceAliasService:
         normalized_address = self._normalize_address(address)
         if self._find_name(normalized_name) is not None:
             raise ValueError("备注名已存在")
-        aliases = dict(self._aliases)
-        aliases[normalized_name] = normalized_address
-        self._save(aliases)
+        if self._readonly:
+            raise OSError(
+                "%s；为避免覆盖原数据，请先修复或清除该配置项"
+                % (self.load_error or "设备备注配置不可写")
+            )
+        self._settings.set_alias(normalized_name, normalized_address)
+        self._commit()
         self.changed()
 
     def update(self, original_name, name, address):
-        """修改备注；改名时额外发出 renamed 信号，供页面同步引用。"""
+        """修改一条备注；改名时额外发出 renamed 信号，供页面同步引用。"""
         existing_name = self._find_name(original_name)
         if existing_name is None:
             raise ValueError("要修改的备注不存在")
@@ -170,13 +178,15 @@ class DeviceAliasService:
         duplicate = self._find_name(normalized_name)
         if duplicate is not None and duplicate.casefold() != existing_name.casefold():
             raise ValueError("备注名已存在")
-        aliases = {}
-        for alias_name, alias_address in self._aliases.items():
-            if alias_name.casefold() == existing_name.casefold():
-                aliases[normalized_name] = normalized_address
-            else:
-                aliases[alias_name] = alias_address
-        self._save(aliases)
+        if self._readonly:
+            raise OSError(
+                "%s；为避免覆盖原数据，请先修复或清除该配置项"
+                % (self.load_error or "设备备注配置不可写")
+            )
+        if existing_name != normalized_name:
+            self._settings.delete_alias(existing_name)
+        self._settings.set_alias(normalized_name, normalized_address)
+        self._commit()
         if existing_name != normalized_name:
             self.renamed(existing_name, normalized_name)
         self.changed()
@@ -186,12 +196,13 @@ class DeviceAliasService:
         existing_name = self._find_name(name)
         if existing_name is None:
             raise ValueError("要删除的备注不存在")
-        aliases = {
-            alias_name: address
-            for alias_name, address in self._aliases.items()
-            if alias_name.casefold() != existing_name.casefold()
-        }
-        self._save(aliases)
+        if self._readonly:
+            raise OSError(
+                "%s；为避免覆盖原数据，请先修复或清除该配置项"
+                % (self.load_error or "设备备注配置不可写")
+            )
+        self._settings.delete_alias(existing_name)
+        self._commit()
         self.removed(existing_name)
         self.changed()
 

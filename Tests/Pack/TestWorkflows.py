@@ -291,7 +291,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_release_builds_stable_channel_and_reuses_shared_build(self):
         self.assertIn("uses: ./.github/workflows/Build.yml", self.workflow)
         self.assertIn("channel: stable", self.workflow)
-        self.assertIn("version: ${{ inputs.version }}", self.workflow)
+        self.assertNotIn("inputs.version", self.workflow)
+
+    def test_release_has_no_version_override_input(self):
+        # 正式版版本号只来自 Version.py；保留输入再校验会与其矛盾。
+        self.assertNotIn("description: 版本号", self.workflow)
+        self.assertNotIn("version: ${{ inputs.version }}", self.workflow)
 
     def test_release_guards_against_version_mismatch_and_existing_tag(self):
         self.assertIn("grep -oP '__version__\\s*=\\s*\"\\K[^\"]+'", self.workflow)
@@ -332,8 +337,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
 class WorkflowVersionSourceTests(unittest.TestCase):
     def test_workflows_read_version_from_package(self):
         build = read_workflow("Build.yml")
+        release = read_workflow("Release.yml")
         self.assertIn("import NeoJiYuTrainer; print(NeoJiYuTrainer.__version__)", build)
         self.assertIsNone(re.search(r'__version__\s*=\s*"', build))
+        self.assertNotIn("INPUT_VERSION", build)
+        self.assertNotIn("inputs.version", build)
+        self.assertNotIn("inputs.version", release)
 
 
 if __name__ == "__main__":

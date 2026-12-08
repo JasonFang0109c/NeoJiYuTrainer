@@ -349,9 +349,9 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--start/--stop/--kill PID` | 选项 | 无 | `settings driver` 安装启用、停止卸载或内核强杀 |
 | `--yes` | 开关 | 关 | `settings clear-data` / `settings uninstall` 的确认开关 |
 
-设置写入与 GUI 共用同一份 `Data/NeoJiYuTrainer.ini`。命令行里的 `core/...`、`gui/...` 是代码内的键路径，落盘时换成上游键名（例如 `core/app/disable_driver` 写成 `[JTSettings] DisableDriver`），映射表在 `Shared/Settings.py`。外观、快捷键与日志等级在命令行
+设置写入与 GUI 共用同一份 `Data/NeoJiYuTrainer.ini`。命令行里的 `core/...`、`gui/...` 是代码内的键路径，落盘时换成上游键名（例如 `core/app/disable_driver` 写成 `[JTSettings] DisableDriver`），映射表在 `Shared/Settings.py`。GUI 正在运行时执行 `settings` 命令是安全的：保存时会在锁内重读磁盘、只合并本次改动过的键，不会把 GUI 刚改的其他设置覆盖；锁被占用时会等待另一个实例完成写入。外观、快捷键与日志等级在命令行
 写入后由 GUI 下次启动生效；驱动操作与清除数据会立即执行，需要管理员权限或
-显式 `--yes`。`settings clear-data` 会删除整个 Data 目录，不能撤销；
+显式 `--yes`。`settings clear-data` 会删除整个 Data 目录，不能撤销；它不影响已经安装的 JiyuGuard 驱动，需要停止驱动请用 `settings driver --stop`。
 `settings uninstall` 会停止课堂防护与驱动服务，并在本命令退出后删除 EXE，
 Data 目录保留。主题深浅模式（浅色/深色/跟随系统）本身不持久化，仍由 GUI
 当前会话控制。

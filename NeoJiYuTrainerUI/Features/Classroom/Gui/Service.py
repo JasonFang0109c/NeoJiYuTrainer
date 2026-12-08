@@ -61,12 +61,15 @@ def _guard_start_task(flags, data_dir, report=None):
     return classroom.start_guard(flags, data_dir)
 
 
-def _guard_update_task(session, flags, data_dir, report=None):
-    """后台任务包装：把策略位下发给已注入的 DLL。
+def _guard_update_task(sessions, flags, data_dir, report=None):
+    """后台任务包装：把策略位下发给所有已注入的 DLL。
 
-    远程导出调用最长等待 15 秒，不能放在界面线程里执行。
+    远程导出调用最长等待 15 秒，不能放在界面线程里执行；学生端与助手
+    进程各自一条会话，策略必须一起下发。
     """
-    session.update(flags, classroom.guard_extend(data_dir))
+    items = list(sessions) if isinstance(sessions, (list, tuple)) else [sessions]
+    for session in items:
+        session.update(flags, classroom.guard_extend(data_dir))
     return {"guard_updated": True, "flags": flags}
 
 
@@ -260,7 +263,8 @@ class ClassroomService:
             % (getattr(self._guard, "pid", "-"), pid or "-"),
         )
         with contextlib.suppress(Exception):
-            self._guard.detach()
+            # 学生端退出后助手会话也可能仍在；一起停止，避免留下守卫 DLL。
+            classroom.stop_guard(self._guard_sessions or [self._guard])
         self._guard = None
         self._guard_sessions = []
         classroom.set_window_session(None)
@@ -598,10 +602,11 @@ class ClassroomService:
             return
         self._pending_policy = False
         flags_now = int(self.options.get("guard_flags") or 0)
+        sessions = list(self._guard_sessions) or [self._guard]
         self._run_action(
             TaskWorker(
                 _guard_update_task,
-                self._guard,
+                sessions,
                 flags_now,
                 self.window.data_dir,
                 logs=self.window.logs,
@@ -692,41 +697,45 @@ class ClassroomService:
             handler()
 
     def _poll_remote(self):
-        """轮询学生端待确认的远程命令，一次只弹一个对话框。"""
+        """轮询所有会话的待确认远程命令，一次只弹一个对话框。"""
         if self._quit or self._guard is None or self._remote_dialog_open:
             return
-        try:
-            requests = self._guard.poll_remote()
-        except Exception as error:
-            self.window.logs.warning(CATEGORY, "读取远程命令请求失败", str(error))
-            return
-        for request in requests:
-            if self._remote_allow_all:
-                self._guard.resolve_remote(request.index, True, request.generation)
-                self.window.logs.info(
-                    CATEGORY,
-                    "远程命令已按“全部允许”自动放行",
-                    request.command,
-                )
+        sessions = list(self._guard_sessions) or [self._guard]
+        for session in sessions:
+            try:
+                requests = session.poll_remote()
+            except Exception as error:
+                self.window.logs.warning(CATEGORY, "读取远程命令请求失败", str(error))
                 continue
-            self._show_remote_dialog(request)
-            return
+            for request in requests:
+                if self._remote_allow_all:
+                    session.resolve_remote(request.index, True, request.generation)
+                    self.window.logs.info(
+                        CATEGORY,
+                        "远程命令已按“全部允许”自动放行",
+                        request.command,
+                    )
+                    continue
+                self._show_remote_dialog(request, session)
+                return
 
-    def _show_remote_dialog(self, request):
+    def _show_remote_dialog(self, request, session=None):
         """弹窗询问一条远程命令是否允许执行。"""
+        session = session or self._guard
         self._remote_dialog_open = True
         try:
             dialog = self.window._dialog(
                 "远程命令请求",
-                "学生端收到一条远程命令：\n\n%s\n\n是否允许执行？" % request.command,
+                "目标进程 %d 收到一条远程命令：\n\n%s\n\n是否允许执行？"
+                % (request.process_id, request.command),
                 "允许执行",
             )
             allow_all = QCheckBox("本次运行期间全部允许", dialog)
             dialog.textLayout.addWidget(allow_all)
             allowed = bool(dialog.exec())
-            if self._guard is None:
+            if session is None:
                 return
-            self._guard.resolve_remote(request.index, allowed, request.generation)
+            session.resolve_remote(request.index, allowed, request.generation)
             if allowed and allow_all.isChecked():
                 self._remote_allow_all = True
             self.window.logs.info(
@@ -736,8 +745,8 @@ class ClassroomService:
             )
         except Exception as error:
             self.window.logs.error(CATEGORY, "处理远程命令请求失败", str(error))
-            if self._guard is not None:
-                self._guard.resolve_remote(request.index, False, request.generation)
+            if session is not None:
+                session.resolve_remote(request.index, False, request.generation)
         finally:
             self._remote_dialog_open = False
 

@@ -10,6 +10,7 @@ import contextlib
 import copy
 import os
 import shutil
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -160,10 +161,11 @@ SETTINGS_COMMENTS = {
         "侧边栏是否保持展开：true 展开、false 收起为图标栏",
     ),
     "core/app/inject_master_helper": (
-        "高级配置：true 时课堂防护同时注入极域教师端辅助进程 MasterHelper.exe",
+        "高级配置/调试：true 时课堂防护同时注入 MasterHelper.exe；要求目标同目录存在 "
+        "LibTDMaster.dll，助手只装关机、进程启动与输入钩子子集，失败只写日志",
     ),
     "core/app/inject_proc_helper": (
-        "高级配置：true 时课堂防护同时注入 ProcHelper64.exe",
+        "高级配置/调试：true 时课堂防护同时注入 ProcHelper64.exe；校验与失败行为同上",
     ),
     "core/app/kill_mode": (
         "结束学生端方式：TerminateProcess 温和、NtTerminateProcess 原生调用、"
@@ -205,10 +207,42 @@ def _shared_state(path):
             "extra": {},
             "lock": threading.RLock(),
             "dirty": False,
+            "dirty_keys": set(),
+            "alias_dirty": {},
+            "alias_removed": set(),
+            "aliases_replace": False,
             "loaded": False,
             "mtime": None,
         },
     )
+
+
+@contextlib.contextmanager
+def _process_lock(path):
+    """跨进程串行化同一份 INI 的“读-改-写”。
+
+    同一进程内的多个 SettingsStore 已经用共享 RLock 串行；GUI 与 CLI 是
+    两个进程，需要再加一把文件锁，否则后保存的一方会整体覆盖前一方刚写入
+    的键。锁文件放在配置旁边，不参与 INI 内容。
+    """
+    if sys.platform != "win32":
+        yield
+        return
+    import msvcrt
+
+    lock_path = path.with_name(path.name + ".lock")
+    with lock_path.open("a+b") as handle:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write(b"\0")
+            handle.flush()
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def _coerce_bool(value, default):
@@ -364,6 +398,10 @@ class SettingsStore:
                 if not self._state["dirty"]:
                     values.clear()
                     self._state["extra"].clear()
+                    self._state["dirty_keys"].clear()
+                    self._state["alias_dirty"].clear()
+                    self._state["alias_removed"].clear()
+                    self._state["aliases_replace"] = False
                     self._state["loaded"] = False
                     self._state["mtime"] = None
                 return
@@ -406,6 +444,10 @@ class SettingsStore:
                 values[ALIASES_PATH] = dict(aliases)
             self._state["loaded"] = True
             self._state["mtime"] = mtime
+            self._state["dirty_keys"].clear()
+            self._state["alias_dirty"].clear()
+            self._state["alias_removed"].clear()
+            self._state["aliases_replace"] = False
 
     def _remember_broken_file(self):
         """读取失败时备份原文件；备份失败则拒绝后续保存，避免覆盖用户数据。"""
@@ -446,9 +488,60 @@ class SettingsStore:
         with self._lock:
             key = str(key)
             if key == ALIASES_PATH:
-                self._data[key] = dict(value or {})
+                previous = set(self._data.get(key) or {})
+                aliases = dict(value or {})
+                self._data[key] = aliases
+                # 整表替换入口：保留给测试/外部兼容；逐条修改走
+                # set_alias/delete_alias，才能与其他进程按名字合并。
+                self._state["aliases_replace"] = True
+                self._state["alias_dirty"].clear()
+                self._state["alias_removed"].update(
+                    {name.casefold() for name in previous}
+                )
             else:
                 self._data[key] = value
+            self._state["dirty_keys"].add(key)
+            self._state["dirty"] = True
+
+    def set_alias(self, name, address):
+        """写入一条备注，只标记这个名字，保存时按名字合并。"""
+        with self._lock:
+            name = str(name)
+            aliases = {
+                key: value
+                for key, value in (self._data.get(ALIASES_PATH) or {}).items()
+                if key.casefold() != name.casefold()
+            }
+            aliases[name] = str(address)
+            self._data[ALIASES_PATH] = aliases
+            self._state["alias_dirty"][name.casefold()] = (name, str(address))
+            self._state["alias_removed"].discard(name.casefold())
+            self._state["dirty_keys"].add(ALIASES_PATH)
+            self._state["dirty"] = True
+
+    def delete_alias(self, name):
+        """删除一条备注，只标记这个名字的墓碑。"""
+        with self._lock:
+            name = str(name)
+            aliases = {
+                key: value
+                for key, value in (self._data.get(ALIASES_PATH) or {}).items()
+                if key.casefold() != name.casefold()
+            }
+            self._data[ALIASES_PATH] = aliases
+            self._state["alias_dirty"].pop(name.casefold(), None)
+            self._state["alias_removed"].add(name.casefold())
+            self._state["dirty_keys"].add(ALIASES_PATH)
+            self._state["dirty"] = True
+
+    def clear_aliases(self):
+        """清空整张备注表，保存时整体替换。"""
+        with self._lock:
+            self._data[ALIASES_PATH] = {}
+            self._state["aliases_replace"] = True
+            self._state["alias_dirty"].clear()
+            self._state["alias_removed"].clear()
+            self._state["dirty_keys"].add(ALIASES_PATH)
             self._state["dirty"] = True
 
     def _render(self, sections):
@@ -482,8 +575,37 @@ class SettingsStore:
                 return SETTINGS_COMMENTS.get(key, ())
         return ()
 
+    def _disk_sections(self):
+        """读取此刻磁盘上的 INI 段；失败时记录状态并返回 None。
+
+        合并保存必须基于磁盘最新内容，不能复用实例启动时的快照，否则另一个
+        进程刚写入的键会被覆盖。
+        """
+        if self._load_failed:
+            # 启动时已把损坏原文备份；后续保存允许用新内容覆盖坏文件。
+            return {}
+        if not self.path.is_file():
+            return {}
+        try:
+            return _parse_ini(_read_text(self.path))
+        except ValueError as error:
+            self._status = STATUS_FORMAT_ERROR
+            self.message = "配置文件读取失败：%s" % error
+            self._remember_broken_file()
+            return None
+        except OSError as error:
+            self._status = STATUS_ACCESS_ERROR
+            self.message = "配置文件读取失败：%s" % error
+            self._remember_broken_file()
+            return None
+
     def sync(self):
-        """把内存中的配置写回文件，失败时只更新状态与原因。"""
+        """把内存中改动过的键合并写回文件，失败时只更新状态与原因。
+
+        保存前在跨进程锁内重读磁盘，只写入 ``set_value`` 标记过的键；备注
+        按名字合并，并只删除本进程明确移除的名字。这样 GUI 与 CLI 同时
+        运行时不会互相覆盖整份配置。
+        """
         with self._lock:
             if self._load_failed and self._backup_path is None:
                 self._status = STATUS_ACCESS_ERROR
@@ -493,55 +615,102 @@ class SettingsStore:
                 return
             self.message = ""
             self._status = STATUS_NO_ERROR
-            sections = copy.deepcopy(self._state["extra"])
-            for key, value in list(self._data.items()):
-                if key == ALIASES_PATH:
-                    if isinstance(value, dict):
-                        sections[SECTION_ALIASES] = {
-                            str(name): _encode_value("str", address)
-                            for name, address in value.items()
-                        }
-                    continue
-                if key == GUARD_FLAGS_PATH:
-                    flags = _coerce_int(value, 0)
-                    section = sections.setdefault(SECTION_SETTINGS, {})
-                    section["AllowMonitor"] = "FALSE" if flags & 1 else "TRUE"
-                    section["AllowControl"] = "FALSE" if flags & 2 else "TRUE"
-                    section["ProhibitCloseWindow"] = "TRUE" if flags & 4 else "FALSE"
-                    section["ProhibitKillProcess"] = "TRUE" if flags & 8 else "FALSE"
-                    continue
-                spec = KEY_SPECS.get(key)
-                if spec is None:
-                    section = sections.setdefault(SECTION_FALLBACK, {})
-                    section[key.replace("/", ".")] = _encode_unknown(value)
-                    continue
-                sections.setdefault(spec.section, {})[spec.name] = _encode_value(
-                    spec.kind, value
-                )
-            temp_path = None
+            dirty_keys = set(self._state["dirty_keys"])
             try:
-                text = self._render(sections)
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                temp_path = self.path.with_name(self.path.name + ".tmp")
-                temp_path.write_bytes(text.encode("utf-16"))
-                for attempt in range(3):
-                    try:
-                        os.replace(temp_path, self.path)
-                        break
-                    except PermissionError:
-                        if attempt == 2:
-                            raise
-                        time.sleep(0.05)
-            except (OSError, UnicodeEncodeError) as error:
+            except OSError as error:
                 self._status = STATUS_ACCESS_ERROR
                 self.message = "配置文件保存失败：%s" % error
-            finally:
-                if temp_path is not None:
+                return
+            with _process_lock(self.path):
+                sections = self._disk_sections()
+                if sections is None:
+                    return
+                if not dirty_keys:
+                    self.exists = self.path.exists()
+                    self._state["dirty"] = False
+                    self._state["loaded"] = True
                     with contextlib.suppress(OSError):
-                        temp_path.unlink(missing_ok=True)
-            self.exists = self.path.exists()
-            if self._status == STATUS_NO_ERROR:
-                self._state["dirty"] = False
-                self._state["loaded"] = True
-                with contextlib.suppress(OSError):
-                    self._state["mtime"] = self.path.stat().st_mtime_ns
+                        self._state["mtime"] = self.path.stat().st_mtime_ns
+                    return
+                for key in dirty_keys:
+                    value = self._data.get(key)
+                    if key == ALIASES_PATH:
+                        if self._state["aliases_replace"]:
+                            disk_aliases = {
+                                str(name): _encode_value("str", address)
+                                for name, address in (value or {}).items()
+                            }
+                        else:
+                            disk_aliases = sections.get(SECTION_ALIASES, {})
+                            removed = set(self._state["alias_removed"])
+                            for name in [
+                                name
+                                for name in disk_aliases
+                                if name.casefold() in removed
+                            ]:
+                                del disk_aliases[name]
+                            for name, address in self._state["alias_dirty"].values():
+                                for existing in [
+                                    current
+                                    for current in disk_aliases
+                                    if current.casefold() == name.casefold()
+                                ]:
+                                    del disk_aliases[existing]
+                                disk_aliases[name] = _encode_value("str", address)
+                        sections[SECTION_ALIASES] = disk_aliases
+                        continue
+                    if key == GUARD_FLAGS_PATH:
+                        flags = _coerce_int(value, 0)
+                        section = sections.setdefault(SECTION_SETTINGS, {})
+                        section["AllowMonitor"] = "FALSE" if flags & 1 else "TRUE"
+                        section["AllowControl"] = "FALSE" if flags & 2 else "TRUE"
+                        section["ProhibitCloseWindow"] = (
+                            "TRUE" if flags & 4 else "FALSE"
+                        )
+                        section["ProhibitKillProcess"] = (
+                            "TRUE" if flags & 8 else "FALSE"
+                        )
+                        continue
+                    spec = KEY_SPECS.get(key)
+                    if spec is None:
+                        section = sections.setdefault(SECTION_FALLBACK, {})
+                        section[key.replace("/", ".")] = _encode_unknown(value)
+                        continue
+                    sections.setdefault(spec.section, {})[spec.name] = _encode_value(
+                        spec.kind, value
+                    )
+                temp_path = None
+                try:
+                    text = self._render(sections)
+                    self.path.parent.mkdir(parents=True, exist_ok=True)
+                    temp_path = self.path.with_name(self.path.name + ".tmp")
+                    temp_path.write_bytes(text.encode("utf-16"))
+                    for attempt in range(3):
+                        try:
+                            os.replace(temp_path, self.path)
+                            break
+                        except PermissionError:
+                            if attempt == 2:
+                                raise
+                            time.sleep(0.05)
+                except (OSError, UnicodeEncodeError) as error:
+                    self._status = STATUS_ACCESS_ERROR
+                    self.message = "配置文件保存失败：%s" % error
+                finally:
+                    if temp_path is not None:
+                        with contextlib.suppress(OSError):
+                            temp_path.unlink(missing_ok=True)
+                self.exists = self.path.exists()
+                if self._status == STATUS_NO_ERROR:
+                    self._state["extra"] = copy.deepcopy(sections)
+                    self._state["dirty"] = False
+                    self._state["dirty_keys"].clear()
+                    self._state["alias_dirty"].clear()
+                    self._state["alias_removed"].clear()
+                    self._state["aliases_replace"] = False
+                    # 合并后的备注可能来自另一个进程，必须重新读盘回填内存，
+                    # 否则同一实例的 value() 会一直看到旧值。
+                    self._state["loaded"] = False
+                    self._state["mtime"] = None
+                    self.load()

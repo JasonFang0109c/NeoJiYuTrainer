@@ -377,12 +377,13 @@ class SettingsPage(Page):
         (
             "inject_master_helper",
             "同时注入 MasterHelper",
-            "注入防护时一并处理 MasterHelper 进程",
+            "注入防护时一并处理 MasterHelper 进程；需同目录有 LibTDMaster.dll，"
+            "失败只写日志，属于调试用途",
         ),
         (
             "inject_proc_helper",
             "同时注入 ProcHelper64",
-            "注入防护时一并处理 64 位助手进程",
+            "注入防护时一并处理 64 位助手进程；校验与失败行为同上",
         ),
         (
             "disable_watchdog",
@@ -551,6 +552,18 @@ class SettingsPage(Page):
         """
         with QSignalBlocker(self.close_behavior_switch):
             self.close_behavior_switch.setChecked(behavior == "tray")
+
+    def set_tray_available(self, available):
+        """系统托盘不可用时禁用关闭行为开关并说明原因。"""
+        if not available:
+            with QSignalBlocker(self.close_behavior_switch):
+                self.close_behavior_switch.setChecked(False)
+        self.close_behavior_switch.setEnabled(available)
+        self.close_behavior_switch.setToolTip(
+            "开启：关闭窗口后保留在系统托盘；关闭：直接退出应用"
+            if available
+            else "系统托盘当前不可用，关闭窗口将直接退出"
+        )
 
     def _select_log_level(self, index):
         if 0 <= index < len(LOG_LEVELS):

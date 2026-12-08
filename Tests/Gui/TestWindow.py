@@ -3255,7 +3255,11 @@ class GuiTests(unittest.TestCase):
             self.window.start_send("message")
             self.window.close()
             self.wait_for(
-                lambda: self.window.thread is None and not self.window.isVisible()
+                lambda: (
+                    self.window.thread is None
+                    and not self.window.isVisible()
+                    and self.window._quit_finished
+                )
             )
         self.assertTrue(self.window.close_after_task)
         self.assertTrue(

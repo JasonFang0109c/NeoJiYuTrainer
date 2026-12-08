@@ -52,6 +52,27 @@ class ClassroomServiceTests(OfflineCase):
         self.data_dir = self.test_root / ("service-" + self._testMethodName)
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
+    def test_inject_targets_include_enabled_helper_processes(self):
+        with (
+            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(
+                classroom,
+                "advanced_options",
+                return_value={
+                    "inject_master_helper": True,
+                    "inject_proc_helper": False,
+                },
+            ),
+            patch.object(
+                classroom,
+                "_helper_pids",
+                return_value=[(19000, "MasterHelper.exe")],
+            ) as helper,
+        ):
+            targets = classroom._inject_targets(self.data_dir)
+        self.assertEqual(targets, [(17600, "学生端"), (19000, "MasterHelper.exe")])
+        helper.assert_called_once_with([classroom.MASTER_HELPER_NAME])
+
     def test_defaults(self):
         self.assertEqual(
             classroom.load_options(self.data_dir),

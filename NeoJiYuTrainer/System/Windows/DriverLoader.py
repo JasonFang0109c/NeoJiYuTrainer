@@ -10,12 +10,17 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import winreg
 from dataclasses import dataclass
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Resources import resource_path
+from NeoJiYuTrainer.System.Windows.Process import (
+    is_process_alive,
+    process_creation_time,
+)
 
 DEVICE_PATH = r"\\.\JiyuGuard"
 SERVICE_NAME = "JiyuGuardDriver"
@@ -524,14 +529,25 @@ def kernel_kill(pid: int, exit_code: int = 1) -> bool:
         exit_code: 传给 ``ZwTerminateProcess`` 的退出码。
 
     Returns:
-        bool: 驱动调用成功时为 True。
+        bool: 进程真的消失时为 True；仅“请求已发出”但进程仍在时返回 False。
     """
+    creation = process_creation_time(pid)
+    if creation is None and not is_process_alive(pid):
+        # 进程已经退出，按成功处理，不要求驱动再开一次设备。
+        return True
     session = DriverSession()
     try:
         session.open()
         session.kill(int(pid), int(exit_code))
-        return True
     except OSError:
         return False
     finally:
         session.close()
+    # 驱动返回成功只代表终止请求被接受；给进程一点退出时间，再以“真的
+    # 消失”作为成功标准，避免把受保护进程或异步退出误报成已结束。
+    deadline = time.monotonic() + 1.0
+    while is_process_alive(pid, creation):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True

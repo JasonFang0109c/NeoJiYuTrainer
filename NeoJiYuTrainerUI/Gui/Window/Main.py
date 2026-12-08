@@ -60,7 +60,11 @@ from NeoJiYuTrainer.Features.Settings.Service import (
 from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir, portable_log_path
 from NeoJiYuTrainer.System.Windows import Relaunch
-from NeoJiYuTrainer.System.Windows.DriverLoader import DriverSession, driver_policy_note
+from NeoJiYuTrainer.System.Windows.DriverLoader import (
+    DriverSession,
+    driver_policy_note,
+    kernel_kill,
+)
 from NeoJiYuTrainerUI.Features.About.Gui.Page import AboutPage
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
     ClassroomGuardPage,
@@ -106,7 +110,7 @@ from NeoJiYuTrainerUI.Gui.Window.Data import (
 from NeoJiYuTrainerUI.Gui.Window.Service import WindowService
 from NeoJiYuTrainerUI.Gui.Window.Tray import TrayService
 from NeoJiYuTrainerUI.Gui.Workers.Service import TaskService
-from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 
 # 高级配置项到设置键的映射，界面只传短名。
 _ADVANCED_KEYS = {
@@ -121,6 +125,23 @@ _ADVANCED_KEYS = {
     "top_most": TOP_MOST_SETTINGS_KEY,
     "auto_guard": AUTO_GUARD_SETTINGS_KEY,
 }
+
+
+def _self_protect_task(driver_path, pid, report=None):
+    """后台任务：安装驱动并保护当前进程，成功后返回会话对象。"""
+    session = DriverSession(driver_path)
+    try:
+        session.install()
+        session.open()
+        session.protect(int(pid))
+    except Exception:
+        # 安装到一半失败时清掉半初始化的服务与设备句柄，避免之后
+        # “卸载软件”因为 session 为空而漏掉残留。
+        with contextlib.suppress(OSError):
+            session.close()
+            session.uninstall()
+        raise
+    return session
 
 
 class MainWindow(FluentWindow):
@@ -253,6 +274,7 @@ class MainWindow(FluentWindow):
         )
         self._hotkeys = HotkeyManager(self)
         self._driver_session = None
+        self._driver_worker = None
         if self.advanced["top_most"]:
             self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.pages = {
@@ -282,6 +304,9 @@ class MainWindow(FluentWindow):
             ),
             "about": AboutPage(self),
         }
+        self.pages["settings"].set_tray_available(
+            QSystemTrayIcon.isSystemTrayAvailable()
+        )
         # 组内页面收进导航容器，侧边栏只保留一级入口。
         for host_key, _icon, title, children in TAB_GROUPS:
             host = TabbedPage(host_key, title, self)
@@ -460,6 +485,9 @@ class MainWindow(FluentWindow):
         self._remove_tray()
         self.close_behavior = CLOSE_BEHAVIOR_QUIT
         self.pages["settings"].set_close_behavior(CLOSE_BEHAVIOR_QUIT)
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            # 系统托盘消失时没有恢复入口，关闭行为开关一并置灰并说明原因。
+            self.pages["settings"].set_tray_available(False)
 
     def _driver_action(self, action, pid=0):
         """处理设置页的内核驱动操作。"""
@@ -500,11 +528,9 @@ class MainWindow(FluentWindow):
                     "已停止并卸载驱动服务。", False
                 )
             elif action == "kill" and pid > 0:
-                if self._driver_session is None:
-                    self._driver_session = DriverSession()
-                    self._driver_session.open()
-                self._driver_session.kill(int(pid))
-                self.logs.info("驱动", "已强杀进程", "PID：%d" % int(pid))
+                if not kernel_kill(int(pid)):
+                    raise OSError("驱动未加载或进程仍在运行")
+                self.logs.info("驱动", "已确认结束进程", "PID：%d" % int(pid))
         except (OSError, ValueError) as error:
             note = driver_policy_note()
             detail = "%s（%s）" % (error, note) if note else str(error)
@@ -512,38 +538,68 @@ class MainWindow(FluentWindow):
             self._notify("驱动操作失败", detail)
 
     def _start_self_protect(self):
-        """按高级配置在建好界面后安装驱动并保护本进程。
+        """按高级配置在后台安装驱动并保护本进程。
 
-        与设置页的手动开关走同一条路径，失败只记日志：没有驱动时程序其余
-        功能不受影响，只是少了自我保护的拦截。
+        ``sc.exe`` 与 ``CiTool.exe`` 可能各花几秒，不能占用界面线程；安装
+        期间若启动遮罩还在，显示“正在安装驱动”，结束后再关闭遮罩。
         """
         if self.advanced["disable_driver"] or not self.advanced["self_protect"]:
             self.logs.info("驱动", "高级配置已关闭驱动或自保护，跳过启动自保护")
             return
-        if self._driver_session is not None:
+        if self._driver_session is not None or self._driver_worker is not None:
             return
-        if not os.path.exists(str(self._driver_path())):
+        driver_path = str(self._driver_path())
+        if not os.path.exists(driver_path):
             self.logs.warning("驱动", "驱动文件不存在，跳过启动自保护")
             return
-        session = DriverSession()
-        try:
-            session.install()
-            session.open()
-            session.protect(os.getpid())
-        except (OSError, ValueError) as error:
-            # 安装到一半失败时清掉半初始化的服务与设备句柄，避免之后
-            # “卸载软件”因为 session 为空而漏掉残留。
+        splash = getattr(self, "splash", None)
+        if splash is not None and not splash.is_finished():
+            splash.hold("正在安装驱动…")
+        worker = TaskWorker(
+            _self_protect_task,
+            driver_path,
+            os.getpid(),
+            logs=self.logs,
+            category="驱动",
+        )
+        worker.setObjectName("driver-protect")
+        worker.completed.connect(self._self_protect_done)
+        worker.failed.connect(self._self_protect_failed)
+        worker.finished.connect(lambda item=worker: self._self_protect_finished(item))
+        worker.finished.connect(worker.deleteLater)
+        self._driver_worker = worker
+        worker.start()
+
+    def _self_protect_done(self, session):
+        """后台安装完成：保存会话并刷新设置页。"""
+        splash = getattr(self, "splash", None)
+        if splash is not None:
+            splash.release()
+        if self._quit_requested:
             with contextlib.suppress(OSError):
                 session.close()
                 session.uninstall()
-            note = driver_policy_note()
-            self.logs.warning(
-                "驱动", "启动自保护失败", "%s%s" % (error, "；" + note if note else "")
-            )
             return
         self._driver_session = session
         self.logs.info("驱动", "启动自保护已启用", "PID：%d" % os.getpid())
         self.pages["settings"].set_driver_status("已启用（启动自保护）", True)
+
+    def _self_protect_failed(self, message, _details):
+        """后台安装失败：记录原因，驱动策略说明一并写进日志。"""
+        splash = getattr(self, "splash", None)
+        if splash is not None:
+            splash.release()
+        note = driver_policy_note()
+        self.logs.warning(
+            "驱动", "启动自保护失败", "%s%s" % (message, "；" + note if note else "")
+        )
+
+    def _self_protect_finished(self, worker):
+        """线程结束后释放引用；关闭被推迟时重新触发关闭。"""
+        if self._driver_worker is worker:
+            self._driver_worker = None
+        if self._quit_requested:
+            QTimer.singleShot(0, self.close)
 
     def _change_advanced_option(self, key, value):
         """保存一项高级配置，并把即时生效的项应用到当前窗口。"""
@@ -632,6 +688,12 @@ class MainWindow(FluentWindow):
         self._apply_tray_setting(bool(self.advanced.get("show_tray_icon")))
         if apply_driver:
             self._apply_advanced_driver()
+        elif self._driver_session is None:
+            # 上游没有“清除数据”概念，驱动在每次启动时按配置安装；这里
+            # 保留当前驱动状态，只提示下次启动会按恢复后的默认配置加载。
+            self.pages["settings"].set_driver_status(
+                "默认配置已恢复；驱动保持当前状态，下次启动按默认配置加载", False
+            )
 
     def _driver_path(self):
         from NeoJiYuTrainer.System.Windows.DriverLoader import default_driver_path
@@ -1277,6 +1339,11 @@ class MainWindow(FluentWindow):
             # 调试命令可能正在等 UAC 助手或 sc.exe；等它结束后 _finished
             # 会按 close_after_task 重新触发关闭，避免销毁仍在运行的线程。
             self.logs.warning("应用", "调试命令仍在执行，延后退出", "")
+            event.ignore()
+            return
+        if self._driver_worker is not None:
+            # 启动自保护还在安装驱动；等 finished 后再走关闭流程。
+            self.logs.warning("应用", "驱动安装仍在进行，延后退出", "")
             event.ignore()
             return
         self._student_probe_queued = None

@@ -224,6 +224,7 @@ class StudentTests(OfflineCase):
                 student_service, "nt_terminate_process", return_value=dict(denied)
             ),
             patch.object(student_service, "_is_admin", return_value=False),
+            patch.object(student_service, "kernel_kill", return_value=False),
             patch.object(
                 student_service, "_run_student_elevated", return_value=[elevated]
             ) as elevate,
@@ -389,6 +390,40 @@ class StudentTests(OfflineCase):
         ):
             student_service.start_student_process(str(exe))
         self.assertIn("已经有学生端在运行", str(raised.exception))
+
+    def test_operable_target_requires_genuine_or_4705(self):
+        self.assertTrue(student_service.is_operable_student(_record(genuine=True)))
+        self.assertTrue(
+            student_service.is_operable_student(_record(genuine=False, ports=(4705,)))
+        )
+        self.assertFalse(
+            student_service.is_operable_student(_record(genuine=False, ports=()))
+        )
+
+    def test_start_student_process_ignores_fake_same_name_process(self):
+        # 只有一个同名冒牌进程时，不能阻止真身启动。
+        exe = self._install_dir()
+        decoy = _record(pid=4242, path="", ports=(), genuine=False)
+        with (
+            patch.object(
+                student_service, "find_student_processes", return_value=[decoy]
+            ),
+            patch.object(
+                student_service, "find_student_executable", return_value=str(exe)
+            ),
+            patch.object(student_service, "_is_admin", return_value=True),
+            patch.object(
+                student_service,
+                "_spawn",
+                return_value={"path": str(exe), "success": True},
+            ) as spawn,
+            patch.object(
+                student_service, "_wait_for_start", return_value=_record(path=str(exe))
+            ),
+        ):
+            results = student_service.start_student_process(str(exe))
+        spawn.assert_called_once_with(str(exe))
+        self.assertTrue(results[0]["success"])
 
     def test_start_student_process_confirms_visible_process(self):
         exe = self._install_dir()

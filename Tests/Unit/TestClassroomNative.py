@@ -8,6 +8,17 @@ import unittest
 from unittest.mock import patch
 
 from NeoJiYuTrainer.Features.Classroom import Native
+from NeoJiYuTrainer.Shared.NativeLoader import LibraryProxy
+
+
+class _DecoratedLibrary:
+    """只暴露 x86 __stdcall 修饰名的假 DLL。"""
+
+    def __getattr__(self, name):
+        if name == "_JiyuClassroomStart@0":
+            return "start"
+        raise AttributeError(name)
+
 
 _EXPORTED_FUNCTIONS = {
     "JiyuClassroomAnnounce",
@@ -89,6 +100,10 @@ class NativeTests(unittest.TestCase):
         self.patcher = patch.object(Native, "_LIBRARY", self.library)
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
+
+    def test_library_proxy_falls_back_to_stdcall_decoration(self):
+        proxy = LibraryProxy(_DecoratedLibrary())
+        self.assertEqual(proxy.JiyuClassroomStart, "start")
 
     def test_version_reads_the_dll_string(self):
         self.assertEqual(Native.version(), "1.0")

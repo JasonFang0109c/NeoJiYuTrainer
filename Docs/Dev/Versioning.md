@@ -77,7 +77,7 @@ nightly 的后缀符合 SemVer 第 9 条“先行版本号”的约定：标识�
 
 1. 确认 `NeoJiYuTrainer/Shared/Version.py` 的 `__version__` 已改为目标版本，并已提交到 `main`。
 2. 打开仓库的 `Actions` 页面，左侧选择 `Release`，点击 `Run workflow`。
-3. 分支选择 `main`；`version` 留空表示使用源码中的 `__version__`，需要覆盖时再填写。
+3. 分支选择 `main`；版本号只取源码中的 `__version__`，没有单独覆盖输入。
 4. 需要先自检时勾选 `draft`，Release 会以草稿创建，确认无误后在 Releases 页面发布。
 5. 运行结束后，`Releases` 页面出现 `NeoJiYuTrainer vX.Y.Z`，标签为 `vX.Y.Z`，并成为最新正式版。
 

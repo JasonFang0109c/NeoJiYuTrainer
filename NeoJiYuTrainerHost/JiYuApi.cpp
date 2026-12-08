@@ -1,4 +1,4 @@
-// 导出实现：只是把照搬过来的上游函数包一层。
+﻿// 导出实现：只是把照搬过来的上游函数包一层。
 #include "JiYuApi.h"
 
 #include "App.h"
@@ -20,24 +20,24 @@ LPCWSTR JiyuTrainerHostPassword();
 long JiyuTrainerHostStudentPid();
 void JiyuTrainerStopHostWorker();
 
-const wchar_t* JiyuTrainerVersion(void)
+const wchar_t* __stdcall JiyuTrainerVersion(void)
 {
     return L"1.0";
 }
 
-int JiyuTrainerInit(const wchar_t* dataDir)
+int __stdcall JiyuTrainerInit(const wchar_t* dataDir)
 {
     JiyuTrainerCreateHost();
     JiyuTrainerSetDataDir(dataDir);
     return currentApp != nullptr ? 1 : 0;
 }
 
-void JiyuTrainerSetHookerPath(const wchar_t* dllPath)
+void __stdcall JiyuTrainerSetHookerPath(const wchar_t* dllPath)
 {
     JiyuTrainerApplyHookerPath(dllPath);
 }
 
-int JiyuClassroomInit(const wchar_t* dataDir, const wchar_t* hooker)
+int __stdcall JiyuClassroomInit(const wchar_t* dataDir, const wchar_t* hooker)
 {
     JiyuTrainerCreateHost();
     if (dataDir != nullptr)
@@ -53,7 +53,7 @@ int JiyuClassroomInit(const wchar_t* dataDir, const wchar_t* hooker)
     return JiyuTrainerHostReady() ? 1 : 0;
 }
 
-int JiyuClassroomStart(void)
+int __stdcall JiyuClassroomStart(void)
 {
     JiyuTrainerCreateHost();
     JiyuTrainerStartClassroom();
@@ -62,7 +62,7 @@ int JiyuClassroomStart(void)
     return JiyuClassroomRunning();
 }
 
-int JiyuClassroomAttach(unsigned long pid)
+int __stdcall JiyuClassroomAttach(unsigned long pid)
 {
     if (!JiyuTrainerHostReady())
     {
@@ -71,7 +71,7 @@ int JiyuClassroomAttach(unsigned long pid)
     return (int)JiyuTrainerHostCall(WM_APP + 18, (WPARAM)pid, 0);
 }
 
-void JiyuClassroomDetach(void)
+void __stdcall JiyuClassroomDetach(void)
 {
     if (JiyuTrainerHostReady())
     {
@@ -79,7 +79,7 @@ void JiyuClassroomDetach(void)
     }
 }
 
-int JiyuClassroomAnnounce(void)
+int __stdcall JiyuClassroomAnnounce(void)
 {
     if (!JiyuTrainerHostReady())
     {
@@ -88,7 +88,7 @@ int JiyuClassroomAnnounce(void)
     return (int)JiyuTrainerHostCall(WM_APP + 17, 0, 0);
 }
 
-int JiyuClassroomReloadSettings(void)
+int __stdcall JiyuClassroomReloadSettings(void)
 {
     if (!JiyuTrainerHostReady())
     {
@@ -97,33 +97,33 @@ int JiyuClassroomReloadSettings(void)
     return (int)JiyuTrainerHostCall(WM_APP + 20, 0, 0);
 }
 
-int JiyuClassroomStop(void)
+int __stdcall JiyuClassroomStop(void)
 {
     JiyuTrainerHostCall(WM_APP + 3, 0, 0);
     return JiyuClassroomRunning();
 }
 
-int JiyuClassroomRunning(void)
+int __stdcall JiyuClassroomRunning(void)
 {
     return JiyuTrainerHostCall(WM_APP + 14, 0, 0) ? 1 : 0;
 }
 
-long JiyuClassroomStudentPid(void)
+long __stdcall JiyuClassroomStudentPid(void)
 {
     return JiyuTrainerHostStudentPid();
 }
 
-int JiyuClassroomKill(void)
+int __stdcall JiyuClassroomKill(void)
 {
     return JiyuTrainerHostCall(WM_APP + 4, 0, 0) ? 1 : 0;
 }
 
-int JiyuClassroomRerun(void)
+int __stdcall JiyuClassroomRerun(void)
 {
     return JiyuTrainerHostCall(WM_APP + 5, 0, 0) ? 1 : 0;
 }
 
-int JiyuHotkeyToKeyCode(int code, unsigned int* modifiers, unsigned int* key)
+int __stdcall JiyuHotkeyToKeyCode(int code, unsigned int* modifiers, unsigned int* key)
 {
     UINT mode = 0;
     UINT vk = 0;
@@ -135,19 +135,19 @@ int JiyuHotkeyToKeyCode(int code, unsigned int* modifiers, unsigned int* key)
         *key = vk;
     return 1;
 }
-int JiyuHotkeyRegister(int id, unsigned int modifiers, unsigned int key)
+int __stdcall JiyuHotkeyRegister(int id, unsigned int modifiers, unsigned int key)
 {
     return JiyuHotkeyRegisterHost(id, modifiers, key);
 }
-int JiyuHotkeyUnregister(int id)
+int __stdcall JiyuHotkeyUnregister(int id)
 {
     return JiyuHotkeyUnregisterHost(id);
 }
-int JiyuHotkeyTake(void)
+int __stdcall JiyuHotkeyTake(void)
 {
     return JiyuHotkeyTakeMask();
 }
-int JiyuClassroomRepairWindows(void)
+int __stdcall JiyuClassroomRepairWindows(void)
 {
     if (!JiyuTrainerHostReady())
         return -1;
@@ -155,39 +155,39 @@ int JiyuClassroomRepairWindows(void)
     const int count = (int)JiyuTrainerHostCall(WM_APP + 16, 0, 0);
     return result ? count : 0;
 }
-int JiyuClassroomSetInterval(int ms)
+int __stdcall JiyuClassroomSetInterval(int ms)
 {
     if (!JiyuTrainerHostReady())
         return 0;
     return (int)JiyuTrainerHostCall(WM_APP + 15, 0, (LPARAM)ms);
 }
-int JiyuClassroomTakeWindowCount(void)
+int __stdcall JiyuClassroomTakeWindowCount(void)
 {
     if (!JiyuTrainerHostReady())
         return 0;
     return (int)JiyuTrainerHostCall(WM_APP + 16, 0, 0);
 }
-int JiyuClassroomFakeFull(int enable)
+int __stdcall JiyuClassroomFakeFull(int enable)
 {
     return JiyuTrainerHostCall(WM_APP + 7, enable != 0 ? 1 : 0, 0) ? 1 : 0;
 }
 
-int JiyuClassroomTopmost(int enable)
+int __stdcall JiyuClassroomTopmost(int enable)
 {
     return JiyuTrainerHostCall(WM_APP + 8, enable != 0 ? 1 : 0, 0) ? 1 : 0;
 }
 
-int JiyuClassroomStudentPath(const wchar_t* fullPath)
+int __stdcall JiyuClassroomStudentPath(const wchar_t* fullPath)
 {
     return JiyuTrainerHostCall(WM_APP + 10, 0, (LPARAM)fullPath) ? 1 : 0;
 }
 
-int JiyuClassroomUnloadVirus(void)
+int __stdcall JiyuClassroomUnloadVirus(void)
 {
     return JiyuTrainerHostCall(WM_APP + 11, 0, 0) ? 1 : 0;
 }
 
-int JiyuClassroomUnloadNetFilter(void)
+int __stdcall JiyuClassroomUnloadNetFilter(void)
 {
     // 上游在主程序启动时就建好 TrainerWorker，这里按需补建宿主线程，
     // 不启动定时器；这样没开课堂防护也能执行“解除网络控制”。
@@ -200,7 +200,7 @@ int JiyuClassroomUnloadNetFilter(void)
     return JiyuTrainerHostCall(WM_APP + 12, 0, 0) ? 1 : 0;
 }
 
-int JiyuClassroomPassword(int force, wchar_t* buffer, int capacity)
+int __stdcall JiyuClassroomPassword(int force, wchar_t* buffer, int capacity)
 {
     if (buffer == nullptr || capacity <= 0)
     {
@@ -222,7 +222,7 @@ int JiyuClassroomPassword(int force, wchar_t* buffer, int capacity)
     return 1;
 }
 
-void JiyuClassroomClose(void)
+void __stdcall JiyuClassroomClose(void)
 {
     JiyuTrainerStopHostWorker();
 }
