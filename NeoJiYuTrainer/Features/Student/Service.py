@@ -385,12 +385,11 @@ def _terminate(entry, report=None):
         kernel_outcome["pid"] = pid
         if kernel_outcome.get("success"):
             return kernel_outcome
-        # 驱动缺失/被拦截时不能只报“已请求”，继续走用户态尽力结束。
-        outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
+        # 驱动缺失/被拦截时不能只报“已请求”，继续走用户态尽力结束；
+        # 与上游一致，先 NtTerminateProcess，再 TerminateProcess。
+        outcome = nt_terminate_process(pid, creation, 1, FORCED_TIMEOUT)
         if not outcome.get("success"):
-            nt_outcome = nt_terminate_process(pid, creation, 1, FORCED_TIMEOUT)
-            if nt_outcome.get("success"):
-                outcome = nt_outcome
+            outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
         if outcome.get("success"):
             outcome["output"] = "内核强杀未成功（%s），已改用用户态结束" % (
                 kernel_outcome.get("output") or "驱动不可用"
@@ -402,15 +401,16 @@ def _terminate(entry, report=None):
             )
         outcome["pid"] = pid
         return outcome
-    outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
-    if not outcome.get("success") and mode == KILL_MODE_NT:
-        # NT 原生终止会先提 SeDebugPrivilege 再用全权限重开进程。
-        nt_outcome = nt_terminate_process(pid, creation, 1, FORCED_TIMEOUT)
-        if nt_outcome.get("success"):
-            outcome = nt_outcome
+    if mode == KILL_MODE_NT:
+        # 与上游 Kill 一致：先 NtTerminateProcess（会先提 SeDebugPrivilege
+        # 再用全权限重开进程），失败后才退回 TerminateProcess/驱动。
+        outcome = nt_terminate_process(pid, creation, 1, FORCED_TIMEOUT)
+        if not outcome.get("success"):
+            outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
+    else:
+        outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
     if not outcome.get("success") and mode != KILL_MODE_TERMINATE:
         # 用户态两条路径都被拒绝时，若可选内核驱动已加载，再走一次内核强杀。
-        # 驱动缺失时保持原来的失败/提权路径。
         outcome = _kernel_outcome(pid, creation, report, fallback=outcome)
     outcome["pid"] = pid
     return outcome
@@ -649,13 +649,27 @@ def _executable_in(directory):
     return None
 
 
+def _student_executable_from_path(value):
+    """把 ``DisplayIcon`` 之类的候选路径换成可执行文件路径，失败返回空串。"""
+    if not value:
+        return ""
+    candidate = Path(_clean_icon(value))
+    if not candidate.is_file():
+        return ""
+    if candidate.name.casefold() not in {
+        name.casefold() for name in STUDENT_EXECUTABLE_NAMES
+    }:
+        return ""
+    return str(candidate.resolve())
+
+
 def find_student_executable(explicit=None):
     """定位本机学生端主程序。
 
-    顺序参考 JiYuTrainer：手动指定 → 设置里记住的路径 → 正在运行的真身
-    进程 → 卸载信息里的 ``DisplayIcon`` → 卸载信息里的安装目录 → 极域服务
-    所在目录 → 常见安装目录。多个候选时优先同目录带 ``LibTDMaster.dll``
-    的真身。
+    顺序以上游 JiYuTrainer 为准：手动指定 → 卸载信息 ``DisplayIcon`` →
+    设置里记住的路径 → 正在运行的真身 → 上游固定的常见目录 → 本项目补充的
+    注册目录、服务目录与更多常见目录。记住的路径不存在时继续向后找，不再
+    直接返回一个失效路径。
 
     Args:
         explicit: 手动指定的路径，None 表示按上面的顺序自动查找。
@@ -671,10 +685,13 @@ def find_student_executable(explicit=None):
         if target.is_file():
             return str(target.resolve())
         raise RuntimeError("指定的学生端程序不存在：%s" % target)
+    # 上游 LocateStudentMainLocation 先读卸载信息的 DisplayIcon。
+    for value in _uninstall_icon():
+        found = _student_executable_from_path(value)
+        if found:
+            return found
     saved = _saved_executable()
-    if saved:
-        # 记住的路径即使暂时不在（比如外接盘没插上）也直接沿用用户的意图，
-        # 是否真的存在由启动时的 ShellExecute 报错说明。
+    if saved and Path(saved).is_file():
         return str(Path(saved).resolve())
     running = [
         item["path"]
@@ -684,21 +701,20 @@ def find_student_executable(explicit=None):
     for path in running:
         if _is_genuine(path):
             return path
-    candidates = list(running)
-    candidates.extend(_uninstall_icon())
-    for directory in _registered_directories():
-        found = _executable_in(directory)
-        if found:
-            candidates.append(found)
-    for directory in _service_directories():
-        found = _executable_in(directory)
-        if found:
-            candidates.append(found)
+    # 上游固定的 6 个常见目录；``STUDENT_DIRECTORIES`` 还包含本项目补充项。
     for directory in STUDENT_DIRECTORIES:
         found = _executable_in(directory)
         if found:
-            candidates.append(found)
-    for path in candidates:
+            return found
+    for directory in _registered_directories():
+        found = _executable_in(directory)
+        if found:
+            return found
+    for directory in _service_directories():
+        found = _executable_in(directory)
+        if found:
+            return found
+    for path in running:
         if Path(path).is_file():
             return path
     raise RuntimeError(
@@ -824,8 +840,7 @@ def start_student_process(exe_path=None, report=None, remember=True):
         ``success`` 与 ``confirmed``。
 
     Raises:
-        RuntimeError: 找不到学生端、已经有实例在跑、提权被取消或提权进程
-            没有回传结果。
+        RuntimeError: 找不到学生端、已经有实例在跑或 ShellExecute 启动失败。
     """
     before = operable_student_processes()
     if before:
@@ -833,11 +848,9 @@ def start_student_process(exe_path=None, report=None, remember=True):
     resolved = find_student_executable(exe_path)
     if report:
         report("正在启动学生端：%s" % resolved)
-    # 学生端需要写入自己的安装目录与注册表，非管理员时一贯走提权。
-    if sys.platform == "win32" and not _is_admin():
-        results = _run_student_elevated("start=" + resolved)
-    else:
-        results = [_spawn(resolved)]
+    # 与上游 Rerun 一致：用 ShellExecute("open") 交给系统启动，是否弹 UAC
+    # 由学生端自身的清单决定；不在启动前额外起提权助手。
+    results = [_spawn(resolved)]
     started = _wait_for_start(before)
     for item in results:
         item["confirmed"] = bool(started)

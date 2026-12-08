@@ -136,6 +136,7 @@ class StudentTests(OfflineCase):
             patch.object(
                 student_service, "terminate_process", return_value=dict(forced)
             ) as terminate,
+            patch.object(student_service, "kill_mode", return_value="TerminateProcess"),
             patch.object(student_service, "_is_admin", return_value=True),
         ):
             results = student_service.stop_student_processes([17600], guardian=False)
@@ -254,6 +255,7 @@ class StudentTests(OfflineCase):
             patch.object(
                 student_service, "terminate_process", return_value=dict(outcome)
             ),
+            patch.object(student_service, "kill_mode", return_value="TerminateProcess"),
             patch.object(student_service, "_is_admin", return_value=True),
             patch.object(student_service.time, "sleep"),
         ):
@@ -291,6 +293,7 @@ class StudentTests(OfflineCase):
             patch.object(student_service, "_uninstall_icon", return_value=[]),
             patch.object(student_service, "_registered_directories", return_value=[]),
             patch.object(student_service, "_saved_executable", return_value=""),
+            patch.object(student_service, "STUDENT_DIRECTORIES", ()),
             patch.object(student_service, "run_windows_command", return_value=services),
         ):
             found = student_service.find_student_executable()
@@ -299,12 +302,45 @@ class StudentTests(OfflineCase):
     def test_find_student_executable_prefers_saved_path(self):
         exe = self._install_dir()
         with (
+            patch.object(student_service, "_uninstall_icon", return_value=[]),
             patch.object(student_service, "_saved_executable", return_value=str(exe)),
             patch.object(student_service, "find_student_processes") as probe,
         ):
             found = student_service.find_student_executable()
         self.assertEqual(found, str(exe.resolve()))
         probe.assert_not_called()
+
+    def test_find_student_executable_prefers_display_icon_over_saved_path(self):
+        registry_dir = Path(self.test_root) / "registry-install"
+        registry_dir.mkdir(parents=True, exist_ok=True)
+        registry_exe = registry_dir / "StudentMain.exe"
+        registry_exe.write_bytes(b"MZ")
+        saved = self._install_dir()
+        with (
+            patch.object(
+                student_service,
+                "_uninstall_icon",
+                return_value=[str(registry_exe) + ",0"],
+            ),
+            patch.object(student_service, "_saved_executable", return_value=str(saved)),
+        ):
+            found = student_service.find_student_executable()
+        self.assertEqual(found, str(registry_exe.resolve()))
+
+    def test_find_student_executable_skips_missing_saved_path(self):
+        saved = Path(self.test_root) / "missing" / "StudentMain.exe"
+        fixed = Path(self.test_root) / "fixed-install"
+        fixed.mkdir(parents=True, exist_ok=True)
+        exe = fixed / "StudentMain.exe"
+        exe.write_bytes(b"MZ")
+        with (
+            patch.object(student_service, "_uninstall_icon", return_value=[]),
+            patch.object(student_service, "_saved_executable", return_value=str(saved)),
+            patch.object(student_service, "find_student_processes", return_value=[]),
+            patch.object(student_service, "STUDENT_DIRECTORIES", (str(fixed),)),
+        ):
+            found = student_service.find_student_executable()
+        self.assertEqual(found, str(exe.resolve()))
 
     def test_find_student_executable_prefers_genuine_running_process(self):
         genuine = self._install_dir()
@@ -320,7 +356,9 @@ class StudentTests(OfflineCase):
             patch.object(
                 student_service, "find_student_processes", return_value=records
             ),
+            patch.object(student_service, "_uninstall_icon", return_value=[]),
             patch.object(student_service, "_saved_executable", return_value=""),
+            patch.object(student_service, "STUDENT_DIRECTORIES", ()),
         ):
             located = student_service.find_student_executable()
         self.assertEqual(located, str(genuine))
@@ -466,7 +504,7 @@ class StudentTests(OfflineCase):
         self.assertFalse(results[0]["confirmed"])
         self.assertIn("没有检测到", results[0]["output"])
 
-    def test_start_student_process_elevates_when_not_admin(self):
+    def test_start_student_process_uses_shell_execute_without_extra_elevation(self):
         exe = self._install_dir()
         with (
             patch.object(student_service, "find_student_processes", return_value=[]),
@@ -474,8 +512,12 @@ class StudentTests(OfflineCase):
             patch.object(
                 student_service,
                 "_run_student_elevated",
-                return_value=[{"path": str(exe), "success": True}],
             ) as elevate,
+            patch.object(
+                student_service,
+                "_spawn",
+                return_value={"path": str(exe), "success": True},
+            ) as spawn,
             patch.object(
                 student_service,
                 "_wait_for_start",
@@ -484,7 +526,8 @@ class StudentTests(OfflineCase):
             patch.object(student_service, "save_executable"),
         ):
             student_service.start_student_process(str(exe))
-        elevate.assert_called_once_with("start=" + str(exe.resolve()))
+        spawn.assert_called_once_with(str(exe.resolve()))
+        elevate.assert_not_called()
 
     def test_student_helper_starts_the_executable_and_reports_it(self):
         exe = Path(self.test_root) / "StudentMain.exe"
