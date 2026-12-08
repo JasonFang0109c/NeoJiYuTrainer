@@ -30,7 +30,6 @@ GROUPS = {
 COMMANDS = {
     "classroom": {
         "student": "启停学生端",
-        "window": "课堂窗口",
         "guard": "课堂防护",
         "password": "破解极域的密码",
     },

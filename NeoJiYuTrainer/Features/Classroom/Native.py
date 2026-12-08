@@ -5,7 +5,7 @@
 ``NeoJiYuTrainerHostX64.dll``，这里只负责准备参数、切到 Windows 与转发结果。
 
 DLL 缺失（例如没跑 ``NeoJiYuTrainerHost/Build.ps1``）时所有函数都返回空结果，
-调用方各自回退到纯 Python 实现。
+课堂窗口修复与假全屏不可用，界面会提示缺少原生组件。
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import ctypes
 import sys
 from pathlib import Path
 
+from NeoJiYuTrainer.Shared.NativeLoader import LibraryProxy
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
 __all__ = [
@@ -32,12 +33,15 @@ __all__ = [
     "rerun",
     "running",
     "set_hooker_path",
+    "set_student_path",
     "start",
     "stop",
-    "topmost",
+    "take_black_screen_notice",
+    "take_help_notice",
     "unload_net_filter",
     "unload_virus",
     "version",
+    "watch",
 ]
 
 DLL_NAMES = {8: "NeoJiYuTrainerHostX64.dll", 4: "NeoJiYuTrainerHostX86.dll"}
@@ -88,8 +92,6 @@ def _declare(library) -> None:
     library.JiyuClassroomStudentPid.restype = ctypes.c_long
     library.JiyuClassroomFakeFull.argtypes = [ctypes.c_int]
     library.JiyuClassroomFakeFull.restype = ctypes.c_int
-    library.JiyuClassroomTopmost.argtypes = [ctypes.c_int]
-    library.JiyuClassroomTopmost.restype = ctypes.c_int
     library.JiyuClassroomStudentPath.argtypes = [ctypes.c_wchar_p]
     library.JiyuClassroomStudentPath.restype = ctypes.c_int
     library.JiyuClassroomPassword.argtypes = [
@@ -100,7 +102,11 @@ def _declare(library) -> None:
     library.JiyuClassroomPassword.restype = ctypes.c_int
     library.JiyuClassroomSetInterval.argtypes = [ctypes.c_int]
     library.JiyuClassroomSetInterval.restype = ctypes.c_int
-    for name in ("JiyuClassroomRepairWindows", "JiyuClassroomTakeWindowCount"):
+    for name in (
+        "JiyuClassroomWatch",
+        "JiyuClassroomTakeBlackScreenNotice",
+        "JiyuClassroomTakeHelpNotice",
+    ):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = ctypes.c_int
 
@@ -122,7 +128,7 @@ def _load():
             return None
         name = _dll_name()
         try:
-            library = ctypes.WinDLL(str(resource_path("Native", name)))
+            library = LibraryProxy(ctypes.WinDLL(str(resource_path("Native", name))))
         except OSError as error:
             _LOAD_FAILED = "缺少原生课堂助手 %s：%s" % (name, error)
             return None
@@ -147,7 +153,11 @@ def missing_message() -> str:
 
 
 def version() -> str:
-    """DLL 的版本字符串，不可用时为空串。"""
+    """DLL 的版本字符串，不可用时为空串。
+
+    仅测试/外部兼容：产品代码不调用；保留该包装，避免仓库外脚本 import
+    时失效。
+    """
     library = _load()
     if library is None:
         return ""
@@ -255,31 +265,47 @@ def kill() -> bool:
 
 
 def rerun() -> bool:
-    """重新拉起学生端。"""
+    """重新拉起学生端。
+
+    仅测试/外部兼容：产品走 ``Student.Service.start_student_process``；
+    保留该包装，避免仓库外脚本 import 时失效。
+    """
     library = _load()
     if library is None:
         return False
     return bool(library.JiyuClassroomRerun())
 
 
-def repair_windows() -> int:
-    """立即重扫并修复课堂窗口，对应上游 ``RunCk``。
+def watch(data_dir=None, hooker=None) -> bool:
+    """只启动窗口扫描与修复，不自动注入 Hook DLL。
 
-    Returns:
-        int: 这次修过的窗口数；宿主没起来时返回 -1。
+    Python 用自己的 GuardSession 管理防护，宿主只负责上游的窗口修复、
+    右键菜单消息与假全屏；因此课堂窗口功能不再依赖课堂防护是否启用。
     """
     library = _load()
     if library is None:
-        return -1
-    return int(library.JiyuClassroomRepairWindows())
+        return False
+    if data_dir:
+        library.JiyuTrainerInit(str(Path(data_dir)))
+    if hooker:
+        library.JiyuTrainerSetHookerPath(str(Path(hooker)))
+    return bool(library.JiyuClassroomWatch())
 
 
-def take_window_count() -> int:
-    """取走并清零后台定时重扫累计修过的窗口数。"""
+def take_black_screen_notice() -> bool:
+    """取走并清空“第一次隐藏黑屏窗口”的通知。"""
     library = _load()
     if library is None:
-        return 0
-    return int(library.JiyuClassroomTakeWindowCount())
+        return False
+    return bool(library.JiyuClassroomTakeBlackScreenNotice())
+
+
+def take_help_notice() -> bool:
+    """取走并清空右键菜单“帮助”的请求。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomTakeHelpNotice())
 
 
 def set_interval(milliseconds: int) -> bool:
@@ -298,16 +324,12 @@ def fake_full(enable: bool) -> bool:
     return bool(library.JiyuClassroomFakeFull(1 if enable else 0))
 
 
-def topmost(enable: bool) -> bool:
-    """切换广播窗口置顶。"""
-    library = _load()
-    if library is None:
-        return False
-    return bool(library.JiyuClassroomTopmost(1 if enable else 0))
-
-
 def set_student_path(full_path) -> bool:
-    """手工指定学生端位置，对应上游 ``AppointStudentMainLocation``。"""
+    """手工指定学生端位置，对应上游 ``AppointStudentMainLocation``。
+
+    仅测试/外部兼容：产品代码不调用；保留该包装，避免仓库外脚本 import
+    时失效。
+    """
     library = _load()
     if library is None or not full_path:
         return False
@@ -315,7 +337,11 @@ def set_student_path(full_path) -> bool:
 
 
 def unload_virus() -> bool:
-    """强制卸载已经注入学生端的 Hook DLL。"""
+    """强制卸载已经注入学生端的 Hook DLL。
+
+    仅测试/外部兼容：产品代码不调用；保留该包装，避免仓库外脚本 import
+    时失效。
+    """
     library = _load()
     if library is None:
         return False

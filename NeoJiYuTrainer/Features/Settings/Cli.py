@@ -84,6 +84,7 @@ from NeoJiYuTrainer.System.Windows.DriverLoader import (
     DriverSession,
     default_driver_path,
     driver_policy_note,
+    kernel_kill,
 )
 from NeoJiYuTrainer.System.Windows.Hotkey import parse_hotkey
 
@@ -313,11 +314,9 @@ def _run_driver(arguments):
             pid = int(arguments.kill)
             if pid <= 0:
                 raise ValueError("PID 必须大于 0")
-            session = DriverSession()
-            session.open()
-            session.kill(pid)
-            session.close()
-            print("已通过驱动强杀 PID %d" % pid)
+            if not kernel_kill(pid):
+                raise OSError("驱动未加载或进程仍在运行")
+            print("已确认结束 PID %d" % pid)
     except (OSError, ValueError) as error:
         note = driver_policy_note()
         print("[-] %s%s" % (error, "（%s）" % note if note else ""))

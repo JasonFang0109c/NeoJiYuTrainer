@@ -9,11 +9,6 @@ on:
         type: string
         required: false
         default: stable
-      version:
-        description: 显式指定版本号；留空时读取 NeoJiYuTrainer/Shared/Version.py 的 __version__
-        type: string
-        required: false
-        default: ""
       variants:
         description: 构建哪些变体（release、debug、both）；默认两个都构建
         type: string
@@ -105,13 +100,9 @@ jobs:
         shell: pwsh
         env:
           INPUT_CHANNEL: ${{ inputs.channel }}
-          INPUT_VERSION: ${{ inputs.version }}
           BUILD_COMMIT: ${{ steps.build_commit.outputs.sha }}
         run: |
-          $version = $env:INPUT_VERSION.Trim()
-          if (-not $version) {
-            $version = (& .\.venv\Scripts\python.exe -X utf8 -c "import NeoJiYuTrainer; print(NeoJiYuTrainer.__version__)").Trim()
-          }
+          $version = (& .\.venv\Scripts\python.exe -X utf8 -c "import NeoJiYuTrainer; print(NeoJiYuTrainer.__version__)").Trim()
           # 基础版本号用于产物名与界面显示；带日期的版本号只进标签、标题与发布说明。
           $base = $version
           if ($env:INPUT_CHANNEL -eq "nightly") {

@@ -6,6 +6,7 @@ from PySide6.QtCore import QTimer
 
 import NeoJiYuTrainer.Features.Student.Service as student_service
 from NeoJiYuTrainer.Features.Student.Data import STUDENT_PORT
+from NeoJiYuTrainer.System.Windows.DriverLoader import driver_ready
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 
 
@@ -189,7 +190,7 @@ class StudentService:
         )
 
     def _stop(self, snapshot):
-        """最终确认后结束快照里的学生端进程，必要时走 UAC 提权。"""
+        """最终确认后结束快照里的学生端进程；提权与驱动强杀按上游确认。"""
         window = self.window
         page = window.pages["studentproc"]
         processes = (
@@ -227,19 +228,49 @@ class StudentService:
         if not window._confirm(
             "结束学生端",
             "结束本机学生端进程（%s）？%s\n"
-            "结束时可能弹出管理员授权，请选择“是”。" % (names, port_note),
+            "普通权限下可能无法结束受保护的学生端；需要时请以管理员身份运行本程序，"
+            "或在设置中启用内核驱动。" % (names, port_note),
             "结束",
         ):
             window.logs.info("课堂助手", "用户取消了结束学生端", "目标：%s" % names)
             page.set_busy(False)
             return
-        window.logs.info("课堂助手", "开始结束学生端进程", "目标：%s" % names)
+        # 与上游一致：受注入端控制时先问是否爆破；用户拒绝就改走普通结束。
+        allow_blast = True
+        if window._classroom_service.guard_active:
+            allow_blast = window._confirm(
+                "结束学生端",
+                "课堂防护已经接管学生端。\n"
+                "是否使用注入端爆破方式结束？选择取消将直接强制结束进程。",
+                "爆破结束",
+            )
+        # 与上游一致：普通结束被拒绝且驱动已运行时，先问是否允许驱动强杀。
+        allow_driver = False
+        if driver_ready():
+            allow_driver = window._confirm(
+                "结束学生端",
+                "普通方式无法结束学生端时，是否允许使用内核驱动强杀？\n"
+                "驱动强杀有导致系统不稳定的风险，请确认后再使用。",
+                "使用驱动强杀",
+            )
+        window.logs.info(
+            "课堂助手",
+            "开始结束学生端进程",
+            "目标：%s；爆破：%s；驱动：%s"
+            % (
+                names,
+                "允许" if allow_blast else "跳过",
+                "允许" if allow_driver else "跳过",
+            ),
+        )
         page.set_busy(True)
         window._begin_task(
             "studentproc",
             TaskWorker(
                 student_service.stop_student_processes,
                 [item["pid"] for item in processes],
+                allow_blast=allow_blast,
+                allow_driver=allow_driver,
             ),
             window._stop_student_finished,
             window._local_failed,

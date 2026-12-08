@@ -4,6 +4,7 @@ import struct
 import sys
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import NeoJiYuTrainer.System.Windows.Guard as guard
@@ -142,6 +143,26 @@ class GuardSessionTests(unittest.TestCase):
         self.assertTrue(channel.closed)
         self.assertTrue(process.closed)
         self.assertEqual(process.freed, [0x1000])
+
+    def test_helper_force_stop_never_booms(self):
+        session = guard.GuardSession(
+            19000,
+            "C:/NeoJiYuTrainer/Resources/Native/GuardX64.dll",
+            role="helper",
+        )
+        channel = FakeChannel(19000)
+        process = FakeProcess(19000)
+        with (
+            patch.object(guard, "PolicyChannel", return_value=channel),
+            patch.object(guard, "RemoteProcess", return_value=process),
+        ):
+            session.start(1)
+            self.assertFalse(session.boom())
+            self.assertFalse(session.force_stop())
+        names = [name for kind, name in process.calls if kind == "call"]
+        self.assertNotIn("JiyuGuardBoom", names)
+        self.assertIn("JiyuGuardUninstall", names)
+        self.assertTrue(process.closed)
 
     def test_failed_install_rolls_back(self):
         session, channel, process = self._session()
@@ -364,6 +385,18 @@ class InjectModeTests(unittest.TestCase):
             self.assertRaises(RuntimeError),
         ):
             process._apc_thread(0x1000, None, "GuardX64.dll")
+
+
+class GuardArtifactTests(unittest.TestCase):
+    """打包进 Resources 的 Guard DLL 必须包含助手模式的目标名。"""
+
+    def test_bundled_dlls_recognize_helper_processes(self):
+        root = Path(__file__).resolve().parents[2] / "NeoJiYuTrainer" / "Resources"
+        for name in ("GuardX64.dll", "GuardX86.dll"):
+            data = (root / "Native" / name).read_bytes()
+            for text in ("MasterHelper.exe", "ProcHelper64.exe", "LibTDMaster.dll"):
+                with self.subTest(dll=name, text=text):
+                    self.assertIn(text.encode("utf-16-le"), data)
 
 
 if __name__ == "__main__":

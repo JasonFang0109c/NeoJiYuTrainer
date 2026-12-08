@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from NeoJiYuTrainer.Features.Classroom.Data import SETTINGS_GUARD_FLAGS
+from NeoJiYuTrainer.Features.Names import Service as names
 from NeoJiYuTrainer.Features.Settings import Data as settings_data
 from NeoJiYuTrainer.Features.Settings import Service as settings_service
 
@@ -88,6 +89,38 @@ class AdvancedOptionsTests(unittest.TestCase):
         store.sync()
         options = settings_service.advanced_options(self.data_dir)
         self.assertEqual(options["inject_mode"], settings_data.DEFAULT_INJECT_MODE)
+
+    def test_sync_preserves_keys_written_by_another_process(self):
+        # 模拟 CLI 在本进程加载之后写入 ShowTrayIcon：GUI 只改 AutoGuard 时
+        # 不能把对方刚写进去的键整段覆盖掉。
+        store = settings_service.portable_settings(self.data_dir)
+        store.set_value(settings_data.AUTO_GUARD_SETTINGS_KEY, False)
+        path = self.data_dir / settings_data.SETTINGS_FILE_NAME
+        path.write_bytes(
+            "[JTSettings]\r\nAutoGuard=TRUE\r\nShowTrayIcon=TRUE\r\n".encode("utf-16")
+        )
+        store.sync()
+        text = self._ini_text()
+        self.assertIn("AutoGuard=FALSE", text)
+        self.assertIn("ShowTrayIcon=TRUE", text)
+
+    def test_alias_merge_keeps_names_added_by_another_process(self):
+        service = names.DeviceAliasService(
+            settings=settings_service.portable_settings(self.data_dir)
+        )
+        service.add("甲", "10.0.0.1")
+        path = self.data_dir / settings_data.SETTINGS_FILE_NAME
+        path.write_bytes(
+            (
+                "[JTSettings]\r\n\r\n[DeviceAliases]\r\n甲=10.0.0.1\r\n乙=10.0.0.2\r\n"
+            ).encode("utf-16")
+        )
+        service.remove("甲")
+        reloaded = names.DeviceAliasService(
+            settings=settings_service.portable_settings(self.data_dir)
+        )
+        self.assertIsNone(reloaded.match("甲"))
+        self.assertEqual(reloaded.match("乙"), ("乙", "10.0.0.2"))
 
     def test_broken_file_is_backed_up_before_rewrite(self):
         path = self.data_dir / settings_data.SETTINGS_FILE_NAME

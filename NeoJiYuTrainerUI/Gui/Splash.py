@@ -67,7 +67,38 @@ class AppSplashScreen(SplashScreen):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.finish)
+        # 后台任务（如安装驱动）需要遮罩多留一会儿时使用；同时保留一个
+        # 安全上限，任务卡住也不会让遮罩永远盖住界面。
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setSingleShot(True)
+        self._hold_timer.timeout.connect(self.finish)
         self._finished = False
+
+    def hold(self, text=None, safety_ms=8000):
+        """暂停自动关闭，显示当前后台任务；任务结束后调用 release()。"""
+        if self._finished:
+            return
+        self._timer.stop()
+        if text:
+            self.status_label.setText(text)
+            self.status_label.adjustSize()
+            self._move_status()
+        self._hold_timer.start(max(1000, int(safety_ms)))
+
+    def release(self, delay_ms=200):
+        """后台任务结束，稍后关闭遮罩；已关闭时无副作用。"""
+        if self._finished:
+            return
+        self._hold_timer.stop()
+        self._timer.start(max(0, int(delay_ms)))
+
+    def _move_status(self):
+        """把状态文字放在进度条上方并水平居中。"""
+        progress_y = self.height() - self.PROGRESS_MARGIN
+        self.status_label.move(
+            (self.width() - self.status_label.width()) // 2,
+            progress_y - self.status_label.height() - self.STATUS_GAP,
+        )
 
     def start(self):
         """显示遮罩并开始计时，计时结束后自动关闭。"""
@@ -88,6 +119,7 @@ class AppSplashScreen(SplashScreen):
             return
         self._finished = True
         self._timer.stop()
+        self._hold_timer.stop()
         self.progress.stop()
         self.close()
 
@@ -115,10 +147,7 @@ class AppSplashScreen(SplashScreen):
 
         progress_y = self.height() - self.PROGRESS_MARGIN
         self.progress.move((self.width() - self.progress.width()) // 2, progress_y)
-        self.status_label.move(
-            (self.width() - self.status_label.width()) // 2,
-            progress_y - self.status_label.height() - self.STATUS_GAP,
-        )
+        self._move_status()
 
 
 def create_splash(window, **kwargs):

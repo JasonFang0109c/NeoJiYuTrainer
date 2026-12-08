@@ -17,7 +17,7 @@ class GroupParserTests(unittest.TestCase):
         )
         self.assertEqual(
             list(cli_parser.COMMANDS["classroom"]),
-            ["student", "window", "guard", "password"],
+            ["student", "guard", "password"],
         )
 
     def test_every_command_has_a_parser(self):
@@ -87,15 +87,8 @@ class GroupParserTests(unittest.TestCase):
             parser.parse_args(["classroom", "endstudent"]).endstudent,
         )
 
-    def test_classroom_window_and_guard_options_parse(self):
+    def test_classroom_guard_and_password_options_parse(self):
         parser = cli_parser.build_group_parser()
-        window = parser.parse_args(["classroom", "window", "--repair", "--json"])
-        self.assertTrue(window.repair)
-        self.assertTrue(window.json)
-        fake = parser.parse_args(["classroom", "window", "--fake-full"])
-        self.assertTrue(fake.fake_full)
-        top = parser.parse_args(["classroom", "window", "--no-topmost"])
-        self.assertFalse(top.topmost)
         guard = parser.parse_args(
             ["classroom", "guard", "--start", "--block-close", "off", "--json"]
         )

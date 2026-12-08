@@ -29,6 +29,8 @@
 #include "Policy.h"
 #include "Remote.h"
 
+volatile LONG g_jiyu_fake_full = 0;
+
 namespace
 {
 
@@ -42,6 +44,9 @@ namespace
     volatile LONG g_is_gb_founded = 0;
     HWND g_fake_desktop = nullptr;
     bool g_installed = false;
+    // 助手进程只装上游 VirusModeMaster 的钩子子集，不启动状态窗、菜单、
+    // 看门狗、伪桌面等学生端专用子系统。
+    bool g_helper_mode = false;
     HMODULE g_module = nullptr;
     DWORD g_current_pid = 0;
 
@@ -115,7 +120,6 @@ namespace
             if (IsWindow(window))
             {
                 AddTrackedWindow(window);
-                AddCanSizeWindow(window);
                 AddGuardMenuWindow(window);
             }
             return;
@@ -169,15 +173,10 @@ namespace
         }
     }
 
-    int g_screen_width = 0;
-    int g_screen_height = 0;
-
     CRITICAL_SECTION g_window_lock;
     bool g_window_lock_ready = false;
     std::list<HWND> g_windows;
     std::list<HWND> g_can_size_windows;
-    HANDLE g_scan_thread = nullptr;
-    volatile LONG g_scan_stop = 0;
 
     CRITICAL_SECTION g_whitelist_lock;
     bool g_whitelist_lock_ready = false;
@@ -335,20 +334,12 @@ namespace
 
     int ScreenWidth()
     {
-        if (g_screen_width <= 0)
-        {
-            g_screen_width = GetSystemMetrics(SM_CXSCREEN);
-        }
-        return g_screen_width;
+        return GetSystemMetrics(SM_CXSCREEN);
     }
 
     int ScreenHeight()
     {
-        if (g_screen_height <= 0)
-        {
-            g_screen_height = GetSystemMetrics(SM_CYSCREEN);
-        }
-        return g_screen_height;
+        return GetSystemMetrics(SM_CYSCREEN);
     }
 
     std::wstring GetWindowTitle(HWND window)
@@ -357,16 +348,12 @@ namespace
         {
             return std::wstring();
         }
-        if (GetWindowTextLengthW(window) <= 0)
-        {
-            return std::wstring();
-        }
+        // 与上游 VIsWindowGbOrHp 一样直接读本进程窗口标题。这里在窗口拖动、
+        // 缩放的热路径上，不能用带超时的 SendMessage，否则每次移动都会同步
+        // 等待目标窗口处理 WM_GETTEXT。
         wchar_t buffer[512] = {};
-        DWORD_PTR copied = 0;
-        SendMessageTimeoutW(window, WM_GETTEXT, static_cast<WPARAM>(_countof(buffer)),
-                            reinterpret_cast<LPARAM>(buffer),
-                            SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &copied);
-        return std::wstring(buffer);
+        const int length = GetWindowTextW(window, buffer, _countof(buffer));
+        return std::wstring(buffer, length > 0 ? static_cast<size_t>(length) : 0);
     }
 
     bool IsBroadcastTitle(const std::wstring& raw_title)
@@ -377,7 +364,7 @@ namespace
         }
         const std::wstring title = ToLowerString(raw_title);
         return ContainsText(title, L"广播") || ContainsText(title, L"演示") ||
-               ContainsText(title, L"共享") || ContainsText(title, L"共享屏幕") ||
+               ContainsText(title, L"共享") ||
                _wcsicmp(raw_title.c_str(), L"屏幕演播室窗口") == 0;
     }
 
@@ -402,31 +389,39 @@ namespace
         {
             return;
         }
-        if (!WindowIsBroadcastOrBlack(window))
-        {
-            return;
-        }
+        // 与上游 VSwitchLockState 一致：状态没变就不读标题。拖动/缩放窗口会
+        // 高频调用 SetWindowPos，这一步是热路径。
         if (locked)
         {
-            if (InterlockedCompareExchange(&g_locked, 1, 0) == 0)
+            if (InterlockedCompareExchange(&g_locked, 1, 0) != 0)
             {
-                if (IsBroadcastTitle(GetWindowTitle(window)))
-                {
-                    InterlockedExchange(&g_is_gb_founded, 1);
-                }
-                SendHostMessage(L"hkb:jyk:1");
+                return;
             }
+            if (!WindowIsBroadcastOrBlack(window))
+            {
+                return;
+            }
+            if (IsBroadcastTitle(GetWindowTitle(window)))
+            {
+                InterlockedExchange(&g_is_gb_founded, 1);
+            }
+            SendHostMessage(L"hkb:jyk:1");
         }
         else
         {
-            if (InterlockedCompareExchange(&g_locked, 0, 1) == 1)
+            if (InterlockedCompareExchange(&g_locked, 0, 1) != 1)
             {
-                if (IsBroadcastTitle(GetWindowTitle(window)))
-                {
-                    InterlockedExchange(&g_is_gb_founded, 0);
-                }
-                SendHostMessage(L"hkb:jyk:0");
+                return;
             }
+            if (!WindowIsBroadcastOrBlack(window))
+            {
+                return;
+            }
+            if (IsBroadcastTitle(GetWindowTitle(window)))
+            {
+                InterlockedExchange(&g_is_gb_founded, 0);
+            }
+            SendHostMessage(L"hkb:jyk:0");
         }
     }
 
@@ -503,113 +498,8 @@ namespace
 
     bool IsIllegalWindow(HWND window)
     {
-        // 与上游 VIsInIllegalWindows 一致，只查扫描线程维护的名单；窗口标题
-        // 读取要走 SendMessageTimeoutW，不能在高频的窗口定位路径里反复做。
+        // 与上游 VIsInIllegalWindows 一致，只查宿主 hw: 消息维护的名单。
         return IsTrackedWindow(window);
-    }
-
-    BOOL CALLBACK CollectChildWindow(HWND window, LPARAM param)
-    {
-        auto* found = reinterpret_cast<std::vector<HWND>*>(param);
-        if (WindowIsBroadcastOrBlack(window))
-        {
-            found->push_back(window);
-        }
-        return TRUE;
-    }
-
-    BOOL CALLBACK CollectTopWindow(HWND window, LPARAM param)
-    {
-        DWORD process_id = 0;
-        GetWindowThreadProcessId(window, &process_id);
-        if (process_id != g_current_pid)
-        {
-            return TRUE;
-        }
-        auto* found = reinterpret_cast<std::vector<HWND>*>(param);
-        if (WindowIsBroadcastOrBlack(window))
-        {
-            found->push_back(window);
-        }
-        EnumChildWindows(window, CollectChildWindow, param);
-        return TRUE;
-    }
-
-    void RefreshTrackedWindows()
-    {
-        if (!g_window_lock_ready)
-        {
-            return;
-        }
-        std::vector<HWND> found;
-        EnumWindows(CollectTopWindow, reinterpret_cast<LPARAM>(&found));
-
-        EnterCriticalSection(&g_window_lock);
-        for (auto it = g_windows.begin(); it != g_windows.end();)
-        {
-            if (!IsWindow(*it))
-            {
-                it = g_windows.erase(it);
-            }
-            else
-            {
-                ++it;
-            }
-        }
-        for (auto it = g_can_size_windows.begin(); it != g_can_size_windows.end();)
-        {
-            if (!IsWindow(*it))
-            {
-                it = g_can_size_windows.erase(it);
-            }
-            else
-            {
-                ++it;
-            }
-        }
-        for (HWND window : found)
-        {
-            if (std::find(g_windows.begin(), g_windows.end(), window) ==
-                g_windows.end())
-            {
-                g_windows.push_back(window);
-            }
-            // 对应上游窗口子类里的 WM_SHOWWINDOW(FALSE)：隐藏过的广播窗口进入
-            // “可改尺寸”名单，下一次全屏定位时去掉 SWP_NOZORDER 并补 WM_SIZE。
-            if (!IsWindowVisible(window))
-            {
-                if (std::find(g_can_size_windows.begin(), g_can_size_windows.end(),
-                              window) == g_can_size_windows.end())
-                {
-                    g_can_size_windows.push_back(window);
-                }
-            }
-            else
-            {
-                g_can_size_windows.remove(window);
-            }
-        }
-        LeaveCriticalSection(&g_window_lock);
-    }
-
-    DWORD WINAPI WindowScanThread(LPVOID parameter)
-    {
-        (void)parameter;
-        while (InterlockedCompareExchange(&g_scan_stop, 0, 0) == 0)
-        {
-            g_screen_width = GetSystemMetrics(SM_CXSCREEN);
-            g_screen_height = GetSystemMetrics(SM_CYSCREEN);
-            RefreshTrackedWindows();
-            for (int tick = 0; tick < 7; ++tick)
-            {
-                if (InterlockedCompareExchange(&g_scan_stop, 0, 0) != 0)
-                {
-                    break;
-                }
-                Sleep(100);
-            }
-        }
-        return 0;
     }
 
     // ---------------------------------------------------------------------------
@@ -2002,7 +1892,7 @@ namespace
     // 这里刻意不拉起主程序：GetModuleFileNameW(nullptr) 拿到的是被注入进程
     // （StudentMain.exe）的路径，不是主程序路径，猜出来只会拉起错的目标。拉起主程序
     // 加 -r2 由 Python 侧在判定失联时完成，DLL 只提供"被要求自杀"的能力。
-    void BoomProcess()
+    void BoomProcess(UINT exit_code = 0)
     {
         if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd))
         {
@@ -2021,7 +1911,7 @@ namespace
             }
         }
         PostQuitMessage(0);
-        ExitProcess(0);
+        ExitProcess(exit_code);
     }
 
     void SlideGuardWindowOut(HWND window)
@@ -2216,9 +2106,11 @@ namespace
         }
         case WM_SYSCOMMAND:
         {
-            // 状态窗口不接受关闭按钮，只有 JiyuGuardBoom 能拆掉它。
+            // 与上游 MainWndProc 一致：关闭按钮直接拆掉状态窗口，防护与钩子
+            // 继续保留；之后仍可用停止防护或爆破卸载。
             if ((wparam & 0xFFF0) == SC_CLOSE)
             {
+                DestroyWindow(window);
                 return 0;
             }
             break;
@@ -2888,7 +2780,7 @@ namespace
     BOOL WINAPI HookSetWindowPos(HWND window, HWND insert_after, int x, int y, int cx,
                                  int cy, UINT flags)
     {
-        if (!g_installed || !HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        if (!g_installed)
         {
             return TrueSetWindowPos
                        ? TrueSetWindowPos(window, insert_after, x, y, cx, cy, flags)
@@ -2902,15 +2794,8 @@ namespace
             {
                 SetLockState(window, true);
                 // 上游 hkSetWindowPos：假全屏开启时放行广播窗口自己的铺满请求，
-                // 否则 JiyuWindowSetFakeFull 的动作会先被这里吞掉。
+                // 否则宿主 FakeFull 的动作会先被这里吞掉。
                 if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window))
-                {
-                    return TrueSetWindowPos ? TrueSetWindowPos(window, insert_after, x,
-                                                               y, cx, cy, flags)
-                                            : FALSE;
-                }
-                if (HasFlag(JIYU_GUARD_ANTI_MONITOR) &&
-                    WindowIsBroadcastOrBlack(window))
                 {
                     return TrueSetWindowPos ? TrueSetWindowPos(window, insert_after, x,
                                                                y, cx, cy, flags)
@@ -2933,7 +2818,7 @@ namespace
                 return TRUE;
             }
             SetLockState(window, false);
-            if (HasFlag(JIYU_GUARD_ANTI_MONITOR))
+            if (g_jiyu_fake_full != 0)
             {
                 return TrueSetWindowPos ? TrueSetWindowPos(window, HWND_NOTOPMOST, x, y,
                                                            cx, cy, flags)
@@ -2959,7 +2844,7 @@ namespace
     HDWP WINAPI HookDeferWindowPos(HDWP position, HWND window, HWND insert_after, int x,
                                    int y, int cx, int cy, UINT flags)
     {
-        if (!g_installed || !HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        if (!g_installed)
         {
             return TrueDeferWindowPos
                        ? TrueDeferWindowPos(position, window, insert_after, x, y, cx,
@@ -2975,14 +2860,6 @@ namespace
                 SetLockState(window, true);
                 // 与 HookSetWindowPos 一致：假全屏期间放行 DLL 自己发出的铺满请求。
                 if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window))
-                {
-                    return TrueDeferWindowPos
-                               ? TrueDeferWindowPos(position, window, insert_after, x,
-                                                    y, cx, cy, flags)
-                               : nullptr;
-                }
-                if (HasFlag(JIYU_GUARD_ANTI_MONITOR) &&
-                    WindowIsBroadcastOrBlack(window))
                 {
                     return TrueDeferWindowPos
                                ? TrueDeferWindowPos(position, window, insert_after, x,
@@ -3006,7 +2883,7 @@ namespace
                 return nullptr;
             }
             SetLockState(window, false);
-            if (HasFlag(JIYU_GUARD_ANTI_MONITOR))
+            if (g_jiyu_fake_full != 0)
             {
                 return TrueDeferWindowPos
                            ? TrueDeferWindowPos(position, window, HWND_NOTOPMOST, x, y,
@@ -3033,7 +2910,7 @@ namespace
 
     BOOL WINAPI HookMoveWindow(HWND window, int x, int y, int cx, int cy, BOOL repaint)
     {
-        if (!g_installed || !HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        if (!g_installed)
         {
             return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
                                   : FALSE;
@@ -3049,11 +2926,6 @@ namespace
                 return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
                                       : FALSE;
             }
-            if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && WindowIsBroadcastOrBlack(window))
-            {
-                return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
-                                      : FALSE;
-            }
             if (IsCanSizeWindow(window))
             {
                 RemoveCanSizeWindow(window);
@@ -3063,7 +2935,7 @@ namespace
             return TRUE;
         }
         SetLockState(window, false);
-        if (HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        if (g_jiyu_fake_full != 0)
         {
             return TrueMoveWindow ? TrueMoveWindow(window, x, y, cx, cy, repaint)
                                   : FALSE;
@@ -3093,8 +2965,7 @@ namespace
 
     BOOL WINAPI HookShowWindow(HWND window, int command)
     {
-        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR) &&
-            WindowIsBroadcastOrBlack(window))
+        if (g_installed && WindowIsBroadcastOrBlack(window))
         {
             const std::wstring title = GetWindowTitle(window);
             if (IsShowCommand(command))
@@ -3104,6 +2975,8 @@ namespace
                     InterlockedExchange(&g_is_gb_founded, 1);
                 }
                 SetLockState(window, true);
+                // 上游 ShowWindow 钩子在显示时通知桌面立即 RunCk。
+                SendHostMessage(L"hkb:immck");
             }
             else if (command == SW_HIDE)
             {
@@ -3115,17 +2988,19 @@ namespace
                 // 与上游窗口子类的 WM_SHOWWINDOW(FALSE) 一致：隐藏窗口下次允许改尺寸。
                 AddCanSizeWindow(window);
             }
-            // 上游 ShowWindow 钩子在显示/隐藏时通知桌面立即 RunCk。
-            SendHostMessage(L"hkb:immck");
         }
         return TrueShowWindow ? TrueShowWindow(window, command) : FALSE;
     }
 
     LONG WINAPI HookSetWindowLongW(HWND window, int index, LONG new_value)
     {
-        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        if (g_installed)
         {
-            if (WindowIsBroadcastOrBlack(window))
+            if (window == g_guard_hwnd)
+            {
+                return 0;
+            }
+            if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window))
             {
                 return TrueSetWindowLongW ? TrueSetWindowLongW(window, index, new_value)
                                           : 0;
@@ -3140,9 +3015,13 @@ namespace
 
     LONG WINAPI HookSetWindowLongA(HWND window, int index, LONG new_value)
     {
-        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        if (g_installed)
         {
-            if (WindowIsBroadcastOrBlack(window))
+            if (window == g_guard_hwnd)
+            {
+                return 0;
+            }
+            if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window))
             {
                 return TrueSetWindowLongA ? TrueSetWindowLongA(window, index, new_value)
                                           : 0;
@@ -3403,17 +3282,19 @@ namespace
             SetLastError(ERROR_ACCESS_DENIED);
             return nullptr;
         }
+        // 线程级钩子（thread != 0）按文档应传 NULL；全局钩子才传本 DLL 模块。
+        HINSTANCE hook_module = thread == 0 ? g_module : nullptr;
         if (hook == WH_KEYBOARD_LL)
         {
             g_saved_keyboard_proc = procedure;
             g_keyboard_hook =
                 wide ? (TrueSetWindowsHookExW
                             ? TrueSetWindowsHookExW(hook, GuardLowLevelKeyboardProc,
-                                                    module, thread)
+                                                    hook_module, thread)
                             : nullptr)
                      : (TrueSetWindowsHookExA
                             ? TrueSetWindowsHookExA(hook, GuardLowLevelKeyboardProc,
-                                                    module, thread)
+                                                    hook_module, thread)
                             : nullptr);
             return reinterpret_cast<HHOOK>(kPseudoKeyboardHook);
         }
@@ -3423,11 +3304,11 @@ namespace
             g_mouse_hook =
                 wide ? (TrueSetWindowsHookExW
                             ? TrueSetWindowsHookExW(hook, GuardLowLevelMouseProc,
-                                                    module, thread)
+                                                    hook_module, thread)
                             : nullptr)
                      : (TrueSetWindowsHookExA
                             ? TrueSetWindowsHookExA(hook, GuardLowLevelMouseProc,
-                                                    module, thread)
+                                                    hook_module, thread)
                             : nullptr);
             return reinterpret_cast<HHOOK>(kPseudoMouseHook);
         }
@@ -3490,23 +3371,25 @@ namespace
         const ULONG_PTR value = reinterpret_cast<ULONG_PTR>(hook);
         if (value == kPseudoMouseHook)
         {
+            BOOL result = TRUE;
             if (g_mouse_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
             {
-                TrueUnhookWindowsHookEx(g_mouse_hook);
+                result = TrueUnhookWindowsHookEx(g_mouse_hook);
             }
             g_mouse_hook = nullptr;
             g_saved_mouse_proc = nullptr;
-            return TRUE;
+            return result;
         }
         if (value == kPseudoKeyboardHook)
         {
+            BOOL result = TRUE;
             if (g_keyboard_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
             {
-                TrueUnhookWindowsHookEx(g_keyboard_hook);
+                result = TrueUnhookWindowsHookEx(g_keyboard_hook);
             }
             g_keyboard_hook = nullptr;
             g_saved_keyboard_proc = nullptr;
-            return TRUE;
+            return result;
         }
         return TrueUnhookWindowsHookEx ? TrueUnhookWindowsHookEx(hook) : FALSE;
     }
@@ -3749,6 +3632,30 @@ namespace
         }
 
         bool ok = true;
+        if (g_helper_mode)
+        {
+            // 上游 VirusModeMaster：助手只安装关机、进程启动与输入钩子，
+            // 不碰窗口/屏幕/设备/进程结束等学生端专用防护。
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW),
+                         reinterpret_cast<PVOID>(HookSetWindowsHookExW), 1ull << 4) &&
+                 ok;
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExA),
+                         reinterpret_cast<PVOID>(HookSetWindowsHookExA), 1ull << 5) &&
+                 ok;
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateProcessW),
+                         reinterpret_cast<PVOID>(HookCreateProcessW), 1ull << 11) &&
+                 ok;
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateProcessA),
+                         reinterpret_cast<PVOID>(HookCreateProcessA), 1ull << 12) &&
+                 ok;
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueWinExec),
+                         reinterpret_cast<PVOID>(HookWinExec), 1ull << 13) &&
+                 ok;
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueExitWindowsEx),
+                         reinterpret_cast<PVOID>(HookExitWindowsEx), 1ull << 28) &&
+                 ok;
+            return ok;
+        }
         ok = HookOne(reinterpret_cast<PVOID*>(&TrueGetDesktopWindow),
                      reinterpret_cast<PVOID>(HookGetDesktopWindow), 1ull << 0) &&
              ok;
@@ -4030,19 +3937,37 @@ extern "C" __declspec(dllexport) const char* JiyuGuardVersion()
     return "1.3.0";
 }
 
-// 上游 DllMain 的自检：宿主必须是 StudentMain.exe，且同目录有
+// 上游 DllMain 的自检：宿主必须是极域主程序或它加载的助手进程，且同目录有
 // LibTDMaster.dll，否则回 hkb:wtf 并把 PID 拉黑。本项目改成在 Install 时检查，
 // 返回 -2 让 Python 记下这个 PID，下一次不再选它；消息通道可用时同时通知宿主。
 bool IsExpectedStudentTarget()
 {
+    static const wchar_t* const kTargetNames[] = {
+        L"StudentMain.exe", L"StudentMain64.exe", L"MasterHelper.exe",
+        L"ProcHelper64.exe"};
     wchar_t path[MAX_PATH] = {};
     if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0)
     {
         return false;
     }
     wchar_t* name = wcsrchr(path, L'\\');
-    if (name == nullptr || (_wcsicmp(name + 1, L"StudentMain.exe") != 0 &&
-                            _wcsicmp(name + 1, L"StudentMain64.exe") != 0))
+    if (name == nullptr)
+    {
+        return false;
+    }
+    bool matched = false;
+    g_helper_mode = false;
+    for (const wchar_t* expected : kTargetNames)
+    {
+        if (_wcsicmp(name + 1, expected) == 0)
+        {
+            matched = true;
+            g_helper_mode = _wcsicmp(expected, L"StudentMain.exe") != 0 &&
+                            _wcsicmp(expected, L"StudentMain64.exe") != 0;
+            break;
+        }
+    }
+    if (!matched)
     {
         return false;
     }
@@ -4061,14 +3986,20 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     {
         ReadPolicy();
         LoadWhitelist();
-        SendHostMessage(L"hkb:succ");
+        if (!g_helper_mode)
+        {
+            SendHostMessage(L"hkb:succ");
+        }
         return TRUE;
     }
     if (!IsExpectedStudentTarget())
     {
-        const std::wstring reject =
-            L"hkb:wtf:" + std::to_wstring(GetCurrentProcessId());
-        SendHostMessage(reject.c_str());
+        if (!g_helper_mode)
+        {
+            const std::wstring reject =
+                L"hkb:wtf:" + std::to_wstring(GetCurrentProcessId());
+            SendHostMessage(reject.c_str());
+        }
         return -2;
     }
     g_current_pid = GetCurrentProcessId();
@@ -4076,24 +4007,21 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     ReadPolicy();
     LoadWhitelist();
     EnsureRemoteChannel();
-    g_fake_desktop = CreateFakeDesktop();
-    OpenProtectedDeviceHandles();
-    EnsureHeartbeat();
+    if (!g_helper_mode)
+    {
+        g_fake_desktop = CreateFakeDesktop();
+        OpenProtectedDeviceHandles();
+        EnsureHeartbeat();
+    }
     StartConfirmThread();
-    StartGuardWindow();
-    g_scan_stop = 0;
-    g_scan_thread = CreateThread(nullptr, 0, WindowScanThread, nullptr, 0, nullptr);
+    if (!g_helper_mode)
+    {
+        StartGuardWindow();
+    }
     g_installed = HookAll();
     if (!g_installed)
     {
         GuardLog(L"防护安装失败：有钩子未能安装");
-        if (g_scan_thread != nullptr)
-        {
-            InterlockedExchange(&g_scan_stop, 1);
-            WaitForSingleObject(g_scan_thread, 2000);
-            CloseHandle(g_scan_thread);
-            g_scan_thread = nullptr;
-        }
         StopGuardWindow();
         StopConfirmThread();
         UnhookAll();
@@ -4108,29 +4036,46 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
         return FALSE;
     }
     // 右键菜单与防护同生命周期：guard 已注入学生端时才能安全子类化窗口。
-    StartGuardMenu();
+    if (!g_helper_mode)
+    {
+        StartGuardMenu();
+        SendHostMessage(L"hkb:succ");
+    }
     GuardLog(L"防护已安装");
-    SendHostMessage(L"hkb:succ");
     return TRUE;
 }
 
 extern "C" __declspec(dllexport) void JiyuGuardUninstall()
 {
+    const bool was_installed = g_installed;
     g_installed = false;
     GuardLog(L"防护已卸载");
-    SendHostMessage(L"hkb:quit");
-    if (g_scan_thread != nullptr)
+    // 助手卸载不能通知学生端宿主，否则会把 _StudentMainControlled 清掉；
+    // 注入失败回滚时 was_installed 为假，也不能发 quit。
+    if (was_installed && !g_helper_mode)
     {
-        InterlockedExchange(&g_scan_stop, 1);
-        WaitForSingleObject(g_scan_thread, 2000);
-        CloseHandle(g_scan_thread);
-        g_scan_thread = nullptr;
+        SendHostMessage(L"hkb:quit");
     }
+    StopGuardMenu();
     StopGuardWindow();
     StopConfirmThread();
-    StopGuardMenu();
     UnhookAll();
     CloseProtectedDeviceHandles();
+    // LibTDMaster 的锁键钩子指向本 DLL 的回调；卸载前必须由这里主动解除，
+    // 否则 FreeLibrary 后下一次输入事件会跳到已释放的代码。
+    if (g_keyboard_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
+    {
+        TrueUnhookWindowsHookEx(g_keyboard_hook);
+    }
+    if (g_mouse_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
+    {
+        TrueUnhookWindowsHookEx(g_mouse_hook);
+    }
+    g_keyboard_hook = nullptr;
+    g_mouse_hook = nullptr;
+    g_saved_keyboard_proc = nullptr;
+    g_saved_mouse_proc = nullptr;
+    UnlockKeyboardWithLibTDMaster();
     CloseRemoteChannel();
     CloseHeartbeat();
     if (g_fake_desktop != nullptr)
@@ -4156,45 +4101,23 @@ extern "C" __declspec(dllexport) void JiyuGuardRefresh()
     LoadWhitelist();
 }
 
-// 仅供本机自测夹具使用：没有共享内存时也能切换策略位。
-extern "C" __declspec(dllexport) void JiyuGuardSetPolicy(unsigned int flags)
-{
-    InterlockedExchange(&g_flags, static_cast<LONG>(flags));
-}
-
-extern "C" __declspec(dllexport) unsigned int JiyuGuardGetPolicy()
-{
-    return static_cast<unsigned int>(g_flags);
-}
-
-extern "C" __declspec(dllexport) unsigned int JiyuGuardHookMask()
-{
-    return static_cast<unsigned int>(g_hooked & 0xFFFFFFFFull);
-}
-
-// 看门狗心跳当前计数：Python 轮询这个值是否变化，也供自测夹具直接读取。
-extern "C" __declspec(dllexport) unsigned int JiyuGuardHeartbeat()
-{
-    if (!EnsureHeartbeat())
-    {
-        return static_cast<unsigned int>(
-            InterlockedCompareExchange(&g_guard_wd_count, 0, 0));
-    }
-    return g_heartbeat->counter;
-}
-
 // 被要求自杀时等价上游 VBoom：先拆状态窗口再 ExitProcess。
 // 拉起主程序 -r2 由 Python 侧负责，见 BoomProcess 的注释。
 // 返回 1 表示已发起自杀（函数不会返回），返回 0 表示 forceKill /
 // autoForceKill 两个扩展位都没打开，因此按未启用处理、不动宿主进程。
 extern "C" __declspec(dllexport) int JiyuGuardBoom()
 {
+    if (g_helper_mode)
+    {
+        // 助手进程只卸载 DLL，不能把教师的 MasterHelper/ProcHelper64 杀掉。
+        return 0;
+    }
     if (!HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL) &&
         !HasReservedFlag(JIYU_GUARD_RESERVED_AUTO_FORCE_KILL))
     {
         return 0;
     }
-    BoomProcess();
+    BoomProcess(1);
     return 1;
 }
 
@@ -4207,6 +4130,16 @@ bool GuardSendHostMessage(const wchar_t* text)
 bool GuardIsLocked()
 {
     return InterlockedCompareExchange(&g_locked, 0, 0) != 0;
+}
+
+void GuardSwitchLockState(HWND window, bool locked)
+{
+    SetLockState(window, locked);
+}
+
+void GuardAddCanSizeWindow(HWND window)
+{
+    AddCanSizeWindow(window);
 }
 
 BOOL GuardTrueSetWindowPos(HWND hwnd, HWND insert_after, int x, int y, int cx, int cy,

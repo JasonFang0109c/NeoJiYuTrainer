@@ -175,7 +175,7 @@ docker compose up -d
 
 容器名固定为 `jiyu-native`，构建脚本按这个名字找它。镜像里没有 Python，Python 侧始终在宿主机跑；完整步骤、验证命令与改 Dockerfile 的注意事项见[EXE 构建](Docs/Dev/Build.md#原生构建容器)。
 
-原生项目一共四个，都只在这台容器里编译，产物进 `NeoJiYuTrainer/Resources/Native/`：`NeoJiYuTrainerHost/Build.ps1` 出无界面原生宿主 `NeoJiYuTrainerHostX64.dll`，`NeoJiYuTrainerHooks/Build.ps1` 出课堂防护与课堂窗口 DLL，`NeoJiYuTrainerNet/Build.ps1` 出 UDP 发送与 ARP 扫描用的 `NeoJiYuTrainerNetX64.dll`，`NeoJiYuTrainerDriver/Build.ps1` 出可选的内核驱动。仓库里已经带了编译好的文件，只改 Python 与界面时不用跑它们。
+原生项目一共四个，都只在这台容器里编译，产物进 `NeoJiYuTrainer/Resources/Native/`：`NeoJiYuTrainerHost/Build.ps1` 出无界面原生宿主 `NeoJiYuTrainerHostX64.dll`（课堂窗口修复、假全屏与密码），`NeoJiYuTrainerHooks/Build.ps1` 出课堂防护与广播窗口菜单 DLL，`NeoJiYuTrainerNet/Build.ps1` 出 UDP 发送与 ARP 扫描用的 `NeoJiYuTrainerNetX64.dll`，`NeoJiYuTrainerDriver/Build.ps1` 出可选的内核驱动。仓库里已经带了编译好的文件，只改 Python 与界面时不用跑它们。
 
 构建 EXE：
 

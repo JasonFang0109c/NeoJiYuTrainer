@@ -793,7 +793,7 @@ class RemoteProcess:
 
 
 class InvalidGuardTarget(RuntimeError):
-    """目标进程不是极域学生端，DLL 自检拒绝安装。"""
+    """目标进程不是极域主程序/助手进程，或同目录缺少 LibTDMaster.dll。"""
 
 
 class HeartbeatChannel:
@@ -863,22 +863,24 @@ class HeartbeatChannel:
 class GuardSession:
     """一次课堂防护注入的生命周期：策略共享内存 + DLL 加载/卸载。"""
 
-    def __init__(self, pid, dll_path, inject_mode=None):
+    def __init__(self, pid, dll_path, inject_mode=None, role="student"):
         self.pid = int(pid)
         self.dll_path = str(dll_path)
         self.inject_mode = normalize_inject_mode(inject_mode)
+        self.role = str(role or "student")
         self.channel = None
         self.remote = None
         self.process = None
         self.module = 0
         self.heartbeat = None
 
-    def attach(self):
+    def attach(self, role="student"):
         """连接到已经注入的 Guard DLL，不重新加载模块。
 
         供命令行 `guard --stop/--status/--boom` 使用：另一个进程注入后
         退出，Python 侧没有会话对象，只能按 PID 找模块基址再调用导出。
         """
+        self.role = str(role or self.role or "student")
         self.process = RemoteProcess(self.pid, self.inject_mode)
         module_name = Path(self.dll_path).name
         try:
@@ -985,8 +987,16 @@ class GuardSession:
             self.process.cancel_event = cancel_event
 
     def boom(self, cancel_event=None):
-        """让注入的 DLL 走失联自杀路径（模拟与桌面端失去联系）。"""
+        """让注入的 DLL 走失联自杀路径（模拟与桌面端失去联系）。
+
+        DLL 以退出码 1 结束进程表示“已爆破”，0 保留给普通失联退出，
+        因此远程线程返回 1 才算成功。
+        """
         self._set_cancel_event(cancel_event)
+        if self.role == "helper":
+            # 助手进程只卸载 DLL，不能把教师的 MasterHelper/ProcHelper64
+            # 直接爆破退出。
+            return False
         if cancel_event is not None and cancel_event.is_set():
             return False
         if self.process is None or not self.module:
@@ -1008,7 +1018,7 @@ class GuardSession:
         self._set_cancel_event(cancel_event)
         cancelled = cancel_event is not None and cancel_event.is_set()
         boomed = False
-        if not cancelled:
+        if not cancelled and self.role != "helper":
             with contextlib.suppress(Exception):
                 boomed = self.boom(cancel_event)
         if not cancelled and self.process is not None and self.module:

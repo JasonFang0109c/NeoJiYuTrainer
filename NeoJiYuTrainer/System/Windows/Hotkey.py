@@ -122,25 +122,31 @@ def _host_library():
     if name is None:
         _HOST_FAILED = True
         return None
+    from NeoJiYuTrainer.Shared.NativeLoader import LibraryProxy
     from NeoJiYuTrainer.Shared.Resources import resource_path
 
     try:
-        library = ctypes.WinDLL(str(resource_path("Native", name)))
-    except OSError:
+        library = LibraryProxy(ctypes.WinDLL(str(resource_path("Native", name))))
+        library.JiyuHotkeyToKeyCode.argtypes = [
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_uint),
+            ctypes.POINTER(ctypes.c_uint),
+        ]
+        library.JiyuHotkeyToKeyCode.restype = ctypes.c_int
+        library.JiyuHotkeyRegister.argtypes = [
+            ctypes.c_int,
+            ctypes.c_uint,
+            ctypes.c_uint,
+        ]
+        library.JiyuHotkeyRegister.restype = ctypes.c_int
+        library.JiyuHotkeyUnregister.argtypes = [ctypes.c_int]
+        library.JiyuHotkeyUnregister.restype = ctypes.c_int
+        library.JiyuHotkeyTake.argtypes = []
+        library.JiyuHotkeyTake.restype = ctypes.c_int
+    except OSError, AttributeError:
+        # 旧 DLL 或没有 x86 修饰名时退回 user32 热键，不阻止界面启动。
         _HOST_FAILED = True
         return None
-    library.JiyuHotkeyToKeyCode.argtypes = [
-        ctypes.c_int,
-        ctypes.POINTER(ctypes.c_uint),
-        ctypes.POINTER(ctypes.c_uint),
-    ]
-    library.JiyuHotkeyToKeyCode.restype = ctypes.c_int
-    library.JiyuHotkeyRegister.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
-    library.JiyuHotkeyRegister.restype = ctypes.c_int
-    library.JiyuHotkeyUnregister.argtypes = [ctypes.c_int]
-    library.JiyuHotkeyUnregister.restype = ctypes.c_int
-    library.JiyuHotkeyTake.argtypes = []
-    library.JiyuHotkeyTake.restype = ctypes.c_int
     _HOST_LIBRARY = library
     return library
 

@@ -22,7 +22,6 @@ namespace
     constexpr UINT kMenuHelp = 25604;
 
     constexpr int kMaxMenuWindows = 64;
-    constexpr DWORD kMenuPollMs = 600;
 
     enum StudentVersion
     {
@@ -37,16 +36,12 @@ namespace
         WNDPROC original;
         bool fullscreen;
         bool system_menu_added;
-        LONG original_style;
-        LONG original_exstyle;
     };
 
     MenuWindow g_menu_windows[kMaxMenuWindows] = {};
     int g_menu_count = 0;
     CRITICAL_SECTION g_menu_lock;
     bool g_menu_lock_ready = false;
-    HANDLE g_menu_thread = nullptr;
-    volatile LONG g_menu_stop = 0;
 
     StudentVersion g_student_version = kStudentVersionAuto;
     HWND g_tddesk_wnd = nullptr;
@@ -62,7 +57,6 @@ namespace
         }
         return wcsstr(title, L"广播") != nullptr || wcsstr(title, L"演示") != nullptr ||
                wcsstr(title, L"共享") != nullptr ||
-               wcsstr(title, L"共享屏幕") != nullptr ||
                wcscmp(title, L"屏幕演播室窗口") == 0;
     }
 
@@ -80,19 +74,12 @@ namespace
             return false;
         }
         title[0] = L'\0';
-        DWORD_PTR copied = 0;
-        // 跨线程窗口无响应时 GetWindowTextW 会无限等待；菜单线程改用带超时的
-        // WM_GETTEXT，避免一个卡死的窗口把整个右键菜单线程拖住。
-        LRESULT result =
-            SendMessageTimeoutW(hwnd, WM_GETTEXT, static_cast<WPARAM>(capacity),
-                                reinterpret_cast<LPARAM>(title),
-                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &copied);
-        if (result == 0 && copied == 0)
-        {
-            return false;
-        }
+        // 菜单窗口都在本进程内，直接读标题；上游 JiYuWndProc 也这样做。
+        // 这里不能在 g_menu_lock 内做跨线程消息等待，否则拖动窗口时
+        // 窗口过程会卡在锁上。
+        const int length = GetWindowTextW(hwnd, title, capacity);
         title[capacity - 1] = L'\0';
-        return true;
+        return length > 0;
     }
 
     // 上游 VGetExeInfo：读 EXE 版本资源里的字符串字段。
@@ -251,79 +238,6 @@ namespace
         GuardSendHostMessage(text);
     }
 
-    void SaveWindowState(MenuWindow* item)
-    {
-        if (item == nullptr || !IsWindow(item->hwnd))
-        {
-            return;
-        }
-        item->original_style =
-            static_cast<LONG>(GetWindowLongPtrW(item->hwnd, GWL_STYLE));
-        item->original_exstyle =
-            static_cast<LONG>(GetWindowLongPtrW(item->hwnd, GWL_EXSTYLE));
-    }
-
-    void ApplyFullscreenLocal(MenuWindow* item, bool fullscreen)
-    {
-        if (item == nullptr || !IsWindow(item->hwnd))
-        {
-            return;
-        }
-        HWND hwnd = item->hwnd;
-        if (fullscreen)
-        {
-            SaveWindowState(item);
-            SetWindowLongPtrW(
-                hwnd, GWL_EXSTYLE,
-                static_cast<LONG_PTR>(item->original_exstyle | WS_EX_TOPMOST));
-            SetWindowLongPtrW(
-                hwnd, GWL_STYLE,
-                static_cast<LONG_PTR>(
-                    (item->original_style ^ (WS_BORDER | WS_OVERLAPPEDWINDOW)) |
-                    WS_SYSMENU));
-            const int width = GetSystemMetrics(SM_CXSCREEN);
-            const int height = GetSystemMetrics(SM_CYSCREEN);
-            GuardTrueSetWindowPos(hwnd, HWND_TOPMOST, 0, 0, width, height,
-                                  SWP_SHOWWINDOW);
-            SendMessageW(hwnd, WM_SIZE, MAKEWPARAM(width, height), 0);
-            item->fullscreen = true;
-        }
-        else
-        {
-            SetWindowLongPtrW(
-                hwnd, GWL_STYLE,
-                static_cast<LONG_PTR>(
-                    (item->original_style ^ (WS_BORDER | WS_OVERLAPPEDWINDOW)) |
-                    WS_SYSMENU));
-            SetWindowLongPtrW(
-                hwnd, GWL_EXSTYLE,
-                static_cast<LONG_PTR>(item->original_exstyle & ~WS_EX_TOPMOST));
-            const int width = GetSystemMetrics(SM_CXSCREEN) * 3 / 4;
-            const int height = GetSystemMetrics(SM_CYSCREEN) * 4 / 5;
-            const int left = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
-            const int top = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
-            GuardTrueSetWindowPos(hwnd, HWND_NOTOPMOST, left, top, width, height,
-                                  SWP_SHOWWINDOW);
-            SendMessageW(hwnd, WM_SIZE, MAKEWPARAM(width, height), 0);
-            item->fullscreen = false;
-        }
-    }
-
-    void ToggleTopmostLocal(MenuWindow* item)
-    {
-        if (item == nullptr || !IsWindow(item->hwnd))
-        {
-            return;
-        }
-        LONG exstyle = static_cast<LONG>(GetWindowLongPtrW(item->hwnd, GWL_EXSTYLE));
-        const bool topmost = (exstyle & WS_EX_TOPMOST) != 0;
-        exstyle = topmost ? (exstyle & ~WS_EX_TOPMOST) : (exstyle | WS_EX_TOPMOST);
-        SetWindowLongPtrW(item->hwnd, GWL_EXSTYLE, static_cast<LONG_PTR>(exstyle));
-        GuardTrueSetWindowPos(
-            item->hwnd, topmost ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    }
-
     void ToggleFullscreen(MenuWindow* item)
     {
         if (item == nullptr || !IsWindow(item->hwnd))
@@ -331,20 +245,8 @@ namespace
             return;
         }
         item->fullscreen = !item->fullscreen;
+        // 与上游 IDM_FULL 一致：只通知宿主切换广播窗口全屏，本地不再改样式。
         SendHostCommand(item->fullscreen ? L"hkb:gbmfull" : L"hkb:gbmnofull");
-        if (item->fullscreen)
-        {
-            SendHostCommand(L"hkb:gbtop");
-        }
-        else
-        {
-            SendHostCommand(L"hkb:gbuntop");
-        }
-        // 宿主不在时（例如只加载了 DLL、没有启动主程序）直接改本进程窗口。
-        if (FindWindowW(nullptr, L"NeoJiYuTrainer Main Window") == nullptr)
-        {
-            ApplyFullscreenLocal(item, item->fullscreen);
-        }
     }
 
     void ToggleTopmost(MenuWindow* item)
@@ -364,10 +266,6 @@ namespace
         else
         {
             SendHostCommand(L"hkb:gbuntop");
-        }
-        if (FindWindowW(nullptr, L"NeoJiYuTrainer Main Window") == nullptr)
-        {
-            ToggleTopmostLocal(item);
         }
     }
 
@@ -503,29 +401,38 @@ namespace
         {
             return;
         }
+        wchar_t title[256] = {};
+        if (!ReadWindowTitle(hwnd, title, 256) || !IsBroadcastTitle(title))
+        {
+            return;
+        }
+        bool added = false;
         EnterCriticalSection(&g_menu_lock);
         if (FindMenuWindow(hwnd) == nullptr && g_menu_count < kMaxMenuWindows)
         {
-            wchar_t title[256] = {};
-            if (ReadWindowTitle(hwnd, title, 256) && IsBroadcastTitle(title))
+            if (g_student_version == kStudentVersionAuto)
             {
-                if (g_student_version == kStudentVersionAuto)
-                {
-                    DetectStudentVersion();
-                }
-                MenuWindow* item = &g_menu_windows[g_menu_count];
-                ZeroMemory(item, sizeof(*item));
-                item->hwnd = hwnd;
-                item->original =
-                    reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC));
-                SaveWindowState(item);
-                SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
-                                  reinterpret_cast<LONG_PTR>(MenuWndProc));
-                AddSystemMenu(item);
-                ++g_menu_count;
+                DetectStudentVersion();
             }
+            MenuWindow* item = &g_menu_windows[g_menu_count];
+            ZeroMemory(item, sizeof(*item));
+            item->hwnd = hwnd;
+            item->original =
+                reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC));
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
+                              reinterpret_cast<LONG_PTR>(MenuWndProc));
+            AddSystemMenu(item);
+            ++g_menu_count;
+            added = true;
         }
         LeaveCriticalSection(&g_menu_lock);
+        if (added)
+        {
+            // 上游 VFixGuangBoWindow：接管窗口过程后立即触发一次
+            // WM_SHOWWINDOW，让窗口先回到 3/4 × 4/5 的窗口化尺寸。
+            // 必须在锁外发送，窗口过程会再次进入 g_menu_lock。
+            SendMessageW(hwnd, WM_SHOWWINDOW, TRUE, FALSE);
+        }
     }
 
     LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
@@ -559,6 +466,12 @@ namespace
                                       (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
                                       width, height, SWP_NOZORDER | SWP_NOACTIVATE);
             }
+            else
+            {
+                // 与上游 JiYuWndProc 的 WM_SHOWWINDOW(FALSE) 一致：隐藏过的
+                // 广播窗口下次允许改尺寸。
+                GuardAddCanSizeWindow(hwnd);
+            }
             break;
         case WM_SIZE:
             LayoutTdDesk(hwnd);
@@ -573,16 +486,27 @@ namespace
                 if (fake_full)
                 {
                     item->fullscreen = false;
+                    // 上游 ESC 等价于再点一次“广播窗口全屏”，只发取消全屏。
                     SendHostCommand(L"hkb:gbmnofull");
-                    SendHostCommand(L"hkb:gbuntop");
-                    if (FindWindowW(nullptr, L"NeoJiYuTrainer Main Window") == nullptr)
-                    {
-                        ApplyFullscreenLocal(item, false);
-                    }
                 }
             }
             break;
         case WM_COMMAND:
+            // 上游 JiYuWndProc：2016HH 的广播工具栏用 0x07E5/0x03EC 两个
+            // 按钮命令，需要转成右键菜单里的置顶/全屏。
+            if (g_student_version == kStudentVersion2016HH)
+            {
+                if (LOWORD(wparam) == 0x07E5)
+                {
+                    HandleCommand(item, hwnd, kMenuTopmost);
+                    return 0;
+                }
+                if (LOWORD(wparam) == 0x03EC)
+                {
+                    HandleCommand(item, hwnd, kMenuFull);
+                    return 0;
+                }
+            }
             HandleCommand(item, hwnd, LOWORD(wparam));
             break;
         case WM_SYSCOMMAND:
@@ -615,6 +539,9 @@ namespace
         }
         case WM_DESTROY:
         {
+            // 与上游 JiYuWndProc 的 WM_DESTROY 一致：广播窗口销毁时清掉锁定
+            // 状态，避免宿主一直以为课堂还处于锁屏/锁键。
+            GuardSwitchLockState(hwnd, false);
             // 先保存原窗口过程，再把自己从数组里移除：移除会用末尾元素
             // 覆盖当前槽位，之后 item 可能已指向另一个窗口。
             WNDPROC original = item->original;
@@ -644,42 +571,6 @@ namespace
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
 
-    void ScanWindows()
-    {
-        EnumWindows(
-            [](HWND hwnd, LPARAM) -> BOOL
-            {
-                AddWindow(hwnd);
-                return TRUE;
-            },
-            0);
-        EnterCriticalSection(&g_menu_lock);
-        for (int index = g_menu_count - 1; index >= 0; --index)
-        {
-            if (!IsWindow(g_menu_windows[index].hwnd))
-            {
-                RemoveWindowAt(index);
-            }
-        }
-        LeaveCriticalSection(&g_menu_lock);
-    }
-
-    DWORD WINAPI MenuThread(LPVOID)
-    {
-        while (InterlockedCompareExchange(&g_menu_stop, 0, 0) == 0)
-        {
-            ScanWindows();
-            Sleep(kMenuPollMs);
-        }
-        EnterCriticalSection(&g_menu_lock);
-        while (g_menu_count > 0)
-        {
-            RemoveWindowAt(g_menu_count - 1);
-        }
-        LeaveCriticalSection(&g_menu_lock);
-        return 0;
-    }
-
 } // namespace
 
 void AddGuardMenuWindow(HWND hwnd)
@@ -693,10 +584,6 @@ void AddGuardMenuWindow(HWND hwnd)
 
 void StartGuardMenu()
 {
-    if (g_menu_thread != nullptr)
-    {
-        return;
-    }
     if (!g_menu_lock_ready)
     {
         InitializeCriticalSection(&g_menu_lock);
@@ -704,20 +591,10 @@ void StartGuardMenu()
     }
     g_student_version = kStudentVersionAuto;
     DetectStudentVersion();
-    InterlockedExchange(&g_menu_stop, 0);
-    g_menu_thread = CreateThread(nullptr, 0, MenuThread, nullptr, 0, nullptr);
 }
 
 void StopGuardMenu()
 {
-    if (g_menu_thread == nullptr)
-    {
-        return;
-    }
-    InterlockedExchange(&g_menu_stop, 1);
-    WaitForSingleObject(g_menu_thread, 3000);
-    CloseHandle(g_menu_thread);
-    g_menu_thread = nullptr;
     if (g_menu_lock_ready)
     {
         EnterCriticalSection(&g_menu_lock);

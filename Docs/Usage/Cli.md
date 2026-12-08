@@ -41,7 +41,6 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `remote shell` | 反弹终端 | 在学生机上建立可持续交互的命令行会话 |
 | `remote scan` | 局域网扫描 | 扫描一段地址，列出在线主机的 IP 与 MAC；`--start` / `--end` 不写时按本机地址推整个网段 |
 | `classroom student` | 启停学生端 | 按当前状态启动或结束本机极域学生端，腾出被独占的 4705 端口；也可只查看、只保存路径或只查回环端口 |
-| `classroom window` | 课堂窗口 | 列出课堂窗口，执行修复、假全屏、置顶，或保存自动看护设置 |
 | `classroom guard` | 课堂防护 | 启动/停止/查看防护，调整四个防护位与 BandAllRunOp，爆破注入端或解除 TDNetFilter |
 | `classroom password` | 破解极域的密码 | 读取学生端保存的解锁/卸载密码，必要时强制按 Knock1 解密 |
 | `names list/add/update/remove/resolve` | 设备备注 | 管理备注名；`remote` 各命令的 `-ip` 也可直接写备注名 |
@@ -60,7 +59,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 
 | 来源 | 对应功能 |
 | --- | --- |
-| `JiYuTrainer` | 课堂助手、课堂防护与广播窗口右键菜单所依据的窗口处理规则、反监视/防控制 Hook 思路、远程命令确认流程和内核强杀思路；命令行通过 `classroom window/guard/password` 使用这些能力 |
+| `JiYuTrainer` | 课堂助手、课堂防护与广播窗口右键菜单所依据的窗口处理规则、反监视/防控制 Hook 思路、远程命令确认流程和内核强杀思路；命令行通过 `classroom guard/password` 使用这些能力 |
 | `Jiyu_udp_attack` | 文本消息（`remote message`）、远程命令（`remote command`）、重启与关机（`remote device`）的报文结构 |
 | 本程序新增 | 注销（`remote device --logoff`）、蓝屏（`remote device --bluescreen`）、文件传送（`remote file`）、反弹终端（`remote shell`）、局域网扫描（`remote scan`）、课堂助手全部子命令、设备备注、日志查看/导出/删除/清空与设置修改 |
 
@@ -93,7 +92,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 
 Windows 10/11。EXE 已包含 Python 运行时，命令行模式无需安装 Python 或 PySide6；只有从源码运行 CLI 时才需要 Python 3.14，在项目根目录执行 `python -m NeoJiYuTrainer ...` 即可。
 
-启动时与图形界面一样尝试启用 `SeDebugPrivilege`、`SeShutdownPrivilege` 与 `SeLoadDriverPrivilege`；普通权限下未全部启用属正常情况，只写一条 `INFO` 日志并在需要时改走 UAC 助手。安装/启动 JiyuGuard 内核驱动仍需要管理员权限。
+启动时与图形界面一样尝试启用 `SeDebugPrivilege`、`SeShutdownPrivilege` 与 `SeLoadDriverPrivilege`；普通权限下未全部启用属正常情况，只写一条 `INFO` 日志；需要管理员权限的命令会明确失败并提示提升权限。安装/启动 JiyuGuard 内核驱动仍需要管理员权限。
 
 以下示例默认在保存 `NeoJiYuTrainer.exe` 的目录中执行 PowerShell。PowerShell 需要 `.\` 前缀；命令提示符（cmd）可直接写 `NeoJiYuTrainer.exe`。
 
@@ -110,7 +109,7 @@ Windows 10/11。EXE 已包含 Python 运行时，命令行模式无需安装 Pyt
 NeoJiYuTrainer.exe <分组> <子命令> [-ip <目标地址>] [-p <目标端口>] <该页面的参数>
 ```
 
-先写分组与子命令，再跟这个页面的参数。`-ip` 只有需要目标的功能才要求，默认 UDP 端口为 `4705`；`classroom student`、`classroom window/guard/password`、`names`、`logs` 与 `settings` 不面向远端目标。`-ip` 除地址外也可以写“设备备注”里的备注名，程序在分发前自动换成地址。无参数启动会打开 GUI，带 `-h`、`--version` 或其他参数时运行 CLI；GUI 的启动与操作见 [GUI 模式使用说明](Gui.md)。
+先写分组与子命令，再跟这个页面的参数。`-ip` 只有需要目标的功能才要求，默认 UDP 端口为 `4705`；`classroom student`、`classroom guard/password`、`names`、`logs` 与 `settings` 不面向远端目标。`-ip` 除地址外也可以写“设备备注”里的备注名，程序在分发前自动换成地址。无参数启动会打开 GUI，带 `-h`、`--version` 或其他参数时运行 CLI；GUI 的启动与操作见 [GUI 模式使用说明](Gui.md)。
 
 在命令提示符（cmd）中可直接运行：
 
@@ -141,7 +140,6 @@ start /wait NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Hello"
 | 子命令 | 例子 |
 | --- | --- |
 | `classroom student` | `classroom student --list`、`classroom student --path`、`classroom student --start` |
-| `classroom window` | `classroom window --list`、`classroom window --repair`、`classroom window --fake-full` |
 | `classroom guard` | `classroom guard --start`、`classroom guard --status`、`classroom guard --block-terminate on` |
 | `classroom password` | `classroom password`、`classroom password --force-knock` |
 | `names` | `names list`、`names add 讲台机 192.168.1.10`、`names resolve 讲台机` |
@@ -252,25 +250,7 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--pid PID` | 整数 | 无 | 只结束指定进程，可重复 |
 | `--no-guardian` | 开关 | 关 | 结束后不等待复查，直接返回；默认为停留 2 秒确认没有被守护服务重新拉起 |
 
-### classroom window（课堂窗口）
-
-不带动作时列出已识别的课堂窗口。一次性动作需要课堂防护 DLL：程序优先连接已注入的 DLL，没有注入时临时注入，执行完再按归属决定是否卸载。
-
-| 参数 | 类型 | 默认值 | 用途与说明 |
-| --- | --- | --- | --- |
-| `--list` | 开关 | 关 | 列出课堂窗口（默认动作） |
-| `--repair` | 开关 | 关 | 立即修复课堂窗口位置与样式 |
-| `--fake-full` | 开关 | — | 开启广播窗口假全屏 |
-| `--no-fake-full` | 开关 | — | 还原假全屏 |
-| `--topmost` / `--no-topmost` | 开关 | — | 置顶/取消置顶广播窗口 |
-| `--auto-repair on/off` | 选项 | 不改 | 自动看护开关 |
-| `--interval N` | 整数秒 | 不改 | 自动看护间隔 |
-| `--allow-top on/off` | 选项 | 不改 | 是否允许广播窗口置顶 |
-| `--include-fullscreen on/off` | 选项 | 不改 | 是否一并处理全屏窗口 |
-| `--hide-black on/off` | 选项 | 不改 | 是否隐藏黑屏窗口 |
-| `--json` | 开关 | 关 | 以 JSON 输出结果 |
-
-动作互斥；只给设置项（如 `--auto-repair on`）时不需要注入 DLL，直接保存并回显当前设置。
+在交互终端里结束学生端时，如果课堂防护已经接管，会先问是否使用注入端爆破；如果驱动服务正在运行，会再问是否允许内核驱动强杀。非交互环境（管道、脚本）不提问，默认允许这两条路径，以免命令卡在输入上。
 
 ### classroom guard（课堂防护）
 
@@ -349,9 +329,9 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--start/--stop/--kill PID` | 选项 | 无 | `settings driver` 安装启用、停止卸载或内核强杀 |
 | `--yes` | 开关 | 关 | `settings clear-data` / `settings uninstall` 的确认开关 |
 
-设置写入与 GUI 共用同一份 `Data/NeoJiYuTrainer.ini`。命令行里的 `core/...`、`gui/...` 是代码内的键路径，落盘时换成上游键名（例如 `core/app/disable_driver` 写成 `[JTSettings] DisableDriver`），映射表在 `Shared/Settings.py`。外观、快捷键与日志等级在命令行
+设置写入与 GUI 共用同一份 `Data/NeoJiYuTrainer.ini`。命令行里的 `core/...`、`gui/...` 是代码内的键路径，落盘时换成上游键名（例如 `core/app/disable_driver` 写成 `[JTSettings] DisableDriver`），映射表在 `Shared/Settings.py`。GUI 正在运行时执行 `settings` 命令是安全的：保存时会在锁内重读磁盘、只合并本次改动过的键，不会把 GUI 刚改的其他设置覆盖；锁被占用时会等待另一个实例完成写入。外观、快捷键与日志等级在命令行
 写入后由 GUI 下次启动生效；驱动操作与清除数据会立即执行，需要管理员权限或
-显式 `--yes`。`settings clear-data` 会删除整个 Data 目录，不能撤销；
+显式 `--yes`。`settings clear-data` 会删除整个 Data 目录，不能撤销；它不影响已经安装的 JiyuGuard 驱动，需要停止驱动请用 `settings driver --stop`。
 `settings uninstall` 会停止课堂防护与驱动服务，并在本命令退出后删除 EXE，
 Data 目录保留。主题深浅模式（浅色/深色/跟随系统）本身不持久化，仍由 GUI
 当前会话控制。

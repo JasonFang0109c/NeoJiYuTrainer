@@ -178,7 +178,9 @@ class GuiTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(host, QEvent.Type.DeferredDelete)
 
     def wait_for(self, predicate):
-        deadline = time.monotonic() + 5
+        # 关闭/停止流程可能同步等待后台线程，整套 GUI 用例并发时 5 秒偏紧；
+        # 15 秒仍能暴露真正卡死的流程。
+        deadline = time.monotonic() + 15
         while not predicate() and time.monotonic() < deadline:
             QTest.qWait(10)
         self.assertTrue(predicate(), "界面任务未在预期时间内结束")
@@ -789,7 +791,7 @@ class GuiTests(unittest.TestCase):
         hub = self.window.pages["classroomhub"]
         self.assertEqual(
             [item.text() for item in hub.pivot.items.values()],
-            ["启停学生端", "课堂窗口", "课堂防护", "破解极域的密码"],
+            ["启停学生端", "课堂防护", "破解极域的密码"],
         )
         remote = self.window.pages["remote"]
         self.assertEqual(
@@ -3255,7 +3257,11 @@ class GuiTests(unittest.TestCase):
             self.window.start_send("message")
             self.window.close()
             self.wait_for(
-                lambda: self.window.thread is None and not self.window.isVisible()
+                lambda: (
+                    self.window.thread is None
+                    and not self.window.isVisible()
+                    and self.window._quit_finished
+                )
             )
         self.assertTrue(self.window.close_after_task)
         self.assertTrue(

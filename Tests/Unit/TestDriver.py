@@ -60,16 +60,36 @@ class DriverProtocolTests(unittest.TestCase):
 
     def test_kernel_kill_opens_and_closes_session(self):
         fake = unittest.mock.MagicMock()
-        with patch.object(driver, "DriverSession", return_value=fake):
+        with (
+            patch.object(driver, "DriverSession", return_value=fake),
+            patch.object(driver, "process_creation_time", return_value=1),
+            patch.object(driver, "is_process_alive", return_value=False),
+        ):
             self.assertTrue(driver.kernel_kill(123, 9))
         fake.open.assert_called_once_with()
+        fake.kill.assert_called_once_with(123, 9)
+        fake.close.assert_called_once_with()
+
+    def test_kernel_kill_returns_false_when_process_survives(self):
+        fake = unittest.mock.MagicMock()
+        with (
+            patch.object(driver, "DriverSession", return_value=fake),
+            patch.object(driver, "process_creation_time", return_value=1),
+            patch.object(driver, "is_process_alive", return_value=True),
+            patch.object(driver.time, "monotonic", side_effect=[0.0, 2.0]),
+        ):
+            self.assertFalse(driver.kernel_kill(123, 9))
         fake.kill.assert_called_once_with(123, 9)
         fake.close.assert_called_once_with()
 
     def test_kernel_kill_returns_false_when_driver_missing(self):
         fake = unittest.mock.MagicMock()
         fake.open.side_effect = OSError("missing")
-        with patch.object(driver, "DriverSession", return_value=fake):
+        with (
+            patch.object(driver, "DriverSession", return_value=fake),
+            patch.object(driver, "process_creation_time", return_value=1),
+            patch.object(driver, "is_process_alive", return_value=True),
+        ):
             self.assertFalse(driver.kernel_kill(123))
         fake.kill.assert_not_called()
         fake.close.assert_called_once_with()

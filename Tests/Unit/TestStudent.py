@@ -136,7 +136,7 @@ class StudentTests(OfflineCase):
             patch.object(
                 student_service, "terminate_process", return_value=dict(forced)
             ) as terminate,
-            patch.object(student_service, "_is_admin", return_value=True),
+            patch.object(student_service, "kill_mode", return_value="TerminateProcess"),
         ):
             results = student_service.stop_student_processes([17600], guardian=False)
         close.assert_called_once_with(17600)
@@ -168,7 +168,6 @@ class StudentTests(OfflineCase):
             ),
             patch.object(student_service, "kernel_kill", return_value=True) as kill,
             patch.object(student_service, "is_process_alive", return_value=False),
-            patch.object(student_service, "_is_admin", return_value=True),
         ):
             results = student_service.stop_student_processes([17600], guardian=False)
         kill.assert_called_once_with(17600)
@@ -176,32 +175,8 @@ class StudentTests(OfflineCase):
         self.assertTrue(results[0]["kernel"])
         self.assertEqual(results[0]["output"], "已通过内核驱动强制结束")
 
-    def test_stop_student_processes_treats_graceful_exit_as_success(self):
-        with (
-            patch.object(
-                student_service, "find_student_processes", side_effect=[[_record()], []]
-            ),
-            patch.object(student_service, "close_main_windows"),
-            patch.object(student_service, "_wait_gone", return_value=True),
-            patch.object(student_service, "terminate_process") as terminate,
-            patch.object(student_service, "_is_admin", return_value=True),
-        ):
-            results = student_service.stop_student_processes([17600], guardian=False)
-        terminate.assert_not_called()
-        self.assertTrue(results[0]["success"])
-        self.assertFalse(results[0]["forced"])
-
-    def test_stop_student_processes_elevates_when_denied(self):
-        denied = {
-            "pid": 17600,
-            "code": 5,
-            "output": "拒绝访问，需要管理员权限",
-            "success": False,
-            "forced": True,
-            "gone": False,
-            "elevatable": True,
-        }
-        elevated = {
+    def test_stop_student_processes_respects_blast_choice(self):
+        forced = {
             "pid": 17600,
             "code": 0,
             "output": "已强制结束",
@@ -211,9 +186,36 @@ class StudentTests(OfflineCase):
         }
         with (
             patch.object(
+                student_service, "find_student_processes", side_effect=[[_record()], []]
+            ),
+            patch.object(student_service, "close_main_windows"),
+            patch.object(student_service, "_wait_gone", return_value=False),
+            patch.object(student_service, "_native_kill_entry") as native,
+            patch.object(
+                student_service, "terminate_process", return_value=dict(forced)
+            ),
+        ):
+            results = student_service.stop_student_processes(
+                [17600], guardian=False, allow_blast=False
+            )
+        native.assert_not_called()
+        self.assertTrue(results[0]["success"])
+
+    def test_stop_student_processes_respects_driver_choice(self):
+        denied = {
+            "pid": 17600,
+            "code": 5,
+            "output": "拒绝访问",
+            "success": False,
+            "forced": True,
+            "gone": False,
+            "elevatable": False,
+        }
+        with (
+            patch.object(
                 student_service,
                 "find_student_processes",
-                side_effect=[[_record()], []],
+                side_effect=[[_record()], [_record()]],
             ),
             patch.object(student_service, "close_main_windows"),
             patch.object(student_service, "_wait_gone", return_value=False),
@@ -223,14 +225,88 @@ class StudentTests(OfflineCase):
             patch.object(
                 student_service, "nt_terminate_process", return_value=dict(denied)
             ),
-            patch.object(student_service, "_is_admin", return_value=False),
+            patch.object(student_service, "kernel_kill") as kill,
+        ):
+            results = student_service.stop_student_processes(
+                [17600], guardian=False, allow_driver=False
+            )
+        kill.assert_not_called()
+        self.assertFalse(results[0]["success"])
+        self.assertIn("用户取消驱动强杀", results[0]["output"])
+
+    def test_stop_kernel_mode_without_driver_consent_uses_user_mode(self):
+        done = {
+            "pid": 17600,
+            "code": 0,
+            "output": "已强制结束",
+            "success": True,
+            "forced": True,
+            "gone": True,
+        }
+        with (
             patch.object(
-                student_service, "_run_student_elevated", return_value=[elevated]
-            ) as elevate,
+                student_service, "find_student_processes", side_effect=[[_record()], []]
+            ),
+            patch.object(student_service, "close_main_windows"),
+            patch.object(student_service, "_wait_gone", return_value=False),
+            patch.object(student_service, "kill_mode", return_value="KernelMode"),
+            patch.object(student_service, "kernel_kill") as kill,
+            patch.object(
+                student_service, "nt_terminate_process", return_value=dict(done)
+            ),
+        ):
+            results = student_service.stop_student_processes(
+                [17600], guardian=False, allow_driver=False
+            )
+        kill.assert_not_called()
+        self.assertTrue(results[0]["success"])
+        self.assertIn("用户取消驱动强杀", results[0]["output"])
+
+    def test_stop_student_processes_treats_graceful_exit_as_success(self):
+        with (
+            patch.object(
+                student_service, "find_student_processes", side_effect=[[_record()], []]
+            ),
+            patch.object(student_service, "close_main_windows"),
+            patch.object(student_service, "_wait_gone", return_value=True),
+            patch.object(student_service, "terminate_process") as terminate,
         ):
             results = student_service.stop_student_processes([17600], guardian=False)
-        elevate.assert_called_once_with("17600")
+        terminate.assert_not_called()
         self.assertTrue(results[0]["success"])
+        self.assertFalse(results[0]["forced"])
+
+    def test_stop_student_processes_reports_admin_required_without_elevation(self):
+        denied = {
+            "pid": 17600,
+            "code": 5,
+            "output": "拒绝访问，需要管理员权限",
+            "success": False,
+            "forced": True,
+            "gone": False,
+            "elevatable": True,
+        }
+        with (
+            patch.object(
+                student_service,
+                "find_student_processes",
+                side_effect=[[_record()], [_record()]],
+            ),
+            patch.object(student_service, "close_main_windows"),
+            patch.object(student_service, "_wait_gone", return_value=False),
+            patch.object(
+                student_service, "terminate_process", return_value=dict(denied)
+            ),
+            patch.object(
+                student_service, "nt_terminate_process", return_value=dict(denied)
+            ),
+            patch.object(student_service, "kernel_kill", return_value=False),
+            patch.object(student_service, "_run_student_elevated") as elevate,
+        ):
+            results = student_service.stop_student_processes([17600], guardian=False)
+        elevate.assert_not_called()
+        self.assertFalse(results[0]["success"])
+        self.assertIn("管理员", results[0]["output"])
 
     def test_stop_student_processes_reports_respawned_student(self):
         respawn = _record(pid=19000)
@@ -253,7 +329,7 @@ class StudentTests(OfflineCase):
             patch.object(
                 student_service, "terminate_process", return_value=dict(outcome)
             ),
-            patch.object(student_service, "_is_admin", return_value=True),
+            patch.object(student_service, "kill_mode", return_value="TerminateProcess"),
             patch.object(student_service.time, "sleep"),
         ):
             results = student_service.stop_student_processes([17600])
@@ -270,7 +346,6 @@ class StudentTests(OfflineCase):
             ),
             patch.object(student_service, "close_main_windows"),
             patch.object(student_service, "_wait_gone", return_value=True),
-            patch.object(student_service, "_is_admin", return_value=True),
         ):
             results = student_service.stop_student_processes([17600], guardian=False)
         self.assertEqual(len(results), 1)
@@ -290,6 +365,7 @@ class StudentTests(OfflineCase):
             patch.object(student_service, "_uninstall_icon", return_value=[]),
             patch.object(student_service, "_registered_directories", return_value=[]),
             patch.object(student_service, "_saved_executable", return_value=""),
+            patch.object(student_service, "STUDENT_DIRECTORIES", ()),
             patch.object(student_service, "run_windows_command", return_value=services),
         ):
             found = student_service.find_student_executable()
@@ -298,12 +374,45 @@ class StudentTests(OfflineCase):
     def test_find_student_executable_prefers_saved_path(self):
         exe = self._install_dir()
         with (
+            patch.object(student_service, "_uninstall_icon", return_value=[]),
             patch.object(student_service, "_saved_executable", return_value=str(exe)),
             patch.object(student_service, "find_student_processes") as probe,
         ):
             found = student_service.find_student_executable()
         self.assertEqual(found, str(exe.resolve()))
         probe.assert_not_called()
+
+    def test_find_student_executable_prefers_display_icon_over_saved_path(self):
+        registry_dir = Path(self.test_root) / "registry-install"
+        registry_dir.mkdir(parents=True, exist_ok=True)
+        registry_exe = registry_dir / "StudentMain.exe"
+        registry_exe.write_bytes(b"MZ")
+        saved = self._install_dir()
+        with (
+            patch.object(
+                student_service,
+                "_uninstall_icon",
+                return_value=[str(registry_exe) + ",0"],
+            ),
+            patch.object(student_service, "_saved_executable", return_value=str(saved)),
+        ):
+            found = student_service.find_student_executable()
+        self.assertEqual(found, str(registry_exe.resolve()))
+
+    def test_find_student_executable_skips_missing_saved_path(self):
+        saved = Path(self.test_root) / "missing" / "StudentMain.exe"
+        fixed = Path(self.test_root) / "fixed-install"
+        fixed.mkdir(parents=True, exist_ok=True)
+        exe = fixed / "StudentMain.exe"
+        exe.write_bytes(b"MZ")
+        with (
+            patch.object(student_service, "_uninstall_icon", return_value=[]),
+            patch.object(student_service, "_saved_executable", return_value=str(saved)),
+            patch.object(student_service, "find_student_processes", return_value=[]),
+            patch.object(student_service, "STUDENT_DIRECTORIES", (str(fixed),)),
+        ):
+            found = student_service.find_student_executable()
+        self.assertEqual(found, str(exe.resolve()))
 
     def test_find_student_executable_prefers_genuine_running_process(self):
         genuine = self._install_dir()
@@ -319,7 +428,9 @@ class StudentTests(OfflineCase):
             patch.object(
                 student_service, "find_student_processes", return_value=records
             ),
+            patch.object(student_service, "_uninstall_icon", return_value=[]),
             patch.object(student_service, "_saved_executable", return_value=""),
+            patch.object(student_service, "STUDENT_DIRECTORIES", ()),
         ):
             located = student_service.find_student_executable()
         self.assertEqual(located, str(genuine))
@@ -390,6 +501,39 @@ class StudentTests(OfflineCase):
             student_service.start_student_process(str(exe))
         self.assertIn("已经有学生端在运行", str(raised.exception))
 
+    def test_operable_target_requires_genuine_or_4705(self):
+        self.assertTrue(student_service.is_operable_student(_record(genuine=True)))
+        self.assertTrue(
+            student_service.is_operable_student(_record(genuine=False, ports=(4705,)))
+        )
+        self.assertFalse(
+            student_service.is_operable_student(_record(genuine=False, ports=()))
+        )
+
+    def test_start_student_process_ignores_fake_same_name_process(self):
+        # 只有一个同名冒牌进程时，不能阻止真身启动。
+        exe = self._install_dir()
+        decoy = _record(pid=4242, path="", ports=(), genuine=False)
+        with (
+            patch.object(
+                student_service, "find_student_processes", return_value=[decoy]
+            ),
+            patch.object(
+                student_service, "find_student_executable", return_value=str(exe)
+            ),
+            patch.object(
+                student_service,
+                "_spawn",
+                return_value={"path": str(exe), "success": True},
+            ) as spawn,
+            patch.object(
+                student_service, "_wait_for_start", return_value=_record(path=str(exe))
+            ),
+        ):
+            results = student_service.start_student_process(str(exe))
+        spawn.assert_called_once_with(str(exe))
+        self.assertTrue(results[0]["success"])
+
     def test_start_student_process_confirms_visible_process(self):
         exe = self._install_dir()
         with (
@@ -398,7 +542,6 @@ class StudentTests(OfflineCase):
                 "find_student_processes",
                 side_effect=[[], [_record(path=str(exe))]],
             ),
-            patch.object(student_service, "_is_admin", return_value=True),
             patch.object(
                 student_service,
                 "_spawn",
@@ -417,7 +560,6 @@ class StudentTests(OfflineCase):
         exe = self._install_dir()
         with (
             patch.object(student_service, "find_student_processes", return_value=[]),
-            patch.object(student_service, "_is_admin", return_value=True),
             patch.object(
                 student_service,
                 "_spawn",
@@ -431,16 +573,19 @@ class StudentTests(OfflineCase):
         self.assertFalse(results[0]["confirmed"])
         self.assertIn("没有检测到", results[0]["output"])
 
-    def test_start_student_process_elevates_when_not_admin(self):
+    def test_start_student_process_uses_shell_execute_without_extra_elevation(self):
         exe = self._install_dir()
         with (
             patch.object(student_service, "find_student_processes", return_value=[]),
-            patch.object(student_service, "_is_admin", return_value=False),
             patch.object(
                 student_service,
                 "_run_student_elevated",
-                return_value=[{"path": str(exe), "success": True}],
             ) as elevate,
+            patch.object(
+                student_service,
+                "_spawn",
+                return_value={"path": str(exe), "success": True},
+            ) as spawn,
             patch.object(
                 student_service,
                 "_wait_for_start",
@@ -449,7 +594,8 @@ class StudentTests(OfflineCase):
             patch.object(student_service, "save_executable"),
         ):
             student_service.start_student_process(str(exe))
-        elevate.assert_called_once_with("start=" + str(exe.resolve()))
+        spawn.assert_called_once_with(str(exe.resolve()))
+        elevate.assert_not_called()
 
     def test_student_helper_starts_the_executable_and_reports_it(self):
         exe = Path(self.test_root) / "StudentMain.exe"
