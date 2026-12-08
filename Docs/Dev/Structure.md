@@ -39,7 +39,7 @@ NeoJiYuTrainer/
 |   |   `-- Console.py              # 接回调用方控制台与标准流
 |   |-- Features/                   # 按用户功能组织，全部不依赖 Qt
 |   |   |-- About/、Home/           # 无业务逻辑，页面在界面项目
-|   |   |-- Classroom/              # Data.py、Native.py、Windows.py、Service.py、Cli.py
+|   |   |-- Classroom/              # Data.py、Native.py、Service.py、Cli.py
 |   |   |-- Student/                # Data.py、Service.py、Cli.py
 |   |   |-- Send/                   # Data.py、Service.py、Cli.py：发送公共参数与协调
 |   |   |-- Message/、Command/      # 文本消息与远程命令
@@ -99,13 +99,12 @@ NeoJiYuTrainer/
 |           |-- LICENSE-JiYuTrainer.txt
 |           |-- README.md
 |           `-- Driver/JiYuGuardDriver.sys
-|-- NeoJiYuTrainerHooks/            # 原生课堂防护与课堂窗口 DLL，独立构建
+|-- NeoJiYuTrainerHooks/            # 原生课堂防护与广播窗口菜单 DLL，独立构建
 |   |-- Build.bat
 |   |-- Build.ps1
 |   |-- Hooks.cpp                   # 注入、策略与 Hook 主体
-|   |-- NeoJiYuTrainerHooks.cpp     # 课堂窗口：枚举、修复、假全屏与置顶
-|   |-- NeoJiYuTrainerHooks.h       # 窗口记录与共享内存布局
-|   |-- Menu.cpp / Menu.h           # 广播窗口右键菜单
+|   |-- NeoJiYuTrainerHooks.h       # 菜单与窗口钩子共用的内部接口
+|   |-- Menu.cpp / Menu.h           # 广播窗口右键菜单、ESC 与 TDDesk 布局
 |   |-- Policy.h                    # 防护位与共享内存约定
 |   |-- Remote.h                    # 远程命令确认协议
 |   |-- DisasmLib/                  # 第三方反汇编库，按仓库规则统一排版
@@ -221,7 +220,7 @@ NeoJiYuTrainer/
 | `NeoJiYuTrainer/Features/<功能>/Data.py` | 功能数据、设置键、默认值与规范化。界面侧的信号适配放在界面项目的对应页面目录，不回流到核心包。 |
 | `Features/Send/` | 发送公共参数、`SendOptions`、参数校验、报文准备和发送协调；供文本消息、远程命令、设备操作与 CLI 复用。 |
 | `Features/Settings/` | 设置键、默认值、读写与高级选项；界面外观键也在这里定义，但 CLI 只开放 `core/app` 与 `core/classroom`。 |
-| `Features/Classroom/` | 课堂助手：`Windows.py` 只负责 `Local\JiyuGuardWindow_<pid>` 共享内存通道（写开关、读 DLL 写回的窗口快照），窗口枚举与修复由注入的 `NeoJiYuTrainerHooks.cpp` 完成；破解密码由 `Native.py` 调宿主里照搬上游的 `ReadTopDomanPassword` 读取并解密，`Service.py` 组合窗口与学生端状态并保存看护设置，没有注入时窗口相关调用直接报错。课堂防护通过 `System/Windows/Guard.py` 注入进程内 DLL，支持四个防护位与上游的 BandAllRunOp/AllowAllRunOp；远程命令确认优先在目标进程内弹窗，窗口起不来时才写命名共享内存由界面轮询。窗口规则与密码算法移植自 JiYuTrainer（MIT）；`Classroom/Service.py` 还提供卸载极域网络过滤驱动 `TDNetFilter` 的入口，走宿主里照搬上游的 `UnLoadNetFilterDriver`，Python 侧不再保留服务控制实现。`Classroom/Cli.py` 把四个标签页映射为 `classroom student/window/guard/password`。 |
+| `Features/Classroom/` | 课堂助手：窗口枚举与修复由常驻的 `NeoJiYuTrainerHost` 完成（与上游 `TrainerWorker.cpp` 一致），Python 侧不再有窗口共享内存或 DLL 本地回退；`Service.py` 负责课堂防护、假全屏与宿主通知，破解密码由 `Native.py` 调宿主里照搬上游的 `ReadTopDomanPassword` 读取并解密。课堂防护通过 `System/Windows/Guard.py` 注入进程内 DLL，支持四个防护位与上游的 BandAllRunOp/AllowAllRunOp；远程命令确认优先在目标进程内弹窗，窗口起不来时才写命名共享内存由界面轮询。`Classroom/Service.py` 还提供卸载极域网络过滤驱动 `TDNetFilter` 的入口，走宿主里照搬上游的 `UnLoadNetFilterDriver`。`Classroom/Cli.py` 把标签页映射为 `classroom student/guard/password`，课堂窗口没有命令行入口。 |
 | `Features/{files,scan,student,shell,names,logs}/` | 分别承载文件传送、局域网扫描、学生端进程、终端、设备备注与日志查看/导出/删除/清空命令；平台命令、地址解析和套接字操作复用 `System/`。扫描的地址展开与并发调度在 `System/Net/Scanner.py`，`Scan/Service.py` 只负责默认范围与转发，`Scan/Cli.py` 只负责终端输出。学生端的常量与设置键在 `Student/Data.py`，进程识别、定位、启停与提权助手在 `Student/Service.py`。 |
 | `Features/Debug/` | 调试命令定义与执行：`Data.py` 保存名称、用法、说明与危险标记，`Service.py` 实现上游调试控制台命令（`ssss`/`sssr` 除外），`Cli.py` 注册 `debug` 分组。GUI 与 CLI 共用同一套实现，图形界面相关命令通过 `DebugContext` 回调查找页面、防护会话与驱动状态。 |
 | `Packets/` | `Constants.py` 保存报文数组和命令表，`Codec.py` 负责构造、编码与分片；`BlueScreen.py` 临时托管蓝屏脚本；不负责界面。 |
@@ -229,9 +228,9 @@ NeoJiYuTrainer/
 | `System/Windows/` | Windows 命令、进程枚举与结束、端口表、提权助手、启动特权、热键解析与可选内核驱动接口。进程与端口直接走 `kernel32` 与 `iphlpapi`，不依赖 `tasklist` / `netstat` 的文本输出。`Guard.py` 负责课堂防护 DLL 的注入、策略与远程命令共享内存，扩展位（`GUARD_EXT_*`）承载失联强杀、隐藏状态窗、禁用看门狗、自动强杀、AllowAllRunOp 与 BandAllRunOp 六类开关，心跳共享内存供界面判断是否与学生端失联；注入本身有三种投递路径（`CreateRemoteThread`、`NtCreateThreadEx`、`QueueUserAPC`），由设置里的 `core/app/inject_mode` 选择，线程 APC 那条路因为没有线程句柄可等，改为轮询模块表确认 DLL 是否真的加载；`DriverLoader.py` 封装 `sc.exe`、IOCTL 与 Windows Driver Policy 查询，不在导入时加载驱动，安装时把 SYS 复制到 `%ProgramData%\NeoJiYuTrainer\Driver\` 再创建服务，卸载时清理 `Services` 与 `Enum\Root\LEGACY_*` 注册表键，内核强杀只走 JiyuGuard 设备；`Relaunch.py` 用 `-r1`/`-r2`/`-r3` 重新拉起主程序，让新进程知道是怎么重新起来的；`Hotkey.py` 只做文本解析，不创建窗口或消息循环。 |
 | `Shared/` | `NeoJiYuTrainer.ini` 设置存储（`[JTSettings]` 上游键名 + `[JTArgeement]`/`[Gui]`/`[DeviceAliases]` 扩展段）、数据路径、构建信息、版本与日志基础；不依赖界面功能。`HttpServer.py` 提供蓝屏、提权、反弹终端与文件传送共用的临时 HTTP 服务生命周期，`Logs/Runtime.py` 是核心模块的日志出口，界面启动时接到 `LogStore`，命令行接到 `CliLog`，核心代码不必依赖 Qt 或命令行日志对象；`Logs/Rotation.py` 在日志超过 5 MB 时把它改名为 `.1`，只保留一个备份。 |
 | `Resources/` | 仅放静态资源。图标源为 `Icons/App.svg`；`Native/` 放课堂防护的 x86/x64 DLL、可选内核驱动 `Driver/JiYuGuardDriver.sys` 与上游许可证。运行时通过 `Shared/Resources.py` 的 `resource_path()` 统一定位源码与解包目录，Qt 图标由界面项目的 `Resources.py` 适配。 |
-| `NeoJiYuTrainerHooks/` | 独立原生项目：防护 Hook、课堂窗口修复、输入拦截、远程命令与广播窗口菜单。注入目标可以是 `StudentMain.exe`/`StudentMain64.exe`，也可以是可选的 `MasterHelper.exe`/`ProcHelper64.exe`；四者都要求同目录存在 `LibTDMaster.dll`。DLL 按宿主映像名进入学生端或助手模式：助手只装关机、进程启动与输入钩子子集，不启动状态窗、菜单、看门狗和伪桌面。学生端模式还负责上游的显示时窗口化、ESC 退出假全屏、TDDesk/版本布局、状态窗日志与备用杀死、失联三选一（7 秒倒计时自动重启），以及 BandAllRunOp 静默拒绝。`Hooks.cpp` 管注入、策略与防护钩子；`NeoJiYuTrainerHooks.cpp` 管课堂窗口，对应上游 `FixWindow`/`FakeFull`/`ManualTop`，导出 `JiyuWindowRefresh`/`Repair`/`SetTopmost`/`SetFakeFull`/`Version`，与桌面端通过 `Local\JiyuGuardWindow_<pid>` 共享内存交换窗口记录与开关（布局见 `NeoJiYuTrainerHooks.h`）。由 `Build.bat` 单独构建，产物由 `Pack/` 收集进 `Resources/Native/`；Python 侧只通过 `Guard.py` 的注入与 `Classroom/Windows.py` 的共享内存协议交互，窗口不再有进程内实现。`disasm-lib`、`mhook` 是第三方裸源码，已按仓库统一的 clang-format 规则排版，升级时需用同一配置重新格式化。编译器不打在宿主机上，装在 `Pack/Dockerfile.native` 建出来的 `jiyu-native` 容器里。 |
+| `NeoJiYuTrainerHooks/` | 独立原生项目：防护 Hook、输入拦截、远程命令与广播窗口菜单。注入目标可以是 `StudentMain.exe`/`StudentMain64.exe`，也可以是可选的 `MasterHelper.exe`/`ProcHelper64.exe`；四者都要求同目录存在 `LibTDMaster.dll`。DLL 按宿主映像名进入学生端或助手模式：助手只装关机、进程启动与输入钩子子集，不启动状态窗、菜单、看门狗和伪桌面。学生端模式还负责右键菜单、显示时窗口化、ESC 退出假全屏、TDDesk/版本布局、状态窗日志与备用杀死、失联三选一（7 秒倒计时自动重启），以及 BandAllRunOp 静默拒绝。`Hooks.cpp` 管注入、策略与防护钩子；`Menu.cpp` 管广播窗口子类化与菜单，窗口的枚举、修复、假全屏和置顶全部由主程序宿主执行，与上游分工一致。由 `Build.bat` 单独构建，产物由 `Pack/` 收集进 `Resources/Native/`；Python 侧只通过 `Guard.py` 的注入交互。`disasm-lib`、`mhook` 是第三方裸源码，已按仓库统一的 clang-format 规则排版，升级时需用同一配置重新格式化。编译器不打在宿主机上，装在 `Pack/Dockerfile.native` 建出来的 `jiyu-native` 容器里。 |
 | `NeoJiYuTrainerNet/` | 独立原生项目：重放攻击的原生执行层。`JyUdpAttack.cpp` 负责 UDP 批量发送、逐目标送达判定（ICMP 端口不可达、ICMP 回显、ARP 缓存）与 ARP 扫描；`HttpServer.cpp` 负责脚本托管（蓝屏/提权/反弹终端，可校验随机路径）与文件托管（`/b/<token>` 脚本、`/f/<token>/<index>` 流式文件）；`NetUtils.cpp` 只保留 `GetMacByIP`。导出 `JiyuNetSendBatch`/`JiyuNetSendTracked`/`JiyuNetScanARP`/`JiyuNetVersion` 与 `JiyuScriptServer*`、`JiyuFileServer*`，用 `/O2` 构建成 `NeoJiYuTrainerNetX64.dll`/`X86.dll`。Python 侧只通过 `System/Net/Native.py` 调用：消息、文件托管与脚本服务缺导出时回退到纯 Python 实现；扫描与普通 `Udp.send` 没有回退，缺库直接报错；x86 修饰名会自动解析。 |
-| `NeoJiYuTrainerHost/` | 独立原生项目：保留上游课堂助手的用户态代码（`TrainerWorker.cpp`）、无界面宿主（`App.cpp`）与 C 导出（`JiYuApi.cpp`），编成 `NeoJiYuTrainerHostX64.dll`/`NeoJiYuTrainerHostX86.dll`。上游的 `DriverLoader.cpp` / `KernelUtils.cpp`（旧设备名 `JKRK`、只支持 32 位）与 Python 侧的 `Kernel.py` 已删除，内核强杀统一由 `DriverLoader.py` 操作 JiyuGuard。`TrainerWorker.cpp` 照搬上游课堂助手（定位学生端、注入 Hook DLL、结束与重启、破解密码、按 `CKInterval` 定时 `RunCk` 修窗口），`App.cpp` 提供 `currentApp`、`Log/Host.log` 与隐藏宿主窗口（`WM_COPYDATA` 收发上游 `hk:`/`hkb:`/`hs:`/`hw:` 文本），导出给 `Features/Classroom/Native.py` 调用；界面上的“自动看护间隔”就是 `CKInterval`，“立即修复”直接调 `JiyuClassroomRepairWindows`，解除网络控制在 `UnLoadNetFilterDriver` 里直接用 SCM 停止并删除 `TDNetFilter`。 |
+| `NeoJiYuTrainerHost/` | 独立原生项目：保留上游课堂助手的用户态代码（`TrainerWorker.cpp`）、无界面宿主（`App.cpp`）与 C 导出（`JiYuApi.cpp`），编成 `NeoJiYuTrainerHostX64.dll`/`NeoJiYuTrainerHostX86.dll`。上游的 `DriverLoader.cpp` / `KernelUtils.cpp`（旧设备名 `JKRK`、只支持 32 位）与 Python 侧的 `Kernel.py` 已删除，内核强杀统一由 `DriverLoader.py` 操作 JiyuGuard。`TrainerWorker.cpp` 照搬上游课堂助手（定位学生端、按 `CKInterval` 定时 `RunCk` 修窗口、假全屏、破解密码），`App.cpp` 提供 `currentApp`、`Log/Host.log` 与隐藏宿主窗口（`WM_COPYDATA` 收发上游 `hk:`/`hkb:`/`hs:`/`hw:` 文本），导出给 `Features/Classroom/Native.py` 调用。程序启动时用 `JiyuClassroomWatch` 只启动窗口扫描，不自动注入；防护仍由 Python 的 `Guard.py` 管理。 |
 | `NeoJiYuTrainerDriver/` | 独立原生项目：WDM 驱动、自保护、进程强杀与 IOCTL。只保留本项目自己的 `0x800–0x804` 五个功能码，逐线程强杀优先用 PspExitThread APC；驱动 IOCTL 成功只代表请求已发出，进程是否消失由 Python 侧复核。由 `Build.bat` 单独构建，产物由 `Pack/SignDriver.ps1` 签名后随包分发；Python 侧只通过 `DriverLoader.py` 调用，GUI 启动时按高级配置自动安装并保护本进程，安装副本固定在 `%ProgramData%\NeoJiYuTrainer\Driver\`。与 Hook DLL 共用同一个 `jiyu-native` 容器，容器参数写在根目录 `compose.yaml`。 |
 
 版本号唯一来源是 `Shared/Version.py` 的 `__version__`；核心包 `__init__.py` 只重新导出，`Shared/BuildInfo.py` 转调版本读取接口并提供构建时间。`Packets/Constants.py` 只维护报文相关常量，不能把版本号放回该文件。

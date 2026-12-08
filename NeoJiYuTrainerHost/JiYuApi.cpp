@@ -19,6 +19,7 @@ int JiyuHotkeyTakeMask(void);
 LPCWSTR JiyuTrainerHostPassword();
 long JiyuTrainerHostStudentPid();
 void JiyuTrainerStopHostWorker();
+void JiyuTrainerDestroyHost();
 
 const wchar_t* __stdcall JiyuTrainerVersion(void)
 {
@@ -147,13 +148,22 @@ int __stdcall JiyuHotkeyTake(void)
 {
     return JiyuHotkeyTakeMask();
 }
-int __stdcall JiyuClassroomRepairWindows(void)
+int __stdcall JiyuClassroomWatch(void)
 {
-    if (!JiyuTrainerHostReady())
-        return -1;
-    const LRESULT result = JiyuTrainerHostCall(WM_APP + 6, 0, 0);
-    const int count = (int)JiyuTrainerHostCall(WM_APP + 16, 0, 0);
-    return result ? count : 0;
+    JiyuTrainerCreateHost();
+    JiyuTrainerStartClassroom();
+    JiyuTrainerHostCall(WM_APP + 1, 0, 0);
+    JiyuTrainerHostCall(WM_APP + 21, 0, 0);
+    JiyuTrainerHostCall(WM_APP + 2, 0, 0);
+    return JiyuClassroomRunning();
+}
+int __stdcall JiyuClassroomTakeBlackScreenNotice(void)
+{
+    return (int)JiyuTrainerHostCall(WM_APP + 22, 0, 0);
+}
+int __stdcall JiyuClassroomTakeHelpNotice(void)
+{
+    return (int)JiyuTrainerHostCall(WM_APP + 23, 0, 0);
 }
 int __stdcall JiyuClassroomSetInterval(int ms)
 {
@@ -161,20 +171,9 @@ int __stdcall JiyuClassroomSetInterval(int ms)
         return 0;
     return (int)JiyuTrainerHostCall(WM_APP + 15, 0, (LPARAM)ms);
 }
-int __stdcall JiyuClassroomTakeWindowCount(void)
-{
-    if (!JiyuTrainerHostReady())
-        return 0;
-    return (int)JiyuTrainerHostCall(WM_APP + 16, 0, 0);
-}
 int __stdcall JiyuClassroomFakeFull(int enable)
 {
     return JiyuTrainerHostCall(WM_APP + 7, enable != 0 ? 1 : 0, 0) ? 1 : 0;
-}
-
-int __stdcall JiyuClassroomTopmost(int enable)
-{
-    return JiyuTrainerHostCall(WM_APP + 8, enable != 0 ? 1 : 0, 0) ? 1 : 0;
 }
 
 int __stdcall JiyuClassroomStudentPath(const wchar_t* fullPath)
@@ -225,4 +224,7 @@ int __stdcall JiyuClassroomPassword(int force, wchar_t* buffer, int capacity)
 void __stdcall JiyuClassroomClose(void)
 {
     JiyuTrainerStopHostWorker();
+    // 关闭 currentApp 与日志文件；否则 Host.log 句柄会挡住清除数据时的
+    // 目录删除。下次 watch/start 会重新 CreateHost。
+    JiyuTrainerDestroyHost();
 }

@@ -1,10 +1,9 @@
-"""课堂助手界面服务：轮询、后台任务、设置保存与剪贴板。
+"""课堂助手界面服务：后台任务、设置保存与剪贴板。
 
 页面只负责显示与发信号，所有可能拖慢界面的工作都走仓库现有的 QThread
-工作类；自动看护即使页面隐藏也按设置继续运行。
+工作类。课堂窗口的枚举与修复由宿主常驻执行，界面不再轮询窗口列表。
 """
 
-import contextlib
 import ctypes
 import threading
 import time
@@ -12,48 +11,31 @@ from functools import partial
 
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QCheckBox
+from PySide6.QtWidgets import QCheckBox, QMessageBox
 
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.System.Windows.Guard as guard
 from NeoJiYuTrainer.Features.Classroom.Data import (
     OPTION_NAMES,
     SETTINGS_ALLOW_RUN,
-    SETTINGS_AUTO_REPAIR,
     SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
-    SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 
 CATEGORY = "课堂助手"
-# 页面可见时每 2 秒刷新一次窗口列表，与启停学生端页的节奏一致。
-POLL_INTERVAL = 2000
 # 心跳检查节奏与判定阈值：DLL 每 6666 毫秒加一，连续三个周期没有变化即失联。
 HEARTBEAT_CHECK_MS = 3000
 HEARTBEAT_STALE_SECONDS = guard.HEARTBEAT_INTERVAL_MS * 3 // 1000
-
-
-def _repair_task(data_dir, report=None):
-    """后台任务包装：立即修复。``report`` 由 TaskWorker 注入。"""
-    return classroom.repair(data_dir)
-
-
-def _auto_tick_task(data_dir, report=None):
-    """后台任务包装：自动看护的一次轮询。"""
-    return classroom.auto_tick(data_dir)
+# 宿主通知（黑屏窗口、右键菜单帮助）的取走节奏。
+HOST_NOTICE_MS = 1000
 
 
 def _fake_full_task(enabled, data_dir, report=None):
     """后台任务包装：开关假全屏。"""
     return classroom.toggle_fake_full(enabled, data_dir)
-
-
-def _topmost_task(enabled, data_dir, report=None):
-    """后台任务包装：开关窗口置顶。"""
-    return classroom.set_topmost(enabled, data_dir)
 
 
 def _guard_start_task(flags, data_dir, report=None):
@@ -111,13 +93,12 @@ class ClassroomService:
         self.window = window
         self.page = None
         self.options = classroom.load_options(window.data_dir)
-        self._probe = None
+        self._password_probe = None
         self._action = None
         self._guard_cancel = None
         self._pending_policy = False
         self._quit = False
         self._fake_full = False
-        self._topmost = False
         self._guard = None
         self._guard_sessions = []
         self._remote_timer = QTimer(window)
@@ -125,12 +106,6 @@ class ClassroomService:
         self._remote_timer.timeout.connect(self._poll_remote)
         self._remote_dialog_open = False
         self._remote_allow_all = False
-        self._poll_timer = QTimer(window)
-        self._poll_timer.setInterval(POLL_INTERVAL)
-        self._poll_timer.timeout.connect(self._poll)
-        self._care_timer = QTimer(window)
-        self._care_timer.timeout.connect(self._auto_tick)
-        self._apply_care_timer()
         # 心跳看护：DLL 每 6666 毫秒把计数加一；连续几个周期不动就按失联处理，
         # 对应上游“与病毒失去联系”的那条路径。
         self._heartbeat_last = None
@@ -138,6 +113,11 @@ class ClassroomService:
         self._heartbeat_timer = QTimer(window)
         self._heartbeat_timer.setInterval(HEARTBEAT_CHECK_MS)
         self._heartbeat_timer.timeout.connect(self._check_heartbeat)
+        # 宿主常驻，黑屏提示与右键菜单“帮助”通过短轮询取回，效果对应上游
+        # 主窗口的快速提示与内置帮助窗。
+        self._host_notice_timer = QTimer(window)
+        self._host_notice_timer.setInterval(HOST_NOTICE_MS)
+        self._host_notice_timer.timeout.connect(self._poll_host_notices)
 
     # ---- 装配 -------------------------------------------------------------
 
@@ -145,29 +125,24 @@ class ClassroomService:
         """接上三个标签页的信号并填入已保存的设置。
 
         Args:
-            views: ``Page`` 模块的 ``ClassroomViews``，把课堂窗口、课堂防护与
-                解锁密码三个页面合成一个对象；服务按用途调用它，不用关心
-                当前显示的是哪个标签页。
+            views: ``Page`` 模块的 ``ClassroomViews``，把课堂防护与解锁密码
+                两个页面合成一个对象；服务按用途调用它，不用关心当前显示的
+                是哪个标签页。
         """
         self.page = views
         views.set_options(self.options)
-        views.set_fake_full(False)
-        views.set_topmost(False)
         views.set_guard_state(False)
         for page in views.pages:
-            page.refreshRequested.connect(self.refresh)
-            page.repairRequested.connect(self.repair)
-            page.fakeFullRequested.connect(self.set_fake_full)
-            page.topmostRequested.connect(self.set_topmost)
             page.passwordRequested.connect(self.read_password)
             page.copyPasswordRequested.connect(self.copy_password)
             page.optionChanged.connect(self.set_option)
             page.guardRequested.connect(self.apply_guard)
             page.guardStopRequested.connect(self.stop_guard)
             page.guardCancelRequested.connect(self.cancel_guard_action)
-        # 只有课堂窗口页负责轮询：它一显示就开始扫描，切走就停。
-        views.window.activated.connect(self._start_polling)
-        views.window.deactivated.connect(self._stop_polling)
+        # 上游主程序启动时就运行窗口修复定时器；这里同步改成程序启动即常驻，
+        # 不再等课堂防护注入成功。
+        self._start_classroom_host()
+        self._host_notice_timer.start()
 
     def stop(self):
         """窗口关闭前停掉定时器，避免回调打到已销毁的页面。
@@ -177,10 +152,9 @@ class ClassroomService:
             调用方应推迟关闭窗口，等 finished 信号再次触发。
         """
         self._quit = True
-        self._poll_timer.stop()
-        self._care_timer.stop()
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
+        self._host_notice_timer.stop()
         if self._guard_sessions or self._guard is not None:
             sessions = self._guard_sessions or [self._guard]
             try:
@@ -192,11 +166,11 @@ class ClassroomService:
                 self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
             self._guard = None
             self._guard_sessions = []
-            classroom.set_window_session(None)
-            self._stop_classroom_host()
+        # 程序退出时再停宿主；停止防护不再影响窗口修复。
+        self._stop_classroom_host()
         # 关闭时等待查询/动作线程结束，避免 QThread 在运行中被析构导致进程退出。
         safe = True
-        for name in ("_probe", "_action"):
+        for name in ("_password_probe", "_action"):
             worker = getattr(self, name)
             if worker is not None:
                 if worker.isRunning() and not worker.wait(10000):
@@ -206,89 +180,6 @@ class ClassroomService:
                     continue
                 setattr(self, name, None)
         return safe
-
-    # ---- 轮询 -------------------------------------------------------------
-
-    def _start_polling(self):
-        """页面可见：立刻刷新一次，并按固定节奏继续。"""
-        if self._quit:
-            return
-        self._poll_timer.start()
-        self.refresh()
-
-    def _stop_polling(self):
-        """页面隐藏：停掉列表轮询，自动看护不受影响。"""
-        self._poll_timer.stop()
-
-    def _poll(self):
-        """定时刷新窗口列表。"""
-        self.refresh()
-
-    def refresh(self):
-        """后台读取学生端与课堂窗口状态。"""
-        if self._quit or self._probe is not None:
-            return
-        worker = ProbeWorker(
-            partial(classroom.snapshot, self.window.data_dir),
-            logs=self.window.logs,
-            category=CATEGORY,
-        )
-        worker.setObjectName("classroom-probe")
-        worker.completed.connect(self._probe_done)
-        worker.failed.connect(self._probe_failed)
-        worker.finished.connect(lambda w=worker: self._probe_finished(w))
-        worker.finished.connect(worker.deleteLater)
-        self._probe = worker
-        worker.start()
-
-    def _probe_done(self, snapshot):
-        """把快照写进页面；设置以磁盘上的值为准。"""
-        if self._quit or self.page is None:
-            return
-        self.options = snapshot.get("options") or self.options
-        self.page.set_snapshot(snapshot)
-        self._release_stale_guard(snapshot)
-
-    def _release_stale_guard(self, snapshot):
-        """学生端退出/重启后释放旧会话，否则自动看护会一直以为已启用。"""
-        if self._guard is None:
-            return
-        pid = int(snapshot.get("student_pid") or 0)
-        if snapshot.get("student_running") and pid == int(self._guard.pid):
-            return
-        self.window.logs.warning(
-            CATEGORY,
-            "课堂防护会话已失效",
-            "旧学生端 PID：%s；当前 PID：%s"
-            % (getattr(self._guard, "pid", "-"), pid or "-"),
-        )
-        with contextlib.suppress(Exception):
-            # 学生端退出后助手会话也可能仍在；一起停止，避免留下守卫 DLL。
-            classroom.stop_guard(self._guard_sessions or [self._guard])
-        self._guard = None
-        self._guard_sessions = []
-        classroom.set_window_session(None)
-        self._remote_timer.stop()
-        self._heartbeat_timer.stop()
-        if self.page is not None:
-            self.page.set_guard_state(False)
-        if self.window.advanced.get("auto_guard"):
-            self.window._start_auto_guard()
-
-    def _probe_failed(self, message, details):
-        """轮询失败只写日志，避免每 2 秒弹一次提示。"""
-        if self._quit:
-            return
-        self.window.logs.warning(
-            CATEGORY, "读取课堂窗口失败", "%s\n%s" % (message, details)
-        )
-
-    def _probe_finished(self, worker):
-        """查询线程结束后释放引用；finished 已表示线程真正停止。"""
-        if self._probe is worker:
-            self._probe = None
-        if getattr(self.window, "_quit_requested", False):
-            QTimer.singleShot(0, self.window.close)
 
     # ---- 动作 -------------------------------------------------------------
 
@@ -306,34 +197,11 @@ class ClassroomService:
         self._action = worker
         worker.start()
 
-    def repair(self):
-        """立即修复所有课堂窗口。"""
-        self._run_action(
-            TaskWorker(
-                _repair_task,
-                self.window.data_dir,
-                logs=self.window.logs,
-                category=CATEGORY,
-            )
-        )
-
     def set_fake_full(self, enabled):
-        """开启或还原假全屏。"""
+        """开启或还原假全屏；只走宿主，和上游热键一样受锁屏/锁键限制。"""
         self._run_action(
             TaskWorker(
                 _fake_full_task,
-                bool(enabled),
-                self.window.data_dir,
-                logs=self.window.logs,
-                category=CATEGORY,
-            )
-        )
-
-    def set_topmost(self, enabled):
-        """设置广播窗口置顶。"""
-        self._run_action(
-            TaskWorker(
-                _topmost_task,
                 bool(enabled),
                 self.window.data_dir,
                 logs=self.window.logs,
@@ -345,12 +213,10 @@ class ClassroomService:
         """动作线程完成后清理本进程持有的防护会话与定时器。"""
         self._guard = None
         self._guard_sessions = []
-        classroom.set_window_session(None)
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
         self._remote_allow_all = False
         classroom.Native.detach()
-        self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
 
@@ -379,7 +245,6 @@ class ClassroomService:
             self.page.set_busy(False)
             self.window.logs.info(CATEGORY, message)
             self.window._notify("课堂助手", message, "成功")
-            self.refresh()
             return
         if "boomed" in result:
             message = "已通知注入端退出（%d 条会话）" % result.get("boomed", 0)
@@ -400,24 +265,9 @@ class ClassroomService:
                 self.window.logs.warning(CATEGORY, "卸载网络过滤驱动失败", message)
                 self.window._notify("课堂助手", message, "警告")
             return
-        if "repaired" in result:
-            if result["repaired"]:
-                message = "已修复 %d 个课堂窗口" % result["repaired"]
-                level = "成功"
-            else:
-                message = "没有需要修复的课堂窗口"
-                level = "信息"
-            self.window.logs.info(CATEGORY, "修复课堂窗口", message)
-        elif "enabled" in result:
+        if "enabled" in result:
             self._fake_full = bool(result["enabled"])
-            self.page.set_fake_full(self._fake_full)
             message = "已开启假全屏" if self._fake_full else "已还原广播窗口"
-            level = "成功"
-            self.window.logs.info(CATEGORY, message)
-        elif "topmost" in result:
-            self._topmost = bool(result["topmost"])
-            self.page.set_topmost(self._topmost)
-            message = "广播窗口已置顶" if self._topmost else "已取消广播窗口置顶"
             level = "成功"
             self.window.logs.info(CATEGORY, message)
         else:
@@ -425,7 +275,6 @@ class ClassroomService:
             level = "信息"
         self.page.set_busy(False)
         self.window._notify("课堂助手", message, level)
-        self.refresh()
 
     def _action_failed(self, message, details):
         """动作失败：恢复按钮并提示原因。"""
@@ -479,10 +328,9 @@ class ClassroomService:
             return
         if self._action is not None:
             return
-        # 上游主窗口在启动时就 Init 了 TrainerWorker；这里在注入前先把宿主
-        # 建起来，让 DLL 安装后能通过 hkb:succ 找到宿主。两秒探测等注入成功
-        # 并 Attach 之后再开，避免宿主抢先注入。
-        self._start_classroom_host(init_only=True)
+        # 窗口宿主在程序启动时已经常驻；若上一次启动失败，这里补一次。
+        if not classroom.Native.running():
+            self._start_classroom_host()
         self.page.set_busy(True)
         worker = TaskWorker(
             _guard_start_task,
@@ -499,20 +347,19 @@ class ClassroomService:
         self._action = worker
         worker.start()
 
-    def _start_classroom_host(self, init_only=False):
-        """启动原生主程序宿主并把 CKInterval 下推过去。
+    def _start_classroom_host(self):
+        """启动常驻宿主：只做上游的窗口扫描与修复，不自动注入。
 
-        上游主窗口在启动时就 ``Init/Start`` 了 ``TrainerWorker``；这里改成
-        跟随「启用防护」启动。``init_only`` 只建宿主，不开始两秒探测。
+        上游主窗口启动时就 ``Start`` 了 ``TrainerWorker``，窗口修复与注入是
+        两条独立链路；这里用 ``watch`` 复刻同样的启动时机。
         """
         if not classroom.Native.available():
             return False
         classroom.write_host_ini(self.window.data_dir)
         name = "GuardX86.dll" if ctypes.sizeof(ctypes.c_void_p) == 4 else "GuardX64.dll"
         hooker = resource_path("Native", name)
-        if init_only:
-            return classroom.Native.host_init(self.window.data_dir, hooker=hooker)
-        classroom.Native.start(self.window.data_dir, hooker=hooker)
+        if not classroom.Native.watch(self.window.data_dir, hooker=hooker):
+            return False
         classroom.sync_repair_interval(self.window.data_dir)
         return True
 
@@ -534,10 +381,7 @@ class ClassroomService:
             return
         self._guard = result.get("session")
         self._guard_sessions = list(result.get("sessions") or [self._guard])
-        classroom.set_window_session(self._guard)
-        # 把 Python 已注入的 PID 登记给宿主，再开启两秒探测；否则宿主会在
-        # 下一个探测周期用 LoadLibrary 再注入一次。announce 对应上游
-        # hk:path / hk:inipath，让 DLL 拿到主程序路径与 INI。
+        # 把 Python 已注入的 PID 登记给宿主；宿主只做窗口扫描，不再自动注入。
         pid = int(result.get("pid") or 0)
         if pid:
             classroom.Native.attach(pid)
@@ -549,7 +393,8 @@ class ClassroomService:
             self.window.logs.warning(
                 CATEGORY, "助手进程注入失败，已跳过", "；".join(skipped)
             )
-        self._start_classroom_host()
+        if not classroom.Native.running():
+            self._start_classroom_host()
         self._sync_remote_timer(int(result.get("flags", 0)))
         self._auto_guard_failures = 0
         self.window.logs.info(
@@ -564,7 +409,6 @@ class ClassroomService:
         if self._quit or self.page is None:
             return
         self.page.set_busy(False)
-        self._stop_classroom_host()
         friendly = message
         if "WinError 5" in message or "拒绝访问" in message:
             friendly = (
@@ -690,6 +534,35 @@ class ClassroomService:
             % HEARTBEAT_STALE_SECONDS,
         )
 
+    def _poll_host_notices(self):
+        """取回宿主的一次性通知：黑屏窗口提示与右键菜单“帮助”。"""
+        if self._quit:
+            return
+        try:
+            if classroom.Native.take_black_screen_notice():
+                # 与上游 MainWindow::OnResolveBlackScreenWindow 的快速提示一致。
+                self.window._notify(
+                    "课堂助手",
+                    "已关闭极域的黑屏窗口，您可以继续自己的工作了",
+                    "信息",
+                )
+            if classroom.Native.take_help_notice():
+                self._show_help()
+        except Exception as error:
+            self.window.logs.warning(CATEGORY, "读取宿主通知失败", str(error))
+
+    def _show_help(self):
+        """右键菜单“帮助”：打开内置说明，对应上游的帮助窗口。"""
+        QMessageBox.information(
+            self.window,
+            "课堂助手帮助",
+            "广播窗口被铺满时，程序会自动把它恢复成可移动、可缩放的窗口。\n\n"
+            "在广播窗口上点右键，可以切换“广播窗口全屏”“广播窗口置顶”，"
+            "或关闭广播窗口；按 Esc 可以退出全屏。\n\n"
+            "“课堂防护”用于拦截极域对你电脑的监视、控制、关窗和结束进程，"
+            "按需要勾选后点“启用防护”。",
+        )
+
     def restart_requested(self):
         """请求主程序带 ``-r2`` 重启；由窗口转交给启动器。"""
         handler = getattr(self.window, "restart_after_guard_lost", None)
@@ -765,7 +638,6 @@ class ClassroomService:
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
         classroom.Native.detach()
-        self._stop_classroom_host()
         if self.page is not None:
             self.page.set_guard_state(False)
         return True
@@ -777,7 +649,6 @@ class ClassroomService:
         sessions = self._guard_sessions or ([self._guard] if self._guard else [])
         self._guard = None
         self._guard_sessions = []
-        classroom.set_window_session(None)
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
         self._remote_allow_all = False
@@ -791,7 +662,6 @@ class ClassroomService:
             except Exception as error:
                 self.window.logs.error(CATEGORY, "停止课堂防护失败", str(error))
             classroom.Native.detach()
-            self._stop_classroom_host()
             return
         cancel_event = threading.Event()
         self._guard_cancel = cancel_event
@@ -814,7 +684,6 @@ class ClassroomService:
         """调试命令结束防护后清掉窗口侧的会话状态。"""
         self._guard = None
         self._guard_sessions = []
-        classroom.set_window_session(None)
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
         self._remote_allow_all = False
@@ -825,7 +694,7 @@ class ClassroomService:
 
     def read_password(self):
         """后台读取注册表里的极域解锁密码。"""
-        if self._quit or self._probe is not None or self._action is not None:
+        if self._quit or self._password_probe is not None or self._action is not None:
             return
         if self.page is None:
             return
@@ -838,10 +707,17 @@ class ClassroomService:
         )
         worker.completed.connect(self._password_done)
         worker.failed.connect(self._password_failed)
-        worker.finished.connect(lambda w=worker: self._probe_finished(w))
+        worker.finished.connect(lambda w=worker: self._password_finished(w))
         worker.finished.connect(worker.deleteLater)
-        self._probe = worker
+        self._password_probe = worker
         worker.start()
+
+    def _password_finished(self, worker):
+        """密码查询线程结束后释放引用。"""
+        if self._password_probe is worker:
+            self._password_probe = None
+        if getattr(self.window, "_quit_requested", False):
+            QTimer.singleShot(0, self.window.close)
 
     def _password_done(self, result):
         """展示密码或失败原因。"""
@@ -884,7 +760,7 @@ class ClassroomService:
     # ---- 设置 -------------------------------------------------------------
 
     def set_option(self, key, value):
-        """保存单项设置；看护相关改动立即生效。"""
+        """保存单项设置；防护位变化立即下发给已注入的 DLL。"""
         result = classroom.save_option(key, value, self.window.data_dir)
         if not result["ok"]:
             self.window.logs.warning(
@@ -895,8 +771,6 @@ class ClassroomService:
         name = OPTION_NAMES.get(key)
         if name:
             self.options[name] = value
-        if key in (SETTINGS_AUTO_REPAIR, SETTINGS_INTERVAL):
-            self._apply_care_timer()
         if key in (
             SETTINGS_GUARD_FLAGS,
             SETTINGS_HIDE_CONTROL_WINDOW,
@@ -904,59 +778,3 @@ class ClassroomService:
             SETTINGS_BAND_ALL_RUN,
         ) and (self._guard is not None):
             self._push_guard_policy()
-        if key == SETTINGS_AUTO_REPAIR and value:
-            self._auto_tick()
-
-    def _apply_care_timer(self):
-        """按设置启动或停掉自动看护定时器。"""
-        if self._quit:
-            self._care_timer.stop()
-            return
-        interval = int(self.options.get("interval", 3)) * 1000
-        self._care_timer.setInterval(max(interval, 1000))
-        if self.options.get("auto_repair"):
-            self._care_timer.start()
-        else:
-            self._care_timer.stop()
-
-    def _auto_tick(self):
-        """自动看护的一次轮询；有任务在跑时跳过这一拍。
-
-        后台看护不占用页面忙碌状态，也不弹提示，只在真的修了窗口时写日志。
-        """
-        if self._quit or self._guard is None:
-            return
-        if self._action is not None or self._probe is not None:
-            return
-        worker = TaskWorker(
-            _auto_tick_task,
-            self.window.data_dir,
-            logs=self.window.logs,
-            category=CATEGORY,
-        )
-        worker.setObjectName("classroom-auto")
-        worker.completed.connect(self._auto_tick_done)
-        worker.failed.connect(self._auto_tick_failed)
-        worker.finished.connect(lambda w=worker: self._action_finished(w))
-        worker.finished.connect(worker.deleteLater)
-        self._action = worker
-        worker.start()
-
-    def _auto_tick_done(self, result):
-        """看护完成：只有真的修复了窗口才记日志并刷新列表。"""
-        if self._quit or not result.get("repaired"):
-            return
-        self.window.logs.info(
-            CATEGORY,
-            "自动看护修复课堂窗口",
-            "本次修复 %d 个" % result["repaired"],
-        )
-        self.refresh()
-
-    def _auto_tick_failed(self, message, details):
-        """看护失败只写日志，避免每个间隔弹一次提示。"""
-        if self._quit:
-            return
-        self.window.logs.warning(
-            CATEGORY, "自动看护失败", "%s\n%s" % (message, details)
-        )

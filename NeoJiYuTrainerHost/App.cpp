@@ -16,9 +16,12 @@ static const wchar_t kHostWindowTitle[] = L"NeoJiYuTrainer Main Window";
 static const wchar_t kGuardWindowTitle[] = L"NeoJiYuTrainer Guard Window";
 static HWND g_hostWindow = nullptr;
 static HANDLE g_hostReady = nullptr;
+static HANDLE g_hostThread = nullptr;
 static TrainerWorkerInternal* g_hostWorker = nullptr;
 static WCHAR g_hostPassword[512] = {0};
 static volatile LONG g_hostPid = 0;
+static volatile LONG g_black_screen_notice = 0;
+static volatile LONG g_help_notice = 0;
 
 class JiyuHostCallback : public TrainerWorkerCallback
 {
@@ -42,8 +45,13 @@ public:
     }
     void OnShowHelp() override
     {
-        ShellExecuteW(nullptr, L"open", L"https://github.com/imengyu/JiYuTrainer",
-                      nullptr, nullptr, SW_SHOWNORMAL);
+        // 由 Python 界面轮询后弹出自带帮助，对应上游打开内置帮助窗口。
+        InterlockedExchange(&g_help_notice, 1);
+    }
+    void OnResolveBlackScreenWindow() override
+    {
+        // 对应上游 MainWindow::OnResolveBlackScreenWindow 的快速提示。
+        InterlockedExchange(&g_black_screen_notice, 1);
     }
     HWND GetMainHWND() override
     {
@@ -161,17 +169,19 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
     case WM_APP + 5:
         return (g_hostWorker && g_hostWorker->Rerun(true)) ? 1 : 0;
     case WM_APP + 6:
-        return (g_hostWorker && g_hostWorker->ResolveWindows()) ? 1 : 0;
+        // 上游没有单独的“立即修复”入口，窗口由 TIMER_CK 常驻修复。
+        return 0;
     case WM_APP + 15:
         if (g_hostWorker)
             g_hostWorker->SetCheckInterval((int)lParam);
         return 1;
     case WM_APP + 16:
-        return g_hostWorker ? g_hostWorker->TakeWindowCount() : 0;
+        return 0;
     case WM_APP + 7:
         return (g_hostWorker && g_hostWorker->SetFakeFull(wParam != 0)) ? 1 : 0;
     case WM_APP + 8:
-        return (g_hostWorker && g_hostWorker->ApplyTopmost(wParam != 0)) ? 1 : 0;
+        // 上游手动置顶由右键菜单发 hkb:gbtop 处理，没有单独导出。
+        return 0;
     case WM_APP + 9:
     {
         if (!g_hostWorker)
@@ -220,6 +230,15 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
         if (g_hostWorker)
             g_hostWorker->ReloadSettings();
         return 1;
+    case WM_APP + 21:
+        // Python 自己负责注入；宿主只做上游那套窗口扫描与修复。
+        if (g_hostWorker)
+            g_hostWorker->SetAutoInject(false);
+        return 1;
+    case WM_APP + 22:
+        return (int)InterlockedExchange(&g_black_screen_notice, 0);
+    case WM_APP + 23:
+        return (int)InterlockedExchange(&g_help_notice, 0);
     case WM_COPYDATA:
     {
         // 上游注入端用 WM_COPYDATA 发 hkb:succ、hkb:jyk、hkb:gbmfull 等文本，
@@ -288,7 +307,7 @@ void JTAppInternal::StartHostWorker()
     if (thread != nullptr)
     {
         WaitForSingleObject(g_hostReady, 5000);
-        CloseHandle(thread);
+        g_hostThread = thread;
     }
     CloseHandle(g_hostReady);
     g_hostReady = nullptr;
@@ -324,6 +343,14 @@ void JiyuTrainerStopHostWorker()
     if (g_hostWindow != nullptr && IsWindow(g_hostWindow))
     {
         SendMessageW(g_hostWindow, WM_APP + 13, 0, 0);
+    }
+    // 宿主线程退出时会关闭日志与 INI；清除数据前必须等它确实结束，
+    // 否则 Windows 上目录句柄未释放，rmtree 会失败或文件立刻被写回。
+    if (g_hostThread != nullptr)
+    {
+        WaitForSingleObject(g_hostThread, 5000);
+        CloseHandle(g_hostThread);
+        g_hostThread = nullptr;
     }
 }
 

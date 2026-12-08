@@ -97,22 +97,13 @@ public:
     // 本项目新增的访问器：上游由界面直接调用下面这几个私有实现，
     // 主程序换成 Python 后需要一个公开入口，实现本身没有改动。
     bool SetFakeFull(bool fk);
-    bool ApplyTopmost(bool fk)
-    {
-        if (_CurrentBroadcastWnd == nullptr)
-        {
-            return false;
-        }
-        ManualTop(fk);
-        return true;
-    }
-    // 对应上游 TIMER_CK 触发的那次 RunCk，界面点“立即修复”也走这里。
-    bool ResolveWindows()
-    {
-        return RunCk();
-    }
-    int TakeWindowCount();
     void SetCheckInterval(int ms);
+    // 只扫描/修复窗口，不像上游那样自动注入 Hook DLL；Python 用自己的
+    // 注入方式管理防护，宿主只负责窗口与菜单消息。
+    void SetAutoInject(bool enabled)
+    {
+        _AutoInject = enabled;
+    }
     // Python 用自己的三种注入方式装好 Hook DLL 后，把 PID 登记给宿主，
     // 宿主的 RunResetPid 就不会再注入一次；PID 变化时仍按上游自动补注入。
     void AttachInjectedStudent(DWORD pid);
@@ -134,6 +125,7 @@ private:
     HDESK hDesktop = NULL;
 
     bool _VirusInstalled = false;
+    bool _AutoInject = true;
     DWORD _StudentMainPid = 0;
     DWORD _MasterHelperPid = 0;
     std::wstring _StudentMainPath;
@@ -152,7 +144,6 @@ private:
 
     bool setAllowGbTop = false;
     bool setAutoIncludeFullWindow = false;
-    bool setHideBlackScreen = true;
     int setCkInterval = 3100;
     int screenWidth, screenHeight;
     bool gbFullManual = false;
@@ -163,8 +154,6 @@ private:
     bool _LastResoveBroadcastWindow = false, _LastResoveBlackScreenWindow = false;
     bool _FirstBlackScreenWindow = false;
     int _LastResolveWindowCount = 0;
-    // RunCk 修过的窗口数累计到下一次被取走，供界面显示“本次修复 N 个”。
-    int _PendingWindowCount = 0;
     bool _FakeBroadcastFull = false, _FakeBlackScreenFull = false;
     HWND _CurrentBroadcastWnd = nullptr, _CurrentBlackScreenWnd = nullptr;
 

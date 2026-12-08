@@ -75,9 +75,9 @@ void TrainerWorkerInternal::InitSettings()
     setAutoIncludeFullWindow = settings->GetSettingBool(L"AutoIncludeFullWindow");
     setCkInterval = currentApp->GetSettings()->GetSettingInt(L"CKInterval", 3100);
     setAllowGbTop = settings->GetSettingBool(L"AllowGbTop", false);
-    setHideBlackScreen = settings->GetSettingBool(L"HideBlackScreen", true);
-    // 0 是合法值：表示关掉定时重扫（界面关闭自动看护时写入）。
-    if (setCkInterval != 0 && (setCkInterval < 1000 || setCkInterval > 10000))
+    // 与上游 InitSettings 一致：间隔只在 1–10 秒之间有效，默认 3.1 秒；
+    // 黑屏窗口没有开关，发现后总是隐藏。
+    if (setCkInterval < 1000 || setCkInterval > 10000)
         setCkInterval = 3000;
 
     if (_StudentMainControlled)
@@ -420,15 +420,7 @@ bool TrainerWorkerInternal::RunCk()
 
     MsgCenterSendHWNDS(hWndMain);
 
-    _PendingWindowCount += _LastResolveWindowCount;
-
     return _LastResolveWindowCount > 0;
-}
-int TrainerWorkerInternal::TakeWindowCount()
-{
-    int count = _PendingWindowCount;
-    _PendingWindowCount = 0;
-    return count;
 }
 void TrainerWorkerInternal::SetCheckInterval(int ms)
 {
@@ -487,15 +479,19 @@ void TrainerWorkerInternal::RunResetPid()
         {
             _StudentMainPid = newPid;
 
-            if (InstallVirus())
+            if (_AutoInject)
             {
-                _VirusInstalled = true;
-                _NextLoopGetCkStat = true;
+                if (InstallVirus())
+                {
+                    _VirusInstalled = true;
+                    _NextLoopGetCkStat = true;
 
-                currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
+                    currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
+                }
+                else
+                    currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败",
+                                            newPid);
             }
-            else
-                currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败", newPid);
 
             currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
 
@@ -1261,10 +1257,10 @@ void TrainerWorkerInternal::FakeFull(bool fk)
             SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE,
                           GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) |
                               WS_EX_TOPMOST);
-            // 只清边框位，不按异或翻转：看护线程会反复执行，异或会让边框来回开关。
+            // 与上游 FakeFull 一致：异或切换边框位。
             SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE,
-                          GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) &
-                              ~(WS_BORDER | WS_OVERLAPPEDWINDOW));
+                          GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) ^
+                              (WS_BORDER | WS_OVERLAPPEDWINDOW));
             SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, screenWidth,
                          screenHeight, SWP_SHOWWINDOW);
             SendMessage(_CurrentBroadcastWnd, WM_SIZE, 0,
@@ -1295,8 +1291,8 @@ void TrainerWorkerInternal::FakeFull(bool fk)
                           GetWindowLong(_CurrentBlackScreenWnd, GWL_EXSTYLE) |
                               WS_EX_TOPMOST);
             SetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE,
-                          GetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE) &
-                              ~(WS_BORDER | WS_OVERLAPPEDWINDOW));
+                          GetWindowLong(_CurrentBlackScreenWnd, GWL_STYLE) ^
+                              (WS_BORDER | WS_OVERLAPPEDWINDOW));
             SetWindowPos(_CurrentBlackScreenWnd, HWND_TOPMOST, 0, 0, screenWidth,
                          screenHeight, SWP_SHOWWINDOW);
             SendMessage(_CurrentBlackScreenWnd, WM_SIZE, 0,
@@ -1331,8 +1327,8 @@ void TrainerWorkerInternal::ManualFull(bool fk)
                           GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) |
                               WS_EX_TOPMOST);
             SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE,
-                          (GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) &
-                           ~(WS_BORDER | WS_OVERLAPPEDWINDOW)) |
+                          (GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) ^
+                           (WS_BORDER | WS_OVERLAPPEDWINDOW)) |
                               WS_SYSMENU);
             SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, screenWidth,
                          screenHeight, SWP_SHOWWINDOW);
@@ -1365,8 +1361,8 @@ void TrainerWorkerInternal::ManualTop(bool fk)
         else
         {
             SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE,
-                          GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) &
-                              ~WS_EX_TOPMOST);
+                          GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) ^
+                              WS_EX_TOPMOST);
             SetWindowPos(_CurrentBroadcastWnd, HWND_NOTOPMOST, 0, 0, 0, 0,
                          SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -1421,15 +1417,13 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
     {
         oldLong = GetWindowLong(hWnd, GWL_EXSTYLE);
         {
-            // 黑屏窗固定成工具窗并隐藏：清掉任务栏按钮位，确保 NOACTIVATE 置位。
+            // 与上游 FixWindow 完全一致：黑屏窗切换 APPWINDOW 位、置上
+            // NOACTIVATE，缩到角落并隐藏。
             SetWindowLong(hWnd, GWL_EXSTYLE,
-                          (oldLong & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE);
-            if (setHideBlackScreen)
-            {
-                SetWindowPos(hWnd, 0, 20, 20, 90, 150,
-                             SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
-                ShowWindow(hWnd, SW_HIDE);
-            }
+                          oldLong ^ WS_EX_APPWINDOW | WS_EX_NOACTIVATE);
+            SetWindowPos(hWnd, 0, 20, 20, 90, 150,
+                         SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
+            ShowWindow(hWnd, SW_HIDE);
         }
     }
     // Un top
@@ -1437,7 +1431,7 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
     {
         if (!setAllowGbTop && (oldLong & WS_EX_TOPMOST) == WS_EX_TOPMOST)
         {
-            SetWindowLong(hWnd, GWL_EXSTYLE, oldLong & ~WS_EX_TOPMOST);
+            SetWindowLong(hWnd, GWL_EXSTYLE, oldLong ^ WS_EX_TOPMOST);
             SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -1453,7 +1447,7 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
     {
         if ((oldLong & WS_EX_TOPMOST) == WS_EX_TOPMOST)
         {
-            SetWindowLong(hWnd, GWL_EXSTYLE, oldLong & ~WS_EX_TOPMOST);
+            SetWindowLong(hWnd, GWL_EXSTYLE, oldLong ^ WS_EX_TOPMOST);
             SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -1473,7 +1467,6 @@ bool TrainerWorkerInternal::CheckWindowTextIsGb(const wchar_t* text)
     return StringHlp::StrContainsW(text, L"广播", nullptr) ||
            StringHlp::StrContainsW(text, L"演示", nullptr) ||
            StringHlp::StrContainsW(text, L"共享", nullptr) ||
-           StringHlp::StrContainsW(text, L"共享屏幕", nullptr) ||
            StringHlp::StrEqualW(text, L"屏幕演播室窗口");
 }
 

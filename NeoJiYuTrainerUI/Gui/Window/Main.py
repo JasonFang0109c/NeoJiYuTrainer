@@ -70,7 +70,6 @@ from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
     ClassroomGuardPage,
     ClassroomPasswordPage,
     ClassroomViews,
-    ClassroomWindowPage,
 )
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Service import ClassroomService
 from NeoJiYuTrainerUI.Features.Command.Gui.Page import CommandPage
@@ -286,7 +285,6 @@ class MainWindow(FluentWindow):
             "file": FilePage(self.connection_state, self),
             "scan": ScanPage(self),
             "aliases": AliasPage(self.connection_state, self, logs=self.logs),
-            "classroom": ClassroomWindowPage(self),
             "classroomguard": ClassroomGuardPage(self),
             "classroompassword": ClassroomPasswordPage(self),
             "studentproc": StudentProcessPage(self),
@@ -315,7 +313,6 @@ class MainWindow(FluentWindow):
             self.pages[host_key] = host
         self._classroom_service.attach(
             ClassroomViews(
-                self.pages["classroom"],
                 self.pages["classroomguard"],
                 self.pages["classroompassword"],
             )
@@ -1154,6 +1151,9 @@ class MainWindow(FluentWindow):
         target = self.data_dir
         log_path = self.logs.log_path
         self.logs.log_path = None
+        # 宿主常驻后也会打开 Data 下的 INI/日志；不先停掉，删除目录后它会
+        # 立刻把文件写回来。
+        self._classroom_service._stop_classroom_host()
         self._remove_tray(destroy=False)
         self.tray_icon = None
         self.tray_menu = None

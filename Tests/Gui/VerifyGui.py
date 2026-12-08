@@ -38,7 +38,6 @@ def main():
             "scan",
             "aliases",
             "shell",
-            "classroom",
             "classroomguard",
             "classroompassword",
             "studentproc",

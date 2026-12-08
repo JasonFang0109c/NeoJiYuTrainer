@@ -1,10 +1,9 @@
-"""课堂助手的三个标签页：课堂窗口、课堂防护与破解密码。"""
+"""课堂助手的两个标签页：课堂防护与破解密码。"""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -21,59 +20,34 @@ from qfluentwidgets import (
 from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Features.Classroom.Data import (
-    DEFAULT_ALLOW_TOP,
-    DEFAULT_AUTO_REPAIR,
-    DEFAULT_HIDE_BLACK_SCREEN,
-    DEFAULT_INCLUDE_FULLSCREEN,
     GUARD_ITEMS,
-    INTERVAL_RANGE,
     INVERTED_GUARD_FLAGS,
     SETTINGS_ALLOW_RUN,
-    SETTINGS_ALLOW_TOP,
-    SETTINGS_AUTO_REPAIR,
     SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
-    SETTINGS_HIDE_BLACK_SCREEN,
     SETTINGS_HIDE_CONTROL_WINDOW,
-    SETTINGS_INCLUDE_FULLSCREEN,
-    SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainerUI.Gui.Theme import tone_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
-    ReadableSpinBox,
     SectionCard,
     clear_scroll_background,
     info_button,
     page_heading,
     tool_button,
 )
-from NeoJiYuTrainerUI.Gui.Widgets.Page import Page, table_widget
-
-WINDOW_COLUMNS = ("窗口", "类型", "进程号", "状态")
-KIND_LABELS = {
-    "broadcast": "广播",
-    "black": "黑屏",
-    "fullscreen": "全屏窗口",
-}
+from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
 
 class ClassroomPane(Page):
-    """三个标签页共用的骨架：信号、滚动容器与设置项转发。
+    """两个标签页共用的骨架：信号、滚动容器与设置项转发。
 
     每个标签页都带一整套同名信号，服务接上全部页面后只会收到被点击那个
     页面发出的信号；这样拆分标签页不需要服务判断当前显示的是哪一页。
 
     Attributes:
-        windows: 当前展示的课堂窗口记录，只有课堂窗口页会用到。
-        fake_full_enabled: 假全屏当前是否开启。
-        topmost_enabled: 广播窗口是否被本页置顶。
         password: 最近一次读取到的破解密码，空串表示没读到。
     """
 
-    refreshRequested = Signal()
-    repairRequested = Signal()
-    fakeFullRequested = Signal(bool)
-    topmostRequested = Signal(bool)
     passwordRequested = Signal()
     copyPasswordRequested = Signal(str)
     # 设置项以键值对发出，键取自 Data.py 的 SETTINGS_* 常量。
@@ -81,17 +55,11 @@ class ClassroomPane(Page):
     guardRequested = Signal(int)
     guardStopRequested = Signal()
     guardCancelRequested = Signal()
-    # 标签页被切换显示时才轮询，隐藏后不再占用后台线程。
-    activated = Signal()
-    deactivated = Signal()
 
     TITLE = ""
 
     def __init__(self, name, parent=None):
         super().__init__(name, parent)
-        self.windows = []
-        self.fake_full_enabled = False
-        self.topmost_enabled = False
         self.password = ""
         self.guard_flags = 0
         self.guard_enabled = False
@@ -152,261 +120,6 @@ class ClassroomPane(Page):
 
     def set_busy(self, busy):
         """任务执行期间禁用本页按钮，子类按需覆盖。"""
-
-    # ---- 可见性 -----------------------------------------------------------
-
-    def showEvent(self, event):
-        """标签页显示时通知服务开始轮询。"""
-        super().showEvent(event)
-        self.activated.emit()
-
-    def hideEvent(self, event):
-        """标签页隐藏时停止轮询。"""
-        self.deactivated.emit()
-        super().hideEvent(event)
-
-
-class ClassroomWindowPage(ClassroomPane):
-    """课堂窗口：窗口列表、修复按钮与自动看护规则。"""
-
-    TITLE = "课堂窗口"
-
-    def __init__(self, parent=None):
-        super().__init__("classroom", parent)
-
-    def _fill(self, parent):
-        self.content.addWidget(self._build_window_card(parent))
-        self.content.addWidget(self._build_option_card(parent))
-
-    # ---- 布局 -------------------------------------------------------------
-
-    def _build_window_card(self, parent):
-        """窗口卡片：列表、修复按钮与假全屏、置顶开关。"""
-        card = SectionCard(parent)
-        header = QHBoxLayout()
-        title = BodyLabel("课堂窗口", card)
-        setFont(title, 16)
-        header.addWidget(title)
-        header.addWidget(
-            info_button(
-                "修复只改窗口样式，由注入学生端的 DLL 执行（对应上游的"
-                " FixWindow）：先去“课堂防护”里启用防护，这里才会出现窗口。"
-                "需要反监视、防控制时同样在那一页开关。",
-                card,
-            )
-        )
-        header.addStretch()
-        self.refresh_button = tool_button(
-            FIF.SYNC,
-            "重新扫描课堂窗口",
-            card,
-            lambda: self.refreshRequested.emit(),
-        )
-        header.addWidget(self.refresh_button)
-        card.body.addLayout(header)
-
-        self.table = table_widget(list(WINDOW_COLUMNS), card)
-        self.table.setColumnWidth(0, 240)
-        self.table.setColumnWidth(1, 96)
-        self.table.setColumnWidth(2, 96)
-        self.table.setMinimumHeight(170)
-        card.body.addWidget(self.table, 1)
-
-        buttons = QHBoxLayout()
-        buttons.setSpacing(8)
-        self.repair_button = PrimaryPushButton(FIF.VIEW, "立即修复", card)
-        self.repair_button.setMinimumHeight(34)
-        self.repair_button.setToolTip("把广播窗口恢复成可移动、可缩放的普通窗口")
-        self.repair_button.clicked.connect(lambda: self.repairRequested.emit())
-        buttons.addWidget(self.repair_button)
-
-        self.fake_full_button = PushButton(FIF.FULL_SCREEN, "开启假全屏", card)
-        self.fake_full_button.setMinimumHeight(34)
-        self.fake_full_button.setToolTip("临时铺满屏幕但不进入真正的全屏模式")
-        self.fake_full_button.clicked.connect(
-            lambda: self.fakeFullRequested.emit(not self.fake_full_enabled)
-        )
-        buttons.addWidget(self.fake_full_button)
-
-        self.topmost_button = PushButton(FIF.PIN, "窗口置顶", card)
-        self.topmost_button.setMinimumHeight(34)
-        self.topmost_button.setToolTip("让广播窗口保持在其他窗口之上")
-        self.topmost_button.clicked.connect(
-            lambda: self.topmostRequested.emit(not self.topmost_enabled)
-        )
-        buttons.addWidget(self.topmost_button)
-        buttons.addStretch()
-        card.body.addLayout(buttons)
-        return card
-
-    def _build_option_card(self, parent):
-        """看护设置卡片：自动看护、轮询间隔与三条窗口处理规则。"""
-        card = SectionCard(parent)
-        title = BodyLabel("自动看护", card)
-        setFont(title, 16)
-        card.body.addWidget(title)
-
-        self.auto_switch = SwitchButton(card)
-        self.auto_switch.setOnText("已开启")
-        self.auto_switch.setOffText("已关闭")
-        self.auto_switch.setChecked(DEFAULT_AUTO_REPAIR)
-        self.auto_switch.checkedChanged.connect(
-            lambda checked: self._emit_option(SETTINGS_AUTO_REPAIR, checked)
-        )
-        self._option_row(
-            card,
-            "在后台定时修复广播窗口",
-            self.auto_switch,
-        )
-
-        self.interval_box = ReadableSpinBox(card)
-        low, high = INTERVAL_RANGE
-        self.interval_box.setRange(low, high)
-        self.interval_box.setSuffix(" 秒")
-        self.interval_box.setFixedWidth(150)
-        self.interval_box.valueChanged.connect(
-            lambda value: self._emit_option(SETTINGS_INTERVAL, value)
-        )
-        self._option_row(card, "自动看护间隔", self.interval_box)
-
-        self.allow_top_switch = SwitchButton(card)
-        self.allow_top_switch.setChecked(DEFAULT_ALLOW_TOP)
-        self.allow_top_switch.checkedChanged.connect(
-            lambda checked: self._emit_option(SETTINGS_ALLOW_TOP, checked)
-        )
-        self._option_row(
-            card,
-            "允许屏幕广播窗口置顶",
-            self.allow_top_switch,
-        )
-
-        self.include_fullscreen_switch = SwitchButton(card)
-        self.include_fullscreen_switch.setChecked(DEFAULT_INCLUDE_FULLSCREEN)
-        self.include_fullscreen_switch.checkedChanged.connect(
-            lambda checked: self._emit_option(SETTINGS_INCLUDE_FULLSCREEN, checked)
-        )
-        self._option_row(
-            card,
-            "把铺满屏幕的其它窗口一起处理",
-            self.include_fullscreen_switch,
-        )
-
-        self.hide_black_switch = SwitchButton(card)
-        self.hide_black_switch.setChecked(DEFAULT_HIDE_BLACK_SCREEN)
-        self.hide_black_switch.checkedChanged.connect(
-            lambda checked: self._emit_option(SETTINGS_HIDE_BLACK_SCREEN, checked)
-        )
-        self._option_row(card, "隐藏黑屏安静窗口", self.hide_black_switch)
-        return card
-
-    # ---- 状态刷新 ---------------------------------------------------------
-
-    def set_snapshot(self, snapshot):
-        """按一次完整状态快照刷新页面。
-
-        Args:
-            snapshot: ``classroom.service.snapshot`` 的返回值。
-        """
-        options = snapshot.get("options") or {}
-        if options:
-            self.set_options(options)
-        self.injected = bool(snapshot.get("injected"))
-        self.windows = snapshot.get("windows") or []
-        self._fill_table()
-        self._sync_actions()
-
-    def _fill_table(self):
-        """把窗口记录写进表格，状态列组合出全屏、置顶与待修复。"""
-        signature = tuple(
-            (
-                str(window.get("title", "")),
-                str(window.get("kind", "")),
-                int(window.get("pid", 0)),
-                bool(window.get("visible")),
-                bool(window.get("fullscreen")),
-                bool(window.get("topmost")),
-                bool(window.get("sizable")),
-            )
-            for window in self.windows
-        )
-        if getattr(self, "_window_signature", None) == signature:
-            return
-        self._window_signature = signature
-        self.table.setRowCount(len(self.windows))
-        for row, window in enumerate(self.windows):
-            if window["kind"] == "black":
-                state = "已隐藏" if not window["visible"] else "待隐藏"
-            else:
-                parts = []
-                if window["fullscreen"]:
-                    parts.append("全屏")
-                if window["topmost"]:
-                    parts.append("置顶")
-                if window["sizable"]:
-                    parts.append("窗口化")
-                state = "、".join(parts) or "待修复"
-            values = (
-                window["title"],
-                KIND_LABELS.get(window["kind"], window["kind"]),
-                str(window["pid"]),
-                state,
-            )
-            for column, value in enumerate(values):
-                cell = QTableWidgetItem(value)
-                if column == 3 and state in ("待修复", "待隐藏", "全屏"):
-                    cell.setForeground(tone_color("warning"))
-                self.table.setItem(row, column, cell)
-            self.table.setRowHeight(row, 38)
-
-    def set_options(self, options):
-        """把设置值填进控件，不触发保存。"""
-        self._suspend_options = True
-        try:
-            self.auto_switch.setChecked(bool(options.get("auto_repair")))
-            self.interval_box.setValue(int(options.get("interval", 3)))
-            self.allow_top_switch.setChecked(bool(options.get("allow_top")))
-            self.include_fullscreen_switch.setChecked(
-                bool(options.get("include_fullscreen"))
-            )
-            self.hide_black_switch.setChecked(bool(options.get("hide_black_screen")))
-        finally:
-            self._suspend_options = False
-
-    def set_fake_full(self, enabled):
-        """刷新假全屏按钮文案与图标。"""
-        self.fake_full_enabled = bool(enabled)
-        if enabled:
-            self.fake_full_button.setText("还原窗口")
-            self.fake_full_button.setIcon(FIF.BACK_TO_WINDOW)
-        else:
-            self.fake_full_button.setText("开启假全屏")
-            self.fake_full_button.setIcon(FIF.FULL_SCREEN)
-
-    def set_topmost(self, enabled):
-        """刷新置顶按钮文案与图标。"""
-        self.topmost_enabled = bool(enabled)
-        if enabled:
-            self.topmost_button.setText("取消置顶")
-            self.topmost_button.setIcon(FIF.UNPIN)
-        else:
-            self.topmost_button.setText("窗口置顶")
-            self.topmost_button.setIcon(FIF.PIN)
-
-    def set_busy(self, busy):
-        """任务执行期间禁用本页按钮，避免重复触发。"""
-        self.busy = bool(busy)
-        self.refresh_button.setEnabled(not self.busy)
-        self._sync_actions()
-
-    def _sync_actions(self):
-        """没有注入 DLL 时禁用三个动作按钮，修复只能由 DLL 完成。"""
-        enabled = self.injected and not self.busy
-        for button in (
-            self.repair_button,
-            self.fake_full_button,
-            self.topmost_button,
-        ):
-            button.setEnabled(enabled)
 
 
 class ClassroomGuardPage(ClassroomPane):
@@ -662,23 +375,18 @@ class ClassroomPasswordPage(ClassroomPane):
 
 
 class ClassroomViews:
-    """课堂助手三个标签页的集合，服务只跟它打交道。
-
-    拆分标签页后页面不再是一个对象，服务侧仍然按“填设置、刷快照、置忙”
-    这些用途调用，由这里分派到具体标签页。
+    """课堂助手两个标签页的集合，服务只跟它打交道。
 
     Attributes:
-        window: 课堂窗口页，承载表格、修复按钮与看护设置。
         guard: 课堂防护页，承载防护开关与启用按钮。
         password: 解锁密码页，承载密码显示与读取按钮。
-        pages: 三个页面的元组，按侧边栏标签顺序排列。
+        pages: 两个页面的元组，按侧边栏标签顺序排列。
     """
 
-    def __init__(self, window, guard, password):
-        self.window = window
+    def __init__(self, guard, password):
         self.guard = guard
         self.password = password
-        self.pages = (window, guard, password)
+        self.pages = (guard, password)
 
     @property
     def force_knock(self):
@@ -690,26 +398,13 @@ class ClassroomViews:
         return bool(self.password.force_knock_switch.isChecked())
 
     def set_options(self, options):
-        """把已保存的设置填进两个页面，不触发保存。"""
-        self.window.set_options(options)
+        """把已保存的设置填进课堂防护页，不触发保存。"""
         self.guard.set_options(options)
 
-    def set_snapshot(self, snapshot):
-        """把一次状态快照交给课堂窗口页。"""
-        self.window.set_snapshot(snapshot)
-
     def set_busy(self, busy):
-        """同时切换三个页面的忙碌状态。"""
+        """同时切换两个页面的忙碌状态。"""
         for page in self.pages:
             page.set_busy(busy)
-
-    def set_fake_full(self, enabled):
-        """刷新课堂窗口页的假全屏按钮。"""
-        self.window.set_fake_full(enabled)
-
-    def set_topmost(self, enabled):
-        """刷新课堂窗口页的置顶按钮。"""
-        self.window.set_topmost(enabled)
 
     def set_guard_state(self, enabled, flags=0, pid=0):
         """刷新课堂防护页的启用状态。"""
