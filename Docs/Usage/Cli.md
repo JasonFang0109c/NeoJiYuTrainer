@@ -42,7 +42,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `remote scan` | 局域网扫描 | 扫描一段地址，列出在线主机的 IP 与 MAC；`--start` / `--end` 不写时按本机地址推整个网段 |
 | `classroom student` | 启停学生端 | 按当前状态启动或结束本机极域学生端，腾出被独占的 4705 端口；也可只查看、只保存路径或只查回环端口 |
 | `classroom guard` | 课堂防护 | 启动/停止/查看防护，调整四个防护位与 BandAllRunOp，爆破注入端或解除 TDNetFilter |
-| `classroom password` | 破解极域的密码 | 读取学生端保存的解锁/卸载密码，必要时强制按 Knock1 解密 |
+| `classroom password` | 破解密码 | 读取学生端保存的解锁/卸载密码，必要时强制按 Knock1 解密 |
 | `names list/add/update/remove/resolve` | 设备备注 | 管理备注名；`remote` 各命令的 `-ip` 也可直接写备注名 |
 | `logs tail/export/clear/delete` | 运行日志 | 查看 / 导出日志，清空日志或按等级、分类、关键词删除记录 |
 | `settings show/set/appearance/hotkey/log-level/driver/clear-data/uninstall` | 设置 | 查看与修改 `core`/`gui` 配置、外观、快捷键、日志等级，安装/停止驱动或内核强杀，清除本地数据或卸载软件 |
@@ -274,7 +274,7 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--hide-window on/off` | 选项 | 不改 | 是否隐藏注入端状态窗口 |
 | `--json` | 开关 | 关 | 以 JSON 输出结果 |
 
-### classroom password（破解极域的密码）
+### classroom password（破解密码）
 
 | 参数 | 类型 | 默认值 | 用途与说明 |
 | --- | --- | --- | --- |

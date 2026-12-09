@@ -791,7 +791,7 @@ class GuiTests(unittest.TestCase):
         hub = self.window.pages["classroomhub"]
         self.assertEqual(
             [item.text() for item in hub.pivot.items.values()],
-            ["启停学生端", "课堂防护", "破解极域的密码"],
+            ["启停学生端", "课堂防护", "课堂窗口", "破解密码"],
         )
         remote = self.window.pages["remote"]
         self.assertEqual(

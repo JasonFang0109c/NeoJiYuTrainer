@@ -9,9 +9,9 @@ import threading
 import time
 from functools import partial
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Q_ARG, QMetaObject, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QCheckBox, QMessageBox
+from PySide6.QtWidgets import QCheckBox
 
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.System.Windows.Guard as guard
@@ -29,13 +29,11 @@ CATEGORY = "课堂助手"
 # 心跳检查节奏与判定阈值：DLL 每 6666 毫秒加一，连续三个周期没有变化即失联。
 HEARTBEAT_CHECK_MS = 3000
 HEARTBEAT_STALE_SECONDS = guard.HEARTBEAT_INTERVAL_MS * 3 // 1000
-# 宿主通知（黑屏窗口、右键菜单帮助）的取走节奏。
-HOST_NOTICE_MS = 1000
 
 
-def _fake_full_task(enabled, data_dir, report=None):
-    """后台任务包装：开关假全屏。"""
-    return classroom.toggle_fake_full(enabled, data_dir)
+def _fake_full_task(data_dir, report=None):
+    """后台任务包装：翻转假全屏。"""
+    return classroom.toggle_fake_full(data_dir)
 
 
 def _guard_start_task(flags, data_dir, report=None):
@@ -78,6 +76,8 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
             report(_guard_progress("正在停止防护会话", index, total, started))
         item.deny_remote_all()
         item.stop(cancel_event)
+    # 宿主可能也持有一次 LoadLibrary 引用；让宿主释放，避免 DLL 留在学生端。
+    classroom.Native.unload_virus()
     return {"guard_stopped": True, "cancelled": False, "done": total}
 
 
@@ -113,11 +113,7 @@ class ClassroomService:
         self._heartbeat_timer = QTimer(window)
         self._heartbeat_timer.setInterval(HEARTBEAT_CHECK_MS)
         self._heartbeat_timer.timeout.connect(self._check_heartbeat)
-        # 宿主常驻，黑屏提示与右键菜单“帮助”通过短轮询取回，效果对应上游
-        # 主窗口的快速提示与内置帮助窗。
-        self._host_notice_timer = QTimer(window)
-        self._host_notice_timer.setInterval(HOST_NOTICE_MS)
-        self._host_notice_timer.timeout.connect(self._poll_host_notices)
+        self._notice_callback = None
 
     # ---- 装配 -------------------------------------------------------------
 
@@ -139,10 +135,13 @@ class ClassroomService:
             page.guardRequested.connect(self.apply_guard)
             page.guardStopRequested.connect(self.stop_guard)
             page.guardCancelRequested.connect(self.cancel_guard_action)
+        # 与上游一样由宿主直接回调界面：注册一个进程内 C 回调，回调线程里
+        # 通过队列信号切回 Qt 主线程。
+        self._notice_callback = classroom.Native.NOTIFY_CALLBACK(self._on_host_notify)
+        classroom.Native.set_notify_callback(self._notice_callback)
         # 上游主程序启动时就运行窗口修复定时器；这里同步改成程序启动即常驻，
-        # 不再等课堂防护注入成功。
+        # 宿主会在 2 秒探测后自动注入 64 位学生端。
         self._start_classroom_host()
-        self._host_notice_timer.start()
 
     def stop(self):
         """窗口关闭前停掉定时器，避免回调打到已销毁的页面。
@@ -154,7 +153,9 @@ class ClassroomService:
         self._quit = True
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
-        self._host_notice_timer.stop()
+        if self._notice_callback is not None:
+            classroom.Native.set_notify_callback(None)
+            self._notice_callback = None
         if self._guard_sessions or self._guard is not None:
             sessions = self._guard_sessions or [self._guard]
             try:
@@ -162,6 +163,7 @@ class ClassroomService:
                     if item is not None:
                         item.deny_remote_all()
                 classroom.stop_guard(sessions)
+                classroom.Native.unload_virus()
             except Exception as error:
                 self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
             self._guard = None
@@ -197,12 +199,11 @@ class ClassroomService:
         self._action = worker
         worker.start()
 
-    def set_fake_full(self, enabled):
-        """开启或还原假全屏；只走宿主，和上游热键一样受锁屏/锁键限制。"""
+    def toggle_fake_full(self):
+        """翻转假全屏；只走宿主，和上游热键一样受锁屏/锁键限制。"""
         self._run_action(
             TaskWorker(
                 _fake_full_task,
-                bool(enabled),
                 self.window.data_dir,
                 logs=self.window.logs,
                 category=CATEGORY,
@@ -266,9 +267,17 @@ class ClassroomService:
                 self.window._notify("课堂助手", message, "警告")
             return
         if "enabled" in result:
+            previous = self._fake_full
             self._fake_full = bool(result["enabled"])
-            message = "已开启假全屏" if self._fake_full else "已还原广播窗口"
-            level = "成功"
+            if self._fake_full:
+                message = "已开启假全屏"
+                level = "成功"
+            elif previous:
+                message = "已还原广播窗口"
+                level = "成功"
+            else:
+                message = "极域尚未锁屏/锁键，无法开启假全屏"
+                level = "警告"
             self.window.logs.info(CATEGORY, message)
         else:
             message = "课堂助手操作完成"
@@ -348,10 +357,10 @@ class ClassroomService:
         worker.start()
 
     def _start_classroom_host(self):
-        """启动常驻宿主：只做上游的窗口扫描与修复，不自动注入。
+        """启动常驻宿主：按上游流程扫描窗口并自动注入 x64 学生端。
 
         上游主窗口启动时就 ``Start`` 了 ``TrainerWorker``，窗口修复与注入是
-        两条独立链路；这里用 ``watch`` 复刻同样的启动时机。
+        同一条启动路径；32 位学生端由宿主启动 NeoJiYuTrainerInject32.exe 注入。
         """
         if not classroom.Native.available():
             return False
@@ -376,12 +385,14 @@ class ClassroomService:
             # 窗口在注入期间关闭时信号仍会到达，必须在这里卸掉已注入的 DLL。
             try:
                 classroom.stop_guard(result.get("sessions") or result.get("session"))
+                classroom.Native.unload_virus()
             except Exception as error:
                 self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
             return
         self._guard = result.get("session")
         self._guard_sessions = list(result.get("sessions") or [self._guard])
-        # 把 Python 已注入的 PID 登记给宿主；宿主只做窗口扫描，不再自动注入。
+        # 把 Python 已注入的 PID 登记给宿主；宿主自己的注入与窗口扫描
+        # 走同一条上游路径，这里只避免同一 PID 再重复注入。
         pid = int(result.get("pid") or 0)
         if pid:
             classroom.Native.attach(pid)
@@ -534,34 +545,33 @@ class ClassroomService:
             % HEARTBEAT_STALE_SECONDS,
         )
 
-    def _poll_host_notices(self):
-        """取回宿主的一次性通知：黑屏窗口提示与右键菜单“帮助”。"""
+    def _on_host_notify(self, text):
+        """宿主线程回调：把文本排队到 Qt 主线程处理。"""
         if self._quit:
             return
-        try:
-            if classroom.Native.take_black_screen_notice():
-                # 与上游 MainWindow::OnResolveBlackScreenWindow 的快速提示一致。
-                self.window._notify(
-                    "课堂助手",
-                    "已关闭极域的黑屏窗口，您可以继续自己的工作了",
-                    "信息",
-                )
-            if classroom.Native.take_help_notice():
-                self._show_help()
-        except Exception as error:
-            self.window.logs.warning(CATEGORY, "读取宿主通知失败", str(error))
-
-    def _show_help(self):
-        """右键菜单“帮助”：打开内置说明，对应上游的帮助窗口。"""
-        QMessageBox.information(
+        QMetaObject.invokeMethod(
             self.window,
-            "课堂助手帮助",
-            "广播窗口被铺满时，程序会自动把它恢复成可移动、可缩放的窗口。\n\n"
-            "在广播窗口上点右键，可以切换“广播窗口全屏”“广播窗口置顶”，"
-            "或关闭广播窗口；按 Esc 可以退出全屏。\n\n"
-            "“课堂防护”用于拦截极域对你电脑的监视、控制、关窗和结束进程，"
-            "按需要勾选后点“启用防护”。",
+            "_deliver_host_notice",
+            Qt.QueuedConnection,
+            Q_ARG(str, str(text)),
         )
+
+    def _host_notice(self, text):
+        """处理宿主直接发来的通知：黑屏窗口提示或右键菜单“帮助”。"""
+        if self._quit:
+            return
+        if text == "black":
+            # 与上游 MainWindow::OnResolveBlackScreenWindow 的快速提示一致。
+            self.window._notify(
+                "课堂助手",
+                "已关闭极域的黑屏窗口，您可以继续自己的工作了",
+                "信息",
+            )
+        elif text == "allow_top":
+            # 右键菜单首次置顶时宿主会自动打开 AllowGbTop；同步课堂窗口页开关。
+            self.options["allow_top"] = True
+            if self.page is not None:
+                self.page.window.set_options(self.options)
 
     def restart_requested(self):
         """请求主程序带 ``-r2`` 重启；由窗口转交给启动器。"""
@@ -630,6 +640,7 @@ class ClassroomService:
             return False
         try:
             classroom.stop_guard(sessions)
+            classroom.Native.unload_virus()
         except Exception as error:
             self.window.logs.warning(CATEGORY, "分离极域失败", str(error))
             return False
@@ -659,6 +670,7 @@ class ClassroomService:
                 for item in sessions:
                     item.deny_remote_all()
                 classroom.stop_guard(sessions)
+                classroom.Native.unload_virus()
             except Exception as error:
                 self.window.logs.error(CATEGORY, "停止课堂防护失败", str(error))
             classroom.Native.detach()

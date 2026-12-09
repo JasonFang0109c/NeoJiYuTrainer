@@ -19,7 +19,6 @@ namespace
     constexpr UINT kMenuFull = 25601;
     constexpr UINT kMenuHelpAbout = 25602;
     constexpr UINT kMenuClose = 25603;
-    constexpr UINT kMenuHelp = 25604;
 
     constexpr int kMaxMenuWindows = 64;
 
@@ -35,6 +34,7 @@ namespace
         HWND hwnd;
         WNDPROC original;
         bool fullscreen;
+        bool topmost;
         bool system_menu_added;
     };
 
@@ -238,6 +238,23 @@ namespace
         GuardSendHostMessage(text);
     }
 
+    void SyncMenuChecks(MenuWindow* item)
+    {
+        if (item == nullptr || !IsWindow(item->hwnd))
+        {
+            return;
+        }
+        HMENU menu = GetSystemMenu(item->hwnd, FALSE);
+        if (menu == nullptr)
+        {
+            return;
+        }
+        CheckMenuItem(menu, kMenuFull,
+                      item->fullscreen ? MF_CHECKED : MF_UNCHECKED);
+        CheckMenuItem(menu, kMenuTopmost,
+                      item->topmost ? MF_CHECKED : MF_UNCHECKED);
+    }
+
     void ToggleFullscreen(MenuWindow* item)
     {
         if (item == nullptr || !IsWindow(item->hwnd))
@@ -247,6 +264,7 @@ namespace
         item->fullscreen = !item->fullscreen;
         // 与上游 IDM_FULL 一致：只通知宿主切换广播窗口全屏，本地不再改样式。
         SendHostCommand(item->fullscreen ? L"hkb:gbmfull" : L"hkb:gbmnofull");
+        SyncMenuChecks(item);
     }
 
     void ToggleTopmost(MenuWindow* item)
@@ -255,9 +273,8 @@ namespace
         {
             return;
         }
-        const bool topmost =
-            (GetWindowLongPtrW(item->hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-        if (!topmost)
+        item->topmost = !item->topmost;
+        if (item->topmost)
         {
             // 上游在未允许广播置顶时先发 algbtop，让桌面端询问用户。
             SendHostCommand(L"hkb:algbtop");
@@ -267,6 +284,7 @@ namespace
         {
             SendHostCommand(L"hkb:gbuntop");
         }
+        SyncMenuChecks(item);
     }
 
     void AddSystemMenu(MenuWindow* item)
@@ -284,6 +302,7 @@ namespace
         AppendMenuW(menu, MF_STRING, kMenuFull, L"广播窗口全屏");
         AppendMenuW(menu, MF_STRING, kMenuTopmost, L"广播窗口置顶");
         item->system_menu_added = true;
+        SyncMenuChecks(item);
     }
 
     void ShowContextMenu(MenuWindow* item, HWND hwnd)
@@ -300,7 +319,6 @@ namespace
             return;
         }
         AppendMenuW(menu, MF_STRING, kMenuHelpAbout, L"JiYuTrainer 添加的菜单");
-        AppendMenuW(menu, MF_STRING, kMenuHelp, L"JiYuTrainer 帮助");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (item->fullscreen ? MF_CHECKED : 0), kMenuFull,
                     L"广播窗口全屏");
@@ -311,8 +329,8 @@ namespace
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, kMenuClose, L"关闭广播窗口");
         const UINT command =
-            TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, point.x,
-                           point.y, 0, hwnd, nullptr);
+            TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+                           point.x + 10, point.y + 10, 0, hwnd, nullptr);
         DestroyMenu(menu);
         if (command != 0)
         {
@@ -336,14 +354,12 @@ namespace
                         L"如果您需要打开极域自带的右键菜单，请在窗口中心右键。",
                         L"NeoJiYuTrainer 提示", MB_ICONINFORMATION);
             break;
-        case kMenuHelp:
-            SendHostCommand(L"hkb:showhelp");
-            break;
         case kMenuClose:
             if (MessageBoxW(hwnd, L"您真的要关闭广播窗口吗？", L"NeoJiYuTrainer - 提示",
                             MB_YESNO | MB_ICONEXCLAMATION) == IDYES)
             {
-                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                CloseWindow(hwnd);
+                DestroyWindow(hwnd);
             }
             break;
         default:
@@ -401,8 +417,8 @@ namespace
         {
             return;
         }
-        wchar_t title[256] = {};
-        if (!ReadWindowTitle(hwnd, title, 256) || !IsBroadcastTitle(title))
+        wchar_t title[50] = {};
+        if (!ReadWindowTitle(hwnd, title, 50) || !IsBroadcastTitle(title))
         {
             return;
         }
@@ -419,6 +435,8 @@ namespace
             item->hwnd = hwnd;
             item->original =
                 reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC));
+            item->topmost =
+                (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
             SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
                               reinterpret_cast<LONG_PTR>(MenuWndProc));
             AddSystemMenu(item);
@@ -488,6 +506,7 @@ namespace
                     item->fullscreen = false;
                     // 上游 ESC 等价于再点一次“广播窗口全屏”，只发取消全屏。
                     SendHostCommand(L"hkb:gbmnofull");
+                    SyncMenuChecks(item);
                 }
             }
             break;

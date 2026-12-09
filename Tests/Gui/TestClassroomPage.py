@@ -1,4 +1,4 @@
-"""课堂助手两个标签页的界面回归测试：防护、密码与设置信号。"""
+"""课堂助手三个标签页的界面回归测试：防护、窗口配置、密码与设置信号。"""
 
 import os
 import socket
@@ -24,6 +24,7 @@ from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
     ClassroomGuardPage,
     ClassroomPasswordPage,
     ClassroomViews,
+    ClassroomWindowConfigPage,
 )
 
 
@@ -41,8 +42,11 @@ class ClassroomPageTests(unittest.TestCase):
         network_guard.start()
         self.addCleanup(network_guard.stop)
         self.guard_page = ClassroomGuardPage()
+        self.window_page = ClassroomWindowConfigPage()
         self.password_page = ClassroomPasswordPage()
-        self.views = ClassroomViews(self.guard_page, self.password_page)
+        self.views = ClassroomViews(
+            self.guard_page, self.window_page, self.password_page
+        )
         self.page = self.guard_page
         self.addCleanup(self.dispose_pages)
         self.emitted = []
@@ -60,12 +64,26 @@ class ClassroomPageTests(unittest.TestCase):
     def test_tabs_have_their_own_route_names(self):
         self.assertEqual(
             [page.objectName() for page in self.views.pages],
-            ["classroomguard", "classroompassword"],
+            ["classroomguard", "classroomwindow", "classroompassword"],
         )
         self.assertEqual(
             [page.TITLE for page in self.views.pages],
-            ["课堂防护", "破解极域的密码"],
+            ["课堂防护", "课堂窗口", "破解密码"],
         )
+
+    def test_window_config_page_round_trips_options(self):
+        options = {
+            "include_fullscreen": True,
+            "interval": 7,
+            "allow_top": True,
+        }
+        self.views.set_options(options)
+        self.assertEqual(self.emitted, [])
+        self.assertTrue(self.window_page.auto_include_switch.isChecked())
+        self.assertEqual(self.window_page.interval_box.value(), 7)
+        self.assertTrue(self.window_page.allow_top_switch.isChecked())
+        self.window_page.allow_top_switch.setChecked(False)
+        self.assertIn(("core/classroom/allow_top", False), self.emitted)
 
     def test_set_options_fills_guard_controls_without_saving(self):
         self.views.set_options({"guard_flags": 5})

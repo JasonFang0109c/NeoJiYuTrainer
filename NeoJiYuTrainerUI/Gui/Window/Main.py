@@ -24,7 +24,7 @@ from qfluentwidgets import (
 )
 
 from NeoJiYuTrainer.Features.Classroom.Data import DEFAULT_GUARD_FLAGS
-from NeoJiYuTrainer.Features.Classroom.Service import student_pid
+from NeoJiYuTrainer.Features.Classroom.Service import load_options, student_pid
 from NeoJiYuTrainer.Features.Logs.Data import (
     DEFAULT_LOG_LEVEL,
     LOG_LEVELS,
@@ -70,6 +70,7 @@ from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
     ClassroomGuardPage,
     ClassroomPasswordPage,
     ClassroomViews,
+    ClassroomWindowConfigPage,
 )
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Service import ClassroomService
 from NeoJiYuTrainerUI.Features.Command.Gui.Page import CommandPage
@@ -286,6 +287,7 @@ class MainWindow(FluentWindow):
             "scan": ScanPage(self),
             "aliases": AliasPage(self.connection_state, self, logs=self.logs),
             "classroomguard": ClassroomGuardPage(self),
+            "classroomwindow": ClassroomWindowConfigPage(self),
             "classroompassword": ClassroomPasswordPage(self),
             "studentproc": StudentProcessPage(self),
             "logs": LogPage(self.logs, self),
@@ -314,6 +316,7 @@ class MainWindow(FluentWindow):
         self._classroom_service.attach(
             ClassroomViews(
                 self.pages["classroomguard"],
+                self.pages["classroomwindow"],
                 self.pages["classroompassword"],
             )
         )
@@ -455,7 +458,7 @@ class MainWindow(FluentWindow):
 
     def _toggle_fake_full(self):
         """全局热键：切换课堂假全屏。"""
-        self._classroom_service.set_fake_full(not self._classroom_service._fake_full)
+        self._classroom_service.toggle_fake_full()
 
     def _set_hotkey(self, kind, text):
         """保存并立即应用热键设置。"""
@@ -1004,6 +1007,13 @@ class MainWindow(FluentWindow):
     def _student_probe_finished(self):
         return self._student_service._student_probe_finished()
 
+    @Slot(str)
+    def _deliver_host_notice(self, text):
+        """宿主通知回到 Qt 主线程后分发给课堂助手服务。"""
+        if self._quit_requested:
+            return
+        self._classroom_service._host_notice(text)
+
     def _student_processes_ready(self, purpose, processes):
         return self._student_service._student_processes_ready(purpose, processes)
 
@@ -1184,6 +1194,8 @@ class MainWindow(FluentWindow):
         self.logs.clear(persist=False)
         self.settings = portable_settings(self.data_dir)
         self.advanced = advanced_options(self.data_dir)
+        if self._classroom_service.page is not None:
+            self._classroom_service.page.window.set_options(load_options(self.data_dir))
         self.close_behavior = DEFAULT_CLOSE_BEHAVIOR
         self.first_close_prompt_shown = False
         self.show_hide_hotkey = DEFAULT_HOTKEY_SHOW_HIDE

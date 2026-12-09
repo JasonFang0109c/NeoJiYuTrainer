@@ -48,6 +48,12 @@ TrainerWorkerInternal::~TrainerWorkerInternal()
 
     UnhookWindowsHookEx(hMsgBoxHook);
 
+    if (_policyMapping != nullptr)
+    {
+        CloseHandle(_policyMapping);
+        _policyMapping = nullptr;
+    }
+
     StopInternal();
     ClearProcess();
 
@@ -75,6 +81,19 @@ void TrainerWorkerInternal::InitSettings()
     setAutoIncludeFullWindow = settings->GetSettingBool(L"AutoIncludeFullWindow");
     setCkInterval = currentApp->GetSettings()->GetSettingInt(L"CKInterval", 3100);
     setAllowGbTop = settings->GetSettingBool(L"AllowGbTop", false);
+    setAllowMonitor = settings->GetSettingBool(L"AllowMonitor", true);
+    setAllowControl = settings->GetSettingBool(L"AllowControl", false);
+    setProhibitCloseWindow =
+        settings->GetSettingBool(L"ProhibitCloseWindow", true);
+    setProhibitKillProcess =
+        settings->GetSettingBool(L"ProhibitKillProcess", true);
+    setDoNotShowVirusWindow =
+        settings->GetSettingBool(L"DoNotShowVirusWindow", true);
+    setAllowAllRunOp = settings->GetSettingBool(L"AllowAllRunOp", false);
+    setBandAllRunOp = settings->GetSettingBool(L"BandAllRunOp", true);
+    setForceDisableWatchDog =
+        settings->GetSettingBool(L"ForceDisableWatchDog", false);
+    setAutoForceKill = settings->GetSettingBool(L"AutoForceKill", false);
     // 与上游 InitSettings 一致：间隔只在 1–10 秒之间有效，默认 3.1 秒；
     // 黑屏窗口没有开关，发现后总是隐藏。
     if (setCkInterval < 1000 || setCkInterval > 10000)
@@ -189,8 +208,6 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
                 ManualTop(false);
             else if (arr[1] == L"gbtop")
                 ManualTop(true);
-            else if (arr[1] == L"showhelp" && _Callback)
-                _Callback->OnShowHelp();
             else if (arr[1] == L"wtf")
             {
                 // 插入了错误的目标，现在重置状态。消息来自任意窗口，
@@ -411,11 +428,6 @@ bool TrainerWorkerInternal::RunCk()
     _LastResoveBroadcastWindow = false;
     _LastResoveBlackScreenWindow = false;
     _FirstBlackScreenWindow = false;
-    // 上一次扫描留下的窗口句柄可能已经销毁；每轮枚举前清空，避免假全屏
-    // 操作野句柄。
-    _CurrentBroadcastWnd = nullptr;
-    _CurrentBlackScreenWnd = nullptr;
-
     EnumDesktopWindows(hDesktop, EnumWindowsProc, (LPARAM)this);
 
     MsgCenterSendHWNDS(hWndMain);
@@ -479,19 +491,16 @@ void TrainerWorkerInternal::RunResetPid()
         {
             _StudentMainPid = newPid;
 
-            if (_AutoInject)
+            if (InstallVirus())
             {
-                if (InstallVirus())
-                {
-                    _VirusInstalled = true;
-                    _NextLoopGetCkStat = true;
+                _VirusInstalled = true;
+                _NextLoopGetCkStat = true;
 
-                    currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
-                }
-                else
-                    currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败",
-                                            newPid);
+                currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
             }
+            else
+                currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败",
+                                        newPid);
 
             currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
 
@@ -913,11 +922,125 @@ void TrainerWorkerInternal::UpdateState()
     }
 }
 
+static HANDLE CreateHostPolicy(DWORD pid, bool allowMonitor, bool allowControl,
+                               bool prohibitClose, bool prohibitKill,
+                               bool doNotShowWindow, bool allowAllRun,
+                               bool bandAllRun, bool disableWatchDog,
+                               bool autoForceKill)
+{
+    wchar_t name[64] = {};
+    swprintf_s(name, L"Local\\JiyuGuardPolicy_%lu", pid);
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr,
+                                        PAGE_READWRITE, 0, 16, name);
+    if (mapping == nullptr)
+    {
+        return nullptr;
+    }
+    auto* policy = static_cast<DWORD*>(
+        MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 16));
+    if (policy == nullptr)
+    {
+        CloseHandle(mapping);
+        return nullptr;
+    }
+    DWORD flags = 0;
+    if (!allowMonitor)
+        flags |= 1u << 0;
+    if (!allowControl)
+        flags |= 1u << 1;
+    if (prohibitClose)
+        flags |= 1u << 2;
+    if (prohibitKill)
+        flags |= 1u << 3;
+    DWORD reserved = 0;
+    if (doNotShowWindow)
+        reserved |= 1u << 1;
+    if (disableWatchDog)
+        reserved |= 1u << 2;
+    if (autoForceKill)
+        reserved |= 1u << 0;
+    // 与 Python 的 guard_extend 一致：显式爆破/失联始终允许注入端自杀。
+    reserved |= 1u << 3;
+    if (allowAllRun)
+        reserved |= 1u << 4;
+    if (bandAllRun)
+        reserved |= 1u << 5;
+    policy[0] = 0x3150474Au; // JIYU_GUARD_POLICY_MAGIC
+    policy[1] = 1u;
+    policy[2] = flags;
+    policy[3] = reserved;
+    UnmapViewOfFile(policy);
+    return mapping;
+}
+
+static std::wstring DirectoryOf(LPCWSTR path)
+{
+    std::wstring text = path != nullptr ? path : L"";
+    const size_t slash = text.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? std::wstring() : text.substr(0, slash);
+}
+
+static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
+{
+    const std::wstring directory = DirectoryOf(hookerPath);
+    if (directory.empty())
+    {
+        currentLogger->LogError(L"32 位注入失败：Hook DLL 路径无效");
+        return false;
+    }
+    const std::wstring helper = directory + L"\\NeoJiYuTrainerInject32.exe";
+    const std::wstring dll = directory + L"\\GuardX86.dll";
+    if (GetFileAttributesW(helper.c_str()) == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES)
+    {
+        currentLogger->LogError(L"32 位注入失败：缺少 NeoJiYuTrainerInject32.exe 或 "
+                                L"GuardX86.dll");
+        return false;
+    }
+    std::wstring command = L"\"";
+    command += helper;
+    command += L"\" ";
+    command += std::to_wstring(pid);
+    command += L" \"";
+    command += dll;
+    command += L"\"";
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process = {};
+    if (!CreateProcessW(helper.c_str(), &command[0], nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+    {
+        currentLogger->LogError2(L"32 位注入失败：启动注入器错误 %d", GetLastError());
+        return false;
+    }
+    const DWORD waited = WaitForSingleObject(process.hProcess, 15000);
+    DWORD exit_code = 1;
+    if (waited == WAIT_OBJECT_0)
+    {
+        GetExitCodeProcess(process.hProcess, &exit_code);
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    if (waited != WAIT_OBJECT_0 || exit_code != 0)
+    {
+        currentLogger->LogError(L"32 位注入器未能加载 GuardX86.dll");
+        return false;
+    }
+    return true;
+}
+
 bool TrainerWorkerInternal::InstallVirus()
 {
-    // 宿主是 64 位，LoadLibraryW 地址也是 64 位；32 位学生端需要 Python
-    // 侧用 GuardX86 注入。这里只做一次提示，避免每 2 秒刷日志。
-    static DWORD warnedPid = 0;
+    if (_policyMapping != nullptr)
+    {
+        CloseHandle(_policyMapping);
+        _policyMapping = nullptr;
+    }
+    _policyMapping = CreateHostPolicy(
+        _StudentMainPid, setAllowMonitor, setAllowControl,
+        setProhibitCloseWindow, setProhibitKillProcess, setDoNotShowVirusWindow,
+        setAllowAllRunOp, setBandAllRunOp, setForceDisableWatchDog,
+        setAutoForceKill);
     HANDLE probe =
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, _StudentMainPid);
     if (probe != nullptr)
@@ -927,20 +1050,13 @@ bool TrainerWorkerInternal::InstallVirus()
         CloseHandle(probe);
         if (wow64)
         {
-            if (warnedPid != _StudentMainPid)
-            {
-                warnedPid = _StudentMainPid;
-                currentLogger->LogWarn(L"学生端是 32 位进程，宿主不自动注入 x64 Hook "
-                                       L"DLL；请由 Python 侧使用 GuardX86");
-            }
-            return false;
+            // 与上游“对应位数宿主注入”一致：交给 32 位注入器执行。
+            return RunInject32(_StudentMainPid,
+                               currentApp->GetPartFullPath(PART_HOOKER));
         }
     }
-    if (warnedPid == _StudentMainPid)
-    {
-        warnedPid = 0;
-    }
-    return InjectDll(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER));
+    return InjectDll(_StudentMainPid,
+                     currentApp->GetPartFullPath(PART_HOOKER)) != FALSE;
 }
 bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 {
@@ -1232,19 +1348,22 @@ bool TrainerWorkerInternal::UnLoadNetFilterDriver()
                                : L"已停止 TDNetFilter 服务，服务项仍保留");
     return true;
 }
-bool TrainerWorkerInternal::SetFakeFull(bool fk)
+bool TrainerWorkerInternal::SwitchFakeFull()
 {
-    // 上游 SwitchFakeFull 只允许在极域锁屏/锁键时进入假全屏；这里改成
-    // 幂等的“设置”语义，界面重复点同一个状态不会来回翻转。
-    if (fk && _CurrentBroadcastWnd == nullptr)
-        return false;
-    if (fk == _FakeFull)
-        return _FakeFull;
-    if (fk && !_StudentMainRunningLock)
-        return false;
-    _FakeFull = fk;
-    SendMessageToVirus(fk ? L"hk:fkfull:true" : L"hk:fkfull:false");
-    FakeFull(fk);
+    // 与上游 SwitchFakeFull 完全一致：翻转状态，只有极域锁屏/锁键时才允许
+    // 从“关”切到“开”。
+    if (_FakeFull)
+    {
+        _FakeFull = false;
+        SendMessageToVirus(L"hk:fkfull:false");
+        FakeFull(_FakeFull);
+    }
+    else if (_StudentMainRunningLock)
+    {
+        _FakeFull = true;
+        SendMessageToVirus(L"hk:fkfull:true");
+        FakeFull(_FakeFull);
+    }
     return _FakeFull;
 }
 

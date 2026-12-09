@@ -29,10 +29,14 @@ cl /nologo /LD /MT /O2 /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECA
 if errorlevel 1 goto failed_pop
 
 if not exist "%OUT%" mkdir "%OUT%"
-if /I "%ARCH%"=="x64" (
-    copy /Y JiYuTrainer.dll "%OUT%\NeoJiYuTrainerHostX64.dll" >nul
-) else (
+if /I "%ARCH%"=="x86" (
     copy /Y JiYuTrainer.dll "%OUT%\NeoJiYuTrainerHostX86.dll" >nul
+    cl /nologo /MT /O2 /EHsc /utf-8 /D_CRT_SECURE_NO_WARNINGS Inject32.cpp ^
+        /Fe:NeoJiYuTrainerInject32.exe kernel32.lib
+    if errorlevel 1 goto failed_pop
+    copy /Y NeoJiYuTrainerInject32.exe "%OUT%\NeoJiYuTrainerInject32.exe" >nul
+) else (
+    copy /Y JiYuTrainer.dll "%OUT%\NeoJiYuTrainerHostX64.dll" >nul
 )
 if errorlevel 1 (
     echo COPY_FAILED %ARCH%

@@ -157,8 +157,8 @@ def _write_host_values(store, options):
     """
     interval = int(options["interval"]) * 1000
     values = (
-        # 上游 AutoIncludeFullWindow 默认关闭；隐藏黑屏没有开关。
-        (SETTINGS_INCLUDE_FULLSCREEN, False),
+        (SETTINGS_INCLUDE_FULLSCREEN, options["include_fullscreen"]),
+        (SETTINGS_ALLOW_TOP, options["allow_top"]),
         (SETTINGS_GUARD_FLAGS, options["guard_flags"]),
         (SETTINGS_HIDE_CONTROL_WINDOW, options["hide_control_window"]),
         (SETTINGS_ALLOW_RUN, options["allow_run_operations"]),
@@ -220,14 +220,11 @@ def student_pid(processes=None):
     return int((genuine or rows)[0]["pid"])
 
 
-def toggle_fake_full(enabled, data_dir=None):
-    """开关假全屏；与上游 SwitchFakeFull 一样只走宿主并要求已锁屏/锁键。"""
+def toggle_fake_full(data_dir=None):
+    """翻转假全屏；与上游 SwitchFakeFull 一样由宿主判断锁屏/锁键状态。"""
     if not Native.available():
         raise RuntimeError(Native.missing_message() or "课堂助手原生组件不可用")
-    actual = Native.fake_full(bool(enabled))
-    if enabled and not actual:
-        raise RuntimeError("极域尚未锁屏/锁键，按上游规则不能开启假全屏")
-    return {"enabled": bool(actual)}
+    return {"enabled": bool(Native.toggle_fake_full())}
 
 
 def uninstall_net_filter():

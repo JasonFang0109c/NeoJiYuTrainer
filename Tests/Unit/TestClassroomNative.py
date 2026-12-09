@@ -4,6 +4,7 @@
 所以这里只验证参数编组与返回值转换。
 """
 
+import ctypes
 import unittest
 from unittest.mock import patch
 
@@ -33,12 +34,11 @@ _EXPORTED_FUNCTIONS = {
     "JiyuClassroomRerun",
     "JiyuClassroomRunning",
     "JiyuClassroomSetInterval",
+    "JiyuClassroomSetNotifyCallback",
     "JiyuClassroomStart",
     "JiyuClassroomStop",
     "JiyuClassroomStudentPath",
     "JiyuClassroomStudentPid",
-    "JiyuClassroomTakeBlackScreenNotice",
-    "JiyuClassroomTakeHelpNotice",
     "JiyuClassroomUnloadNetFilter",
     "JiyuClassroomUnloadVirus",
     "JiyuClassroomWatch",
@@ -138,13 +138,13 @@ class NativeTests(unittest.TestCase):
     def test_locate_returns_the_pid(self):
         self.assertEqual(Native.locate(), 4242)
 
-    def test_actions_forward_booleans_as_one_and_zero(self):
-        self.assertTrue(Native.fake_full(True))
+    def test_fake_full_toggles_and_returns_the_new_state(self):
+        self.assertTrue(Native.toggle_fake_full())
         self.library.action_result = 0
-        self.assertFalse(Native.fake_full(False))
+        self.assertFalse(Native.toggle_fake_full())
         self.assertEqual(
             self.library.calls,
-            [("JiyuClassroomFakeFull", 1), ("JiyuClassroomFakeFull", 0)],
+            [("JiyuClassroomFakeFull",), ("JiyuClassroomFakeFull",)],
         )
 
     def test_kill_and_rerun_return_booleans(self):
@@ -162,7 +162,7 @@ class NativeTests(unittest.TestCase):
             ["JiyuClassroomUnloadVirus", "JiyuClassroomUnloadNetFilter"],
         )
 
-    def test_watch_starts_the_host_without_injecting(self):
+    def test_watch_starts_the_upstream_host_scan(self):
         self.assertTrue(Native.watch("D:/data", "D:/data/GuardX64.dll"))
         self.assertEqual(
             [call[0] for call in self.library.calls],
@@ -173,12 +173,16 @@ class NativeTests(unittest.TestCase):
             ],
         )
 
-    def test_host_notices_are_read_once(self):
-        self.assertTrue(Native.take_black_screen_notice())
-        self.assertTrue(Native.take_help_notice())
+    def test_notify_callback_is_forwarded(self):
+        callback = Native.NOTIFY_CALLBACK(lambda text: None)
+        address = ctypes.cast(callback, ctypes.c_void_p).value
+        self.assertTrue(Native.set_notify_callback(callback))
         self.assertEqual(
-            [call[0] for call in self.library.calls],
-            ["JiyuClassroomTakeBlackScreenNotice", "JiyuClassroomTakeHelpNotice"],
+            self.library.calls, [("JiyuClassroomSetNotifyCallback", address)]
+        )
+        self.assertTrue(Native.set_notify_callback(None))
+        self.assertEqual(
+            self.library.calls[-1], ("JiyuClassroomSetNotifyCallback", None)
         )
 
     def test_set_interval_clamps_negative_values(self):

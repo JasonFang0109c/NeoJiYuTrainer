@@ -20,8 +20,23 @@ static HANDLE g_hostThread = nullptr;
 static TrainerWorkerInternal* g_hostWorker = nullptr;
 static WCHAR g_hostPassword[512] = {0};
 static volatile LONG g_hostPid = 0;
-static volatile LONG g_black_screen_notice = 0;
-static volatile LONG g_help_notice = 0;
+typedef void(__stdcall* HostNotifyCallback)(const wchar_t* text);
+static HostNotifyCallback g_notifyCallback = nullptr;
+
+static void NotifyHost(const wchar_t* text)
+{
+    // 与上游 MainWindow::OnResolveBlackScreenWindow / OnAllowGbTop 一样，
+    // 直接在宿主进程内回调界面，不再绕 WM_COPYDATA。
+    if (g_notifyCallback != nullptr && text != nullptr)
+    {
+        g_notifyCallback(text);
+    }
+}
+
+void JiyuTrainerSetNotifyCallback(HostNotifyCallback callback)
+{
+    g_notifyCallback = callback;
+}
 
 class JiyuHostCallback : public TrainerWorkerCallback
 {
@@ -42,16 +57,12 @@ public:
         {
             currentApp->GetSettings()->SetSettingBool(L"AllowGbTop", true);
         }
-    }
-    void OnShowHelp() override
-    {
-        // 由 Python 界面轮询后弹出自带帮助，对应上游打开内置帮助窗口。
-        InterlockedExchange(&g_help_notice, 1);
+        NotifyHost(L"allow_top");
     }
     void OnResolveBlackScreenWindow() override
     {
         // 对应上游 MainWindow::OnResolveBlackScreenWindow 的快速提示。
-        InterlockedExchange(&g_black_screen_notice, 1);
+        NotifyHost(L"black");
     }
     HWND GetMainHWND() override
     {
@@ -178,7 +189,7 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
     case WM_APP + 16:
         return 0;
     case WM_APP + 7:
-        return (g_hostWorker && g_hostWorker->SetFakeFull(wParam != 0)) ? 1 : 0;
+        return (g_hostWorker && g_hostWorker->SwitchFakeFull()) ? 1 : 0;
     case WM_APP + 8:
         // 上游手动置顶由右键菜单发 hkb:gbtop 处理，没有单独导出。
         return 0;
@@ -230,15 +241,6 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
         if (g_hostWorker)
             g_hostWorker->ReloadSettings();
         return 1;
-    case WM_APP + 21:
-        // Python 自己负责注入；宿主只做上游那套窗口扫描与修复。
-        if (g_hostWorker)
-            g_hostWorker->SetAutoInject(false);
-        return 1;
-    case WM_APP + 22:
-        return (int)InterlockedExchange(&g_black_screen_notice, 0);
-    case WM_APP + 23:
-        return (int)InterlockedExchange(&g_help_notice, 0);
     case WM_COPYDATA:
     {
         // 上游注入端用 WM_COPYDATA 发 hkb:succ、hkb:jyk、hkb:gbmfull 等文本，
@@ -340,8 +342,11 @@ long JiyuTrainerHostStudentPid()
 
 void JiyuTrainerStopHostWorker()
 {
+    // 宿主可能也向学生端注入过 Hook DLL；退出前卸载，避免应用关闭后
+    // 学生端里留下仍在运行的防护模块。
     if (g_hostWindow != nullptr && IsWindow(g_hostWindow))
     {
+        SendMessageW(g_hostWindow, WM_APP + 11, 0, 0);
         SendMessageW(g_hostWindow, WM_APP + 13, 0, 0);
     }
     // 宿主线程退出时会关闭日志与 INI；清除数据前必须等它确实结束，
