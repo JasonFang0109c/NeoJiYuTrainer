@@ -83,16 +83,12 @@ void TrainerWorkerInternal::InitSettings()
     setAllowGbTop = settings->GetSettingBool(L"AllowGbTop", false);
     setAllowMonitor = settings->GetSettingBool(L"AllowMonitor", true);
     setAllowControl = settings->GetSettingBool(L"AllowControl", false);
-    setProhibitCloseWindow =
-        settings->GetSettingBool(L"ProhibitCloseWindow", true);
-    setProhibitKillProcess =
-        settings->GetSettingBool(L"ProhibitKillProcess", true);
-    setDoNotShowVirusWindow =
-        settings->GetSettingBool(L"DoNotShowVirusWindow", true);
+    setProhibitCloseWindow = settings->GetSettingBool(L"ProhibitCloseWindow", true);
+    setProhibitKillProcess = settings->GetSettingBool(L"ProhibitKillProcess", true);
+    setDoNotShowVirusWindow = settings->GetSettingBool(L"DoNotShowVirusWindow", true);
     setAllowAllRunOp = settings->GetSettingBool(L"AllowAllRunOp", false);
     setBandAllRunOp = settings->GetSettingBool(L"BandAllRunOp", true);
-    setForceDisableWatchDog =
-        settings->GetSettingBool(L"ForceDisableWatchDog", false);
+    setForceDisableWatchDog = settings->GetSettingBool(L"ForceDisableWatchDog", false);
     setAutoForceKill = settings->GetSettingBool(L"AutoForceKill", false);
     // 与上游 InitSettings 一致：间隔只在 1–10 秒之间有效，默认 3.1 秒；
     // 黑屏窗口没有开关，发现后总是隐藏。
@@ -517,8 +513,7 @@ void TrainerWorkerInternal::RunResetPid()
                 currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
             }
             else
-                currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败",
-                                        newPid);
+                currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败", newPid);
 
             currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
 
@@ -942,20 +937,19 @@ void TrainerWorkerInternal::UpdateState()
 
 static HANDLE CreateHostPolicy(DWORD pid, bool allowMonitor, bool allowControl,
                                bool prohibitClose, bool prohibitKill,
-                               bool doNotShowWindow, bool allowAllRun,
-                               bool bandAllRun, bool disableWatchDog,
-                               bool autoForceKill)
+                               bool doNotShowWindow, bool allowAllRun, bool bandAllRun,
+                               bool disableWatchDog, bool autoForceKill)
 {
     wchar_t name[64] = {};
     swprintf_s(name, L"Local\\JiyuGuardPolicy_%lu", pid);
-    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr,
-                                        PAGE_READWRITE, 0, 16, name);
+    HANDLE mapping =
+        CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 16, name);
     if (mapping == nullptr)
     {
         return nullptr;
     }
-    auto* policy = static_cast<DWORD*>(
-        MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 16));
+    auto* policy =
+        static_cast<DWORD*>(MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 16));
     if (policy == nullptr)
     {
         CloseHandle(mapping);
@@ -1055,10 +1049,9 @@ bool TrainerWorkerInternal::InstallVirus()
         _policyMapping = nullptr;
     }
     _policyMapping = CreateHostPolicy(
-        _StudentMainPid, setAllowMonitor, setAllowControl,
-        setProhibitCloseWindow, setProhibitKillProcess, setDoNotShowVirusWindow,
-        setAllowAllRunOp, setBandAllRunOp, setForceDisableWatchDog,
-        setAutoForceKill);
+        _StudentMainPid, setAllowMonitor, setAllowControl, setProhibitCloseWindow,
+        setProhibitKillProcess, setDoNotShowVirusWindow, setAllowAllRunOp,
+        setBandAllRunOp, setForceDisableWatchDog, setAutoForceKill);
     HANDLE probe =
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, _StudentMainPid);
     if (probe != nullptr)
@@ -1069,8 +1062,8 @@ bool TrainerWorkerInternal::InstallVirus()
         if (wow64)
         {
             // 与上游“对应位数宿主注入”一致：交给 32 位注入器执行。
-            const bool injected = RunInject32(
-                _StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER));
+            const bool injected =
+                RunInject32(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER));
             if (injected)
             {
                 // 注入完成后把主程序路径和 INI 路径发给 DLL，DLL 据此把
