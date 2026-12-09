@@ -1,6 +1,6 @@
-"""课堂助手的两个标签页：课堂防护与破解密码。"""
+"""课堂助手的三个标签页：课堂防护、课堂窗口与破解密码。"""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -20,15 +20,22 @@ from qfluentwidgets import (
 from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Features.Classroom.Data import (
+    DEFAULT_ALLOW_TOP,
+    DEFAULT_INCLUDE_FULLSCREEN,
+    DEFAULT_INTERVAL,
     GUARD_ITEMS,
     INVERTED_GUARD_FLAGS,
     SETTINGS_ALLOW_RUN,
+    SETTINGS_ALLOW_TOP,
     SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
+    SETTINGS_INCLUDE_FULLSCREEN,
+    SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainerUI.Gui.Theme import tone_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
+    ReadableSpinBox,
     SectionCard,
     clear_scroll_background,
     info_button,
@@ -39,7 +46,7 @@ from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
 
 class ClassroomPane(Page):
-    """两个标签页共用的骨架：信号、滚动容器与设置项转发。
+    """三个标签页共用的骨架：信号、滚动容器与设置项转发。
 
     每个标签页都带一整套同名信号，服务接上全部页面后只会收到被点击那个
     页面发出的信号；这样拆分标签页不需要服务判断当前显示的是哪一页。
@@ -291,10 +298,82 @@ class ClassroomGuardPage(ClassroomPane):
         self.guard_stop_button.setEnabled(self.guard_enabled)
 
 
+class ClassroomWindowConfigPage(ClassroomPane):
+    """课堂窗口配置：对应上游的 AutoIncludeFullWindow、CKInterval 与 AllowGbTop。"""
+
+    TITLE = "课堂窗口"
+
+    def __init__(self, parent=None):
+        super().__init__("classroomwindow", parent)
+
+    def _fill(self, parent):
+        card = SectionCard(parent)
+        header = QHBoxLayout()
+        title = BodyLabel("课堂窗口", card)
+        setFont(title, 16)
+        header.addWidget(title)
+        header.addWidget(
+            info_button(
+                "对应上游配置窗口的 AutoIncludeFullWindow、CKInterval 与 "
+                "AllowGbTop；修改后立即写入设置并由宿主重读。",
+                card,
+            )
+        )
+        header.addStretch()
+        card.body.addLayout(header)
+
+        self.auto_include_switch = SwitchButton(card)
+        self.auto_include_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(
+                SETTINGS_INCLUDE_FULLSCREEN, bool(checked)
+            )
+        )
+        self._option_row(card, "把铺满屏幕的其它窗口一起处理", self.auto_include_switch)
+
+        self.interval_box = ReadableSpinBox(card)
+        self.interval_box.setRange(1, 10)
+        self.interval_box.setSuffix(" 秒")
+        self.interval_box.valueChanged.connect(
+            lambda value: self._emit_option(SETTINGS_INTERVAL, int(value))
+        )
+        self._option_row(card, "窗口扫描间隔", self.interval_box)
+
+        self.allow_top_switch = SwitchButton(card)
+        self.allow_top_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(SETTINGS_ALLOW_TOP, bool(checked))
+        )
+        self._option_row(card, "允许广播窗口保持置顶", self.allow_top_switch)
+
+        self.content.addWidget(card)
+
+    def set_options(self, options):
+        """把保存的窗口设置填进控件，不触发保存。"""
+        self._suspend_options = True
+        try:
+            for control, value in (
+                (
+                    self.auto_include_switch,
+                    options.get("include_fullscreen", DEFAULT_INCLUDE_FULLSCREEN),
+                ),
+                (
+                    self.allow_top_switch,
+                    options.get("allow_top", DEFAULT_ALLOW_TOP),
+                ),
+            ):
+                with QSignalBlocker(control):
+                    control.setChecked(bool(value))
+            with QSignalBlocker(self.interval_box):
+                self.interval_box.setValue(
+                    int(options.get("interval", DEFAULT_INTERVAL))
+                )
+        finally:
+            self._suspend_options = False
+
+
 class ClassroomPasswordPage(ClassroomPane):
     """解锁密码：读取并复制极域卸载/解锁密码。"""
 
-    TITLE = "破解极域的密码"
+    TITLE = "破解密码"
 
     def __init__(self, parent=None):
         super().__init__("classroompassword", parent)
@@ -307,7 +386,7 @@ class ClassroomPasswordPage(ClassroomPane):
         card = SectionCard(parent)
         row = QHBoxLayout()
         row.setSpacing(12)
-        row.addWidget(BodyLabel("破解极域的密码", card))
+        row.addWidget(BodyLabel("破解密码", card))
         self.password_label = BodyLabel("未读取", card)
         setFont(self.password_label, 16)
         row.addWidget(self.password_label)
@@ -375,18 +454,20 @@ class ClassroomPasswordPage(ClassroomPane):
 
 
 class ClassroomViews:
-    """课堂助手两个标签页的集合，服务只跟它打交道。
+    """课堂助手三个标签页的集合，服务只跟它打交道。
 
     Attributes:
         guard: 课堂防护页，承载防护开关与启用按钮。
-        password: 解锁密码页，承载密码显示与读取按钮。
-        pages: 两个页面的元组，按侧边栏标签顺序排列。
+        window: 课堂窗口页，承载上游的三项窗口配置。
+        password: 破解密码页，承载密码显示与读取按钮。
+        pages: 三个页面的元组，按侧边栏标签顺序排列。
     """
 
-    def __init__(self, guard, password):
+    def __init__(self, guard, window, password):
         self.guard = guard
+        self.window = window
         self.password = password
-        self.pages = (guard, password)
+        self.pages = (guard, window, password)
 
     @property
     def force_knock(self):
@@ -398,11 +479,12 @@ class ClassroomViews:
         return bool(self.password.force_knock_switch.isChecked())
 
     def set_options(self, options):
-        """把已保存的设置填进课堂防护页，不触发保存。"""
+        """把已保存的设置填进课堂防护页与课堂窗口页，不触发保存。"""
         self.guard.set_options(options)
+        self.window.set_options(options)
 
     def set_busy(self, busy):
-        """同时切换两个页面的忙碌状态。"""
+        """同时切换三个页面的忙碌状态。"""
         for page in self.pages:
             page.set_busy(busy)
 

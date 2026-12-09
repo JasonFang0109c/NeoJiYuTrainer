@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.System.Windows.Guard as guard
 from NeoJiYuTrainer.Features.Classroom.Data import (
+    DEFAULT_GUARD_FLAGS,
     OPTION_NAMES,
     SETTINGS_ALLOW_RUN,
     SETTINGS_BAND_ALL_RUN,
@@ -24,7 +25,6 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_HIDE_CONTROL_WINDOW,
 )
 from NeoJiYuTrainer.Shared.Resources import resource_path
-from NeoJiYuTrainerUI.Features.Classroom.Gui.Help import HelpDialog
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 
 CATEGORY = "课堂助手"
@@ -160,7 +160,7 @@ class ClassroomService:
         self._heartbeat_timer.setInterval(HEARTBEAT_CHECK_MS)
         self._heartbeat_timer.timeout.connect(self._check_heartbeat)
         self._notice_filter = None
-        self._help_dialog = None
+        self._inject32_last = 0.0
 
     # ---- 装配 -------------------------------------------------------------
 
@@ -182,14 +182,15 @@ class ClassroomService:
             page.guardRequested.connect(self.apply_guard)
             page.guardStopRequested.connect(self.stop_guard)
             page.guardCancelRequested.connect(self.cancel_guard_action)
-        # 上游主程序启动时就运行窗口修复定时器；这里同步改成程序启动即常驻，
-        # 不再等课堂防护注入成功。
-        self._start_classroom_host()
-        # 宿主通过 WM_COPYDATA 直接通知主窗口，不再轮询。
+        # 宿主通过 WM_COPYDATA 直接通知主窗口；先装过滤器，避免错过启动后
+        # 第一次 32 位注入请求或黑屏提示。
         self._notice_filter = _HostNoticeFilter(self)
         application = QApplication.instance()
         if application is not None:
             application.installNativeEventFilter(self._notice_filter)
+        # 上游主程序启动时就运行窗口修复定时器；这里同步改成程序启动即常驻，
+        # 宿主会在 2 秒探测后自动注入 64 位学生端。
+        self._start_classroom_host()
         classroom.Native.set_notify_window(int(self.window.winId()))
 
     def stop(self):
@@ -208,9 +209,6 @@ class ClassroomService:
                 application.removeNativeEventFilter(self._notice_filter)
             self._notice_filter = None
         classroom.Native.set_notify_window(0)
-        if self._help_dialog is not None:
-            self._help_dialog.close()
-            self._help_dialog = None
         if self._guard_sessions or self._guard is not None:
             sessions = self._guard_sessions or [self._guard]
             try:
@@ -611,25 +609,24 @@ class ClassroomService:
                 "已关闭极域的黑屏窗口，您可以继续自己的工作了",
                 "信息",
             )
-        elif text == "help":
-            self._show_help()
         elif text == "allow_top":
-            # 右键菜单首次置顶时宿主会自动打开 AllowGbTop；同步设置页开关。
+            # 右键菜单首次置顶时宿主会自动打开 AllowGbTop；同步课堂窗口页开关。
             self.options["allow_top"] = True
-            self.window.pages["settings"].set_classroom_options(self.options)
-
-    def _show_help(self):
-        """右键菜单“帮助”：打开内置帮助窗口，对应上游 HelpWindow。"""
-        if self._help_dialog is None:
-            self._help_dialog = HelpDialog(self.window)
-            self._help_dialog.finished.connect(self._help_closed)
-        self._help_dialog.show()
-        self._help_dialog.raise_()
-        self._help_dialog.activateWindow()
-
-    def _help_closed(self, _result):
-        """帮助窗口关闭后释放引用。"""
-        self._help_dialog = None
+            if self.page is not None:
+                self.page.window.set_options(self.options)
+        elif text == "inject32":
+            # 宿主是 64 位，32 位学生端由 Python 用 GuardX86 注入；宿主每
+            # 个探测周期请求一次，直到 Attach 成功。失败时节流重试，避免刷屏。
+            now = time.monotonic()
+            if (
+                self._guard is None
+                and self._action is None
+                and now - self._inject32_last >= 10.0
+            ):
+                self._inject32_last = now
+                self.apply_guard(
+                    int(self.options.get("guard_flags", DEFAULT_GUARD_FLAGS))
+                )
 
     def restart_requested(self):
         """请求主程序带 ``-r2`` 重启；由窗口转交给启动器。"""

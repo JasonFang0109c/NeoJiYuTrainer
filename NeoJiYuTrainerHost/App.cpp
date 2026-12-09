@@ -44,6 +44,11 @@ void JiyuTrainerSetNotifyWindow(HWND window)
     g_notifyWindow = window;
 }
 
+void JiyuTrainerNotifyPython(const wchar_t* text)
+{
+    NotifyPython(text);
+}
+
 class JiyuHostCallback : public TrainerWorkerCallback
 {
 public:
@@ -64,11 +69,6 @@ public:
             currentApp->GetSettings()->SetSettingBool(L"AllowGbTop", true);
         }
         NotifyPython(L"allow_top");
-    }
-    void OnShowHelp() override
-    {
-        // 直接通知 Python 界面打开内置帮助窗口，对应上游 OnShowHelp。
-        NotifyPython(L"help");
     }
     void OnResolveBlackScreenWindow() override
     {

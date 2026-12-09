@@ -14,6 +14,7 @@
 
 extern JTApp* currentApp;
 extern LoggerInternal* currentLogger;
+void JiyuTrainerNotifyPython(const wchar_t* text);
 
 TrainerWorkerInternal* TrainerWorkerInternal::currentTrainerWorker = nullptr;
 
@@ -208,8 +209,6 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
                 ManualTop(false);
             else if (arr[1] == L"gbtop")
                 ManualTop(true);
-            else if (arr[1] == L"showhelp" && _Callback)
-                _Callback->OnShowHelp();
             else if (arr[1] == L"wtf")
             {
                 // 插入了错误的目标，现在重置状态。消息来自任意窗口，
@@ -466,6 +465,7 @@ void TrainerWorkerInternal::DetachInjectedStudent()
 {
     _StudentMainControlled = false;
     _VirusInstalled = false;
+    _Wow64Student = false;
     _NextLoopGetCkStat = false;
     UpdateState();
 }
@@ -500,7 +500,7 @@ void TrainerWorkerInternal::RunResetPid()
 
                 currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
             }
-            else
+            else if (!_Wow64Student)
                 currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败",
                                         newPid);
 
@@ -508,6 +508,11 @@ void TrainerWorkerInternal::RunResetPid()
 
             UpdateState();
             UpdateStudentMainInfo(false);
+        }
+        else if (_Wow64Student && !_VirusInstalled)
+        {
+            // Python 可能尚未装好通知窗口或用户刚取消；每个探测周期重发一次。
+            JiyuTrainerNotifyPython(L"inject32");
         }
     }
     else
@@ -989,15 +994,18 @@ bool TrainerWorkerInternal::InstallVirus()
         CloseHandle(probe);
         if (wow64)
         {
+            _Wow64Student = true;
             if (warnedPid != _StudentMainPid)
             {
                 warnedPid = _StudentMainPid;
-                currentLogger->LogWarn(L"学生端是 32 位进程，宿主不自动注入 x64 Hook "
-                                       L"DLL；请由 Python 侧使用 GuardX86");
+                currentLogger->Log(L"学生端是 32 位进程，交由 Python 侧用 GuardX86 "
+                                  L"自动注入");
+                JiyuTrainerNotifyPython(L"inject32");
             }
             return false;
         }
     }
+    _Wow64Student = false;
     if (warnedPid == _StudentMainPid)
     {
         warnedPid = 0;

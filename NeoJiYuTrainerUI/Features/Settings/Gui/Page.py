@@ -22,14 +22,6 @@ from qfluentwidgets import (
 )
 from qfluentwidgets import FluentIcon as FIF
 
-from NeoJiYuTrainer.Features.Classroom.Data import (
-    DEFAULT_ALLOW_TOP,
-    DEFAULT_INCLUDE_FULLSCREEN,
-    DEFAULT_INTERVAL,
-    SETTINGS_ALLOW_TOP,
-    SETTINGS_INCLUDE_FULLSCREEN,
-    SETTINGS_INTERVAL,
-)
 from NeoJiYuTrainer.Features.Logs.Data import LOG_LEVELS, normalize_log_level
 from NeoJiYuTrainer.Features.Settings.Data import (
     DEFAULT_HOTKEY_FAKE_FULL,
@@ -51,7 +43,6 @@ from NeoJiYuTrainer.Features.Settings.Data import (
 from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentComboBox,
-    ReadableSpinBox,
     SectionCard,
     card_heading,
     clear_scroll_background,
@@ -102,7 +93,6 @@ class SettingsPage(Page):
     hotkeyRequested = Signal(str, str)
     driverRequested = Signal(str, int)
     advancedRequested = Signal(str, object)
-    classroomOptionRequested = Signal(str, object)
 
     def __init__(
         self,
@@ -114,14 +104,11 @@ class SettingsPage(Page):
         fake_full_hotkey=DEFAULT_HOTKEY_FAKE_FULL,
         advanced=None,
         parent=None,
-        classroom_options=None,
     ):
         super().__init__("settings", parent)
         self.log_store = log_store
         self.advanced = dict(advanced or {})
         self.advanced_switches = {}
-        self.classroom_options = dict(classroom_options or {})
-        self._suspend_classroom = False
         # 卡片总高度超过窗口可视区，整页改成滚动容器，控件才不会被压扁
         # （下拉框曾经被压到 9 像素，文字整行看不见）。
         self.vbox.setContentsMargins(0, 0, 0, 0)
@@ -287,74 +274,6 @@ class SettingsPage(Page):
         show_hide_row.addWidget(self.show_hide_hotkey_edit)
         hotkey_card.body.addLayout(show_hide_row)
         content.addWidget(hotkey_card)
-
-        window_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
-        window_card.setObjectName("settingsClassroomWindowCard")
-        card_heading(
-            window_card,
-            "课堂窗口",
-            "对应上游配置窗口的 AutoIncludeFullWindow、CKInterval 与 AllowGbTop。",
-            window_card,
-        )
-        self.auto_include_switch = SwitchButton(window_card)
-        self.auto_include_switch.setOnText("")
-        self.auto_include_switch.setOffText("")
-        self.auto_include_switch.setSpacing(0)
-        self.auto_include_switch.label.hide()
-        self.auto_include_switch.setChecked(
-            bool(
-                self.classroom_options.get(
-                    "include_fullscreen", DEFAULT_INCLUDE_FULLSCREEN
-                )
-            )
-        )
-        self.auto_include_switch.checkedChanged.connect(
-            lambda checked: self._emit_classroom_option(
-                SETTINGS_INCLUDE_FULLSCREEN, bool(checked)
-            )
-        )
-        include_row = QHBoxLayout()
-        include_row.addWidget(
-            setting_label("把铺满屏幕的其它窗口一起处理", window_card)
-        )
-        include_row.addStretch()
-        include_row.addWidget(self.auto_include_switch)
-        window_card.body.addLayout(include_row)
-
-        self.interval_box = ReadableSpinBox(window_card)
-        self.interval_box.setRange(1, 10)
-        self.interval_box.setSuffix(" 秒")
-        self.interval_box.setValue(
-            int(self.classroom_options.get("interval", DEFAULT_INTERVAL))
-        )
-        self.interval_box.valueChanged.connect(
-            lambda value: self._emit_classroom_option(SETTINGS_INTERVAL, int(value))
-        )
-        interval_row = QHBoxLayout()
-        interval_row.addWidget(setting_label("窗口扫描间隔", window_card))
-        interval_row.addStretch()
-        interval_row.addWidget(self.interval_box)
-        window_card.body.addLayout(interval_row)
-
-        self.allow_top_switch = SwitchButton(window_card)
-        self.allow_top_switch.setOnText("")
-        self.allow_top_switch.setOffText("")
-        self.allow_top_switch.setSpacing(0)
-        self.allow_top_switch.label.hide()
-        self.allow_top_switch.setChecked(
-            bool(self.classroom_options.get("allow_top", DEFAULT_ALLOW_TOP))
-        )
-        self.allow_top_switch.checkedChanged.connect(
-            lambda checked: self._emit_classroom_option(
-                SETTINGS_ALLOW_TOP, bool(checked)
-            )
-        )
-        allow_top_row = QHBoxLayout()
-        allow_top_row.addWidget(setting_label("允许广播窗口保持置顶", window_card))
-        allow_top_row.addStretch()
-        allow_top_row.addWidget(self.allow_top_switch)
-        window_card.body.addLayout(allow_top_row)
-        content.addWidget(window_card)
 
         driver_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         driver_card.setObjectName("settingsDriverCard")
@@ -585,35 +504,6 @@ class SettingsPage(Page):
         with QSignalBlocker(self.inject_mode_box):
             inject = normalize_inject_mode(self.advanced.get("inject_mode"))
             self.inject_mode_box.setCurrentIndex(INJECT_MODES.index(inject))
-
-    def _emit_classroom_option(self, key, value):
-        """课堂窗口设置变化时转给主窗口保存。"""
-        if self._suspend_classroom:
-            return
-        self.classroom_options[key] = value
-        self.classroomOptionRequested.emit(key, value)
-
-    def set_classroom_options(self, options):
-        """同步课堂窗口设置控件，供清除数据后恢复默认值。"""
-        self.classroom_options = dict(options or {})
-        for control, value in (
-            (
-                self.auto_include_switch,
-                self.classroom_options.get(
-                    "include_fullscreen", DEFAULT_INCLUDE_FULLSCREEN
-                ),
-            ),
-            (
-                self.allow_top_switch,
-                self.classroom_options.get("allow_top", DEFAULT_ALLOW_TOP),
-            ),
-        ):
-            with QSignalBlocker(control):
-                control.setChecked(bool(value))
-        with QSignalBlocker(self.interval_box):
-            self.interval_box.setValue(
-                int(self.classroom_options.get("interval", DEFAULT_INTERVAL))
-            )
 
     def _select_theme(self, index):
         self.themeRequested.emit([Theme.LIGHT, Theme.DARK, Theme.AUTO][index])

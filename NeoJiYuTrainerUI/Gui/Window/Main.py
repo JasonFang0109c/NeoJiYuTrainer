@@ -70,6 +70,7 @@ from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
     ClassroomGuardPage,
     ClassroomPasswordPage,
     ClassroomViews,
+    ClassroomWindowConfigPage,
 )
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Service import ClassroomService
 from NeoJiYuTrainerUI.Features.Command.Gui.Page import CommandPage
@@ -286,6 +287,7 @@ class MainWindow(FluentWindow):
             "scan": ScanPage(self),
             "aliases": AliasPage(self.connection_state, self, logs=self.logs),
             "classroomguard": ClassroomGuardPage(self),
+            "classroomwindow": ClassroomWindowConfigPage(self),
             "classroompassword": ClassroomPasswordPage(self),
             "studentproc": StudentProcessPage(self),
             "logs": LogPage(self.logs, self),
@@ -299,15 +301,11 @@ class MainWindow(FluentWindow):
                 self.fake_full_hotkey,
                 self.advanced,
                 self,
-                classroom_options=self._classroom_service.options,
             ),
             "about": AboutPage(self),
         }
         self.pages["settings"].set_tray_available(
             QSystemTrayIcon.isSystemTrayAvailable()
-        )
-        self.pages["settings"].classroomOptionRequested.connect(
-            self._classroom_service.set_option
         )
         # 组内页面收进导航容器，侧边栏只保留一级入口。
         for host_key, _icon, title, children in TAB_GROUPS:
@@ -318,6 +316,7 @@ class MainWindow(FluentWindow):
         self._classroom_service.attach(
             ClassroomViews(
                 self.pages["classroomguard"],
+                self.pages["classroomwindow"],
                 self.pages["classroompassword"],
             )
         )
@@ -1188,7 +1187,8 @@ class MainWindow(FluentWindow):
         self.logs.clear(persist=False)
         self.settings = portable_settings(self.data_dir)
         self.advanced = advanced_options(self.data_dir)
-        self.pages["settings"].set_classroom_options(load_options(self.data_dir))
+        if self._classroom_service.page is not None:
+            self._classroom_service.page.window.set_options(load_options(self.data_dir))
         self.close_behavior = DEFAULT_CLOSE_BEHAVIOR
         self.first_close_prompt_shown = False
         self.show_hide_hotkey = DEFAULT_HOTKEY_SHOW_HIDE

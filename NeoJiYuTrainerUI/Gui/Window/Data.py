@@ -60,7 +60,8 @@ TAB_GROUPS = (
         (
             ("studentproc", FIF.POWER_BUTTON, "启停学生端"),
             ("classroomguard", FIF.CERTIFICATE, "课堂防护"),
-            ("classroompassword", FIF.FINGERPRINT, "破解极域的密码"),
+            ("classroomwindow", FIF.SCROLL, "课堂窗口"),
+            ("classroompassword", FIF.FINGERPRINT, "破解密码"),
         ),
     ),
     (

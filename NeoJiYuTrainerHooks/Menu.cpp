@@ -19,7 +19,6 @@ namespace
     constexpr UINT kMenuFull = 25601;
     constexpr UINT kMenuHelpAbout = 25602;
     constexpr UINT kMenuClose = 25603;
-    constexpr UINT kMenuHelp = 25604;
 
     constexpr int kMaxMenuWindows = 64;
 
@@ -320,7 +319,6 @@ namespace
             return;
         }
         AppendMenuW(menu, MF_STRING, kMenuHelpAbout, L"JiYuTrainer 添加的菜单");
-        AppendMenuW(menu, MF_STRING, kMenuHelp, L"JiYuTrainer 帮助");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (item->fullscreen ? MF_CHECKED : 0), kMenuFull,
                     L"广播窗口全屏");
@@ -355,9 +353,6 @@ namespace
                         L"这个右键菜单是本工具为方便控制广播全屏和窗口添加的。\n"
                         L"如果您需要打开极域自带的右键菜单，请在窗口中心右键。",
                         L"NeoJiYuTrainer 提示", MB_ICONINFORMATION);
-            break;
-        case kMenuHelp:
-            SendHostCommand(L"hkb:showhelp");
             break;
         case kMenuClose:
             if (MessageBoxW(hwnd, L"您真的要关闭广播窗口吗？", L"NeoJiYuTrainer - 提示",
@@ -511,6 +506,7 @@ namespace
                     item->fullscreen = false;
                     // 上游 ESC 等价于再点一次“广播窗口全屏”，只发取消全屏。
                     SendHostCommand(L"hkb:gbmnofull");
+                    SyncMenuChecks(item);
                 }
             }
             break;

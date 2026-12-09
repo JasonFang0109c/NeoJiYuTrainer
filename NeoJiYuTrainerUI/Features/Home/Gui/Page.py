@@ -116,9 +116,15 @@ SECTIONS = (
                 "向学生端加载 guard DLL，拦截监视、控制与结束进程",
             ),
             (
+                "classroomwindow",
+                FIF.SCROLL,
+                "课堂窗口",
+                "设置窗口扫描间隔、全屏窗口处理与广播窗口置顶",
+            ),
+            (
                 "classroompassword",
                 FIF.FINGERPRINT,
-                "解锁密码",
+                "破解密码",
                 "从本机注册表读取极域解锁密码，读不到时解 Knock1",
             ),
         ),
