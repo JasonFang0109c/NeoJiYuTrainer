@@ -78,7 +78,7 @@ class RotationTests(unittest.TestCase):
             path.write_bytes(b"x" * (Rotation.LOG_MAX_BYTES + 1))
             self.assertTrue(Rotation.rotate_if_needed(path))
             self.assertFalse(path.exists())
-            self.assertTrue(Path(str(path) + ".1").exists())
+            self.assertTrue((Path(directory) / "Runtime-old.log").exists())
 
     def test_keeps_small_file(self):
         with tempfile.TemporaryDirectory() as directory:

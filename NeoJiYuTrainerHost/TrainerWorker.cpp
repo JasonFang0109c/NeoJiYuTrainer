@@ -393,9 +393,27 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
     {
         WCHAR s[300];
         swprintf_s(s, L"hk:path:%s", currentApp->GetFullPath());
-        MsgCenterSendToVirus(s, hWndMain);
-        swprintf_s(s, L"hk:inipath:%s", currentApp->GetPartFullPath(PART_INI));
-        MsgCenterSendToVirus(s, hWndMain);
+        // 状态窗由注入端的独立线程创建，注入返回时可能还没出现；等窗口
+        // 就绪再发，否则日志目录送不到，Guard 日志只会留在内存里。
+        bool sent = false;
+        for (int attempt = 0; attempt < 100; ++attempt)
+        {
+            if (MsgCenterSendToVirus(s, hWndMain))
+            {
+                sent = true;
+                break;
+            }
+            Sleep(10);
+        }
+        if (sent)
+        {
+            swprintf_s(s, L"hk:inipath:%s", currentApp->GetPartFullPath(PART_INI));
+            MsgCenterSendToVirus(s, hWndMain);
+        }
+        else
+        {
+            currentLogger->LogWarn(L"注入端状态窗未就绪，日志目录未送达");
+        }
         break;
     }
     case TrainerWorkerOpForceUnLoadVirus:
@@ -1051,12 +1069,24 @@ bool TrainerWorkerInternal::InstallVirus()
         if (wow64)
         {
             // 与上游“对应位数宿主注入”一致：交给 32 位注入器执行。
-            return RunInject32(_StudentMainPid,
-                               currentApp->GetPartFullPath(PART_HOOKER));
+            const bool injected = RunInject32(
+                _StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER));
+            if (injected)
+            {
+                // 注入完成后把主程序路径和 INI 路径发给 DLL，DLL 据此把
+                // Guard 日志写到与界面相同的 Data/Log。
+                RunOperation(TrainerWorkerOp1);
+            }
+            return injected;
         }
     }
-    return InjectDll(_StudentMainPid,
-                     currentApp->GetPartFullPath(PART_HOOKER)) != FALSE;
+    const bool injected =
+        InjectDll(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER)) != FALSE;
+    if (injected)
+    {
+        RunOperation(TrainerWorkerOp1);
+    }
+    return injected;
 }
 bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 {

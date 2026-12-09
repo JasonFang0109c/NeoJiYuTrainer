@@ -56,6 +56,9 @@ namespace
     // 上游那几条控制指令，避免两条链路各说各话。
     HWND g_host_hwnd = nullptr;
     std::wstring g_main_exe_path;
+    std::wstring g_ini_path;
+    std::vector<std::wstring> g_pending_guard_logs;
+    void FlushPendingGuardLogs();
     volatile LONG g_host_seen = 0;
     volatile LONG g_disconnect_handled = 0;
     extern HWND g_guard_hwnd;
@@ -145,6 +148,8 @@ namespace
         }
         if (command.rfind(L"inipath:", 0) == 0)
         {
+            g_ini_path = command.substr(8);
+            FlushPendingGuardLogs();
             ReadPolicy();
             LoadWhitelist();
             return;
@@ -1534,34 +1539,114 @@ namespace
     }
 
     // 状态窗里的注入端日志：上游 IDD_MSGCT 的列表，这里用只读多行 EDIT 代替。
-    // 同一条记录同时追加到 %ProgramData%\NeoJiYuTrainer\Log\Guard-<pid>.log：
+    // 同一条记录同时追加到 数据目录\Log\Guard-<pid>.log：
     // 学生端没有桌面、状态窗起不来时，仍能在事后查到防护做了什么。
     SRWLOCK g_log_lock = SRWLOCK_INIT;
     std::wstring g_log_path;
 
     std::wstring GuardLogPath()
     {
-        wchar_t base[MAX_PATH] = {};
-        DWORD length = GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH);
-        if (length == 0 || length >= MAX_PATH)
+        // 与界面日志放在同一个 Data/Log 下；路径由宿主通过 hk:inipath 告知。
+        // 没有路径时先缓存日志，不写 ProgramData 或其它固定目录。
+        std::wstring directory;
+        if (!g_ini_path.empty())
         {
-            length = GetTempPathW(MAX_PATH, base);
-            if (length == 0 || length >= MAX_PATH)
+            const size_t slash = g_ini_path.find_last_of(L"\\/");
+            if (slash != std::wstring::npos)
             {
-                return std::wstring();
+                directory = g_ini_path.substr(0, slash) + L"\\Log";
             }
         }
-        std::wstring root(base);
-        if (!root.empty() && root.back() != L'\\')
+        else if (!g_main_exe_path.empty())
         {
-            root += L'\\';
+            const size_t slash = g_main_exe_path.find_last_of(L"\\/");
+            if (slash != std::wstring::npos)
+            {
+                directory = g_main_exe_path.substr(0, slash) + L"\\Data\\Log";
+            }
         }
-        root += L"NeoJiYuTrainer";
-        std::wstring directory = root + L"\\Log";
-        CreateDirectoryW(root.c_str(), nullptr);
+        if (directory.empty())
+        {
+            return std::wstring();
+        }
         CreateDirectoryW(directory.c_str(), nullptr);
         return directory + L"\\Guard-" + std::to_wstring(GetCurrentProcessId()) +
                L".log";
+    }
+
+    void AppendGuardLogLocked(const wchar_t* text)
+    {
+        if (g_log_path.empty() || text == nullptr)
+        {
+            return;
+        }
+        // 单文件上限 4 MB，超出后改名为 -old.log 再从头写。
+        HANDLE file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                  OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            LARGE_INTEGER size = {};
+            if (GetFileSizeEx(file, &size) && size.QuadPart > 4 * 1024 * 1024)
+            {
+                CloseHandle(file);
+                std::wstring backup = g_log_path;
+                if (backup.size() > 4 &&
+                    backup.compare(backup.size() - 4, 4, L".log") == 0)
+                {
+                    backup.resize(backup.size() - 4);
+                }
+                backup += L"-old.log";
+                MoveFileExW(g_log_path.c_str(), backup.c_str(),
+                            MOVEFILE_REPLACE_EXISTING);
+                file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            }
+            if (file != INVALID_HANDLE_VALUE)
+            {
+                SYSTEMTIME now = {};
+                GetLocalTime(&now);
+                wchar_t prefix[80] = {};
+                swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ",
+                           now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
+                           now.wSecond, now.wMilliseconds, GetCurrentProcessId());
+                std::wstring line(prefix);
+                line += text;
+                line += L"\r\n";
+                const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1,
+                                                      nullptr, 0, nullptr, nullptr);
+                if (bytes > 1)
+                {
+                    std::string utf8(static_cast<size_t>(bytes), '\0');
+                    WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, &utf8[0], bytes,
+                                        nullptr, nullptr);
+                    utf8.resize(static_cast<size_t>(bytes - 1));
+                    DWORD written = 0;
+                    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()),
+                              &written, nullptr);
+                }
+                CloseHandle(file);
+            }
+        }
+    }
+
+    void FlushPendingGuardLogs()
+    {
+        AcquireSRWLockExclusive(&g_log_lock);
+        if (g_log_path.empty())
+        {
+            g_log_path = GuardLogPath();
+        }
+        if (!g_log_path.empty())
+        {
+            for (const std::wstring& item : g_pending_guard_logs)
+            {
+                AppendGuardLogLocked(item.c_str());
+            }
+            g_pending_guard_logs.clear();
+        }
+        ReleaseSRWLockExclusive(&g_log_lock);
     }
 
     void WriteGuardLogFile(const wchar_t* text)
@@ -1575,52 +1660,22 @@ namespace
         {
             g_log_path = GuardLogPath();
         }
-        if (!g_log_path.empty())
+        if (g_log_path.empty())
         {
-            // 单文件上限 4 MB，超出后改名为 .1 再从头写，避免长期占用学生机磁盘。
-            HANDLE file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                      OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (file != INVALID_HANDLE_VALUE)
+            // 路径由宿主稍后通过 hk:inipath 送入；先缓存最早的安装日志。
+            if (g_pending_guard_logs.size() < 200)
             {
-                LARGE_INTEGER size = {};
-                if (GetFileSizeEx(file, &size) && size.QuadPart > 4 * 1024 * 1024)
-                {
-                    CloseHandle(file);
-                    const std::wstring backup = g_log_path + L".1";
-                    MoveFileExW(g_log_path.c_str(), backup.c_str(),
-                                MOVEFILE_REPLACE_EXISTING);
-                    file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
-                                       FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-                }
-                if (file != INVALID_HANDLE_VALUE)
-                {
-                    SYSTEMTIME now = {};
-                    GetLocalTime(&now);
-                    wchar_t prefix[80] = {};
-                    swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ",
-                               now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
-                               now.wSecond, now.wMilliseconds, GetCurrentProcessId());
-                    std::wstring line(prefix);
-                    line += text;
-                    line += L"\r\n";
-                    const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1,
-                                                          nullptr, 0, nullptr, nullptr);
-                    if (bytes > 1)
-                    {
-                        std::string utf8(static_cast<size_t>(bytes), '\0');
-                        WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, &utf8[0],
-                                            bytes, nullptr, nullptr);
-                        utf8.resize(static_cast<size_t>(bytes - 1));
-                        DWORD written = 0;
-                        WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()),
-                                  &written, nullptr);
-                    }
-                    CloseHandle(file);
-                }
+                g_pending_guard_logs.emplace_back(text);
             }
+            ReleaseSRWLockExclusive(&g_log_lock);
+            return;
         }
+        for (const std::wstring& item : g_pending_guard_logs)
+        {
+            AppendGuardLogLocked(item.c_str());
+        }
+        g_pending_guard_logs.clear();
+        AppendGuardLogLocked(text);
         ReleaseSRWLockExclusive(&g_log_lock);
     }
 

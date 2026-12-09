@@ -14,6 +14,7 @@ from pathlib import Path
 
 from NeoJiYuTrainer.Features.Logs.Data import LOG_HEADER_RE
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
+from NeoJiYuTrainer.Shared.Logs.Rotation import backup_path
 from NeoJiYuTrainer.Shared.Paths import portable_cli_log_path, portable_log_path
 
 CATEGORY = "运行日志"
@@ -150,7 +151,7 @@ def _run_clear(path, arguments):
         print("此操作不能撤销；确认请加 --yes")
         return 1
     _write_blocks(path, [])
-    backup = Path(str(path) + ".1")
+    backup = backup_path(path)
     with suppress(OSError):
         backup.unlink(missing_ok=True)
     print("已清空日志文件：%s" % path)
@@ -183,7 +184,7 @@ def _run_delete(path, arguments):
         print("要清空全部日志请使用 logs clear --yes")
         return 1
     files = [
-        candidate for candidate in (path, Path(str(path) + ".1")) if candidate.is_file()
+        candidate for candidate in (path, backup_path(path)) if candidate.is_file()
     ]
     if not arguments.yes:
         total = sum(
