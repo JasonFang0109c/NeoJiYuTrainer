@@ -33,12 +33,11 @@ _EXPORTED_FUNCTIONS = {
     "JiyuClassroomRerun",
     "JiyuClassroomRunning",
     "JiyuClassroomSetInterval",
+    "JiyuClassroomSetNotifyWindow",
     "JiyuClassroomStart",
     "JiyuClassroomStop",
     "JiyuClassroomStudentPath",
     "JiyuClassroomStudentPid",
-    "JiyuClassroomTakeBlackScreenNotice",
-    "JiyuClassroomTakeHelpNotice",
     "JiyuClassroomUnloadNetFilter",
     "JiyuClassroomUnloadVirus",
     "JiyuClassroomWatch",
@@ -138,13 +137,13 @@ class NativeTests(unittest.TestCase):
     def test_locate_returns_the_pid(self):
         self.assertEqual(Native.locate(), 4242)
 
-    def test_actions_forward_booleans_as_one_and_zero(self):
-        self.assertTrue(Native.fake_full(True))
+    def test_fake_full_toggles_and_returns_the_new_state(self):
+        self.assertTrue(Native.toggle_fake_full())
         self.library.action_result = 0
-        self.assertFalse(Native.fake_full(False))
+        self.assertFalse(Native.toggle_fake_full())
         self.assertEqual(
             self.library.calls,
-            [("JiyuClassroomFakeFull", 1), ("JiyuClassroomFakeFull", 0)],
+            [("JiyuClassroomFakeFull",), ("JiyuClassroomFakeFull",)],
         )
 
     def test_kill_and_rerun_return_booleans(self):
@@ -162,7 +161,7 @@ class NativeTests(unittest.TestCase):
             ["JiyuClassroomUnloadVirus", "JiyuClassroomUnloadNetFilter"],
         )
 
-    def test_watch_starts_the_host_without_injecting(self):
+    def test_watch_starts_the_upstream_host_scan(self):
         self.assertTrue(Native.watch("D:/data", "D:/data/GuardX64.dll"))
         self.assertEqual(
             [call[0] for call in self.library.calls],
@@ -173,13 +172,9 @@ class NativeTests(unittest.TestCase):
             ],
         )
 
-    def test_host_notices_are_read_once(self):
-        self.assertTrue(Native.take_black_screen_notice())
-        self.assertTrue(Native.take_help_notice())
-        self.assertEqual(
-            [call[0] for call in self.library.calls],
-            ["JiyuClassroomTakeBlackScreenNotice", "JiyuClassroomTakeHelpNotice"],
-        )
+    def test_notify_window_is_forwarded(self):
+        self.assertTrue(Native.set_notify_window(12345))
+        self.assertEqual(self.library.calls, [("JiyuClassroomSetNotifyWindow", 12345)])
 
     def test_set_interval_clamps_negative_values(self):
         self.assertTrue(Native.set_interval(4000))

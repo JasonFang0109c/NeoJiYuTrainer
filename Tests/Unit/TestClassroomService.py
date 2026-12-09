@@ -155,19 +155,20 @@ class ClassroomServiceTests(OfflineCase):
         self.assertEqual(classroom.student_pid([_record(9, False)]), 9)
         self.assertEqual(classroom.student_pid([]), 0)
 
-    def test_fake_full_requires_the_host_to_accept_the_lock(self):
+    def test_fake_full_returns_the_host_toggle_state(self):
         with (
             patch.object(classroom.Native, "available", return_value=True),
-            patch.object(classroom.Native, "fake_full", return_value=False),
-            self.assertRaises(RuntimeError),
-        ):
-            classroom.toggle_fake_full(True, self.data_dir)
-        with (
-            patch.object(classroom.Native, "available", return_value=True),
-            patch.object(classroom.Native, "fake_full", return_value=True),
+            patch.object(classroom.Native, "toggle_fake_full", return_value=True),
         ):
             self.assertEqual(
-                classroom.toggle_fake_full(True, self.data_dir), {"enabled": True}
+                classroom.toggle_fake_full(self.data_dir), {"enabled": True}
+            )
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "toggle_fake_full", return_value=False),
+        ):
+            self.assertEqual(
+                classroom.toggle_fake_full(self.data_dir), {"enabled": False}
             )
 
     def test_read_password_uses_the_native_layer(self):

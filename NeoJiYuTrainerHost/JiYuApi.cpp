@@ -20,6 +20,7 @@ LPCWSTR JiyuTrainerHostPassword();
 long JiyuTrainerHostStudentPid();
 void JiyuTrainerStopHostWorker();
 void JiyuTrainerDestroyHost();
+void JiyuTrainerSetNotifyWindow(HWND window);
 
 const wchar_t* __stdcall JiyuTrainerVersion(void)
 {
@@ -153,17 +154,13 @@ int __stdcall JiyuClassroomWatch(void)
     JiyuTrainerCreateHost();
     JiyuTrainerStartClassroom();
     JiyuTrainerHostCall(WM_APP + 1, 0, 0);
-    JiyuTrainerHostCall(WM_APP + 21, 0, 0);
     JiyuTrainerHostCall(WM_APP + 2, 0, 0);
     return JiyuClassroomRunning();
 }
-int __stdcall JiyuClassroomTakeBlackScreenNotice(void)
+int __stdcall JiyuClassroomSetNotifyWindow(unsigned long long window)
 {
-    return (int)JiyuTrainerHostCall(WM_APP + 22, 0, 0);
-}
-int __stdcall JiyuClassroomTakeHelpNotice(void)
-{
-    return (int)JiyuTrainerHostCall(WM_APP + 23, 0, 0);
+    JiyuTrainerSetNotifyWindow(reinterpret_cast<HWND>(window));
+    return 1;
 }
 int __stdcall JiyuClassroomSetInterval(int ms)
 {
@@ -171,9 +168,9 @@ int __stdcall JiyuClassroomSetInterval(int ms)
         return 0;
     return (int)JiyuTrainerHostCall(WM_APP + 15, 0, (LPARAM)ms);
 }
-int __stdcall JiyuClassroomFakeFull(int enable)
+int __stdcall JiyuClassroomFakeFull(void)
 {
-    return JiyuTrainerHostCall(WM_APP + 7, enable != 0 ? 1 : 0, 0) ? 1 : 0;
+    return JiyuTrainerHostCall(WM_APP + 7, 0, 0) ? 1 : 0;
 }
 
 int __stdcall JiyuClassroomStudentPath(const wchar_t* fullPath)

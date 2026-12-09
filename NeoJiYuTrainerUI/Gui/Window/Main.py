@@ -24,7 +24,7 @@ from qfluentwidgets import (
 )
 
 from NeoJiYuTrainer.Features.Classroom.Data import DEFAULT_GUARD_FLAGS
-from NeoJiYuTrainer.Features.Classroom.Service import student_pid
+from NeoJiYuTrainer.Features.Classroom.Service import load_options, student_pid
 from NeoJiYuTrainer.Features.Logs.Data import (
     DEFAULT_LOG_LEVEL,
     LOG_LEVELS,
@@ -299,11 +299,15 @@ class MainWindow(FluentWindow):
                 self.fake_full_hotkey,
                 self.advanced,
                 self,
+                classroom_options=self._classroom_service.options,
             ),
             "about": AboutPage(self),
         }
         self.pages["settings"].set_tray_available(
             QSystemTrayIcon.isSystemTrayAvailable()
+        )
+        self.pages["settings"].classroomOptionRequested.connect(
+            self._classroom_service.set_option
         )
         # 组内页面收进导航容器，侧边栏只保留一级入口。
         for host_key, _icon, title, children in TAB_GROUPS:
@@ -455,7 +459,7 @@ class MainWindow(FluentWindow):
 
     def _toggle_fake_full(self):
         """全局热键：切换课堂假全屏。"""
-        self._classroom_service.set_fake_full(not self._classroom_service._fake_full)
+        self._classroom_service.toggle_fake_full()
 
     def _set_hotkey(self, kind, text):
         """保存并立即应用热键设置。"""
@@ -1184,6 +1188,7 @@ class MainWindow(FluentWindow):
         self.logs.clear(persist=False)
         self.settings = portable_settings(self.data_dir)
         self.advanced = advanced_options(self.data_dir)
+        self.pages["settings"].set_classroom_options(load_options(self.data_dir))
         self.close_behavior = DEFAULT_CLOSE_BEHAVIOR
         self.first_close_prompt_shown = False
         self.show_hide_hotkey = DEFAULT_HOTKEY_SHOW_HIDE

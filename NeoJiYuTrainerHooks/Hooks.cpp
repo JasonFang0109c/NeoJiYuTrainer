@@ -351,7 +351,7 @@ namespace
         // 与上游 VIsWindowGbOrHp 一样直接读本进程窗口标题。这里在窗口拖动、
         // 缩放的热路径上，不能用带超时的 SendMessage，否则每次移动都会同步
         // 等待目标窗口处理 WM_GETTEXT。
-        wchar_t buffer[512] = {};
+        wchar_t buffer[50] = {};
         const int length = GetWindowTextW(window, buffer, _countof(buffer));
         return std::wstring(buffer, length > 0 ? static_cast<size_t>(length) : 0);
     }
@@ -3980,8 +3980,27 @@ bool IsExpectedStudentTarget()
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
+volatile LONG g_install_busy = 0;
+
 extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
 {
+    if (InterlockedCompareExchange(&g_install_busy, 1, 0) != 0)
+    {
+        // 宿主注入后的 DllMain 线程与 Python 的 Install 可能同时到达；
+        // 等对方装完即可，重复安装没有必要。
+        for (int wait = 0; wait < 500 && g_install_busy != 0; ++wait)
+        {
+            Sleep(10);
+        }
+        return g_installed;
+    }
+    struct InstallRelease
+    {
+        ~InstallRelease()
+        {
+            InterlockedExchange(&g_install_busy, 0);
+        }
+    } release;
     if (g_installed)
     {
         ReadPolicy();
@@ -4163,6 +4182,21 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)
         g_module = module;
         g_current_pid = GetCurrentProcessId();
         DisableThreadLibraryCalls(module);
+        // 与上游 dllmain.cpp 的 VLoad 一致：加载后立即安装；宿主和 Python
+        // 都可能负责注入，Install 本身是幂等的。放到独立线程里执行，避免
+        // 在加载器锁内创建窗口/钩子。
+        HANDLE install = CreateThread(
+            nullptr, 0,
+            [](LPVOID) -> DWORD
+            {
+                JiyuGuardInstall();
+                return 0;
+            },
+            nullptr, 0, nullptr);
+        if (install != nullptr)
+        {
+            CloseHandle(install);
+        }
     }
     else if (reason == DLL_PROCESS_DETACH)
     {

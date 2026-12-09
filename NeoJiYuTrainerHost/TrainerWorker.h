@@ -96,14 +96,8 @@ public:
 
     // 本项目新增的访问器：上游由界面直接调用下面这几个私有实现，
     // 主程序换成 Python 后需要一个公开入口，实现本身没有改动。
-    bool SetFakeFull(bool fk);
+    bool SwitchFakeFull();
     void SetCheckInterval(int ms);
-    // 只扫描/修复窗口，不像上游那样自动注入 Hook DLL；Python 用自己的
-    // 注入方式管理防护，宿主只负责窗口与菜单消息。
-    void SetAutoInject(bool enabled)
-    {
-        _AutoInject = enabled;
-    }
     // Python 用自己的三种注入方式装好 Hook DLL 后，把 PID 登记给宿主，
     // 宿主的 RunResetPid 就不会再注入一次；PID 变化时仍按上游自动补注入。
     void AttachInjectedStudent(DWORD pid);
@@ -125,7 +119,7 @@ private:
     HDESK hDesktop = NULL;
 
     bool _VirusInstalled = false;
-    bool _AutoInject = true;
+    HANDLE _policyMapping = nullptr;
     DWORD _StudentMainPid = 0;
     DWORD _MasterHelperPid = 0;
     std::wstring _StudentMainPath;
@@ -144,6 +138,15 @@ private:
 
     bool setAllowGbTop = false;
     bool setAutoIncludeFullWindow = false;
+    bool setAllowMonitor = true;
+    bool setAllowControl = false;
+    bool setProhibitCloseWindow = true;
+    bool setProhibitKillProcess = true;
+    bool setDoNotShowVirusWindow = true;
+    bool setAllowAllRunOp = false;
+    bool setBandAllRunOp = true;
+    bool setForceDisableWatchDog = false;
+    bool setAutoForceKill = false;
     int setCkInterval = 3100;
     int screenWidth, screenHeight;
     bool gbFullManual = false;

@@ -38,7 +38,8 @@ __declspec(dllexport) int __stdcall JiyuClassroomRunning(void);
 __declspec(dllexport) long __stdcall JiyuClassroomStudentPid(void);
 __declspec(dllexport) int __stdcall JiyuClassroomKill(void);
 __declspec(dllexport) int __stdcall JiyuClassroomRerun(void);
-__declspec(dllexport) int __stdcall JiyuClassroomFakeFull(int enable);
+// 对应上游 SwitchFakeFull：翻转假全屏，返回翻转后的状态。
+__declspec(dllexport) int __stdcall JiyuClassroomFakeFull(void);
 __declspec(dllexport) int __stdcall JiyuHotkeyToKeyCode(int code,
                                                         unsigned int* modifiers,
                                                         unsigned int* key);
@@ -49,9 +50,10 @@ __declspec(dllexport) int __stdcall JiyuHotkeyTake(void);
 // 只启动上游那套窗口扫描/修复，不自动注入 Hook DLL；Python 仍用自己的
 // 注入方式管理课堂防护。窗口修复因此不再依赖课堂防护是否开启。
 __declspec(dllexport) int __stdcall JiyuClassroomWatch(void);
-// 取走并清空“第一次隐藏黑屏窗口”与“右键菜单请求帮助”的通知。
-__declspec(dllexport) int __stdcall JiyuClassroomTakeBlackScreenNotice(void);
-__declspec(dllexport) int __stdcall JiyuClassroomTakeHelpNotice(void);
+// 把 Python 主窗口句柄交给宿主；黑屏提示与右键菜单“帮助”通过 WM_COPYDATA
+// 直接通知该窗口，对应上游宿主直接回调主窗口。
+__declspec(dllexport) int __stdcall JiyuClassroomSetNotifyWindow(
+    unsigned long long window);
 __declspec(dllexport) int __stdcall JiyuClassroomSetInterval(int ms);
 __declspec(dllexport) int __stdcall JiyuClassroomStudentPath(const wchar_t* fullPath);
 __declspec(dllexport) int __stdcall JiyuClassroomUnloadVirus(void);

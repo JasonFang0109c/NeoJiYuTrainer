@@ -48,6 +48,12 @@ TrainerWorkerInternal::~TrainerWorkerInternal()
 
     UnhookWindowsHookEx(hMsgBoxHook);
 
+    if (_policyMapping != nullptr)
+    {
+        CloseHandle(_policyMapping);
+        _policyMapping = nullptr;
+    }
+
     StopInternal();
     ClearProcess();
 
@@ -75,6 +81,19 @@ void TrainerWorkerInternal::InitSettings()
     setAutoIncludeFullWindow = settings->GetSettingBool(L"AutoIncludeFullWindow");
     setCkInterval = currentApp->GetSettings()->GetSettingInt(L"CKInterval", 3100);
     setAllowGbTop = settings->GetSettingBool(L"AllowGbTop", false);
+    setAllowMonitor = settings->GetSettingBool(L"AllowMonitor", true);
+    setAllowControl = settings->GetSettingBool(L"AllowControl", false);
+    setProhibitCloseWindow =
+        settings->GetSettingBool(L"ProhibitCloseWindow", true);
+    setProhibitKillProcess =
+        settings->GetSettingBool(L"ProhibitKillProcess", true);
+    setDoNotShowVirusWindow =
+        settings->GetSettingBool(L"DoNotShowVirusWindow", true);
+    setAllowAllRunOp = settings->GetSettingBool(L"AllowAllRunOp", false);
+    setBandAllRunOp = settings->GetSettingBool(L"BandAllRunOp", true);
+    setForceDisableWatchDog =
+        settings->GetSettingBool(L"ForceDisableWatchDog", false);
+    setAutoForceKill = settings->GetSettingBool(L"AutoForceKill", false);
     // 与上游 InitSettings 一致：间隔只在 1–10 秒之间有效，默认 3.1 秒；
     // 黑屏窗口没有开关，发现后总是隐藏。
     if (setCkInterval < 1000 || setCkInterval > 10000)
@@ -411,11 +430,6 @@ bool TrainerWorkerInternal::RunCk()
     _LastResoveBroadcastWindow = false;
     _LastResoveBlackScreenWindow = false;
     _FirstBlackScreenWindow = false;
-    // 上一次扫描留下的窗口句柄可能已经销毁；每轮枚举前清空，避免假全屏
-    // 操作野句柄。
-    _CurrentBroadcastWnd = nullptr;
-    _CurrentBlackScreenWnd = nullptr;
-
     EnumDesktopWindows(hDesktop, EnumWindowsProc, (LPARAM)this);
 
     MsgCenterSendHWNDS(hWndMain);
@@ -479,19 +493,16 @@ void TrainerWorkerInternal::RunResetPid()
         {
             _StudentMainPid = newPid;
 
-            if (_AutoInject)
+            if (InstallVirus())
             {
-                if (InstallVirus())
-                {
-                    _VirusInstalled = true;
-                    _NextLoopGetCkStat = true;
+                _VirusInstalled = true;
+                _NextLoopGetCkStat = true;
 
-                    currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
-                }
-                else
-                    currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败",
-                                            newPid);
+                currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
             }
+            else
+                currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败",
+                                        newPid);
 
             currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
 
@@ -913,6 +924,57 @@ void TrainerWorkerInternal::UpdateState()
     }
 }
 
+static HANDLE CreateHostPolicy(DWORD pid, bool allowMonitor, bool allowControl,
+                               bool prohibitClose, bool prohibitKill,
+                               bool doNotShowWindow, bool allowAllRun,
+                               bool bandAllRun, bool disableWatchDog,
+                               bool autoForceKill)
+{
+    wchar_t name[64] = {};
+    swprintf_s(name, L"Local\\JiyuGuardPolicy_%lu", pid);
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr,
+                                        PAGE_READWRITE, 0, 16, name);
+    if (mapping == nullptr)
+    {
+        return nullptr;
+    }
+    auto* policy = static_cast<DWORD*>(
+        MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 16));
+    if (policy == nullptr)
+    {
+        CloseHandle(mapping);
+        return nullptr;
+    }
+    DWORD flags = 0;
+    if (!allowMonitor)
+        flags |= 1u << 0;
+    if (!allowControl)
+        flags |= 1u << 1;
+    if (prohibitClose)
+        flags |= 1u << 2;
+    if (prohibitKill)
+        flags |= 1u << 3;
+    DWORD reserved = 0;
+    if (doNotShowWindow)
+        reserved |= 1u << 1;
+    if (disableWatchDog)
+        reserved |= 1u << 2;
+    if (autoForceKill)
+        reserved |= 1u << 0;
+    // 与 Python 的 guard_extend 一致：显式爆破/失联始终允许注入端自杀。
+    reserved |= 1u << 3;
+    if (allowAllRun)
+        reserved |= 1u << 4;
+    if (bandAllRun)
+        reserved |= 1u << 5;
+    policy[0] = 0x3150474Au; // JIYU_GUARD_POLICY_MAGIC
+    policy[1] = 1u;
+    policy[2] = flags;
+    policy[3] = reserved;
+    UnmapViewOfFile(policy);
+    return mapping;
+}
+
 bool TrainerWorkerInternal::InstallVirus()
 {
     // 宿主是 64 位，LoadLibraryW 地址也是 64 位；32 位学生端需要 Python
@@ -940,7 +1002,19 @@ bool TrainerWorkerInternal::InstallVirus()
     {
         warnedPid = 0;
     }
-    return InjectDll(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER));
+    if (_policyMapping != nullptr)
+    {
+        CloseHandle(_policyMapping);
+        _policyMapping = nullptr;
+    }
+    _policyMapping = CreateHostPolicy(
+        _StudentMainPid, setAllowMonitor, setAllowControl,
+        setProhibitCloseWindow, setProhibitKillProcess, setDoNotShowVirusWindow,
+        setAllowAllRunOp, setBandAllRunOp, setForceDisableWatchDog,
+        setAutoForceKill);
+    const bool injected =
+        InjectDll(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER)) != FALSE;
+    return injected;
 }
 bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 {
@@ -1232,19 +1306,22 @@ bool TrainerWorkerInternal::UnLoadNetFilterDriver()
                                : L"已停止 TDNetFilter 服务，服务项仍保留");
     return true;
 }
-bool TrainerWorkerInternal::SetFakeFull(bool fk)
+bool TrainerWorkerInternal::SwitchFakeFull()
 {
-    // 上游 SwitchFakeFull 只允许在极域锁屏/锁键时进入假全屏；这里改成
-    // 幂等的“设置”语义，界面重复点同一个状态不会来回翻转。
-    if (fk && _CurrentBroadcastWnd == nullptr)
-        return false;
-    if (fk == _FakeFull)
-        return _FakeFull;
-    if (fk && !_StudentMainRunningLock)
-        return false;
-    _FakeFull = fk;
-    SendMessageToVirus(fk ? L"hk:fkfull:true" : L"hk:fkfull:false");
-    FakeFull(fk);
+    // 与上游 SwitchFakeFull 完全一致：翻转状态，只有极域锁屏/锁键时才允许
+    // 从“关”切到“开”。
+    if (_FakeFull)
+    {
+        _FakeFull = false;
+        SendMessageToVirus(L"hk:fkfull:false");
+        FakeFull(_FakeFull);
+    }
+    else if (_StudentMainRunningLock)
+    {
+        _FakeFull = true;
+        SendMessageToVirus(L"hk:fkfull:true");
+        FakeFull(_FakeFull);
+    }
     return _FakeFull;
 }
 

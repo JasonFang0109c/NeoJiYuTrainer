@@ -126,7 +126,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 
 - 源码在 `NeoJiYuTrainerHost/`（对应上游 `JiYuTrainer/` 里的同名文件）：`TrainerWorker.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp` 从上游复制或按本项目接口收敛；上游的 `DriverLoader.cpp`、`KernelUtils.cpp`（旧设备名 `JKRK`、只支持 32 位）已删除，内核强杀统一由 `System/Windows/DriverLoader.py` 操作 JiyuGuard 设备。`App.cpp` 是去掉界面的宿主（建一个 0×0 的隐藏顶层窗口承载 `WM_COPYDATA`，另有一个 message-only 热键窗口），`JiYuApi.cpp` 只把课堂助手函数导出成 C 接口。
 - 导出的 C 接口：`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuTrainerSetHookerPath`，课堂助手的 `JiyuClassroomInit/Start/Stop/Running/StudentPid/Kill/Rerun/FakeFull/Topmost/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`、`JiyuClassroomAttach/Detach/Announce/ReloadSettings`，以及窗口重扫的 `JiyuClassroomRepairWindows`、`JiyuClassroomSetInterval`、`JiyuClassroomTakeWindowCount`。不再导出任何 `JiyuDriver*` / `JiyuKernelKill`。
-- 窗口修复与上游一致：`TrainerWorker.cpp` 的 `Start()` 按 `CKInterval` 建 `TIMER_CK` 定时器，`TimerProc` 到点调 `RunCk()`；程序启动时 Python 用 `JiyuClassroomWatch` 只启动这套扫描，不自动注入 Hook DLL，因此窗口修复不依赖课堂防护是否启用。注入的 Hook DLL 继续负责防回弹与右键菜单。
+- 窗口修复与上游一致：`TrainerWorker.cpp` 的 `Start()` 按 `CKInterval` 建 `TIMER_CK` 定时器，`TimerProc` 到点调 `RunCk()`；程序启动时 Python 用 `JiyuClassroomWatch` 启动这套扫描，宿主同时按上游流程自动注入 x64 学生端（32 位仍由 Python 注入），因此窗口修复不依赖课堂防护页是否启用。注入的 Hook DLL 继续负责防回弹与右键菜单。
 - 重新编译：执行 `NeoJiYuTrainerHost/Build.ps1`，脚本会把 `NeoJiYuTrainerHost/` 拷进容器，产物落在 `Build/Native/NeoJiYuTrainerHost/`，脚本会自动同步到 `NeoJiYuTrainer/Resources/Native/`。
 - 缺少这两个 DLL 时，发送与扫描都会给出中文提示而不是静默降级，界面上的“局域网扫描”与文本消息发送会明确报错，因此改动原生网络代码后必须同步产物。
 - `Build/Native/Hooks/` 里只有 `GuardX64.dll` 与 `GuardX86.dll` 两个产物，构建脚本不再生成任何自测程序。

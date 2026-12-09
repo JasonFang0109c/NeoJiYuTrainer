@@ -23,7 +23,6 @@ __all__ = [
     "available",
     "close",
     "detach",
-    "fake_full",
     "host_init",
     "kill",
     "locate",
@@ -33,11 +32,11 @@ __all__ = [
     "rerun",
     "running",
     "set_hooker_path",
+    "set_notify_window",
     "set_student_path",
     "start",
     "stop",
-    "take_black_screen_notice",
-    "take_help_notice",
+    "toggle_fake_full",
     "unload_net_filter",
     "unload_virus",
     "version",
@@ -90,7 +89,7 @@ def _declare(library) -> None:
 
     library.JiyuClassroomStudentPid.argtypes = []
     library.JiyuClassroomStudentPid.restype = ctypes.c_long
-    library.JiyuClassroomFakeFull.argtypes = [ctypes.c_int]
+    library.JiyuClassroomFakeFull.argtypes = []
     library.JiyuClassroomFakeFull.restype = ctypes.c_int
     library.JiyuClassroomStudentPath.argtypes = [ctypes.c_wchar_p]
     library.JiyuClassroomStudentPath.restype = ctypes.c_int
@@ -102,13 +101,11 @@ def _declare(library) -> None:
     library.JiyuClassroomPassword.restype = ctypes.c_int
     library.JiyuClassroomSetInterval.argtypes = [ctypes.c_int]
     library.JiyuClassroomSetInterval.restype = ctypes.c_int
-    for name in (
-        "JiyuClassroomWatch",
-        "JiyuClassroomTakeBlackScreenNotice",
-        "JiyuClassroomTakeHelpNotice",
-    ):
+    for name in ("JiyuClassroomWatch",):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = ctypes.c_int
+    library.JiyuClassroomSetNotifyWindow.argtypes = [ctypes.c_ulonglong]
+    library.JiyuClassroomSetNotifyWindow.restype = ctypes.c_int
 
 
 def _load():
@@ -277,10 +274,10 @@ def rerun() -> bool:
 
 
 def watch(data_dir=None, hooker=None) -> bool:
-    """只启动窗口扫描与修复，不自动注入 Hook DLL。
+    """启动上游窗口扫描；x64 学生端由宿主自动注入，x86 仍由 Python 注入。
 
-    Python 用自己的 GuardSession 管理防护，宿主只负责上游的窗口修复、
-    右键菜单消息与假全屏；因此课堂窗口功能不再依赖课堂防护是否启用。
+    宿主启动后按 CKInterval 扫描并修复窗口，窗口功能因此不再依赖课堂
+    防护页是否启用。
     """
     library = _load()
     if library is None:
@@ -292,20 +289,12 @@ def watch(data_dir=None, hooker=None) -> bool:
     return bool(library.JiyuClassroomWatch())
 
 
-def take_black_screen_notice() -> bool:
-    """取走并清空“第一次隐藏黑屏窗口”的通知。"""
+def set_notify_window(window) -> bool:
+    """把主窗口句柄交给宿主，用于黑屏提示与右键菜单“帮助”通知。"""
     library = _load()
-    if library is None:
+    if library is None or not window:
         return False
-    return bool(library.JiyuClassroomTakeBlackScreenNotice())
-
-
-def take_help_notice() -> bool:
-    """取走并清空右键菜单“帮助”的请求。"""
-    library = _load()
-    if library is None:
-        return False
-    return bool(library.JiyuClassroomTakeHelpNotice())
+    return bool(library.JiyuClassroomSetNotifyWindow(int(window)))
 
 
 def set_interval(milliseconds: int) -> bool:
@@ -316,12 +305,12 @@ def set_interval(milliseconds: int) -> bool:
     return bool(library.JiyuClassroomSetInterval(max(0, int(milliseconds))))
 
 
-def fake_full(enable: bool) -> bool:
-    """切换假全屏。"""
+def toggle_fake_full() -> bool:
+    """翻转假全屏，对应上游 ``SwitchFakeFull``；返回翻转后的状态。"""
     library = _load()
     if library is None:
         return False
-    return bool(library.JiyuClassroomFakeFull(1 if enable else 0))
+    return bool(library.JiyuClassroomFakeFull())
 
 
 def set_student_path(full_path) -> bool:
