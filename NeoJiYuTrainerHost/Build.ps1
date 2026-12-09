@@ -38,4 +38,5 @@ $resources = Join-Path $PSScriptRoot "..\NeoJiYuTrainer\Resources\Native"
 $outHost = Join-Path $PSScriptRoot "..\Build\Native\NeoJiYuTrainerHost"
 Copy-Item (Join-Path $outHost "NeoJiYuTrainerHostX64.dll") $resources -Force
 Copy-Item (Join-Path $outHost "NeoJiYuTrainerHostX86.dll") $resources -Force
+Copy-Item (Join-Path $outHost "NeoJiYuTrainerInject32.exe") $resources -Force
 Write-Host "构建产物:Build\Native\NeoJiYuTrainerHost（已同步 Resources\Native）"

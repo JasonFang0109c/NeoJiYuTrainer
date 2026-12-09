@@ -274,7 +274,7 @@ def rerun() -> bool:
 
 
 def watch(data_dir=None, hooker=None) -> bool:
-    """启动上游窗口扫描；x64 学生端由宿主自动注入，x86 仍由 Python 注入。
+    """启动上游窗口扫描；宿主会按位数自动注入 x64 或 32 位学生端。
 
     宿主启动后按 CKInterval 扫描并修复窗口，窗口功能因此不再依赖课堂
     防护页是否启用。

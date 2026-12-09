@@ -14,7 +14,6 @@
 
 extern JTApp* currentApp;
 extern LoggerInternal* currentLogger;
-void JiyuTrainerNotifyPython(const wchar_t* text);
 
 TrainerWorkerInternal* TrainerWorkerInternal::currentTrainerWorker = nullptr;
 
@@ -465,7 +464,6 @@ void TrainerWorkerInternal::DetachInjectedStudent()
 {
     _StudentMainControlled = false;
     _VirusInstalled = false;
-    _Wow64Student = false;
     _NextLoopGetCkStat = false;
     UpdateState();
 }
@@ -500,7 +498,7 @@ void TrainerWorkerInternal::RunResetPid()
 
                 currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
             }
-            else if (!_Wow64Student)
+            else
                 currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败",
                                         newPid);
 
@@ -508,11 +506,6 @@ void TrainerWorkerInternal::RunResetPid()
 
             UpdateState();
             UpdateStudentMainInfo(false);
-        }
-        else if (_Wow64Student && !_VirusInstalled)
-        {
-            // Python 可能尚未装好通知窗口或用户刚取消；每个探测周期重发一次。
-            JiyuTrainerNotifyPython(L"inject32");
         }
     }
     else
@@ -980,36 +973,64 @@ static HANDLE CreateHostPolicy(DWORD pid, bool allowMonitor, bool allowControl,
     return mapping;
 }
 
+static std::wstring DirectoryOf(LPCWSTR path)
+{
+    std::wstring text = path != nullptr ? path : L"";
+    const size_t slash = text.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? std::wstring() : text.substr(0, slash);
+}
+
+static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
+{
+    const std::wstring directory = DirectoryOf(hookerPath);
+    if (directory.empty())
+    {
+        currentLogger->LogError(L"32 位注入失败：Hook DLL 路径无效");
+        return false;
+    }
+    const std::wstring helper = directory + L"\\NeoJiYuTrainerInject32.exe";
+    const std::wstring dll = directory + L"\\GuardX86.dll";
+    if (GetFileAttributesW(helper.c_str()) == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES)
+    {
+        currentLogger->LogError(L"32 位注入失败：缺少 NeoJiYuTrainerInject32.exe 或 "
+                                L"GuardX86.dll");
+        return false;
+    }
+    std::wstring command = L"\"";
+    command += helper;
+    command += L"\" ";
+    command += std::to_wstring(pid);
+    command += L" \"";
+    command += dll;
+    command += L"\"";
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process = {};
+    if (!CreateProcessW(helper.c_str(), &command[0], nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+    {
+        currentLogger->LogError2(L"32 位注入失败：启动注入器错误 %d", GetLastError());
+        return false;
+    }
+    const DWORD waited = WaitForSingleObject(process.hProcess, 15000);
+    DWORD exit_code = 1;
+    if (waited == WAIT_OBJECT_0)
+    {
+        GetExitCodeProcess(process.hProcess, &exit_code);
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    if (waited != WAIT_OBJECT_0 || exit_code != 0)
+    {
+        currentLogger->LogError(L"32 位注入器未能加载 GuardX86.dll");
+        return false;
+    }
+    return true;
+}
+
 bool TrainerWorkerInternal::InstallVirus()
 {
-    // 宿主是 64 位，LoadLibraryW 地址也是 64 位；32 位学生端需要 Python
-    // 侧用 GuardX86 注入。这里只做一次提示，避免每 2 秒刷日志。
-    static DWORD warnedPid = 0;
-    HANDLE probe =
-        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, _StudentMainPid);
-    if (probe != nullptr)
-    {
-        BOOL wow64 = FALSE;
-        IsWow64Process(probe, &wow64);
-        CloseHandle(probe);
-        if (wow64)
-        {
-            _Wow64Student = true;
-            if (warnedPid != _StudentMainPid)
-            {
-                warnedPid = _StudentMainPid;
-                currentLogger->Log(L"学生端是 32 位进程，交由 Python 侧用 GuardX86 "
-                                  L"自动注入");
-                JiyuTrainerNotifyPython(L"inject32");
-            }
-            return false;
-        }
-    }
-    _Wow64Student = false;
-    if (warnedPid == _StudentMainPid)
-    {
-        warnedPid = 0;
-    }
     if (_policyMapping != nullptr)
     {
         CloseHandle(_policyMapping);
@@ -1020,9 +1041,22 @@ bool TrainerWorkerInternal::InstallVirus()
         setProhibitCloseWindow, setProhibitKillProcess, setDoNotShowVirusWindow,
         setAllowAllRunOp, setBandAllRunOp, setForceDisableWatchDog,
         setAutoForceKill);
-    const bool injected =
-        InjectDll(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER)) != FALSE;
-    return injected;
+    HANDLE probe =
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, _StudentMainPid);
+    if (probe != nullptr)
+    {
+        BOOL wow64 = FALSE;
+        IsWow64Process(probe, &wow64);
+        CloseHandle(probe);
+        if (wow64)
+        {
+            // 与上游“对应位数宿主注入”一致：交给 32 位注入器执行。
+            return RunInject32(_StudentMainPid,
+                               currentApp->GetPartFullPath(PART_HOOKER));
+        }
+    }
+    return InjectDll(_StudentMainPid,
+                     currentApp->GetPartFullPath(PART_HOOKER)) != FALSE;
 }
 bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 {

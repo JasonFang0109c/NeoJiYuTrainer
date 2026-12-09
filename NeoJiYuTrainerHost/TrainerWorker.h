@@ -116,7 +116,6 @@ private:
     HDESK hDesktop = NULL;
 
     bool _VirusInstalled = false;
-    bool _Wow64Student = false;
     HANDLE _policyMapping = nullptr;
     DWORD _StudentMainPid = 0;
     DWORD _MasterHelperPid = 0;

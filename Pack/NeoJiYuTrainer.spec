@@ -32,6 +32,7 @@ a = Analysis(
                   "NeoJiYuTrainerNetX86.dll",
                   "NeoJiYuTrainerHostX64.dll",
                   "NeoJiYuTrainerHostX86.dll",
+                  "NeoJiYuTrainerInject32.exe",
                   "LICENSE-JiYuTrainer.txt",
               )
           ]

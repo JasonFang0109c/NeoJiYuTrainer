@@ -44,11 +44,6 @@ void JiyuTrainerSetNotifyWindow(HWND window)
     g_notifyWindow = window;
 }
 
-void JiyuTrainerNotifyPython(const wchar_t* text)
-{
-    NotifyPython(text);
-}
-
 class JiyuHostCallback : public TrainerWorkerCallback
 {
 public:

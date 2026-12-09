@@ -17,7 +17,6 @@ from PySide6.QtWidgets import QApplication, QCheckBox
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.System.Windows.Guard as guard
 from NeoJiYuTrainer.Features.Classroom.Data import (
-    DEFAULT_GUARD_FLAGS,
     OPTION_NAMES,
     SETTINGS_ALLOW_RUN,
     SETTINGS_BAND_ALL_RUN,
@@ -160,7 +159,6 @@ class ClassroomService:
         self._heartbeat_timer.setInterval(HEARTBEAT_CHECK_MS)
         self._heartbeat_timer.timeout.connect(self._check_heartbeat)
         self._notice_filter = None
-        self._inject32_last = 0.0
 
     # ---- 装配 -------------------------------------------------------------
 
@@ -413,7 +411,7 @@ class ClassroomService:
         """启动常驻宿主：按上游流程扫描窗口并自动注入 x64 学生端。
 
         上游主窗口启动时就 ``Start`` 了 ``TrainerWorker``，窗口修复与注入是
-        同一条启动路径；32 位学生端仍由 Python 的 GuardSession 注入。
+        同一条启动路径；32 位学生端由宿主启动 NeoJiYuTrainerInject32.exe 注入。
         """
         if not classroom.Native.available():
             return False
@@ -614,19 +612,6 @@ class ClassroomService:
             self.options["allow_top"] = True
             if self.page is not None:
                 self.page.window.set_options(self.options)
-        elif text == "inject32":
-            # 宿主是 64 位，32 位学生端由 Python 用 GuardX86 注入；宿主每
-            # 个探测周期请求一次，直到 Attach 成功。失败时节流重试，避免刷屏。
-            now = time.monotonic()
-            if (
-                self._guard is None
-                and self._action is None
-                and now - self._inject32_last >= 10.0
-            ):
-                self._inject32_last = now
-                self.apply_guard(
-                    int(self.options.get("guard_flags", DEFAULT_GUARD_FLAGS))
-                )
 
     def restart_requested(self):
         """请求主程序带 ``-r2`` 重启；由窗口转交给启动器。"""
