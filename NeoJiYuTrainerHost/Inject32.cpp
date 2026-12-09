@@ -29,8 +29,7 @@ namespace
             CloseHandle(process);
             return static_cast<int>(200 + (error & 0x7F));
         }
-        BOOL written =
-            WriteProcessMemory(process, remote, dll_path, bytes, nullptr);
+        BOOL written = WriteProcessMemory(process, remote, dll_path, bytes, nullptr);
         if (!written)
         {
             VirtualFreeEx(process, remote, 0, MEM_RELEASE);
@@ -39,10 +38,9 @@ namespace
         }
         auto load = reinterpret_cast<LPTHREAD_START_ROUTINE>(
             GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
-        HANDLE thread = load == nullptr
-                            ? nullptr
-                            : CreateRemoteThread(process, nullptr, 0, load, remote, 0,
-                                                 nullptr);
+        HANDLE thread = load == nullptr ? nullptr
+                                        : CreateRemoteThread(process, nullptr, 0, load,
+                                                             remote, 0, nullptr);
         if (thread == nullptr)
         {
             const DWORD error = GetLastError();

@@ -160,8 +160,7 @@ int __stdcall JiyuClassroomWatch(void)
 }
 int __stdcall JiyuClassroomSetNotifyCallback(void* callback)
 {
-    JiyuTrainerSetNotifyCallback(
-        reinterpret_cast<HostNotifyCallback>(callback));
+    JiyuTrainerSetNotifyCallback(reinterpret_cast<HostNotifyCallback>(callback));
     return 1;
 }
 int __stdcall JiyuClassroomSetInterval(int ms)

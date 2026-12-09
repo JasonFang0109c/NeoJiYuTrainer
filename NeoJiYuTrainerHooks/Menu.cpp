@@ -249,10 +249,8 @@ namespace
         {
             return;
         }
-        CheckMenuItem(menu, kMenuFull,
-                      item->fullscreen ? MF_CHECKED : MF_UNCHECKED);
-        CheckMenuItem(menu, kMenuTopmost,
-                      item->topmost ? MF_CHECKED : MF_UNCHECKED);
+        CheckMenuItem(menu, kMenuFull, item->fullscreen ? MF_CHECKED : MF_UNCHECKED);
+        CheckMenuItem(menu, kMenuTopmost, item->topmost ? MF_CHECKED : MF_UNCHECKED);
     }
 
     void ToggleFullscreen(MenuWindow* item)
@@ -435,8 +433,7 @@ namespace
             item->hwnd = hwnd;
             item->original =
                 reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC));
-            item->topmost =
-                (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+            item->topmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
             SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
                               reinterpret_cast<LONG_PTR>(MenuWndProc));
             AddSystemMenu(item);
