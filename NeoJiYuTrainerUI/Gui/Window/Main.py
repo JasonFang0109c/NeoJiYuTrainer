@@ -1007,6 +1007,13 @@ class MainWindow(FluentWindow):
     def _student_probe_finished(self):
         return self._student_service._student_probe_finished()
 
+    @Slot(str)
+    def _deliver_host_notice(self, text):
+        """宿主通知回到 Qt 主线程后分发给课堂助手服务。"""
+        if self._quit_requested:
+            return
+        self._classroom_service._host_notice(text)
+
     def _student_processes_ready(self, purpose, processes):
         return self._student_service._student_processes_ready(purpose, processes)
 

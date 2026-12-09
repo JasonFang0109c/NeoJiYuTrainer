@@ -312,23 +312,8 @@ class ClassroomWindowConfigPage(ClassroomPane):
         title = BodyLabel("课堂窗口", card)
         setFont(title, 16)
         header.addWidget(title)
-        header.addWidget(
-            info_button(
-                "对应上游配置窗口的 AutoIncludeFullWindow、CKInterval 与 "
-                "AllowGbTop；修改后立即写入设置并由宿主重读。",
-                card,
-            )
-        )
         header.addStretch()
         card.body.addLayout(header)
-
-        self.auto_include_switch = SwitchButton(card)
-        self.auto_include_switch.checkedChanged.connect(
-            lambda checked: self._emit_option(
-                SETTINGS_INCLUDE_FULLSCREEN, bool(checked)
-            )
-        )
-        self._option_row(card, "把铺满屏幕的其它窗口一起处理", self.auto_include_switch)
 
         self.interval_box = ReadableSpinBox(card)
         self.interval_box.setRange(1, 10)
@@ -343,6 +328,14 @@ class ClassroomWindowConfigPage(ClassroomPane):
             lambda checked: self._emit_option(SETTINGS_ALLOW_TOP, bool(checked))
         )
         self._option_row(card, "允许广播窗口保持置顶", self.allow_top_switch)
+
+        self.auto_include_switch = SwitchButton(card)
+        self.auto_include_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(
+                SETTINGS_INCLUDE_FULLSCREEN, bool(checked)
+            )
+        )
+        self._option_row(card, "把铺满屏幕的其它窗口一起处理", self.auto_include_switch)
 
         self.content.addWidget(card)
 

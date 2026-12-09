@@ -20,7 +20,8 @@ LPCWSTR JiyuTrainerHostPassword();
 long JiyuTrainerHostStudentPid();
 void JiyuTrainerStopHostWorker();
 void JiyuTrainerDestroyHost();
-void JiyuTrainerSetNotifyWindow(HWND window);
+typedef void(__stdcall* HostNotifyCallback)(const wchar_t* text);
+void JiyuTrainerSetNotifyCallback(HostNotifyCallback callback);
 
 const wchar_t* __stdcall JiyuTrainerVersion(void)
 {
@@ -157,9 +158,10 @@ int __stdcall JiyuClassroomWatch(void)
     JiyuTrainerHostCall(WM_APP + 2, 0, 0);
     return JiyuClassroomRunning();
 }
-int __stdcall JiyuClassroomSetNotifyWindow(unsigned long long window)
+int __stdcall JiyuClassroomSetNotifyCallback(void* callback)
 {
-    JiyuTrainerSetNotifyWindow(reinterpret_cast<HWND>(window));
+    JiyuTrainerSetNotifyCallback(
+        reinterpret_cast<HostNotifyCallback>(callback));
     return 1;
 }
 int __stdcall JiyuClassroomSetInterval(int ms)

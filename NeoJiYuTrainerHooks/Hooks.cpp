@@ -4183,20 +4183,8 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)
         g_current_pid = GetCurrentProcessId();
         DisableThreadLibraryCalls(module);
         // 与上游 dllmain.cpp 的 VLoad 一致：加载后立即安装；宿主和 Python
-        // 都可能负责注入，Install 本身是幂等的。放到独立线程里执行，避免
-        // 在加载器锁内创建窗口/钩子。
-        HANDLE install = CreateThread(
-            nullptr, 0,
-            [](LPVOID) -> DWORD
-            {
-                JiyuGuardInstall();
-                return 0;
-            },
-            nullptr, 0, nullptr);
-        if (install != nullptr)
-        {
-            CloseHandle(install);
-        }
+        // 都可能负责注入，Install 本身是幂等的。
+        JiyuGuardInstall();
     }
     else if (reason == DLL_PROCESS_DETACH)
     {

@@ -4,6 +4,7 @@
 所以这里只验证参数编组与返回值转换。
 """
 
+import ctypes
 import unittest
 from unittest.mock import patch
 
@@ -33,7 +34,7 @@ _EXPORTED_FUNCTIONS = {
     "JiyuClassroomRerun",
     "JiyuClassroomRunning",
     "JiyuClassroomSetInterval",
-    "JiyuClassroomSetNotifyWindow",
+    "JiyuClassroomSetNotifyCallback",
     "JiyuClassroomStart",
     "JiyuClassroomStop",
     "JiyuClassroomStudentPath",
@@ -172,9 +173,17 @@ class NativeTests(unittest.TestCase):
             ],
         )
 
-    def test_notify_window_is_forwarded(self):
-        self.assertTrue(Native.set_notify_window(12345))
-        self.assertEqual(self.library.calls, [("JiyuClassroomSetNotifyWindow", 12345)])
+    def test_notify_callback_is_forwarded(self):
+        callback = Native.NOTIFY_CALLBACK(lambda text: None)
+        address = ctypes.cast(callback, ctypes.c_void_p).value
+        self.assertTrue(Native.set_notify_callback(callback))
+        self.assertEqual(
+            self.library.calls, [("JiyuClassroomSetNotifyCallback", address)]
+        )
+        self.assertTrue(Native.set_notify_callback(None))
+        self.assertEqual(
+            self.library.calls[-1], ("JiyuClassroomSetNotifyCallback", None)
+        )
 
     def test_set_interval_clamps_negative_values(self):
         self.assertTrue(Native.set_interval(4000))

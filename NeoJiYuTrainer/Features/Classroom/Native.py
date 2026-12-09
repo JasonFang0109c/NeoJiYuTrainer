@@ -32,7 +32,7 @@ __all__ = [
     "rerun",
     "running",
     "set_hooker_path",
-    "set_notify_window",
+    "set_notify_callback",
     "set_student_path",
     "start",
     "stop",
@@ -104,8 +104,8 @@ def _declare(library) -> None:
     for name in ("JiyuClassroomWatch",):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = ctypes.c_int
-    library.JiyuClassroomSetNotifyWindow.argtypes = [ctypes.c_ulonglong]
-    library.JiyuClassroomSetNotifyWindow.restype = ctypes.c_int
+    library.JiyuClassroomSetNotifyCallback.argtypes = [ctypes.c_void_p]
+    library.JiyuClassroomSetNotifyCallback.restype = ctypes.c_int
 
 
 def _load():
@@ -289,12 +289,18 @@ def watch(data_dir=None, hooker=None) -> bool:
     return bool(library.JiyuClassroomWatch())
 
 
-def set_notify_window(window) -> bool:
-    """把主窗口句柄交给宿主，用于黑屏提示与右键菜单“帮助”通知。"""
+NOTIFY_CALLBACK = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)(
+    None, ctypes.c_wchar_p
+)
+
+
+def set_notify_callback(callback) -> bool:
+    """把宿主通知回调交给原生层；None 表示注销。"""
     library = _load()
-    if library is None or not window:
+    if library is None:
         return False
-    return bool(library.JiyuClassroomSetNotifyWindow(int(window)))
+    address = ctypes.cast(callback, ctypes.c_void_p).value if callback else None
+    return bool(library.JiyuClassroomSetNotifyCallback(address))
 
 
 def set_interval(milliseconds: int) -> bool:

@@ -20,28 +20,22 @@ static HANDLE g_hostThread = nullptr;
 static TrainerWorkerInternal* g_hostWorker = nullptr;
 static WCHAR g_hostPassword[512] = {0};
 static volatile LONG g_hostPid = 0;
-static HWND g_notifyWindow = nullptr;
-static const UINT kNotifyMessage = 0x4E4A; // 'NJ'
+typedef void(__stdcall* HostNotifyCallback)(const wchar_t* text);
+static HostNotifyCallback g_notifyCallback = nullptr;
 
-static void NotifyPython(const wchar_t* text)
+static void NotifyHost(const wchar_t* text)
 {
-    if (g_notifyWindow == nullptr || !IsWindow(g_notifyWindow) || text == nullptr)
+    // 与上游 MainWindow::OnResolveBlackScreenWindow / OnAllowGbTop 一样，
+    // 直接在宿主进程内回调界面，不再绕 WM_COPYDATA。
+    if (g_notifyCallback != nullptr && text != nullptr)
     {
-        return;
+        g_notifyCallback(text);
     }
-    COPYDATASTRUCT data = {};
-    data.dwData = kNotifyMessage;
-    data.cbData =
-        static_cast<DWORD>(sizeof(wchar_t) * (wcslen(text) + 1));
-    data.lpData = const_cast<wchar_t*>(text);
-    SendMessageTimeoutW(g_notifyWindow, WM_COPYDATA, (WPARAM)g_hostWindow,
-                        (LPARAM)&data, SMTO_ABORTIFHUNG | SMTO_NORMAL, 1000,
-                        nullptr);
 }
 
-void JiyuTrainerSetNotifyWindow(HWND window)
+void JiyuTrainerSetNotifyCallback(HostNotifyCallback callback)
 {
-    g_notifyWindow = window;
+    g_notifyCallback = callback;
 }
 
 class JiyuHostCallback : public TrainerWorkerCallback
@@ -63,12 +57,12 @@ public:
         {
             currentApp->GetSettings()->SetSettingBool(L"AllowGbTop", true);
         }
-        NotifyPython(L"allow_top");
+        NotifyHost(L"allow_top");
     }
     void OnResolveBlackScreenWindow() override
     {
         // 对应上游 MainWindow::OnResolveBlackScreenWindow 的快速提示。
-        NotifyPython(L"black");
+        NotifyHost(L"black");
     }
     HWND GetMainHWND() override
     {

@@ -7,12 +7,11 @@
 import ctypes
 import threading
 import time
-from ctypes import wintypes
 from functools import partial
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QTimer
+from PySide6.QtCore import Q_ARG, QMetaObject, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication, QCheckBox
+from PySide6.QtWidgets import QCheckBox
 
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.System.Windows.Guard as guard
@@ -30,50 +29,6 @@ CATEGORY = "课堂助手"
 # 心跳检查节奏与判定阈值：DLL 每 6666 毫秒加一，连续三个周期没有变化即失联。
 HEARTBEAT_CHECK_MS = 3000
 HEARTBEAT_STALE_SECONDS = guard.HEARTBEAT_INTERVAL_MS * 3 // 1000
-
-WM_COPYDATA = 0x004A
-HOST_NOTIFY_MAGIC = 0x4E4A
-
-
-class _CopyData(ctypes.Structure):
-    """WM_COPYDATA 的载荷头。"""
-
-    _fields_ = [
-        ("dwData", ctypes.c_size_t),
-        ("cbData", wintypes.DWORD),
-        ("lpData", ctypes.c_void_p),
-    ]
-
-
-class _HostNoticeFilter(QAbstractNativeEventFilter):
-    """接收宿主直接发到主窗口的 WM_COPYDATA 通知。"""
-
-    def __init__(self, service):
-        super().__init__()
-        self.service = service
-
-    def nativeEventFilter(self, event_type, message):
-        try:
-            if bytes(event_type) not in (
-                b"windows_generic_MSG",
-                b"windows_dispatcher_MSG",
-            ):
-                return False, 0
-            msg = wintypes.MSG.from_address(int(message))
-            if msg.message != WM_COPYDATA or not msg.lParam:
-                return False, 0
-            data = ctypes.cast(msg.lParam, ctypes.POINTER(_CopyData)).contents
-            if data.dwData != HOST_NOTIFY_MAGIC or not data.lpData:
-                return False, 0
-            length = max(0, int(data.cbData) // ctypes.sizeof(ctypes.c_wchar))
-            text = ctypes.wstring_at(data.lpData, length).split("\0", 1)[0]
-            if text:
-                QTimer.singleShot(
-                    0, lambda value=text: self.service._host_notice(value)
-                )
-        except ValueError, OSError:
-            pass
-        return False, 0
 
 
 def _fake_full_task(data_dir, report=None):
@@ -158,7 +113,7 @@ class ClassroomService:
         self._heartbeat_timer = QTimer(window)
         self._heartbeat_timer.setInterval(HEARTBEAT_CHECK_MS)
         self._heartbeat_timer.timeout.connect(self._check_heartbeat)
-        self._notice_filter = None
+        self._notice_callback = None
 
     # ---- 装配 -------------------------------------------------------------
 
@@ -180,16 +135,13 @@ class ClassroomService:
             page.guardRequested.connect(self.apply_guard)
             page.guardStopRequested.connect(self.stop_guard)
             page.guardCancelRequested.connect(self.cancel_guard_action)
-        # 宿主通过 WM_COPYDATA 直接通知主窗口；先装过滤器，避免错过启动后
-        # 第一次 32 位注入请求或黑屏提示。
-        self._notice_filter = _HostNoticeFilter(self)
-        application = QApplication.instance()
-        if application is not None:
-            application.installNativeEventFilter(self._notice_filter)
+        # 与上游一样由宿主直接回调界面：注册一个进程内 C 回调，回调线程里
+        # 通过队列信号切回 Qt 主线程。
+        self._notice_callback = classroom.Native.NOTIFY_CALLBACK(self._on_host_notify)
+        classroom.Native.set_notify_callback(self._notice_callback)
         # 上游主程序启动时就运行窗口修复定时器；这里同步改成程序启动即常驻，
         # 宿主会在 2 秒探测后自动注入 64 位学生端。
         self._start_classroom_host()
-        classroom.Native.set_notify_window(int(self.window.winId()))
 
     def stop(self):
         """窗口关闭前停掉定时器，避免回调打到已销毁的页面。
@@ -201,12 +153,9 @@ class ClassroomService:
         self._quit = True
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
-        if self._notice_filter is not None:
-            application = QApplication.instance()
-            if application is not None:
-                application.removeNativeEventFilter(self._notice_filter)
-            self._notice_filter = None
-        classroom.Native.set_notify_window(0)
+        if self._notice_callback is not None:
+            classroom.Native.set_notify_callback(None)
+            self._notice_callback = None
         if self._guard_sessions or self._guard is not None:
             sessions = self._guard_sessions or [self._guard]
             try:
@@ -594,6 +543,17 @@ class ClassroomService:
             "注入端心跳停止",
             "连续 %d 秒没有收到心跳；失联处理由注入端按上游流程执行"
             % HEARTBEAT_STALE_SECONDS,
+        )
+
+    def _on_host_notify(self, text):
+        """宿主线程回调：把文本排队到 Qt 主线程处理。"""
+        if self._quit:
+            return
+        QMetaObject.invokeMethod(
+            self.window,
+            "_deliver_host_notice",
+            Qt.QueuedConnection,
+            Q_ARG(str, str(text)),
         )
 
     def _host_notice(self, text):
