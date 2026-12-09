@@ -3525,16 +3525,19 @@ namespace
     }
 
     uint64_t g_hooked = 0;
+    uint64_t g_hook_failed = 0;
 
     bool HookOne(PVOID* target, PVOID hook, uint64_t bit)
     {
         if (*target == nullptr)
         {
-            return false;
+            g_hook_failed |= bit;
+            return true;
         }
         if (!Mhook_SetHook(target, hook))
         {
-            return false;
+            g_hook_failed |= bit;
+            return true;
         }
         g_hooked |= bit;
         return true;
@@ -3542,6 +3545,8 @@ namespace
 
     bool HookAll()
     {
+        g_hooked = 0;
+        g_hook_failed = 0;
         TrueGetDesktopWindow = reinterpret_cast<GetDesktopWindowFn>(
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDesktopWindow"));
         TrueGetWindowDC = reinterpret_cast<GetWindowDCFn>(
@@ -3654,7 +3659,13 @@ namespace
             ok = HookOne(reinterpret_cast<PVOID*>(&TrueExitWindowsEx),
                          reinterpret_cast<PVOID>(HookExitWindowsEx), 1ull << 28) &&
                  ok;
-            return ok;
+            if (g_hook_failed != 0)
+            {
+                wchar_t text[64] = {};
+                swprintf_s(text, L"部分钩子安装失败：0x%llX", g_hook_failed);
+                GuardLog(text);
+            }
+            return g_hooked != 0;
         }
         ok = HookOne(reinterpret_cast<PVOID*>(&TrueGetDesktopWindow),
                      reinterpret_cast<PVOID>(HookGetDesktopWindow), 1ull << 0) &&
@@ -3775,7 +3786,13 @@ namespace
                     reinterpret_cast<PVOID>(HookFilterConnectCommunicationPort),
                     1ull << 36);
         }
-        return ok;
+        if (g_hook_failed != 0)
+        {
+            wchar_t text[64] = {};
+            swprintf_s(text, L"部分钩子安装失败：0x%llX", g_hook_failed);
+            GuardLog(text);
+        }
+        return g_hooked != 0;
     }
 
     void UnhookAll()
