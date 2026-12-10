@@ -20,6 +20,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QSystemTrayIcon
 from qfluentwidgets import (
     FluentWindow,
+    PrimaryPushButton,
     PushButton,
 )
 
@@ -894,28 +895,39 @@ class MainWindow(FluentWindow):
     def _ask_student_exit_choice(self):
         """极域正在运行时询问退出方式，返回 ``kill``/``detach``/``cancel``。
 
-        对应上游退出提示的三条分支：杀死极域退出、分离极域退出（只卸掉注入的
-        钩子，保留学生端进程）、取消。第三个按钮在组件库对话框里没有位置，
-        这里往按钮行前面插一个普通按钮。
+        文案、按钮顺序与主次样式对齐上游退出提示：杀死极域退出、分离极域
+        退出(不推荐)、取消；取消是默认按钮，避免误按回车结束学生端。
         """
         dialog = self._dialog(
-            "退出 NeoJiYuTrainer",
-            "极域正在运行，您是否还要退出？\n"
-            "杀死极域退出：结束本机学生端进程，退出更彻底。\n"
-            "分离极域退出（不推荐）：只卸载课堂防护，学生端继续运行。",
-            "杀死极域退出",
+            "极域正在运行，您是否还要退出？",
+            "当前正在控制极域，退出软件会非常不安全。\n"
+            "你可以选择强制分离极域，但会导致极域脱离控制(不推荐)；"
+            "也可以选择退出本软件，并杀死极域。",
         )
-        detach = PushButton("分离极域退出（不推荐）", dialog)
-        dialog.buttonLayout.insertWidget(0, detach)
+        # 上游是窗口内提示，只有一行标题；这里隐藏重复的窗口标题，
+        # 让正文与上游的标题/说明保持一致。
+        dialog.setTitleBarVisible(False)
+        # 组件库自带的确认/取消按钮顺序与主次样式和上游相反，隐藏后按
+        # 上游的“杀死、分离、取消”重新排一行。
+        dialog.buttonLayout.removeWidget(dialog.yesButton)
+        dialog.buttonLayout.removeWidget(dialog.cancelButton)
+        dialog.yesButton.hide()
+        dialog.cancelButton.hide()
+        kill = PushButton("杀死极域退出", dialog)
+        detach = PushButton("分离极域退出(不推荐)", dialog)
+        cancel = PrimaryPushButton("取消", dialog)
+        for index, button in enumerate((kill, detach, cancel)):
+            dialog.buttonLayout.insertWidget(index, button, 1)
         choice = {"value": "cancel"}
 
         def choose(value):
             choice["value"] = value
             dialog.accept()
 
+        kill.clicked.connect(lambda: choose("kill"))
         detach.clicked.connect(lambda: choose("detach"))
-        dialog.yesButton.clicked.disconnect()
-        dialog.yesButton.clicked.connect(lambda: choose("kill"))
+        cancel.clicked.connect(lambda: choose("cancel"))
+        cancel.setFocus()
         try:
             if not dialog.exec():
                 choice["value"] = "cancel"
