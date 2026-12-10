@@ -340,6 +340,11 @@ long JiyuTrainerHostStudentPid()
     return (long)g_hostPid;
 }
 
+bool JiyuTrainerHostControlled()
+{
+    return g_hostWorker != nullptr && g_hostWorker->Controlled();
+}
+
 void JiyuTrainerStopHostWorker()
 {
     // 宿主可能也向学生端注入过 Hook DLL；退出前卸载，避免应用关闭后

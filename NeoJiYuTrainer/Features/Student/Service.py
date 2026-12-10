@@ -355,7 +355,7 @@ def _terminate(entry, report=None, allow_blast=True, allow_driver=True):
     creation = entry.get("creation")
     # 课堂防护已启用时优先走宿主的上游结束链：受控状态发 ss2:0 让注入端
     # 自行 ExitProcess，否则 NtTerminateProcess，再失败才落到本项目回退。
-    if allow_blast and _native_kill_entry(entry):
+    if allow_blast and _native_kill_entry(entry) and _wait_gone(pid, 2.0, creation):
         return {
             "pid": pid,
             "code": 0,
@@ -364,6 +364,8 @@ def _terminate(entry, report=None, allow_blast=True, allow_driver=True):
             "forced": True,
             "gone": True,
         }
+    # 注入端没有按预期退出时继续走下面的回退；宿主返回成功只代表指令
+    # 已送达，不能据此认定进程真的消失。
     close_main_windows(pid)
     if _wait_gone(pid, GRACEFUL_TIMEOUT, creation):
         return {

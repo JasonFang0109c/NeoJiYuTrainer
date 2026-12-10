@@ -636,10 +636,10 @@ class ClassroomService:
     def detach_guard(self):
         """只卸掉注入的课堂防护，保留学生端进程（退出前的“分离极域”）。"""
         sessions = self._guard_sessions or ([self._guard] if self._guard else [])
-        if not sessions:
-            return False
         try:
-            classroom.stop_guard(sessions)
+            if sessions:
+                classroom.stop_guard(sessions)
+            # 宿主自动注入时没有 Python 会话，也要让宿主释放它持有的引用。
             classroom.Native.unload_virus()
         except Exception as error:
             self.window.logs.warning(CATEGORY, "分离极域失败", str(error))

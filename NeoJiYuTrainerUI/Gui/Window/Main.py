@@ -24,6 +24,7 @@ from qfluentwidgets import (
     PushButton,
 )
 
+from NeoJiYuTrainer.Features.Classroom import Native as classroom_native
 from NeoJiYuTrainer.Features.Classroom.Data import DEFAULT_GUARD_FLAGS
 from NeoJiYuTrainer.Features.Classroom.Service import load_options, student_pid
 from NeoJiYuTrainer.Features.Logs.Data import (
@@ -225,8 +226,6 @@ class MainWindow(FluentWindow):
         # 退出三分支的选择只问一次：取消后再次关闭时重新询问。
         self._exit_student_choice = None
         # 页面没打开过时列表可能为空，退出前先异步探测一次学生端。
-        self._exit_probe_pending = False
-        self._exit_probe_done = False
         # 学生端处理推迟到所有“稍后重试关闭”的检查之后，避免半清理状态。
         self._pending_exit_student_action = None
         self.tray_icon = None
@@ -1313,6 +1312,25 @@ class MainWindow(FluentWindow):
             "应用", "设备备注已更新", "当前备注数：%d" % len(self.alias_store.items())
         )
 
+    def _student_controlled(self):
+        """对应上游 ``currentControlled``：防护是否已经控制住学生端。"""
+        return bool(
+            self._classroom_service.guard_active or classroom_native.controlled()
+        )
+
+    def _run_pending_exit_student_action(self):
+        """执行退出前选择的学生端处理；已经执行过时直接返回。"""
+        action = self._pending_exit_student_action
+        if action is None:
+            return
+        self._pending_exit_student_action = None
+        if action == "kill":
+            self.logs.info("应用", "退出前结束学生端", "按用户选择杀死极域")
+            self._student_service.kill_before_exit()
+        elif action == "detach":
+            self.logs.info("应用", "退出前分离极域", "按用户选择只卸载课堂防护")
+            self._classroom_service.detach_guard()
+
     def closeEvent(self, event):
         """按关闭行为决定隐藏到托盘还是退出；有任务时先取消再退出。"""
         # 隐藏到托盘的分支会提前 return，所以几何必须在函数开头就写盘。
@@ -1338,36 +1356,27 @@ class MainWindow(FluentWindow):
             event.ignore()
             return
 
-        if (
-            not self._quit_requested
-            and not self._exit_student_choice
-            and not self.pages["studentproc"].processes
-            and not self._exit_probe_done
-        ):
-            # 学生端页可能从未打开，页面列表为空不代表本机没有学生端；
-            # 退出前在后台探测一次，结束后重新走关闭流程。
-            self._exit_probe_done = True
-            self._exit_probe_pending = True
-            if self._student_probe_thread is None:
-                self._probe_student_processes("exit")
-            event.ignore()
-            return
-
-        if not self._exit_student_choice and self.pages["studentproc"].processes:
+        if not self._exit_student_choice and self._student_controlled():
             self._first_close_dialog_open = True
             self._exit_student_choice = self._ask_student_exit_choice()
             if self._exit_student_choice == "cancel":
                 # 取消后把选择清空，下次关闭窗口时重新询问。
                 self._exit_student_choice = None
-                self._exit_probe_done = False
                 event.ignore()
                 return
-            # 结束学生端/卸载防护会改系统状态，推迟到所有可等待检查之后，
-            # 避免扫描或查询线程让关闭延后时窗口停在半清理状态。
             if self._exit_student_choice == "kill":
                 self._pending_exit_student_action = "kill"
             else:
                 self._pending_exit_student_action = "detach"
+            # 上游在选择后立即执行；本机没有后台工作时也立刻做，有任务时
+            # 仍等收尾，避免扫描或查询线程让窗口停在半清理状态。
+            if (
+                (self.thread is None or not self.thread.isRunning())
+                and not self._debug_service.busy()
+                and self._driver_worker is None
+                and self._student_probe_thread is None
+            ):
+                self._run_pending_exit_student_action()
         self._quit_requested = True
         self.close_after_task = True
         if self._debug_service.busy():
@@ -1416,13 +1425,7 @@ class MainWindow(FluentWindow):
             # 探针很快结束；finished 处理会重新触发关闭。
             event.ignore()
             return
-        if self._pending_exit_student_action == "kill":
-            self.logs.info("应用", "退出前结束学生端", "按用户选择杀死极域")
-            self._student_service.kill_before_exit()
-        elif self._pending_exit_student_action == "detach":
-            self.logs.info("应用", "退出前分离极域", "按用户选择只卸载课堂防护")
-            self._classroom_service.detach_guard()
-        self._pending_exit_student_action = None
+        self._run_pending_exit_student_action()
         self._studentproc_timer.stop()
         self._hotkeys.shutdown()
         if self._driver_session is not None:

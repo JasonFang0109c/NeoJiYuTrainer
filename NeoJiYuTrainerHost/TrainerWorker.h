@@ -82,6 +82,11 @@ public:
     {
         return _Running;
     }
+    // 对应上游 currentControlled：注入端回报成功或界面登记过受控 PID。
+    bool Controlled()
+    {
+        return _StudentMainControlled;
+    }
     void* RunOperation(TrainerWorkerOp op);
 
     void SetUpdateInfoCallback(TrainerWorkerCallback* callback);

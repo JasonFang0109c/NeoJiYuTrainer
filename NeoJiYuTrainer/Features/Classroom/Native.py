@@ -22,6 +22,7 @@ __all__ = [
     "attach",
     "available",
     "close",
+    "controlled",
     "detach",
     "host_init",
     "kill",
@@ -66,6 +67,7 @@ def _declare(library) -> None:
 
     for name in (
         "JiyuClassroomStart",
+        "JiyuClassroomControlled",
         "JiyuClassroomAttach",
         "JiyuClassroomAnnounce",
         "JiyuClassroomReloadSettings",
@@ -196,6 +198,14 @@ def host_init(data_dir=None, hooker=None) -> bool:
             str(Path(hooker)) if hooker else None,
         )
     )
+
+
+def controlled() -> bool:
+    """宿主是否已经控制学生端，对应上游 ``currentControlled``。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomControlled())
 
 
 def attach(pid: int) -> bool:

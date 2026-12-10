@@ -508,6 +508,9 @@ void TrainerWorkerInternal::RunResetPid()
             if (InstallVirus())
             {
                 _VirusInstalled = true;
+                // 注入成功即视为已控制。注入由宿主界面线程同步等待，注入端
+                // 发出的 hkb:succ 会因宿主正忙而超时丢失，不能只依赖它。
+                _StudentMainControlled = true;
                 _NextLoopGetCkStat = true;
 
                 currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
