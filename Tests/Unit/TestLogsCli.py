@@ -82,7 +82,7 @@ class LogsCliTests(unittest.TestCase):
     def test_clear_requires_yes_and_empties_file(self):
         backups = [
             Path(self.directory.name) / ("Runtime-old%d.log" % index)
-            for index in range(1, 4)
+            for index in range(1, 6)
         ]
         for backup in backups:
             backup.write_text(

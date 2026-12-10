@@ -6,9 +6,9 @@
 
 from pathlib import Path
 
-# 5 MB 足够放几十万行普通记录；保留 3 份备份，约 20 MB 上限。
+# 5 MB 足够放几十万行普通记录；保留 5 份备份，约 25 MB 上限。
 LOG_MAX_BYTES = 5 * 1024 * 1024
-LOG_BACKUP_COUNT = 3
+LOG_BACKUP_COUNT = 5
 
 
 def backup_path(path, index=1):

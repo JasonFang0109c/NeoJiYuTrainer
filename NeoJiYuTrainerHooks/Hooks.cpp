@@ -1579,8 +1579,8 @@ namespace
                L".log";
     }
 
-    // 备份从新到旧命名为 -old1.log、-old2.log、-old3.log，只保留 3 份。
-    const int kGuardLogBackupCount = 3;
+    // 备份从新到旧命名为 -old1.log 到 -old5.log，只保留 5 份。
+    const int kGuardLogBackupCount = 5;
 
     std::wstring GuardLogBackupPath(int index)
     {
