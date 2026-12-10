@@ -83,16 +83,12 @@ void TrainerWorkerInternal::InitSettings()
     setAllowGbTop = settings->GetSettingBool(L"AllowGbTop", false);
     setAllowMonitor = settings->GetSettingBool(L"AllowMonitor", true);
     setAllowControl = settings->GetSettingBool(L"AllowControl", false);
-    setProhibitCloseWindow =
-        settings->GetSettingBool(L"ProhibitCloseWindow", true);
-    setProhibitKillProcess =
-        settings->GetSettingBool(L"ProhibitKillProcess", true);
-    setDoNotShowVirusWindow =
-        settings->GetSettingBool(L"DoNotShowVirusWindow", true);
+    setProhibitCloseWindow = settings->GetSettingBool(L"ProhibitCloseWindow", true);
+    setProhibitKillProcess = settings->GetSettingBool(L"ProhibitKillProcess", true);
+    setDoNotShowVirusWindow = settings->GetSettingBool(L"DoNotShowVirusWindow", true);
     setAllowAllRunOp = settings->GetSettingBool(L"AllowAllRunOp", false);
     setBandAllRunOp = settings->GetSettingBool(L"BandAllRunOp", true);
-    setForceDisableWatchDog =
-        settings->GetSettingBool(L"ForceDisableWatchDog", false);
+    setForceDisableWatchDog = settings->GetSettingBool(L"ForceDisableWatchDog", false);
     setAutoForceKill = settings->GetSettingBool(L"AutoForceKill", false);
     // 与上游 InitSettings 一致：间隔只在 1–10 秒之间有效，默认 3.1 秒；
     // 黑屏窗口没有开关，发现后总是隐藏。
@@ -393,9 +389,27 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
     {
         WCHAR s[300];
         swprintf_s(s, L"hk:path:%s", currentApp->GetFullPath());
-        MsgCenterSendToVirus(s, hWndMain);
-        swprintf_s(s, L"hk:inipath:%s", currentApp->GetPartFullPath(PART_INI));
-        MsgCenterSendToVirus(s, hWndMain);
+        // 状态窗由注入端的独立线程创建，注入返回时可能还没出现；等窗口
+        // 就绪再发，否则日志目录送不到，Guard 日志只会留在内存里。
+        bool sent = false;
+        for (int attempt = 0; attempt < 100; ++attempt)
+        {
+            if (MsgCenterSendToVirus(s, hWndMain))
+            {
+                sent = true;
+                break;
+            }
+            Sleep(10);
+        }
+        if (sent)
+        {
+            swprintf_s(s, L"hk:inipath:%s", currentApp->GetPartFullPath(PART_INI));
+            MsgCenterSendToVirus(s, hWndMain);
+        }
+        else
+        {
+            currentLogger->LogWarn(L"注入端状态窗未就绪，日志目录未送达");
+        }
         break;
     }
     case TrainerWorkerOpForceUnLoadVirus:
@@ -499,8 +513,7 @@ void TrainerWorkerInternal::RunResetPid()
                 currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
             }
             else
-                currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败",
-                                        newPid);
+                currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败", newPid);
 
             currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
 
@@ -924,20 +937,19 @@ void TrainerWorkerInternal::UpdateState()
 
 static HANDLE CreateHostPolicy(DWORD pid, bool allowMonitor, bool allowControl,
                                bool prohibitClose, bool prohibitKill,
-                               bool doNotShowWindow, bool allowAllRun,
-                               bool bandAllRun, bool disableWatchDog,
-                               bool autoForceKill)
+                               bool doNotShowWindow, bool allowAllRun, bool bandAllRun,
+                               bool disableWatchDog, bool autoForceKill)
 {
     wchar_t name[64] = {};
     swprintf_s(name, L"Local\\JiyuGuardPolicy_%lu", pid);
-    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr,
-                                        PAGE_READWRITE, 0, 16, name);
+    HANDLE mapping =
+        CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 16, name);
     if (mapping == nullptr)
     {
         return nullptr;
     }
-    auto* policy = static_cast<DWORD*>(
-        MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 16));
+    auto* policy =
+        static_cast<DWORD*>(MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 16));
     if (policy == nullptr)
     {
         CloseHandle(mapping);
@@ -1029,6 +1041,69 @@ static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
     return true;
 }
 
+static bool IsWow64Target(DWORD pid)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (process == nullptr)
+    {
+        return false;
+    }
+    BOOL wow64 = FALSE;
+    IsWow64Process(process, &wow64);
+    CloseHandle(process);
+    return wow64 != FALSE;
+}
+
+static bool RunUnload32(DWORD pid, LPCWSTR moduleName)
+{
+    // 与注入共用同一个 32 位注入器：只有同位数进程里的 FreeLibrary 地址
+    // 才能在 32 位目标里执行，x64 宿主的地址会被目标拒绝。
+    const std::wstring directory =
+        DirectoryOf(currentApp->GetPartFullPath(PART_HOOKER));
+    if (directory.empty())
+    {
+        currentLogger->LogError(L"32 位卸载失败：Hook DLL 路径无效");
+        return false;
+    }
+    const std::wstring helper = directory + L"\\NeoJiYuTrainerInject32.exe";
+    if (GetFileAttributesW(helper.c_str()) == INVALID_FILE_ATTRIBUTES)
+    {
+        currentLogger->LogError(L"32 位卸载失败：缺少 NeoJiYuTrainerInject32.exe");
+        return false;
+    }
+    std::wstring command = L"\"";
+    command += helper;
+    command += L"\" --unload ";
+    command += std::to_wstring(pid);
+    command += L" \"";
+    command += moduleName;
+    command += L"\"";
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process = {};
+    if (!CreateProcessW(helper.c_str(), &command[0], nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+    {
+        currentLogger->LogError2(L"32 位卸载失败：启动卸载器错误 %d", GetLastError());
+        return false;
+    }
+    const DWORD waited = WaitForSingleObject(process.hProcess, 20000);
+    DWORD exit_code = 1;
+    if (waited == WAIT_OBJECT_0)
+    {
+        GetExitCodeProcess(process.hProcess, &exit_code);
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    if (waited != WAIT_OBJECT_0 || exit_code != 0)
+    {
+        currentLogger->LogError2(L"32 位卸载器未能释放 %s（退出码 %lu）", moduleName,
+                                 exit_code);
+        return false;
+    }
+    return true;
+}
+
 bool TrainerWorkerInternal::InstallVirus()
 {
     if (_policyMapping != nullptr)
@@ -1037,10 +1112,9 @@ bool TrainerWorkerInternal::InstallVirus()
         _policyMapping = nullptr;
     }
     _policyMapping = CreateHostPolicy(
-        _StudentMainPid, setAllowMonitor, setAllowControl,
-        setProhibitCloseWindow, setProhibitKillProcess, setDoNotShowVirusWindow,
-        setAllowAllRunOp, setBandAllRunOp, setForceDisableWatchDog,
-        setAutoForceKill);
+        _StudentMainPid, setAllowMonitor, setAllowControl, setProhibitCloseWindow,
+        setProhibitKillProcess, setDoNotShowVirusWindow, setAllowAllRunOp,
+        setBandAllRunOp, setForceDisableWatchDog, setAutoForceKill);
     HANDLE probe =
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, _StudentMainPid);
     if (probe != nullptr)
@@ -1051,12 +1125,24 @@ bool TrainerWorkerInternal::InstallVirus()
         if (wow64)
         {
             // 与上游“对应位数宿主注入”一致：交给 32 位注入器执行。
-            return RunInject32(_StudentMainPid,
-                               currentApp->GetPartFullPath(PART_HOOKER));
+            const bool injected =
+                RunInject32(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER));
+            if (injected)
+            {
+                // 注入完成后把主程序路径和 INI 路径发给 DLL，DLL 据此把
+                // Guard 日志写到与界面相同的 Data/Log。
+                RunOperation(TrainerWorkerOp1);
+            }
+            return injected;
         }
     }
-    return InjectDll(_StudentMainPid,
-                     currentApp->GetPartFullPath(PART_HOOKER)) != FALSE;
+    const bool injected =
+        InjectDll(_StudentMainPid, currentApp->GetPartFullPath(PART_HOOKER)) != FALSE;
+    if (injected)
+    {
+        RunOperation(TrainerWorkerOp1);
+    }
+    return injected;
 }
 bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
 {
@@ -1164,8 +1250,85 @@ static DWORD_PTR FindRemoteModuleBase(DWORD pid, LPCWSTR moduleName)
     return result;
 }
 
+static HWND FindGuardWindowForProcess(DWORD pid)
+{
+    HWND window = FindWindowW(nullptr, L"NeoJiYuTrainer Guard Window");
+    if (window == nullptr)
+    {
+        return nullptr;
+    }
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    return owner == pid ? window : nullptr;
+}
+
+bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid)
+{
+    HWND window = FindGuardWindowForProcess(pid);
+    if (window == nullptr)
+    {
+        // 没有状态窗说明没有需要清理的实例（或安装失败已回滚）。
+        return true;
+    }
+    const DWORD guard_thread_id = GetWindowThreadProcessId(window, nullptr);
+    HANDLE guard_thread = guard_thread_id != 0
+                              ? OpenThread(SYNCHRONIZE, FALSE, guard_thread_id)
+                              : nullptr;
+    if (guard_thread == nullptr)
+    {
+        currentLogger->LogError(L"无法打开注入端状态窗线程，保留 DLL");
+        return false;
+    }
+    // 先让注入端在自己的线程里完成清理，再由调用方释放模块；这样
+    // DLL_PROCESS_DETACH 不在加载锁下等待工作线程。确认用命名事件，
+    // 宿主等待时处理不了窗口消息，用 WM_COPYDATA 回执会互相等。
+    wchar_t name[80] = {};
+    swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", pid);
+    HANDLE done = CreateEventW(nullptr, FALSE, FALSE, name);
+    if (done == nullptr)
+    {
+        CloseHandle(guard_thread);
+        currentLogger->LogError(L"创建卸载确认事件失败");
+        return false;
+    }
+    ResetEvent(done);
+    MsgCenterSendToVirus(L"hk:ckend", hWndMain);
+    const DWORD waited = WaitForSingleObject(done, 12000);
+    CloseHandle(done);
+    if (waited != WAIT_OBJECT_0)
+    {
+        CloseHandle(guard_thread);
+        currentLogger->LogError(L"注入端未确认卸载完成，保留 DLL 以免在加载锁下强卸");
+        return false;
+    }
+    // 等状态窗消失、状态窗线程真正退出，确保没有线程还在执行 DLL 里的代码。
+    for (int attempt = 0; attempt < 50 && FindGuardWindowForProcess(pid) != nullptr;
+         ++attempt)
+    {
+        Sleep(20);
+    }
+    const bool exited = WaitForSingleObject(guard_thread, 3000) == WAIT_OBJECT_0;
+    CloseHandle(guard_thread);
+    if (!exited)
+    {
+        currentLogger->LogError(L"注入端状态窗线程未退出，保留 DLL");
+        return false;
+    }
+    return true;
+}
+
 bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 {
+    if (!RequestVirusUninstall(pid))
+    {
+        return FALSE;
+    }
+    if (IsWow64Target(pid))
+    {
+        // 32 位目标里的 FreeLibrary 必须由同位数代码执行，x64 宿主直接
+        // CreateRemoteThread 会失败；交给注入器的卸载模式。
+        return RunUnload32(pid, L"GuardX86.dll");
+    }
     HANDLE hProcess;
     // 打开进程
     NTSTATUS ntStatus = MOpenProcessNt(pid, &hProcess);

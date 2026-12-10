@@ -62,6 +62,7 @@ from NeoJiYuTrainer.Shared.Paths import portable_data_dir, portable_log_path
 from NeoJiYuTrainer.System.Windows import Relaunch
 from NeoJiYuTrainer.System.Windows.DriverLoader import (
     DriverSession,
+    _is_admin,
     driver_policy_note,
     kernel_kill,
 )
@@ -545,6 +546,16 @@ class MainWindow(FluentWindow):
         """
         if self.advanced["disable_driver"] or not self.advanced["self_protect"]:
             self.logs.info("驱动", "高级配置已关闭驱动或自保护，跳过启动自保护")
+            return
+        if not _is_admin():
+            # 普通权限无法创建内核服务；不要每次启动都尝试 sc create 并留下
+            # “拒绝访问”的失败日志。用户仍可在设置页手动操作或提权后重启。
+            self.logs.info(
+                "驱动",
+                "普通权限，跳过启动自保护",
+                "需要管理员权限；可选驱动不影响课堂助手、防护与窗口修复",
+            )
+            self.pages["settings"].set_driver_status("需要管理员权限（可选）", False)
             return
         if self._driver_session is not None or self._driver_worker is not None:
             return

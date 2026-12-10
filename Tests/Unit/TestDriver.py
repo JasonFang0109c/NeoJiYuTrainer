@@ -11,6 +11,12 @@ from NeoJiYuTrainer.System.Windows import DriverLoader as driver
 
 
 class DriverProtocolTests(unittest.TestCase):
+    def setUp(self):
+        # 安装驱动需要管理员；协议与参数测试只验证 sc 调用，假造权限。
+        self.admin = patch.object(driver, "_is_admin", return_value=True)
+        self.admin.start()
+        self.addCleanup(self.admin.stop)
+
     def test_ctl_codes_match_windows_layout(self):
         # CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800..0x804, METHOD_BUFFERED,
         # FILE_ANY_ACCESS) 的完整结果，与 IoCtl.h 和已签名产物绑定。
@@ -103,6 +109,18 @@ class DriverProtocolTests(unittest.TestCase):
             run.call_args.kwargs.get("creationflags"),
             driver.subprocess.CREATE_NO_WINDOW,
         )
+
+    def test_install_rejects_non_admin_before_touching_service(self):
+        session = driver.DriverSession(Path("C:/driver.sys"))
+        with (
+            patch.object(driver, "_is_admin", return_value=False),
+            patch.object(session, "_ensure_driver_file") as ensure,
+            patch.object(session, "_run_sc") as run_sc,
+            self.assertRaises(OSError),
+        ):
+            session.install()
+        ensure.assert_not_called()
+        run_sc.assert_not_called()
 
     def test_install_creates_missing_service(self):
         install_path = Path("C:/ProgramData/NeoJiYuTrainer/Driver/JiYuGuardDriver.sys")

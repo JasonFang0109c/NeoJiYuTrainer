@@ -393,6 +393,10 @@ class DriverSession:
         旧版本把服务指向 PyInstaller 的临时解包目录，检测到路径不一致时重建
         服务，避免重启后服务起不来。
         """
+        if not _is_admin():
+            message = "需要管理员权限才能安装驱动，请右键以管理员身份运行本程序后重试"
+            runtime.warning("驱动", "驱动服务未安装", message)
+            raise OSError(message)
         target = self._ensure_driver_file()
         runtime.info("驱动", "安装并启动驱动服务", "文件：%s" % target)
         state = self.service_state()

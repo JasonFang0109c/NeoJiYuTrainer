@@ -4,7 +4,7 @@
 
 std::list<HWND> jiyuWnds;
 
-void MsgCenterSendToVirus(LPCWSTR buff, HWND form)
+bool MsgCenterSendToVirus(LPCWSTR buff, HWND form)
 {
     // 标题与 Guard DLL 状态窗口的 kGuardTitle 保持一致；上游叫
     // "JiYu Trainer Virus Window"，本项目改过名字，两边必须用同一个。
@@ -16,7 +16,9 @@ void MsgCenterSendToVirus(LPCWSTR buff, HWND form)
         copyData.cbData = sizeof(WCHAR) * (wcslen(buff) + 1);
         SendMessageTimeout(receiveWindow, WM_COPYDATA, (WPARAM)form, (LPARAM)&copyData,
                            SMTO_ABORTIFHUNG | SMTO_NORMAL, 500, 0);
+        return true;
     }
+    return false;
 }
 
 bool IsInIllegalWindows(HWND hWnd)

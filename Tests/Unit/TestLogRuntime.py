@@ -78,7 +78,7 @@ class RotationTests(unittest.TestCase):
             path.write_bytes(b"x" * (Rotation.LOG_MAX_BYTES + 1))
             self.assertTrue(Rotation.rotate_if_needed(path))
             self.assertFalse(path.exists())
-            self.assertTrue(Path(str(path) + ".1").exists())
+            self.assertTrue((Path(directory) / "Runtime-old1.log").exists())
 
     def test_keeps_small_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -86,6 +86,39 @@ class RotationTests(unittest.TestCase):
             path.write_text("small", encoding="utf-8")
             self.assertFalse(Rotation.rotate_if_needed(path))
             self.assertTrue(path.exists())
+
+    def test_backups_shift_and_keep_five(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Runtime.log"
+            path.write_text("current", encoding="utf-8")
+            names = ["one", "two", "three", "four", "five"]
+            for index, text in enumerate(names, start=1):
+                (Path(directory) / ("Runtime-old%d.log" % index)).write_text(
+                    text, encoding="utf-8"
+                )
+            self.assertTrue(Rotation.rotate_if_needed(path, force=True))
+            expected = ["current", *names[:4]]
+            for index, text in enumerate(expected, start=1):
+                self.assertEqual(
+                    (Path(directory) / ("Runtime-old%d.log" % index)).read_text(
+                        encoding="utf-8"
+                    ),
+                    text,
+                )
+            self.assertFalse((Path(directory) / "Runtime-old6.log").exists())
+
+    def test_backup_paths_are_newest_first(self):
+        paths = [path.name for path in Rotation.backup_paths(Path("Cli.log"))]
+        self.assertEqual(
+            paths,
+            [
+                "Cli-old1.log",
+                "Cli-old2.log",
+                "Cli-old3.log",
+                "Cli-old4.log",
+                "Cli-old5.log",
+            ],
+        )
 
 
 if __name__ == "__main__":
