@@ -508,9 +508,6 @@ void TrainerWorkerInternal::RunResetPid()
             if (InstallVirus())
             {
                 _VirusInstalled = true;
-                // 注入成功即视为已控制。注入由宿主界面线程同步等待，注入端
-                // 发出的 hkb:succ 会因宿主正忙而超时丢失，不能只依赖它。
-                _StudentMainControlled = true;
                 _NextLoopGetCkStat = true;
 
                 currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
@@ -995,6 +992,36 @@ static std::wstring DirectoryOf(LPCWSTR path)
     return slash == std::wstring::npos ? std::wstring() : text.substr(0, slash);
 }
 
+// 等注入线程/注入器结束时保持消息泵工作：注入端在主程序等待注入的同一
+// 时间窗口里用 SendMessageTimeout 发 hkb:succ，宿主不处理就会超时丢掉。
+// 这里只让 Windows 分发其它线程 SendMessage 过来的消息，不取本线程的
+// posted 消息，避免在注入中途重入定时器或关闭流程。
+static DWORD WaitWithSentMessages(HANDLE handle, DWORD timeout)
+{
+    const DWORD started = GetTickCount();
+    for (;;)
+    {
+        const DWORD elapsed = GetTickCount() - started;
+        if (elapsed >= timeout)
+        {
+            return WAIT_TIMEOUT;
+        }
+        const DWORD slice = timeout - elapsed;
+        const DWORD wait = MsgWaitForMultipleObjects(
+            1, &handle, FALSE, slice < 50 ? slice : 50, QS_SENDMESSAGE);
+        if (wait == WAIT_OBJECT_0)
+        {
+            return WAIT_OBJECT_0;
+        }
+        if (wait == WAIT_FAILED)
+        {
+            return WAIT_FAILED;
+        }
+        MSG message = {};
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
+    }
+}
+
 static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
 {
     const std::wstring directory = DirectoryOf(hookerPath);
@@ -1028,7 +1055,7 @@ static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
         currentLogger->LogError2(L"32 位注入失败：启动注入器错误 %d", GetLastError());
         return false;
     }
-    const DWORD waited = WaitForSingleObject(process.hProcess, 15000);
+    const DWORD waited = WaitWithSentMessages(process.hProcess, 15000);
     DWORD exit_code = 1;
     if (waited == WAIT_OBJECT_0)
     {
@@ -1202,7 +1229,7 @@ bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
     }
 
     // 等远程 LoadLibrary 结束再看退出码，避免把“线程创建成功”当成注入成功。
-    const DWORD waitResult = WaitForSingleObject(hRemoteThread, 5000);
+    const DWORD waitResult = WaitWithSentMessages(hRemoteThread, 5000);
     DWORD exitCode = 0;
     if (waitResult == WAIT_OBJECT_0)
         GetExitCodeThread(hRemoteThread, &exitCode);
@@ -1271,6 +1298,10 @@ bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid)
     if (window == nullptr)
     {
         // 没有状态窗说明没有需要清理的实例（或安装失败已回滚）。
+        if (pid == _StudentMainPid)
+        {
+            _StudentMainControlled = false;
+        }
         return true;
     }
     const DWORD guard_thread_id = GetWindowThreadProcessId(window, nullptr);
@@ -1316,6 +1347,10 @@ bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid)
     {
         currentLogger->LogError(L"注入端状态窗线程未退出，保留 DLL");
         return false;
+    }
+    if (pid == _StudentMainPid)
+    {
+        _StudentMainControlled = false;
     }
     return true;
 }
