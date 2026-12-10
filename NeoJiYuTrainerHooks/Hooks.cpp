@@ -1162,8 +1162,9 @@ namespace
         return true;
     }
 
-    void StopConfirmThread()
+    bool StopConfirmThread()
     {
+        bool exited = true;
         if (g_confirm_thread != nullptr)
         {
             EnterCriticalSection(&g_confirm_lock);
@@ -1183,10 +1184,13 @@ namespace
             {
                 PostThreadMessageW(g_confirm_thread_id, WM_QUIT, 0, 0);
             }
-            WaitForSingleObject(g_confirm_thread, 5000);
-            CloseHandle(g_confirm_thread);
-            g_confirm_thread = nullptr;
-            g_confirm_thread_id = 0;
+            exited = WaitForSingleObject(g_confirm_thread, 5000) == WAIT_OBJECT_0;
+            if (exited)
+            {
+                CloseHandle(g_confirm_thread);
+                g_confirm_thread = nullptr;
+                g_confirm_thread_id = 0;
+            }
         }
         if (g_confirm_event != nullptr)
         {
@@ -1194,6 +1198,7 @@ namespace
             g_confirm_event = nullptr;
         }
         DrainConfirmQueue();
+        return exited;
     }
 
     ConfirmDecision ShowCommandConfirm(const std::wstring& path,
@@ -1574,13 +1579,43 @@ namespace
                L".log";
     }
 
+    // 备份从新到旧命名为 -old1.log、-old2.log、-old3.log，只保留 3 份。
+    const int kGuardLogBackupCount = 3;
+
+    std::wstring GuardLogBackupPath(int index)
+    {
+        std::wstring backup = g_log_path;
+        if (backup.size() > 4 && backup.compare(backup.size() - 4, 4, L".log") == 0)
+        {
+            backup.resize(backup.size() - 4);
+        }
+        backup += L"-old" + std::to_wstring(index) + L".log";
+        return backup;
+    }
+
+    void RotateGuardLogLocked()
+    {
+        DeleteFileW(GuardLogBackupPath(kGuardLogBackupCount).c_str());
+        for (int index = kGuardLogBackupCount - 1; index >= 1; --index)
+        {
+            const std::wstring previous = GuardLogBackupPath(index);
+            if (GetFileAttributesW(previous.c_str()) != INVALID_FILE_ATTRIBUTES)
+            {
+                MoveFileExW(previous.c_str(), GuardLogBackupPath(index + 1).c_str(),
+                            MOVEFILE_REPLACE_EXISTING);
+            }
+        }
+        MoveFileExW(g_log_path.c_str(), GuardLogBackupPath(1).c_str(),
+                    MOVEFILE_REPLACE_EXISTING);
+    }
+
     void AppendGuardLogLocked(const wchar_t* text)
     {
         if (g_log_path.empty() || text == nullptr)
         {
             return;
         }
-        // 单文件上限 4 MB，超出后改名为 -old.log 再从头写。
+        // 单文件上限 4 MB，超出后当前文件变成 -old1.log，旧备份依次后移。
         HANDLE file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -1590,15 +1625,7 @@ namespace
             if (GetFileSizeEx(file, &size) && size.QuadPart > 4 * 1024 * 1024)
             {
                 CloseHandle(file);
-                std::wstring backup = g_log_path;
-                if (backup.size() > 4 &&
-                    backup.compare(backup.size() - 4, 4, L".log") == 0)
-                {
-                    backup.resize(backup.size() - 4);
-                }
-                backup += L"-old.log";
-                MoveFileExW(g_log_path.c_str(), backup.c_str(),
-                            MOVEFILE_REPLACE_EXISTING);
+                RotateGuardLogLocked();
                 file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -2388,7 +2415,11 @@ namespace
         {
             PostThreadMessageW(g_guard_thread_id, WM_QUIT, 0, 0);
         }
-        WaitForSingleObject(g_guard_thread, 3000);
+        // hk:ckend 就在状态窗线程里执行卸载，等待自己会白白耗满 3 秒。
+        if (g_guard_thread_id != GetCurrentThreadId())
+        {
+            WaitForSingleObject(g_guard_thread, 3000);
+        }
         CloseHandle(g_guard_thread);
         g_guard_thread = nullptr;
         g_guard_thread_id = 0;
@@ -4149,7 +4180,7 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall()
     }
     StopGuardMenu();
     StopGuardWindow();
-    StopConfirmThread();
+    const bool confirm_stopped = StopConfirmThread();
     UnhookAll();
     CloseProtectedDeviceHandles();
     // LibTDMaster 的锁键钩子指向本 DLL 的回调；卸载前必须由这里主动解除，
@@ -4184,6 +4215,20 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall()
     InterlockedExchange(&g_locked, 0);
     InterlockedExchange(&g_is_gb_founded, 0);
     InterlockedExchange(&g_allow_all_session, 0);
+    // 清理全部结束后再通知宿主；宿主收到后才释放模块，保证 FreeLibrary
+    // 触发的 DLL_PROCESS_DETACH 里没有需要等待的线程。用命名事件而不是
+    // WM_COPYDATA，是因为宿主等待期间不能处理窗口消息，发消息会互相等。
+    if (was_installed && !g_helper_mode && confirm_stopped)
+    {
+        wchar_t name[80] = {};
+        swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", g_current_pid);
+        HANDLE done = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+        if (done != nullptr)
+        {
+            SetEvent(done);
+            CloseHandle(done);
+        }
+    }
 }
 
 extern "C" __declspec(dllexport) void JiyuGuardRefresh()

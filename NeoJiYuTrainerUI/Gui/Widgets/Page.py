@@ -256,6 +256,30 @@ class StickySizeCheckBox(CheckBox):
         if event.type() == QEvent.Type.StyleChange:
             self.setFixedSize(self._locked_size, self._locked_size)
 
+    def paintEvent(self, event):
+        """按 Fluent 样式绘制，但让描边完整落在控件内。
+
+        基类直接在 indicator 矩形上用 1 像素画笔描边，边框有一半落在控件
+        之外；150% 缩放下上边缘会被裁掉一截。这里向内收半个像素再画。
+        """
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        self._paint_indicator(painter, rect)
+
+    def _paint_indicator(self, painter, rect):
+        """按 Fluent 复选框的状态色绘制圆角方框与勾选图标。"""
+        if not self.isEnabled():
+            painter.setOpacity(0.8)
+        painter.setPen(self._borderColor())
+        painter.setBrush(self._backgroundColor())
+        radius = 4.5 * rect.width() / 19
+        painter.drawRoundedRect(rect, radius, radius)
+        if self.checkState() == Qt.Checked:
+            CheckBoxIcon.ACCEPT.render(painter, rect)
+        elif self.checkState() == Qt.PartiallyChecked:
+            CheckBoxIcon.PARTIAL_ACCEPT.render(painter, rect)
+
 
 class CompactHeaderCheckBox(StickySizeCheckBox):
     """以与文件行相同的 16px Fluent 样式绘制表头全选框。"""
@@ -270,18 +294,13 @@ class CompactHeaderCheckBox(StickySizeCheckBox):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         size = self.INDICATOR_SIZE
-        rect = QRectF((self.width() - size) / 2, (self.height() - size) / 2, size, size)
-        if not self.isEnabled():
-            # 禁用态要连同边框与底色一起压淡，所以必须在绘制之前设置。
-            painter.setOpacity(0.8)
-        painter.setPen(self._borderColor())
-        painter.setBrush(self._backgroundColor())
-        radius = 4.5 * size / 19
-        painter.drawRoundedRect(rect, radius, radius)
-        if self.checkState() == Qt.Checked:
-            CheckBoxIcon.ACCEPT.render(painter, rect)
-        elif self.checkState() == Qt.PartiallyChecked:
-            CheckBoxIcon.PARTIAL_ACCEPT.render(painter, rect)
+        rect = QRectF(
+            (self.width() - size) / 2 + 0.5,
+            (self.height() - size) / 2 + 0.5,
+            size - 1,
+            size - 1,
+        )
+        self._paint_indicator(painter, rect)
 
 
 class CompactTreeItemDelegate(TreeItemDelegate):

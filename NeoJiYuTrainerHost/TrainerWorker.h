@@ -181,6 +181,7 @@ private:
     bool InstallVirus();
     bool InjectDll(DWORD pid, LPCWSTR dllPath);
     bool UnInjectDll(DWORD pid, LPCWSTR moduleName);
+    bool RequestVirusUninstall(DWORD pid);
     bool UnLoadAllVirus();
     bool UnLoadNetFilterDriver();
 

@@ -1041,6 +1041,69 @@ static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
     return true;
 }
 
+static bool IsWow64Target(DWORD pid)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (process == nullptr)
+    {
+        return false;
+    }
+    BOOL wow64 = FALSE;
+    IsWow64Process(process, &wow64);
+    CloseHandle(process);
+    return wow64 != FALSE;
+}
+
+static bool RunUnload32(DWORD pid, LPCWSTR moduleName)
+{
+    // 与注入共用同一个 32 位注入器：只有同位数进程里的 FreeLibrary 地址
+    // 才能在 32 位目标里执行，x64 宿主的地址会被目标拒绝。
+    const std::wstring directory =
+        DirectoryOf(currentApp->GetPartFullPath(PART_HOOKER));
+    if (directory.empty())
+    {
+        currentLogger->LogError(L"32 位卸载失败：Hook DLL 路径无效");
+        return false;
+    }
+    const std::wstring helper = directory + L"\\NeoJiYuTrainerInject32.exe";
+    if (GetFileAttributesW(helper.c_str()) == INVALID_FILE_ATTRIBUTES)
+    {
+        currentLogger->LogError(L"32 位卸载失败：缺少 NeoJiYuTrainerInject32.exe");
+        return false;
+    }
+    std::wstring command = L"\"";
+    command += helper;
+    command += L"\" --unload ";
+    command += std::to_wstring(pid);
+    command += L" \"";
+    command += moduleName;
+    command += L"\"";
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process = {};
+    if (!CreateProcessW(helper.c_str(), &command[0], nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+    {
+        currentLogger->LogError2(L"32 位卸载失败：启动卸载器错误 %d", GetLastError());
+        return false;
+    }
+    const DWORD waited = WaitForSingleObject(process.hProcess, 20000);
+    DWORD exit_code = 1;
+    if (waited == WAIT_OBJECT_0)
+    {
+        GetExitCodeProcess(process.hProcess, &exit_code);
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    if (waited != WAIT_OBJECT_0 || exit_code != 0)
+    {
+        currentLogger->LogError2(L"32 位卸载器未能释放 %s（退出码 %lu）", moduleName,
+                                 exit_code);
+        return false;
+    }
+    return true;
+}
+
 bool TrainerWorkerInternal::InstallVirus()
 {
     if (_policyMapping != nullptr)
@@ -1187,8 +1250,85 @@ static DWORD_PTR FindRemoteModuleBase(DWORD pid, LPCWSTR moduleName)
     return result;
 }
 
+static HWND FindGuardWindowForProcess(DWORD pid)
+{
+    HWND window = FindWindowW(nullptr, L"NeoJiYuTrainer Guard Window");
+    if (window == nullptr)
+    {
+        return nullptr;
+    }
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    return owner == pid ? window : nullptr;
+}
+
+bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid)
+{
+    HWND window = FindGuardWindowForProcess(pid);
+    if (window == nullptr)
+    {
+        // 没有状态窗说明没有需要清理的实例（或安装失败已回滚）。
+        return true;
+    }
+    const DWORD guard_thread_id = GetWindowThreadProcessId(window, nullptr);
+    HANDLE guard_thread = guard_thread_id != 0
+                              ? OpenThread(SYNCHRONIZE, FALSE, guard_thread_id)
+                              : nullptr;
+    if (guard_thread == nullptr)
+    {
+        currentLogger->LogError(L"无法打开注入端状态窗线程，保留 DLL");
+        return false;
+    }
+    // 先让注入端在自己的线程里完成清理，再由调用方释放模块；这样
+    // DLL_PROCESS_DETACH 不在加载锁下等待工作线程。确认用命名事件，
+    // 宿主等待时处理不了窗口消息，用 WM_COPYDATA 回执会互相等。
+    wchar_t name[80] = {};
+    swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", pid);
+    HANDLE done = CreateEventW(nullptr, FALSE, FALSE, name);
+    if (done == nullptr)
+    {
+        CloseHandle(guard_thread);
+        currentLogger->LogError(L"创建卸载确认事件失败");
+        return false;
+    }
+    ResetEvent(done);
+    MsgCenterSendToVirus(L"hk:ckend", hWndMain);
+    const DWORD waited = WaitForSingleObject(done, 12000);
+    CloseHandle(done);
+    if (waited != WAIT_OBJECT_0)
+    {
+        CloseHandle(guard_thread);
+        currentLogger->LogError(L"注入端未确认卸载完成，保留 DLL 以免在加载锁下强卸");
+        return false;
+    }
+    // 等状态窗消失、状态窗线程真正退出，确保没有线程还在执行 DLL 里的代码。
+    for (int attempt = 0; attempt < 50 && FindGuardWindowForProcess(pid) != nullptr;
+         ++attempt)
+    {
+        Sleep(20);
+    }
+    const bool exited = WaitForSingleObject(guard_thread, 3000) == WAIT_OBJECT_0;
+    CloseHandle(guard_thread);
+    if (!exited)
+    {
+        currentLogger->LogError(L"注入端状态窗线程未退出，保留 DLL");
+        return false;
+    }
+    return true;
+}
+
 bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 {
+    if (!RequestVirusUninstall(pid))
+    {
+        return FALSE;
+    }
+    if (IsWow64Target(pid))
+    {
+        // 32 位目标里的 FreeLibrary 必须由同位数代码执行，x64 宿主直接
+        // CreateRemoteThread 会失败；交给注入器的卸载模式。
+        return RunUnload32(pid, L"GuardX86.dll");
+    }
     HANDLE hProcess;
     // 打开进程
     NTSTATUS ntStatus = MOpenProcessNt(pid, &hProcess);

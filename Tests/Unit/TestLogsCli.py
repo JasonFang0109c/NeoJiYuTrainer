@@ -80,13 +80,23 @@ class LogsCliTests(unittest.TestCase):
         self.assertNotIn("开始发送", text)
 
     def test_clear_requires_yes_and_empties_file(self):
+        backups = [
+            Path(self.directory.name) / ("Runtime-old%d.log" % index)
+            for index in range(1, 4)
+        ]
+        for backup in backups:
+            backup.write_text(
+                _entry("INFO", "文本消息", "旧记录") + "\n", encoding="utf-8"
+            )
         code, output = self._run(command="clear", source="runtime", yes=False)
         self.assertEqual(code, 1)
         self.assertIn("--yes", output)
         self.assertTrue(self.path.read_text(encoding="utf-8"))
+        self.assertTrue(all(backup.exists() for backup in backups))
         code, _ = self._run(command="clear", source="runtime", yes=True)
         self.assertEqual(code, 0)
         self.assertEqual(self.path.read_text(encoding="utf-8"), "")
+        self.assertFalse(any(backup.exists() for backup in backups))
 
     def test_delete_requires_filter_and_keeps_other_entries(self):
         code, output = self._run(
