@@ -3167,6 +3167,12 @@ class GuiTests(unittest.TestCase):
         apply_guard.assert_called_once_with(classroom_data.DEFAULT_GUARD_FLAGS)
         self.assertFalse(self.window._auto_guard_timer.isActive())
 
+    def test_student_probe_finished_does_not_depend_on_removed_exit_probe_state(self):
+        self.window._student_probe_thread = None
+        self.window._student_probe_queued = None
+        self.window._quit_requested = False
+        self.window._student_service._student_probe_finished()
+
     def test_auto_guard_switch_off_stops_the_timer(self):
         settings_page = self.window.pages["settings"]
         self.window._start_auto_guard()

@@ -549,21 +549,44 @@ bool TrainerWorkerInternal::FlushProcess()
     DWORD dwSize = 0;
     NTSTATUS status =
         NtQuerySystemInformation(SystemProcessInformation, NULL, 0, &dwSize);
-    if (status == STATUS_INFO_LENGTH_MISMATCH && dwSize > 0)
+    // 进程列表在两次查询之间可能变长，第二次仍可能返回长度不足；
+    // 留出余量并最多重试三次，避免一次瞬时变化就整轮扫描失败。
+    for (int attempt = 0; attempt < 3; ++attempt)
     {
-        current_system_process = (PSYSTEM_PROCESSES)malloc(dwSize);
-        status = NtQuerySystemInformation(SystemProcessInformation,
-                                          current_system_process, dwSize, 0);
-        if (!NT_SUCCESS(status))
+        if (status != STATUS_INFO_LENGTH_MISMATCH || dwSize == 0)
+        {
+            if (!NT_SUCCESS(status))
+            {
+                currentLogger->LogError2(L"NtQuerySystemInformation failed ! 0x%08X",
+                                         status);
+            }
+            return NT_SUCCESS(status) != FALSE;
+        }
+        const DWORD bufferSize = dwSize + 64 * 1024;
+        current_system_process = (PSYSTEM_PROCESSES)malloc(bufferSize);
+        if (current_system_process == nullptr)
+        {
+            currentLogger->LogError(L"分配进程快照缓冲区失败");
+            return false;
+        }
+        DWORD returned = 0;
+        status = NtQuerySystemInformation(
+            SystemProcessInformation, current_system_process, bufferSize, &returned);
+        if (NT_SUCCESS(status))
+        {
+            return true;
+        }
+        ClearProcess();
+        if (status != STATUS_INFO_LENGTH_MISMATCH)
         {
             currentLogger->LogError2(L"NtQuerySystemInformation failed ! 0x%08X",
                                      status);
-            ClearProcess();
             return false;
         }
+        dwSize = returned;
     }
-
-    return true;
+    currentLogger->LogError(L"NtQuerySystemInformation 连续长度不足，跳过本轮扫描");
+    return false;
 }
 void TrainerWorkerInternal::ClearProcess()
 {
@@ -1372,6 +1395,17 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
     NTSTATUS ntStatus = MOpenProcessNt(pid, &hProcess);
     if (!NT_SUCCESS(ntStatus))
     {
+        if (ntStatus == STATUS_INVALID_CID || ntStatus == STATUS_INVALID_HANDLE)
+        {
+            // 进程已经退出，模块随进程一起消失；与上游 Kill 的处理一致。
+            if (pid == _StudentMainPid)
+            {
+                _StudentMainPid = 0;
+                _StudentMainControlled = false;
+                _VirusInstalled = false;
+            }
+            return TRUE;
+        }
         currentLogger->LogError2(L"卸载病毒失败！打开进程失败：0x%08X", ntStatus);
         return FALSE;
     }

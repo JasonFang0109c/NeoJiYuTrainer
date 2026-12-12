@@ -98,9 +98,12 @@ namespace
         data.dwData = 0;
         data.cbData = static_cast<DWORD>(sizeof(wchar_t) * (wcslen(text) + 1));
         data.lpData = const_cast<wchar_t*>(text);
+        // 宿主正在同步等待注入结果时，界面线程可能暂时不处理消息；确认
+        // 受控的 hkb:succ 多等一会儿，注入返回后宿主即可收到，不能丢。
+        const DWORD timeout = wcscmp(text, L"hkb:succ") == 0 ? 5000 : 500;
         SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(g_guard_hwnd),
                             reinterpret_cast<LPARAM>(&data),
-                            SMTO_ABORTIFHUNG | SMTO_NORMAL, 500, nullptr);
+                            SMTO_ABORTIFHUNG | SMTO_NORMAL, timeout, nullptr);
         InterlockedExchange(&g_host_seen, 1);
         InterlockedExchange(&g_disconnect_handled, 0);
         return true;
@@ -3764,9 +3767,11 @@ namespace
              ok;
         if (TrueDwmEnableComposition != nullptr)
         {
-            // 新版 Windows 可能已移除 DwmEnableComposition，缺这一项不算失败。
+            // 新版 Windows 的 DwmEnableComposition 常是转发导出，钩不上也不
+            // 影响假全屏；缺这一项或安装失败都不算防护失败。
             HookOne(reinterpret_cast<PVOID*>(&TrueDwmEnableComposition),
                     reinterpret_cast<PVOID>(HookDwmEnableComposition), 1ull << 3);
+            g_hook_failed &= ~(1ull << 3);
         }
         ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW),
                      reinterpret_cast<PVOID>(HookSetWindowsHookExW), 1ull << 4) &&
