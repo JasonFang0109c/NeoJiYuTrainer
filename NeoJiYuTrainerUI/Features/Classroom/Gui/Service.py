@@ -89,6 +89,10 @@ class ClassroomService:
         """当前是否已经加载了防护会话；自动接管靠它判断要不要继续等。"""
         return self._guard is not None
 
+    def busy(self):
+        """是否还有课堂动作或密码查询线程在跑，退出前需要等它们收尾。"""
+        return self._action is not None or self._password_probe is not None
+
     def __init__(self, window):
         self.window = window
         self.page = None
@@ -153,6 +157,17 @@ class ClassroomService:
         self._quit = True
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
+        # 先等查询/动作线程结束，再拆防护会话；否则 stop_guard/unload 会和
+        # 正在更新同一批 GuardSession 的动作线程并发操作。
+        for name in ("_password_probe", "_action"):
+            worker = getattr(self, name)
+            if worker is None:
+                continue
+            if worker.isRunning() and not worker.wait(10000):
+                # 不能丢掉仍在运行的线程引用：finished 处理里还会用到，
+                # 窗口关闭也由它结束后再次触发。
+                return False
+            setattr(self, name, None)
         if self._notice_callback is not None:
             classroom.Native.set_notify_callback(None)
             self._notice_callback = None
@@ -170,18 +185,7 @@ class ClassroomService:
             self._guard_sessions = []
         # 程序退出时再停宿主；停止防护不再影响窗口修复。
         self._stop_classroom_host()
-        # 关闭时等待查询/动作线程结束，避免 QThread 在运行中被析构导致进程退出。
-        safe = True
-        for name in ("_password_probe", "_action"):
-            worker = getattr(self, name)
-            if worker is not None:
-                if worker.isRunning() and not worker.wait(10000):
-                    # 不能丢掉仍在运行的线程引用：finished 处理里还会用到，
-                    # 窗口关闭也由它结束后再次触发。
-                    safe = False
-                    continue
-                setattr(self, name, None)
-        return safe
+        return True
 
     # ---- 动作 -------------------------------------------------------------
 
@@ -302,7 +306,8 @@ class ClassroomService:
             self._guard_cancel = None
             if self._pending_policy:
                 self._pending_policy = False
-                self._push_guard_policy()
+                if not getattr(self.window, "_quit_requested", False):
+                    self._push_guard_policy()
             if getattr(self.window, "_quit_requested", False):
                 QTimer.singleShot(0, self.window.close)
 
@@ -572,12 +577,6 @@ class ClassroomService:
             self.options["allow_top"] = True
             if self.page is not None:
                 self.page.window.set_options(self.options)
-
-    def restart_requested(self):
-        """请求主程序带 ``-r2`` 重启；由窗口转交给启动器。"""
-        handler = getattr(self.window, "restart_after_guard_lost", None)
-        if handler is not None:
-            handler()
 
     def _poll_remote(self):
         """轮询所有会话的待确认远程命令，一次只弹一个对话框。"""

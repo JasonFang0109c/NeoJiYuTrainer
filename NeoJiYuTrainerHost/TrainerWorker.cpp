@@ -504,6 +504,9 @@ void TrainerWorkerInternal::RunResetPid()
         if (_StudentMainPid != newPid)
         {
             _StudentMainPid = newPid;
+            // 旧进程的受控标记作废；新进程注入后由 hkb:succ 重新置真。
+            _StudentMainControlled = false;
+            _VirusInstalled = false;
 
             if (InstallVirus())
             {
@@ -527,6 +530,9 @@ void TrainerWorkerInternal::RunResetPid()
         if (_StudentMainPid != 0)
         {
             _StudentMainPid = 0;
+            // 进程退出时 DLL 不会发 hkb:quit，旧受控标记必须主动作废。
+            _StudentMainControlled = false;
+            _VirusInstalled = false;
 
             currentLogger->Log(L"极域主进程 StudentMain.exe 已退出", newPid);
 
@@ -770,6 +776,9 @@ bool TrainerWorkerInternal::LocateStudentMain(DWORD* outFirstPid)
         for (PSYSTEM_PROCESSES p = current_system_process; !done;
              p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset))
         {
+            // 先记录是否已到末尾：下面两处 continue 会跳过循环体尾部，
+            // 末项被过滤时 p 不会前进，不提前记录就会原地死循环。
+            done = p->NextEntryOffset == 0;
             if (p->ImageName.Length &&
                 (StrEqual(p->ImageName.Buffer, L"StudentMain.exe") ||
                  StrEqual(p->ImageName.Buffer, L"StudentMain64.exe")))
@@ -818,7 +827,6 @@ bool TrainerWorkerInternal::LocateStudentMain(DWORD* outFirstPid)
                 ClearFilterdPid();
                 return true;
             }
-            done = p->NextEntryOffset == 0;
         }
         ClearFilterdPid();
     }
@@ -845,10 +853,10 @@ void TrainerWorkerInternal::ClearFilterdPid()
 {
     if (current_system_process)
     {
-        for (auto it = incorrectStudentMainPids.begin();
-             it != incorrectStudentMainPids.end(); it++)
+        auto it = incorrectStudentMainPids.begin();
+        while (it != incorrectStudentMainPids.end())
         {
-            auto pid = (*it).pid;
+            const DWORD pid = it->pid;
             bool founded = false;
             bool done = false;
             for (PSYSTEM_PROCESSES p = current_system_process; !done;
@@ -862,7 +870,13 @@ void TrainerWorkerInternal::ClearFilterdPid()
                 done = p->NextEntryOffset == 0;
             }
             if (!founded)
+            {
                 it = incorrectStudentMainPids.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
         }
     }
 }
@@ -1015,36 +1029,6 @@ static std::wstring DirectoryOf(LPCWSTR path)
     return slash == std::wstring::npos ? std::wstring() : text.substr(0, slash);
 }
 
-// 等注入线程/注入器结束时保持消息泵工作：注入端在主程序等待注入的同一
-// 时间窗口里用 SendMessageTimeout 发 hkb:succ，宿主不处理就会超时丢掉。
-// 这里只让 Windows 分发其它线程 SendMessage 过来的消息，不取本线程的
-// posted 消息，避免在注入中途重入定时器或关闭流程。
-static DWORD WaitWithSentMessages(HANDLE handle, DWORD timeout)
-{
-    const DWORD started = GetTickCount();
-    for (;;)
-    {
-        const DWORD elapsed = GetTickCount() - started;
-        if (elapsed >= timeout)
-        {
-            return WAIT_TIMEOUT;
-        }
-        const DWORD slice = timeout - elapsed;
-        const DWORD wait = MsgWaitForMultipleObjects(
-            1, &handle, FALSE, slice < 50 ? slice : 50, QS_SENDMESSAGE);
-        if (wait == WAIT_OBJECT_0)
-        {
-            return WAIT_OBJECT_0;
-        }
-        if (wait == WAIT_FAILED)
-        {
-            return WAIT_FAILED;
-        }
-        MSG message = {};
-        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
-    }
-}
-
 static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
 {
     const std::wstring directory = DirectoryOf(hookerPath);
@@ -1078,7 +1062,7 @@ static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
         currentLogger->LogError2(L"32 位注入失败：启动注入器错误 %d", GetLastError());
         return false;
     }
-    const DWORD waited = WaitWithSentMessages(process.hProcess, 15000);
+    const DWORD waited = WaitForSingleObject(process.hProcess, 15000);
     DWORD exit_code = 1;
     if (waited == WAIT_OBJECT_0)
     {
@@ -1252,7 +1236,7 @@ bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
     }
 
     // 等远程 LoadLibrary 结束再看退出码，避免把“线程创建成功”当成注入成功。
-    const DWORD waitResult = WaitWithSentMessages(hRemoteThread, 5000);
+    const DWORD waitResult = WaitForSingleObject(hRemoteThread, 5000);
     DWORD exitCode = 0;
     if (waitResult == WAIT_OBJECT_0)
         GetExitCodeThread(hRemoteThread, &exitCode);
@@ -1315,15 +1299,22 @@ static HWND FindGuardWindowForProcess(DWORD pid)
     return owner == pid ? window : nullptr;
 }
 
-bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid)
+bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid, LPCWSTR moduleName)
 {
     HWND window = FindGuardWindowForProcess(pid);
     if (window == nullptr)
     {
-        // 没有状态窗说明没有需要清理的实例（或安装失败已回滚）。
+        // 状态窗可能被用户关闭，但模块和钩子仍在；只有模块确实不在时
+        // 才能按“无需卸载”直接放行，否则保留 DLL、不在加载锁下强卸。
+        if (FindRemoteModuleBase(pid, moduleName) != 0)
+        {
+            currentLogger->LogError(L"注入端状态窗缺失但模块仍加载，保留 DLL");
+            return false;
+        }
         if (pid == _StudentMainPid)
         {
             _StudentMainControlled = false;
+            _VirusInstalled = false;
         }
         return true;
     }
@@ -1349,7 +1340,24 @@ bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid)
         return false;
     }
     ResetEvent(done);
-    MsgCenterSendToVirus(L"hk:ckend", hWndMain);
+    if (!MsgCenterSendToVirus(L"hk:ckend", hWndMain))
+    {
+        // 发送时状态窗已消失：确认状态窗线程已退出才按卸载成功处理。
+        const bool exited = WaitForSingleObject(guard_thread, 3000) == WAIT_OBJECT_0;
+        CloseHandle(guard_thread);
+        CloseHandle(done);
+        if (exited)
+        {
+            if (pid == _StudentMainPid)
+            {
+                _StudentMainControlled = false;
+                _VirusInstalled = false;
+            }
+            return true;
+        }
+        currentLogger->LogError(L"注入端状态窗已消失且线程未退出，保留 DLL");
+        return false;
+    }
     const DWORD waited = WaitForSingleObject(done, 12000);
     CloseHandle(done);
     if (waited != WAIT_OBJECT_0)
@@ -1374,13 +1382,15 @@ bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid)
     if (pid == _StudentMainPid)
     {
         _StudentMainControlled = false;
+        _VirusInstalled = false;
+        UpdateState();
     }
     return true;
 }
 
 bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 {
-    if (!RequestVirusUninstall(pid))
+    if (!RequestVirusUninstall(pid, moduleName))
     {
         return FALSE;
     }
@@ -1468,9 +1478,15 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
     CloseHandle(hThread);
     if (dwHandle == 0)
     {
-        currentLogger->LogError2(L"卸载病毒失败：目标进程里找不到模块 %s", moduleName);
+        // 模块已经不在了（例如 Python 先释放过引用）；目标状态已满足。
+        currentLogger->Log(L"模块已不在目标进程中：%s", moduleName);
+        if (pid == _StudentMainPid)
+        {
+            _StudentMainControlled = false;
+            _VirusInstalled = false;
+        }
         CloseHandle(hProcess);
-        return FALSE;
+        return TRUE;
     }
     // 使目标进程调用FreeLibrary，卸载DLL
     pFunc = GetProcAddress(GetModuleHandle(TEXT("Kernel32")), "FreeLibrary");
@@ -1515,15 +1531,6 @@ static LPCWSTR JiyuHookerModuleName()
 bool TrainerWorkerInternal::UnLoadAllVirus()
 {
     bool unloaded = false;
-    if (_MasterHelperPid > 4)
-    {
-        if (UnInjectDll(_MasterHelperPid, JiyuHookerModuleName()))
-        {
-            unloaded = true;
-            currentLogger->Log(L"已强制卸载 MasterHelper 病毒");
-        }
-        // KillProcess(_MasterHelperPid, false);
-    }
     if (_StudentMainPid > 4)
         if (UnInjectDll(_StudentMainPid, JiyuHookerModuleName()))
         {

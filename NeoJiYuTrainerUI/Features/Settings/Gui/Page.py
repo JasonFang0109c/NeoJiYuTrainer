@@ -562,7 +562,7 @@ class SettingsPage(Page):
         self.close_behavior_switch.setToolTip(
             "开启：关闭窗口后保留在系统托盘；关闭：直接退出应用"
             if available
-            else "系统托盘当前不可用，关闭窗口将直接退出"
+            else "托盘图标未启用或系统托盘不可用，关闭窗口将直接退出"
         )
 
     def _select_log_level(self, index):

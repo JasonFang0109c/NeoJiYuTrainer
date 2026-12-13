@@ -63,7 +63,7 @@ namespace
     volatile LONG g_disconnect_handled = 0;
     extern HWND g_guard_hwnd;
 
-    extern "C" __declspec(dllexport) void JiyuGuardUninstall();
+    extern "C" __declspec(dllexport) int JiyuGuardUninstall();
 
     void ReadPolicy();
     void ApplyPolicySwitches();
@@ -2191,11 +2191,11 @@ namespace
         }
         case WM_SYSCOMMAND:
         {
-            // 与上游 MainWndProc 一致：关闭按钮直接拆掉状态窗口，防护与钩子
-            // 继续保留；之后仍可用停止防护或爆破卸载。
+            // 关闭按钮只把状态窗滑出屏幕，方便从托盘/热键恢复；不销毁
+            // 窗口，否则宿主卸载前找不到窗口，会误判模块也无需清理。
             if ((wparam & 0xFFF0) == SC_CLOSE)
             {
-                DestroyWindow(window);
+                SlideGuardWindowOut(window);
                 return 0;
             }
             break;
@@ -2403,30 +2403,37 @@ namespace
         return true;
     }
 
-    void StopGuardWindow()
+    bool StopGuardWindow()
     {
         if (g_guard_thread == nullptr)
         {
-            return;
+            return true;
         }
         InterlockedExchange(&g_guard_stop, 1);
         if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd))
         {
             PostMessageW(g_guard_hwnd, kGuardMessageDestroy, 0, 0);
         }
+        const bool self =
+            g_guard_thread_id != 0 && g_guard_thread_id == GetCurrentThreadId();
         if (g_guard_thread_id != 0)
         {
             PostThreadMessageW(g_guard_thread_id, WM_QUIT, 0, 0);
         }
-        // hk:ckend 就在状态窗线程里执行卸载，等待自己会白白耗满 3 秒。
-        if (g_guard_thread_id != GetCurrentThreadId())
+        // hk:ckend 就在状态窗线程里执行卸载，等待自己会白白耗满 3 秒；
+        // 返回后该线程会自行退出。
+        const bool stopped =
+            self || WaitForSingleObject(g_guard_thread, 3000) == WAIT_OBJECT_0;
+        if (stopped)
         {
-            WaitForSingleObject(g_guard_thread, 3000);
+            CloseHandle(g_guard_thread);
+            g_guard_thread = nullptr;
+            g_guard_thread_id = 0;
         }
-        CloseHandle(g_guard_thread);
-        g_guard_thread = nullptr;
-        g_guard_thread_id = 0;
+        // 超时保留线程句柄和线程 id，供宿主继续等待；但不能再让其它线程
+        // 向卡住的窗口发消息。
         g_guard_hwnd = nullptr;
+        return stopped;
     }
 
     // ---------------------------------------------------------------------------
@@ -4172,7 +4179,7 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     return TRUE;
 }
 
-extern "C" __declspec(dllexport) void JiyuGuardUninstall()
+extern "C" __declspec(dllexport) int JiyuGuardUninstall()
 {
     const bool was_installed = g_installed;
     g_installed = false;
@@ -4184,7 +4191,7 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall()
         SendHostMessage(L"hkb:quit");
     }
     StopGuardMenu();
-    StopGuardWindow();
+    const bool guard_stopped = StopGuardWindow();
     const bool confirm_stopped = StopConfirmThread();
     UnhookAll();
     CloseProtectedDeviceHandles();
@@ -4223,7 +4230,7 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall()
     // 清理全部结束后再通知宿主；宿主收到后才释放模块，保证 FreeLibrary
     // 触发的 DLL_PROCESS_DETACH 里没有需要等待的线程。用命名事件而不是
     // WM_COPYDATA，是因为宿主等待期间不能处理窗口消息，发消息会互相等。
-    if (was_installed && !g_helper_mode && confirm_stopped)
+    if (was_installed && !g_helper_mode && confirm_stopped && guard_stopped)
     {
         wchar_t name[80] = {};
         swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", g_current_pid);
@@ -4234,6 +4241,7 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall()
             CloseHandle(done);
         }
     }
+    return guard_stopped && confirm_stopped ? 1 : 0;
 }
 
 extern "C" __declspec(dllexport) void JiyuGuardRefresh()

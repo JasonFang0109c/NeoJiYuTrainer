@@ -201,8 +201,10 @@ class MainWindow(FluentWindow):
         self.first_close_prompt_shown = self._load_first_close_prompt_shown()
         self._quit_requested = False
         self._quit_finished = False
-        # 由失联重启流程置位：退出后不再按“意外退出”再拉起一次。
+        # 由崩溃重启流程置位：退出后不再按“意外退出”再拉起一次。
         self._relaunching = False
+        # 已确认卸载：删除 EXE 的批处理已排定，退出过程不再提供取消入口。
+        self._uninstalling = False
         self._navigation_closed = False
         self._navigation_refresh_timer = QTimer(self)
         self._navigation_refresh_timer.setSingleShot(True)
@@ -225,8 +227,8 @@ class MainWindow(FluentWindow):
         self._first_close_dialog_open = False
         # 退出三分支的选择只问一次：取消后再次关闭时重新询问。
         self._exit_student_choice = None
-        # 页面没打开过时列表可能为空，退出前先异步探测一次学生端。
-        # 学生端处理推迟到所有“稍后重试关闭”的检查之后，避免半清理状态。
+        # 受控时先问三选一；后台工作都空闲时在本次关闭里立即执行，否则等
+        # 这些工作收尾、重新走关闭流程时再执行，避免半清理状态。
         self._pending_exit_student_action = None
         self.tray_icon = None
         self.tray_menu = None
@@ -306,7 +308,7 @@ class MainWindow(FluentWindow):
             "about": AboutPage(self),
         }
         self.pages["settings"].set_tray_available(
-            QSystemTrayIcon.isSystemTrayAvailable()
+            self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable()
         )
         # 组内页面收进导航容器，侧边栏只保留一级入口。
         for host_key, _icon, title, children in TAB_GROUPS:
@@ -477,18 +479,21 @@ class MainWindow(FluentWindow):
         self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
 
     def _apply_tray_setting(self, enabled):
-        """运行中切换系统托盘图标，并同步关闭行为。"""
+        """运行中切换系统托盘图标，并同步关闭行为与开关可用性。"""
         self.enable_tray = bool(enabled)
         if self.enable_tray:
             if self.tray_icon is None:
                 self._setup_tray()
+            # _setup_tray 在系统托盘不可用时会自行把 enable_tray 改回 False，
+            # 这里按最终状态同步，避免开关又能保存一个不生效的托盘模式。
+            self.pages["settings"].set_tray_available(
+                self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable()
+            )
             return
         self._remove_tray()
         self.close_behavior = CLOSE_BEHAVIOR_QUIT
         self.pages["settings"].set_close_behavior(CLOSE_BEHAVIOR_QUIT)
-        if not QSystemTrayIcon.isSystemTrayAvailable():
-            # 系统托盘消失时没有恢复入口，关闭行为开关一并置灰并说明原因。
-            self.pages["settings"].set_tray_available(False)
+        self.pages["settings"].set_tray_available(False)
 
     def _driver_action(self, action, pid=0):
         """处理设置页的内核驱动操作。"""
@@ -928,8 +933,7 @@ class MainWindow(FluentWindow):
         cancel.clicked.connect(lambda: choose("cancel"))
         cancel.setFocus()
         try:
-            if not dialog.exec():
-                choice["value"] = "cancel"
+            dialog.exec()
         finally:
             self._first_close_dialog_open = False
         return choice["value"]
@@ -953,25 +957,6 @@ class MainWindow(FluentWindow):
             "启动参数：%s；当前实例即将退出" % Relaunch.NOTICE_CRASH,
         )
         QTimer.singleShot(0, self.quit_application)
-        return True
-
-    def restart_after_guard_lost(self):
-        """与学生端失联后按上游行为重启主程序。
-
-        上游 ``VSendMessageBack`` 在拿不到主窗口且开了强杀时，先结束极域再带
-        ``-r2`` 重新拉起自己；这里保持一致：拉起新进程后关闭当前窗口。
-        """
-        self.logs.warning(
-            "课堂助手",
-            "与学生端失去联系，准备重启主程序",
-            "启动参数：%s" % Relaunch.NOTICE_LOST,
-        )
-        if not Relaunch.schedule_relaunch(Relaunch.NOTICE_LOST):
-            self.logs.error("课堂助手", "重启主程序失败", "无法拉起新进程")
-            return False
-        self._quit_requested = True
-        self._relaunching = True
-        self.quit_application()
         return True
 
     def _confirm(self, title, content, confirm_text="确认执行"):
@@ -1187,8 +1172,6 @@ class MainWindow(FluentWindow):
         # 立刻把文件写回来。
         self._classroom_service._stop_classroom_host()
         self._remove_tray(destroy=False)
-        self.tray_icon = None
-        self.tray_menu = None
         try:
             if target.exists():
                 resolved = target.resolve()
@@ -1303,6 +1286,7 @@ class MainWindow(FluentWindow):
                 self.logs.warning("设置", "安排删除 EXE 失败", str(error))
         else:
             self.logs.info("设置", "源码运行，不删除解释器")
+        self._uninstalling = True
         self._quit_requested = True
         self.close()
 
@@ -1333,6 +1317,11 @@ class MainWindow(FluentWindow):
 
     def closeEvent(self, event):
         """按关闭行为决定隐藏到托盘还是退出；有任务时先取消再退出。"""
+        # 退出提示是嵌套事件循环；Alt+F4 或托盘菜单等路径可能再次进来，
+        # 这里直接忽略，避免叠出第二个提示并重复执行清理。
+        if self._first_close_dialog_open:
+            event.ignore()
+            return
         # 隐藏到托盘的分支会提前 return，所以几何必须在函数开头就写盘。
         self._save_window_geometry()
         selected_behavior = None
@@ -1341,11 +1330,8 @@ class MainWindow(FluentWindow):
             and self.tray_icon is not None
             and self.enable_tray
             and not self.first_close_prompt_shown
-            and not self._first_close_dialog_open
         ):
             selected_behavior = self._ask_first_close_behavior()
-            if selected_behavior == CLOSE_BEHAVIOR_QUIT:
-                self._quit_requested = True
 
         effective_behavior = selected_behavior or self.close_behavior
         if (
@@ -1356,27 +1342,32 @@ class MainWindow(FluentWindow):
             event.ignore()
             return
 
-        if not self._exit_student_choice and self._student_controlled():
+        if (
+            not self._exit_student_choice
+            and not self._relaunching
+            and not self._uninstalling
+            and self._student_controlled()
+        ):
             self._first_close_dialog_open = True
             self._exit_student_choice = self._ask_student_exit_choice()
             if self._exit_student_choice == "cancel":
-                # 取消后把选择清空，下次关闭窗口时重新询问。
+                # 取消后把选择清空，下次关闭窗口时重新询问。退出请求可能
+                # 来自首次关闭提示或托盘菜单，取消必须撤销退出意图并恢复
+                # 界面入口，否则后台回调全部提前返回、窗口也无处找回。
                 self._exit_student_choice = None
+                self.close_after_task = False
+                if not self._relaunching and not self._uninstalling:
+                    self._quit_requested = False
+                    if self.tray_icon is not None and not self.tray_icon.isVisible():
+                        self.tray_icon.show()
+                    if not self.isVisible() and self.enable_tray:
+                        self.show_from_tray()
                 event.ignore()
                 return
             if self._exit_student_choice == "kill":
                 self._pending_exit_student_action = "kill"
             else:
                 self._pending_exit_student_action = "detach"
-            # 上游在选择后立即执行；本机没有后台工作时也立刻做，有任务时
-            # 仍等收尾，避免扫描或查询线程让窗口停在半清理状态。
-            if (
-                (self.thread is None or not self.thread.isRunning())
-                and not self._debug_service.busy()
-                and self._driver_worker is None
-                and self._student_probe_thread is None
-            ):
-                self._run_pending_exit_student_action()
         self._quit_requested = True
         self.close_after_task = True
         if self._debug_service.busy():
@@ -1415,7 +1406,15 @@ class MainWindow(FluentWindow):
             self.logs.warning("应用", "扫描线程仍在运行，延后退出", "")
             event.ignore()
             return
-        # 到这里关闭不会再被推迟，执行退出前的学生端处理与不可逆清理。
+        if self._classroom_service.busy():
+            # 课堂助手动作仍在改同一批防护会话，等它结束后重新走关闭流程，
+            # 避免分离/停止与策略更新并发操作同一批对象。
+            self.logs.warning("应用", "课堂助手动作仍在执行，延后退出", "")
+            event.ignore()
+            return
+        # 任务、查询与扫描线程已收尾，执行退出前的学生端处理与不可逆清理；
+        # 文件展开、自动防护探针与课堂助手线程若仍在运行，会忽略本次关闭
+        # 并在结束后重新触发。
         self._auto_guard_timer.stop()
         if not self._file_service.shutdown():
             self.logs.warning("应用", "文件展开线程仍在运行，延后退出", "")
@@ -1426,7 +1425,6 @@ class MainWindow(FluentWindow):
             event.ignore()
             return
         self._run_pending_exit_student_action()
-        self._studentproc_timer.stop()
         self._hotkeys.shutdown()
         if self._driver_session is not None:
             with contextlib.suppress(OSError):

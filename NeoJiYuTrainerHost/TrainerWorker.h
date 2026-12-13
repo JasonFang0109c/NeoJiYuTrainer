@@ -123,7 +123,6 @@ private:
     bool _VirusInstalled = false;
     HANDLE _policyMapping = nullptr;
     DWORD _StudentMainPid = 0;
-    DWORD _MasterHelperPid = 0;
     std::wstring _StudentMainPath;
     bool _StudentMainFileLocated = false;
     bool _StudentMainFileLocatedByProcess = false;
@@ -186,7 +185,7 @@ private:
     bool InstallVirus();
     bool InjectDll(DWORD pid, LPCWSTR dllPath);
     bool UnInjectDll(DWORD pid, LPCWSTR moduleName);
-    bool RequestVirusUninstall(DWORD pid);
+    bool RequestVirusUninstall(DWORD pid, LPCWSTR moduleName);
     bool UnLoadAllVirus();
     bool UnLoadNetFilterDriver();
 

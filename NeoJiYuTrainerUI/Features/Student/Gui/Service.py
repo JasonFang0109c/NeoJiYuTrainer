@@ -19,8 +19,9 @@ class StudentService:
         """刷新学生端状态。
 
         Args:
-            purpose: 默认 ``poll`` 静默轮询；``toggle`` / ``stop`` / ``start``
-                表示动作前的状态确认。页面不再提供手动刷新入口。
+            purpose: 默认 ``poll`` 静默轮询；``toggle`` 表示启停前的状态确认；
+                ``debug`` 由调试命令触发，强制刷新页面快照。页面不再提供
+                手动刷新入口。
         """
         self.window._probe_student_processes(purpose)
 
@@ -41,9 +42,18 @@ class StudentService:
         if window._quit_requested:
             return
         if window._student_probe_thread is not None:
-            # 轮询可以丢弃，手动操作要排队，否则点了没反应。
-            if purpose != "poll":
-                window._student_probe_queued = purpose
+            # 轮询和同目的请求可以丢弃（在途结果会做同样的事）；动作请求
+            # 排队，但调试刷新不能覆盖尚未执行的动作。
+            running = getattr(window._student_probe_thread, "purpose", None)
+            if purpose == "poll" or purpose == running:
+                return
+            if purpose == "debug" and window._student_probe_queued in (
+                "toggle",
+                "stop",
+                "start",
+            ):
+                return
+            window._student_probe_queued = purpose
             return
         thread = ProbeWorker(
             student_service.student_status,
@@ -54,8 +64,23 @@ class StudentService:
         thread.failed.connect(partial(window._student_processes_failed, purpose))
         thread.finished.connect(window._student_probe_finished)
         thread.finished.connect(thread.deleteLater)
+        thread.purpose = purpose
         window._student_probe_thread = thread
         thread.start()
+        # Qt 在线程创建失败时只打印警告，不会发 finished；不清理引用会让
+        # 后续轮询全部被丢弃，退出流程也会一直等一个不会到来的信号。
+        if not (thread.isRunning() or thread.isFinished()):
+            window._student_probe_thread = None
+            window._student_probe_queued = None
+            thread.deleteLater()
+            details = "QThread::start 未能创建线程"
+            if purpose == "poll":
+                window.logs.debug("课堂助手", "启动学生端查询线程失败", details)
+            else:
+                window.logs.error("课堂助手", "启动学生端查询线程失败", details)
+                if not window._quit_requested:
+                    window._notify("查询学生端状态失败", "后台线程创建失败", "错误")
+            return
 
     def _student_probe_finished(self):
         """查询结束后释放引用，并按排队情况继续下一次查询或任务。"""
@@ -125,12 +150,6 @@ class StudentService:
             else:
                 self._start()
             return
-        if purpose in ("stop", "start"):
-            # 动作前的确认查询：以最新状态为准，页面上的列表可能已经过期。
-            if purpose == "stop":
-                self._stop(snapshot)
-            else:
-                self._start()
 
     def _student_processes_failed(self, purpose, message, details):
         """查询失败：恢复按钮并记录堆栈，退出过程与轮询不弹提示。"""
