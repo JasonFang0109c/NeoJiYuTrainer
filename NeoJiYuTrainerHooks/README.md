@@ -12,7 +12,11 @@
 - 运行白名单：确认窗口的“允许全部运行”会写入主程序目录的 `JiYuKillerOpWhiteList.txt`；拿不到主程序路径时优先使用 INI 所在目录（`Data/` 的上一级），最后才退回 DLL 目录。
 - 广播窗口右键菜单：在注入进程内子类化标题含“广播/演示/共享”的窗口，提供全屏、还原、置顶与关闭；窗口的枚举、修复、假全屏与置顶由主程序宿主 `TrainerWorker.cpp` 执行，与上游分工一致。
 
-策略优先读取 `NeoJiYuTrainer.ini` 的 `[JTSettings]`（与上游 `VInitSettings` 同一组键），读不到时才使用命名共享内存 `Local\JiyuGuardPolicy_<pid>`；`Status.h` 另外定义 `Local\JiyuGuardStatus_<pid>`，记录钩子安装位图与生效策略来源，Python 侧见 `NeoJiYuTrainer/System/Windows/Guard.py`。DLL 不安装驱动、不写注册表、不改系统设置，卸载时恢复全部钩子并释放自身。
+策略优先读取 `NeoJiYuTrainer.ini` 的 `[JTSettings]`（与上游 `VInitSettings` 同一组键），读不到时才使用命名共享内存 `Local\JiyuGuardPolicy_<pid>`；`Status.h` 另外定义 `Local\JiyuGuardStatus_<pid>`，记录钩子安装位图与生效策略来源，Python 侧见 `NeoJiYuTrainer/System/Windows/Guard.py`。DLL 不安装驱动、不写注册表、不改系统设置。
+
+卸载时 `JiyuGuardUninstall` 逐位调用 `Mhook_Unhook`，只有确认撤掉的位才从安装位图清除；全部钩子撤掉、状态窗与确认线程退出后才发送卸载完成事件并返回 `1`，失败位保留给下一次重试。正常卸载**不调用 `FreeLibrary`**：钩子/窗口回调可能仍在学生端其它线程的栈上，释放映射会让返回地址落到已解除的代码；模块留到学生端进程退出时随进程回收，再次启用时 `JiyuGuardInstall` 复用同一实例。只有目标自检失败（返回 `-2`、从未安装钩子）的模块由宿主释放。
+
+同一进程可能有启动桩（`LibTDAjust.dll`）和桌面端注入的 `GuardX86.dll` 两个副本。DLL 用命名互斥量 `Local\JiyuGuardInstance_<pid>` 选出唯一活动实例，后来的副本保持惰性、不装第二套钩子；惰性副本收到策略刷新会转投给活动实例的状态窗。
 
 ## 启动期自加载（LibTDAjust 替换桩）
 

@@ -67,6 +67,9 @@ CREATE_NO_WINDOW = 0x08000000
 # 送进目标进程，DLL 才能读 INI 并把日志落到数据目录。
 GUARD_WINDOW_CLASS = "JiyuGuardStatusWindow"
 GUARD_WINDOW_TITLE = "NeoJiYuTrainer Guard Window"
+# 启动期自加载把 GuardX86.dll 装成极域的 LibTDAjust.dll；挂接时优先
+# 复用这个已加载实例，避免再加载 GuardX86.dll 形成第二套钩子。
+STARTUP_STUB_MODULE = "LibTDAjust.dll"
 REMOTE_TIMEOUT_MS = 15000
 # APC 只能在目标线程进入可警告等待时执行，给它一段时间等目标自己进等待。
 APC_POLL_MS = 150
@@ -129,6 +132,11 @@ FILE_MAP_ALL_ACCESS = 0x000F001F
 STATUS_MAGIC = 0x3153474A
 STATUS_VERSION = 1
 STATUS_SIZE = 36
+# 模块身份标记：DLL 一加载就创建，卸载钩子后仍保留到进程退出。桌面端
+# 用它确认 LibTDAjust.dll 确实是本项目副本而不是极域原组件。
+MODULE_MAGIC = 0x314D474A
+MODULE_VERSION = 1
+MODULE_SIZE = 16
 POLICY_SOURCE_NONE = 0
 POLICY_SOURCE_SHARED = 1
 POLICY_SOURCE_INI = 2
@@ -260,6 +268,54 @@ def heartbeat_name(pid):
 def status_name(pid):
     """按目标进程号生成钩子/策略状态共享内存名。"""
     return "Local\\JiyuGuardStatus_%d" % int(pid)
+
+
+def module_name(pid):
+    """按目标进程号生成“本项目 DLL 已加载”身份标记名。"""
+    return "Local\\JiyuGuardModule_%d" % int(pid)
+
+
+def guard_module_present(pid):
+    """目标进程里是否加载着本项目任一版本的防护 DLL。
+
+    标记由 DLL 在自己的 DllMain 里创建，先于目标自检；因此即使安装被
+    拒绝，只要模块还在，也能安全地调用它的导出。极域原版 LibTDAjust.dll
+    不会创建这个标记，桌面端据此避免把原组件误当成启动桩。
+    """
+    if not supported():
+        return False
+    kernel32 = _kernel32()
+    kernel32.OpenFileMappingW.restype = wintypes.HANDLE
+    kernel32.OpenFileMappingW.argtypes = (
+        wintypes.DWORD,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    )
+    kernel32.MapViewOfFile.restype = wintypes.LPVOID
+    kernel32.MapViewOfFile.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_size_t,
+    )
+    handle = kernel32.OpenFileMappingW(FILE_MAP_READ, False, module_name(pid))
+    if not handle:
+        return False
+    view = kernel32.MapViewOfFile(handle, FILE_MAP_READ, 0, 0, MODULE_SIZE)
+    if not view:
+        kernel32.CloseHandle(handle)
+        return False
+    try:
+        magic, version, owner, _ = struct.unpack(
+            "<IIII", ctypes.string_at(view, MODULE_SIZE)
+        )
+    finally:
+        kernel32.UnmapViewOfFile(view)
+        kernel32.CloseHandle(handle)
+    return (
+        magic == MODULE_MAGIC and version == MODULE_VERSION and int(owner) == int(pid)
+    )
 
 
 def pack_policy(flags, extend=0):
@@ -848,6 +904,7 @@ class RemoteProcess:
         )
         if not address:
             raise ctypes.WinError(ctypes.get_last_error())
+        completed = False
         try:
             written = ctypes.c_size_t()
             if not kernel32.WriteProcessMemory(
@@ -860,24 +917,20 @@ class RemoteProcess:
                 self._apc_thread(load_address, address, module_name)
             elif not self._thread(load_address, address):
                 raise RuntimeError("目标进程 LoadLibraryW 返回空")
+            completed = True
             # 线程退出码只有 32 位，不能承载 x64 模块基址，改查模块快照。
             return _module_base(self.pid, module_name)
         finally:
             # APC 投递给了目标的所有线程，模块已加载不代表其余 APC 已执行；
-            # 此时释放路径缓冲区，排队的 APC 之后会读到已释放内存。这块
-            # 远程内存最多一个 DLL 路径大小，留给目标进程退出时回收。
-            if self.inject_mode != INJECT_QUEUE_APC:
+            # 远程线程超时则 LoadLibraryW 可能仍在读路径。两种情况下释放
+            # 缓冲区都会变成 use-after-free，留给目标进程退出时回收。
+            if self.inject_mode != INJECT_QUEUE_APC and completed:
                 kernel32.VirtualFreeEx(self.handle, address, 0, MEM_RELEASE)
 
     def call_export(self, module, dll_path, name):
         """按模块基址 + 导出 RVA 调用 DLL 导出函数。"""
         rva = export_rva(Path(dll_path).read_bytes(), name)
         return self._thread(module + rva, None)
-
-    def free_library(self, module):
-        """在目标进程卸载模块。"""
-        address = _kernel32_export_address(self.pid, "FreeLibrary")
-        return bool(self._thread(address, module))
 
 
 class InvalidGuardTarget(RuntimeError):
@@ -910,11 +963,11 @@ class HeartbeatChannel:
             wintypes.DWORD,
             ctypes.c_size_t,
         )
-        # 需要写权限：除了读计数，还要把“已判定失联”写进 reserved。
-        handle = kernel32.OpenFileMappingW(FILE_MAP_ALL_ACCESS, False, self.name)
+        # 心跳只需要读：DLL 写计数，桌面端不写 reserved。
+        handle = kernel32.OpenFileMappingW(FILE_MAP_READ, False, self.name)
         if not handle:
             raise ctypes.WinError(ctypes.get_last_error())
-        view = kernel32.MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, HEARTBEAT_SIZE)
+        view = kernel32.MapViewOfFile(handle, FILE_MAP_READ, 0, 0, HEARTBEAT_SIZE)
         if not view:
             error = ctypes.get_last_error()
             kernel32.CloseHandle(handle)
@@ -1036,6 +1089,28 @@ class GuardSession:
         # 实际使用的注入路径：Auto 在 32 位目标上会落到 Inject32。
         self.inject_path = ""
 
+    def _loaded_module(self):
+        """按优先级找进程里已有的防护模块，避免重复加载第二个副本。
+
+        启动桩会把同一份代码装成 ``LibTDAjust.dll``；桌面端再注入
+        ``GuardX86.dll`` 会得到两个独立模块、两套钩子。优先复用启动桩，
+        其次才是上次注入后保留映射的同名模块。
+        """
+        names = [STARTUP_STUB_MODULE]
+        own = Path(self.dll_path).name
+        if own.casefold() != STARTUP_STUB_MODULE.casefold():
+            names.append(own)
+        for name in names:
+            if name == STARTUP_STUB_MODULE and not guard_module_present(self.pid):
+                # 极域原版 LibTDAjust.dll 也在学生端目录里；没有本项目
+                # 身份标记时绝不能按 Guard 导出地址去调用它。
+                continue
+            with contextlib.suppress(OSError, RuntimeError):
+                base = _module_base(self.pid, name)
+                if base:
+                    return name, base
+        return None
+
     def attach(self, role="student"):
         """连接到已经注入的 Guard DLL，不重新加载模块。
 
@@ -1044,17 +1119,13 @@ class GuardSession:
         """
         self.role = str(role or self.role or "student")
         self.process = RemoteProcess(self.pid, self.inject_mode)
-        module_name = Path(self.dll_path).name
-        try:
-            self.module = _module_base(self.pid, module_name)
-        except OSError, RuntimeError:
+        existing = self._loaded_module()
+        if existing is None:
             self.process.close()
             self.process = None
-            raise
-        if not self.module:
-            self.process.close()
-            self.process = None
-            raise RuntimeError("目标进程中未加载 %s" % module_name)
+            raise RuntimeError("目标进程中未加载课堂防护模块")
+        self.module = existing[1]
+        self.inject_path = "Attach:" + existing[0]
         with contextlib.suppress(OSError, RuntimeError):
             self.heartbeat = HeartbeatChannel(self.pid)
         with contextlib.suppress(OSError, RuntimeError):
@@ -1157,21 +1228,28 @@ class GuardSession:
                 self.remote = RemoteCommandChannel(self.pid)
             self.process = RemoteProcess(self.pid, self.inject_mode)
             self.inject_path = self.inject_mode
-            # Auto：32 位目标用同位数注入器，与宿主 RunInject32 一致；
-            # 64 位目标仍由同位数 Python 直接开远程线程。
-            module = (
-                self._load_with_inject32()
-                if self.inject_mode == INJECT_AUTO
-                and Path(self.dll_path).name.casefold() == "guardx86.dll"
-                else 0
-            )
-            if module:
-                self.module = module
-                self.inject_path = "Inject32"
+            existing = self._loaded_module()
+            if existing is not None:
+                # 启动桩或上一次停止后保留映射的模块：直接复用，重新
+                # Install 会重建钩子；再 LoadLibrary 只会多一个副本。
+                self.module = existing[1]
+                self.inject_path = "Attach:" + existing[0]
             else:
-                self.module = self.process.load_library(self.dll_path)
-                if self.inject_mode == INJECT_AUTO:
-                    self.inject_path = "RemoteThread"
+                # Auto：32 位目标用同位数注入器，与宿主 RunInject32 一致；
+                # 64 位目标仍由同位数 Python 直接开远程线程。
+                module = (
+                    self._load_with_inject32()
+                    if self.inject_mode == INJECT_AUTO
+                    and Path(self.dll_path).name.casefold() == "guardx86.dll"
+                    else 0
+                )
+                if module:
+                    self.module = module
+                    self.inject_path = "Inject32"
+                else:
+                    self.module = self.process.load_library(self.dll_path)
+                    if self.inject_mode == INJECT_AUTO:
+                        self.inject_path = "RemoteThread"
             result = self.process.call_export(
                 self.module, self.dll_path, "JiyuGuardInstall"
             )
@@ -1299,11 +1377,6 @@ class GuardSession:
             return False
         return self.remote.resolve(index, allow, generation)
 
-    def deny_remote_all(self):
-        """拒绝所有仍在等待的命令。"""
-        if self.remote is not None:
-            self.remote.deny_all()
-
     def detach(self):
         """关闭本会话打开的句柄，但不卸载目标进程里的 DLL。"""
         if self.channel is not None:
@@ -1325,7 +1398,7 @@ class GuardSession:
         runtime.info("课堂防护", "已释放防护会话（未卸载 DLL）", "PID：%d" % self.pid)
 
     def stop(self, cancel_event=None):
-        """卸载钩子、释放 DLL 与共享内存；可重复调用。"""
+        """卸载钩子与共享内存；模块映射保留到目标进程退出，可重复调用。"""
         self._set_cancel_event(cancel_event)
         cancelled = cancel_event is not None and cancel_event.is_set()
         if self.heartbeat is not None:
@@ -1345,13 +1418,18 @@ class GuardSession:
                         self.module, self.dll_path, "JiyuGuardUninstall"
                     )
                 )
-            if uninstalled:
-                with contextlib.suppress(Exception):
-                    self.process.free_library(self.module)
-            else:
+            if not uninstalled:
                 runtime.warning(
                     "课堂防护",
                     "注入端线程未能全部退出，保留 DLL",
+                    "PID：%d" % self.pid,
+                )
+            else:
+                # 卸载时可能有钩子回调仍在别的线程栈上，FreeLibrary 会把
+                # 返回地址变成已解除的代码；模块留到学生端退出时随进程回收。
+                runtime.debug(
+                    "课堂防护",
+                    "钩子已卸载，模块映射保留",
                     "PID：%d" % self.pid,
                 )
             self.module = 0

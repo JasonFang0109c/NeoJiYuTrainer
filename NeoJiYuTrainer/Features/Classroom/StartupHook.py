@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import configparser
 import hashlib
+import os
+import shutil
 import struct
 import sys
 from contextlib import suppress
@@ -123,22 +125,40 @@ def _running_students():
         return []
 
 
+def _valid_hash(value):
+    """判断字符串是否像 SHA-256 十六进制摘要。"""
+    text = str(value or "")
+    return len(text) == 64 and all(char in "0123456789abcdefABCDEF" for char in text)
+
+
 def _directory_state(directory):
-    """汇总目录内桩文件、备份与侧车的状态。"""
+    """汇总目录内桩文件、备份与侧车的状态。
+
+    ``owned`` 表示当前桩是本项目写入的：哈希等于随包 DLL，或者等于侧车
+    记录的 ``InstalledHash``（程序升级后随包 DLL 变了，旧桩仍应认作自己的）。
+    """
     stub = directory / STUB_NAME
     backup = directory / BACKUP_NAME
     sidecar = directory / SIDECAR_NAME
     source_hash = _sha256(_guard_dll())
+    stub_hash = _sha256(stub) if stub.exists() else ""
+    backup_hash = _sha256(backup) if backup.exists() else ""
+    recorded = _read_sidecar(sidecar).get("InstalledHash", "")
+    recorded_hash = recorded if _valid_hash(recorded) else ""
+    owned = bool(stub_hash) and (
+        stub_hash == source_hash or (recorded_hash and stub_hash == recorded_hash)
+    )
     return {
         "stub": stub,
         "backup": backup,
         "sidecar": sidecar,
         "source_hash": source_hash,
-        "stub_hash": _sha256(stub) if stub.exists() else "",
-        "backup_hash": _sha256(backup) if backup.exists() else "",
-        "installed": bool(source_hash)
-        and stub.exists()
-        and _sha256(stub) == source_hash,
+        "stub_hash": stub_hash,
+        "backup_hash": backup_hash,
+        "recorded_hash": recorded_hash,
+        "owned": owned,
+        "installed": owned,
+        "upgrade_available": owned and stub_hash != source_hash,
     }
 
 
@@ -158,6 +178,9 @@ def status(data_dir=None, student_exe=None):
         "student_dir": str(exe.parent),
         "stub": str(state["stub"]),
         "backup": str(state["backup"]) if state["backup"].exists() else "",
+        "stub_present": state["stub"].exists(),
+        "backup_present": state["backup"].exists(),
+        "upgrade_available": state["upgrade_available"],
         "message": "",
     }
 
@@ -190,7 +213,11 @@ def install(data_dir=None, student_exe=None, check_running=True):
     stub = state["stub"]
     backup = state["backup"]
     sidecar = state["sidecar"]
-    if stub.exists() and state["stub_hash"] != source_hash:
+    renamed_original = False
+    if stub.exists() and not state["owned"]:
+        # 桩不是本项目写的：只有它能和备份对上时才允许覆盖；备份不存在
+        # 说明它就是极域原组件，先改名保存。若桩是本项目旧版本（owned），
+        # 绝不能把它当成原组件备份，否则恢复时会把旧防护 DLL 装回去。
         if backup.exists() and state["stub_hash"] != state["backup_hash"]:
             return {
                 "ok": False,
@@ -199,20 +226,41 @@ def install(data_dir=None, student_exe=None, check_running=True):
         if not backup.exists():
             try:
                 stub.rename(backup)
+                renamed_original = True
             except OSError as error:
                 return {"ok": False, "message": "备份原组件失败：%s" % error}
+    temp = directory / (STUB_NAME + ".new")
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        with open(source, "rb") as reader, open(stub, "wb") as writer:
-            writer.write(reader.read())
+        with open(source, "rb") as reader, open(temp, "wb") as writer:
+            shutil.copyfileobj(reader, writer, 1024 * 1024)
+        # 先写临时文件再原子替换：中途失败不会留下半个 DLL。
+        os.replace(temp, stub)
     except OSError as error:
+        with suppress(OSError):
+            temp.unlink()
+        if renamed_original and backup.exists() and not stub.exists():
+            with suppress(OSError):
+                backup.rename(stub)
         return {"ok": False, "message": "写入极域目录失败：%s" % error}
-    if _sha256(stub) != source_hash:
+    if _sha256(stub) != state["source_hash"]:
+        # 校验失败：恢复原组件，避免极域下次启动加载到损坏文件。
+        with suppress(OSError):
+            stub.unlink()
+        if renamed_original and backup.exists():
+            with suppress(OSError):
+                backup.rename(stub)
         return {"ok": False, "message": "写入后的 DLL 校验失败，请重试"}
     ini_path = portable_settings(data_dir).file_name()
     try:
-        _write_sidecar(sidecar, ini_path, sys.executable, source_hash)
+        _write_sidecar(sidecar, ini_path, sys.executable, state["source_hash"])
     except OSError as error:
+        # 侧车写不进去时恢复到安装前状态，不能留下无法识别归属的桩。
+        with suppress(OSError):
+            stub.unlink()
+        if renamed_original and backup.exists():
+            with suppress(OSError):
+                backup.rename(stub)
         return {"ok": False, "message": "写入侧车配置失败：%s" % error}
     runtime.info(
         "课堂助手",
@@ -238,25 +286,34 @@ def restore(data_dir=None, student_exe=None):
     stub = state["stub"]
     backup = state["backup"]
     sidecar = state["sidecar"]
+    removed_stub = False
     if stub.exists():
-        if state["stub_hash"] != state["source_hash"]:
+        # 旧版本安装的桩也能识别：哈希等于侧车记录的 InstalledHash 即视为
+        # 本项目写入，程序升级后仍可正常关闭自加载。
+        if not state["owned"]:
             return {
                 "ok": False,
                 "message": "极域目录里的 LibTDAjust.dll 不是本项目安装的，未删除",
             }
         try:
             stub.unlink()
+            removed_stub = True
         except OSError as error:
             return {"ok": False, "message": "删除桩文件失败：%s" % error}
     if backup.exists():
         try:
-            backup.rename(stub)
+            os.replace(backup, stub)
         except OSError as error:
             return {"ok": False, "message": "恢复原组件失败：%s" % error}
     if sidecar.exists():
         with suppress(OSError):
             sidecar.unlink()
     runtime.info("课堂助手", "已关闭学生端启动时自动加载防护", "目录：%s" % exe.parent)
+    if removed_stub and not stub.exists():
+        return {
+            "ok": True,
+            "message": "已删除本项目桩文件；未找到极域原组件备份，请向管理员索取原版 LibTDAjust.dll",
+        }
     return {"ok": True, "message": "已恢复极域原始组件"}
 
 
@@ -289,14 +346,19 @@ def ensure(data_dir=None):
             if enabled:
                 return state
             return {"ok": True, "message": "无需调整", "installed": False}
-        if enabled and not state["installed"]:
+        if enabled and (not state["installed"] or state.get("upgrade_available")):
+            # 程序升级后随包 DLL 变了，侧车记录的旧桩要自动换成新版本，
+            # 否则用户必须手动关一次再开。
             result = install(data_dir)
             if not result["ok"]:
                 runtime.warning(
                     "课堂助手", "启动时自动加载防护修复失败", result["message"]
                 )
             return result
-        if not enabled and state["installed"]:
+        if not enabled and (
+            state["installed"]
+            or (not state.get("stub_present") and state.get("backup_present"))
+        ):
             result = restore(data_dir)
             if not result["ok"]:
                 runtime.warning(

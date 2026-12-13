@@ -77,27 +77,31 @@ def _guard_progress(action, index, total, started):
 
 
 def _guard_stop_task(sessions, report=None, cancel_event=None):
-    """后台任务包装：逐条停止并卸载课堂防护。"""
-    total = len(sessions)
-    started = time.monotonic()
-    for index, item in enumerate(sessions, 1):
-        if cancel_event is not None and cancel_event.is_set():
-            # 还有会话没停，不能按“已停止”清理界面状态；把从当前条开始
-            # 的会话交回界面，能重新接管的继续显示为防护中。
-            return {
-                "guard_stopped": False,
-                "cancelled": True,
-                "done": index - 1,
-                "remaining": list(sessions[index - 1 :]),
-            }
-        if report:
-            report(_guard_progress("正在停止防护会话", index, total, started))
-        item.stop(cancel_event)
-    # 宿主可能也持有一次 LoadLibrary 引用；让宿主释放，避免 DLL 留在学生端。
+    """后台任务包装：先让宿主卸载，再逐条停止 Python 会话。
+
+    顺序不能反：宿主卸载协议靠状态窗找到注入端，Python 的会话先停会把
+    窗口销毁，宿主随后永远确认不了卸载。取消检查只放在宿主卸载之前，
+    一旦开始卸载就完整做完，避免“取消后界面显示防护中、钩子却已撤掉”。
+    """
+    if cancel_event is not None and cancel_event.is_set():
+        return {
+            "guard_stopped": False,
+            "cancelled": True,
+            "done": 0,
+            "remaining": list(sessions),
+        }
     host_running = classroom.Native.running()
     host_unloaded = True
     if host_running:
+        # 宿主可能先注入并持有自己的 LoadLibrary 引用；趁状态窗还在，
+        # 让它走 hk:ckend 协议。失败不阻断后续 Python 导出卸载。
         host_unloaded = classroom.Native.unload_virus()
+    total = len(sessions)
+    started = time.monotonic()
+    for index, item in enumerate(sessions, 1):
+        if report:
+            report(_guard_progress("正在停止防护会话", index, total, started))
+        item.stop(None)
     return {
         "guard_stopped": True,
         "cancelled": False,
@@ -217,8 +221,9 @@ class ClassroomService:
         if self._guard_sessions or self._guard is not None:
             sessions = self._guard_sessions or [self._guard]
             try:
-                classroom.stop_guard(sessions)
+                # 先让宿主卸载（状态窗还在），再停 Python 会话。
                 classroom.Native.unload_virus()
+                classroom.stop_guard(sessions)
             except Exception as error:
                 self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
             self._guard = None
@@ -273,28 +278,24 @@ class ClassroomService:
             flags = int(result.get("flags") or 0)
             self.page.set_busy(False)
             self.page.set_guard_state(True, flags)
-            self._sync_remote_timer(flags)
+            self._sync_remote_timer()
             self.window.logs.debug(CATEGORY, "课堂防护策略已更新", "策略位：%d" % flags)
             return
         if result.get("cancelled") and not result.get("guard_stopped"):
             remaining = result.get("remaining") or []
-            reattached = []
-            for item in remaining:
-                try:
-                    reattached.append(classroom.attach_guard(item.pid))
-                except Exception:
-                    continue
             self.page.set_busy(False)
-            if reattached:
-                self._guard_sessions = reattached
+            if remaining:
+                # 取消发生在真正卸载之前，原会话的句柄/角色都还有效；
+                # 直接沿用，不能重新 attach（会丢 helper 角色并泄漏旧句柄）。
+                self._guard_sessions = list(remaining)
                 self._guard = next(
-                    (item for item in reattached if item.role == "student"),
-                    reattached[0],
+                    (item for item in remaining if item.role == "student"),
+                    remaining[0],
                 )
                 flags = int(self.options.get("guard_flags") or 0)
                 self.page.set_guard_state(True, flags, self._guard.pid)
-                self._sync_remote_timer(flags)
-                message = "停止已取消，仍有 %d 条防护会话" % len(reattached)
+                self._sync_remote_timer()
+                message = "停止已取消，仍有 %d 条防护会话" % len(remaining)
             else:
                 self._clear_guard_runtime()
                 message = "停止已取消，剩余防护已不存在"
@@ -303,17 +304,16 @@ class ClassroomService:
             return
         if result.get("guard_stopped"):
             if not result.get("host_unloaded", True):
-                # 宿主仍可能持有 DLL/钩子，不能显示成“已停止”。
-                self.page.set_busy(False)
+                # 宿主没有确认卸载不代表钩子还在：Python 已经直接调用导出
+                # 撤掉了钩子，这里只提示宿主侧状态可能需要重试同步。
                 self.window.logs.warning(
                     CATEGORY,
-                    "课堂防护会话已停止，但宿主未确认卸载",
-                    "宿主可能仍在学生端保留防护模块；退出或再次停止时会重试",
+                    "宿主未确认卸载课堂防护",
+                    "钩子已由注入端直接卸载；宿主状态会在下一次通信时同步",
                 )
                 self.window._notify(
-                    "课堂助手", "课堂防护未完全停止，宿主未确认卸载", "警告"
+                    "课堂助手", "课堂防护已停止（宿主回执异常）", "警告"
                 )
-                return
             self._clear_guard_runtime()
             message = "课堂防护已停止"
             if result.get("cancelled"):
@@ -388,7 +388,7 @@ class ClassroomService:
             flags = int(flags)
             self.options["guard_flags"] = flags
             self.page.set_guard_state(True, flags)
-            self._sync_remote_timer(flags)
+            self._sync_remote_timer()
             self._push_guard_policy()
             self.window._notify("课堂助手", "课堂防护策略已更新", "成功")
             return
@@ -502,7 +502,7 @@ class ClassroomService:
             )
         if not classroom.Native.running():
             self._start_classroom_host()
-        self._sync_remote_timer(int(result.get("flags", 0)))
+        self._sync_remote_timer()
         self._auto_guard_failures = 0
         self.window.logs.info(
             CATEGORY,
@@ -575,7 +575,7 @@ class ClassroomService:
             )
         )
 
-    def _sync_remote_timer(self, flags=0):
+    def _sync_remote_timer(self):
         """按当前策略启停远程命令轮询，同时决定心跳看护是否开启。
 
         上游没有独立“监控”位：只要 AllowAllRunOp 没开，CreateProcess 钩子
@@ -835,14 +835,12 @@ class ClassroomService:
         """只卸掉注入的课堂防护，保留学生端进程（退出前的“分离极域”）。"""
         sessions = self._guard_sessions or ([self._guard] if self._guard else [])
         try:
+            # 宿主持有自己的模块引用，趁状态窗还在先让它走卸载协议；
+            # 反过来会因窗口已销毁而无法确认。
+            if classroom.Native.running():
+                classroom.Native.unload_virus()
             if sessions:
                 classroom.stop_guard(sessions)
-            # 宿主自动注入时没有 Python 会话，也要让宿主释放它持有的引用。
-            if classroom.Native.running() and not classroom.Native.unload_virus():
-                self.window.logs.warning(
-                    CATEGORY, "分离极域未完成", "宿主未确认卸载防护模块"
-                )
-                return False
         except Exception as error:
             self.window.logs.warning(CATEGORY, "分离极域失败", str(error))
             return False
@@ -870,18 +868,21 @@ class ClassroomService:
             if self.page is not None:
                 self.page.set_guard_state(False)
             try:
+                # 与后台停止一致：宿主先卸，Python 会话后停。
+                if classroom.Native.running():
+                    classroom.Native.unload_virus()
                 classroom.stop_guard(sessions)
-                if classroom.Native.running() and not classroom.Native.unload_virus():
-                    self.window.logs.warning(
-                        CATEGORY, "停止课堂防护未完成", "宿主未确认卸载防护模块"
-                    )
             except Exception as error:
                 self.window.logs.error(CATEGORY, "停止课堂防护失败", str(error))
             classroom.Native.detach()
             return
         # 非阻塞停止：会话状态等动作线程真正完成后再清，取消/失败时
         # 页面仍显示防护存在，不会出现“显示已停止但实际还在跑”。
+        # 心跳/远程轮询也先停，避免后台 stop 关闭共享内存视图时轮询线程
+        # 还在读；取消分支会通过 _sync_remote_timer 重新启动。
         self._guard_pid_timer.stop()
+        self._heartbeat_timer.stop()
+        self._remote_timer.stop()
         cancel_event = threading.Event()
         self._guard_cancel = cancel_event
         self._run_action(

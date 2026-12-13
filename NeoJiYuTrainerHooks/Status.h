@@ -4,12 +4,24 @@
 
 #define JIYU_GUARD_STATUS_MAGIC 0x3153474Au // 'JGS1'
 #define JIYU_GUARD_STATUS_VERSION 1u
+// 模块身份标记：DLL 一加载就创建，卸载钩子后仍保留到进程退出。桌面端
+// 用它确认“LibTDAjust.dll”确实是本项目副本，而不是极域原组件。
+#define JIYU_GUARD_MODULE_MAGIC 0x314D474Au // 'JGM1'
+#define JIYU_GUARD_MODULE_VERSION 1u
 // 策略来源：DLL 优先读 INI，读不到时退回注入方写入的共享内存。
 #define JIYU_GUARD_POLICY_SOURCE_NONE 0u
 #define JIYU_GUARD_POLICY_SOURCE_SHARED 1u
 #define JIYU_GUARD_POLICY_SOURCE_INI 2u
 
 #pragma pack(push, 1)
+struct JiyuGuardModule
+{
+    unsigned int magic;
+    unsigned int version;
+    unsigned int pid;
+    unsigned int reserved;
+};
+
 struct JiyuGuardStatus
 {
     unsigned int magic;

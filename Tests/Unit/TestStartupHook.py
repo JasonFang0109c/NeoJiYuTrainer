@@ -1,6 +1,7 @@
 """学生端启动时自动加载（LibTDAjust 替换桩）的离线测试。"""
 
 import struct
+from unittest.mock import patch
 
 from NeoJiYuTrainer.Features.Classroom import StartupHook
 from NeoJiYuTrainer.Features.Settings import Service as settings_service
@@ -94,3 +95,45 @@ class StartupHookTests(OfflineCase):
                 STARTUP_HOOK_SETTINGS_KEY, True
             )
         )
+
+    def _new_source(self, name, content):
+        path = self.data_dir / name
+        path.write_bytes(content)
+        return path
+
+    def test_upgrade_replaces_owned_old_stub(self):
+        """程序升级后，旧版本写的桩要自动换成新 DLL，而不是报“被修改”。"""
+        self.assertTrue(self._install()["ok"])
+        new_source = self._new_source("GuardX86-new.dll", b"new-guard-binary")
+        with patch.object(StartupHook, "_guard_dll", return_value=new_source):
+            state = StartupHook.status(self.data_dir, self.exe)
+            self.assertTrue(state["installed"])
+            self.assertTrue(state["upgrade_available"])
+            result = self._install()
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(self.stub.read_bytes(), b"new-guard-binary")
+        # 旧桩不能顶替真正的极域原组件。
+        self.assertEqual(self.backup.read_bytes(), b"original-td-adjust")
+        with patch.object(StartupHook, "_guard_dll", return_value=new_source):
+            result = StartupHook.restore(self.data_dir, self.exe)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(self.stub.read_bytes(), b"original-td-adjust")
+
+    def test_restore_accepts_old_stub_after_upgrade(self):
+        """升级后还没重新安装时，侧车记录的哈希仍能证明桩属于本项目。"""
+        self.assertTrue(self._install()["ok"])
+        new_source = self._new_source("GuardX86-new.dll", b"new-guard-binary")
+        with patch.object(StartupHook, "_guard_dll", return_value=new_source):
+            result = StartupHook.restore(self.data_dir, self.exe)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(self.stub.read_bytes(), b"original-td-adjust")
+
+    def test_ensure_restores_backup_when_stub_missing(self):
+        """关闭自加载后如果桩被删但备份还在，启动时要把原组件装回去。"""
+        self.assertTrue(self._install()["ok"])
+        self.stub.unlink()
+        with patch.object(StartupHook, "_student_executable", return_value=self.exe):
+            result = StartupHook.ensure(self.data_dir)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(self.stub.read_bytes(), b"original-td-adjust")
+        self.assertFalse(self.backup.exists())

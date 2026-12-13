@@ -196,11 +196,6 @@ def set_startup_hook(enabled, data_dir=None):
     return StartupHook.set_enabled(bool(enabled), data_dir)
 
 
-def startup_hook_status(data_dir=None):
-    """返回学生端启动时自动加载防护的安装状态。"""
-    return StartupHook.status(data_dir)
-
-
 def ensure_startup_hook(data_dir=None):
     """程序启动时按设置修复或恢复自加载通道。"""
     return StartupHook.ensure(data_dir)
@@ -457,35 +452,17 @@ def _session_list(session):
 
 
 def stop_guard(session):
-    """卸载课堂防护并释放目标进程中的 DLL。
+    """卸载课堂防护钩子并释放本地会话。
 
     ``session`` 可以是单个会话，也可以是 ``start_guard`` 返回的会话列表。
+    DLL 映射保留在目标进程中到学生端退出，避免卸载时仍有回调在飞。
     """
     for item in _session_list(session):
         item.stop()
 
 
-def boom_guard(session):
-    """通知注入的 DLL 走失联自杀路径。
-
-    对应来源项目调试台的“病毒端强制爆破”：DLL 收到通知后按同样的失联流程
-    退出，用于验证防护在没有桌面端时会不会自己收尾。这里只发通知，不卸载。
-
-    Args:
-        session: ``start_guard`` 返回的会话或会话列表。
-
-    Returns:
-        int: 成功通知到的会话数。
-    """
-    count = 0
-    for item in _session_list(session):
-        if item.boom():
-            count += 1
-    return count
-
-
 def force_stop_guard(session):
-    """强制卸载注入端：先爆破，再逐条卸载并释放 DLL。
+    """强制卸载注入端：先爆破，再逐条卸载并释放本地会话。
 
     与 :func:`stop_guard` 的区别是不抛异常：目标进程卡死或 DLL 拒绝卸载时
     继续处理其余会话，最后仍然把本地句柄清干净，对应来源项目调试台的
@@ -541,24 +518,36 @@ def stop_guard_pid(pid=None, data_dir=None):
 
 def guard_status(pid=None):
     """返回已注入 Guard DLL 的状态，供 CLI 与界面输出。"""
+    empty = {
+        "pid": 0,
+        "loaded": False,
+        "heartbeat": None,
+        "status": None,
+        "hooked": 0,
+        "failed": 0,
+        "flags": 0,
+        "reserved": 0,
+        "policy_source": "",
+    }
     target = int(pid or student_pid())
     if not target:
-        return {
-            "pid": 0,
-            "loaded": False,
-            "heartbeat": None,
-            "status": None,
-            "hooked": 0,
-            "failed": 0,
-            "flags": 0,
-            "reserved": 0,
-            "policy_source": "",
-        }
-    name = "GuardX86.dll" if guard.is_32bit(target) else "GuardX64.dll"
+        return empty
     try:
-        loaded = bool(guard._module_base(target, name))
+        own_name = "GuardX86.dll" if guard.is_32bit(target) else "GuardX64.dll"
     except OSError, RuntimeError:
-        loaded = False
+        # 进程刚退出或无法查询位数：按未加载处理，不能把 CLI 打崩。
+        return empty
+    loaded = False
+    for name in (guard.STARTUP_STUB_MODULE, own_name):
+        if name == guard.STARTUP_STUB_MODULE and not guard.guard_module_present(target):
+            # 极域原版 LibTDAjust.dll 不是本项目的启动桩。
+            continue
+        try:
+            if guard._module_base(target, name):
+                loaded = True
+                break
+        except OSError, RuntimeError:
+            continue
     heartbeat = None
     if loaded:
         try:

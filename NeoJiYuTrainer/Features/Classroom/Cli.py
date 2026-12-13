@@ -235,7 +235,6 @@ def _guard_command(arguments, data_dir):
         else:
             print("已爆破注入端" if boomed else "注入端未响应")
         return 0
-    flags = _flags_from_args(arguments, data_dir)
     if arguments.start:
         result = classroom.start_guard(flags, data_dir)
         if arguments.json:

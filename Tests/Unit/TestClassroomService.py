@@ -246,19 +246,6 @@ class ClassroomServiceTests(OfflineCase):
             classroom.stop_guard(result["session"])
             self.assertTrue(created[0].stopped)
 
-    def test_boom_guard_counts_notified_sessions(self):
-        class FakeSession:
-            def __init__(self, result):
-                self.result = result
-
-            def boom(self):
-                return self.result
-
-        self.assertEqual(
-            classroom.boom_guard([FakeSession(True), FakeSession(False)]), 1
-        )
-        self.assertEqual(classroom.boom_guard(FakeSession(True)), 1)
-
     def test_force_stop_guard_reports_counts(self):
         class FakeSession:
             def __init__(self, boomed):

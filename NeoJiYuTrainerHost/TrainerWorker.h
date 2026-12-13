@@ -6,8 +6,6 @@
 
 enum TrainerWorkerOp
 {
-    TrainerWorkerOpVirusBoom,
-    TrainerWorkerOpVirusQuit,
     TrainerWorkerOp1,
     TrainerWorkerOpForceUnLoadVirus,
     TrainerWorkerOp2,

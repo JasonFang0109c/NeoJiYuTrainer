@@ -558,6 +558,9 @@ namespace
             // 与上游 JiYuWndProc 的 WM_DESTROY 一致：广播窗口销毁时清掉锁定
             // 状态，避免宿主一直以为课堂还处于锁屏/锁键。
             GuardSwitchLockState(hwnd, false);
+            // 同时把它从窗口修复/可改尺寸名单里移除，防止 HWND 复用后
+            // 无关窗口被当成广播窗口处理。
+            GuardRemoveTrackedWindow(hwnd);
             // 先保存原窗口过程，再把自己从数组里移除：移除会用末尾元素
             // 覆盖当前槽位，之后 item 可能已指向另一个窗口。
             WNDPROC original = item->original;

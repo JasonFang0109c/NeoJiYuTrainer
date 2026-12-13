@@ -66,6 +66,11 @@ class DebugGuiService(QObject):
         if self._worker is not None:
             page.append_output("warning", "上一条调试命令还在执行，请稍候")
             return
+        if window._classroom_service.busy():
+            # 课堂页的注入/停止/策略更新可能正在改同一批会话与共享内存；
+            # 调试命令（ss/uj/ukt 等）不能并发插进来。
+            page.append_output("warning", "课堂助手正在执行操作，请等它完成后再试")
+            return
         context = debug.DebugContext(
             data_dir=window.data_dir,
             guard_sessions=tuple(window._classroom_service.debug_guard_sessions()),

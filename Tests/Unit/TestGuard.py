@@ -152,7 +152,9 @@ class GuardSessionTests(unittest.TestCase):
             session.stop()
         self.assertTrue(channel.closed)
         self.assertTrue(process.closed)
-        self.assertEqual(process.freed, [0x1000])
+        # 卸载只撤钩子，不调用 FreeLibrary：回调可能仍在别的线程栈上，
+        # 模块映射留到目标进程退出。
+        self.assertEqual(process.freed, [])
 
     def test_helper_force_stop_never_booms(self):
         session = guard.GuardSession(
@@ -192,7 +194,7 @@ class GuardSessionTests(unittest.TestCase):
             session.update(1)
 
     def test_force_stop_booms_then_releases(self):
-        # 强制卸载：先发爆破，再卸钩子，最后照常释放模块与句柄。
+        # 强制卸载：先发爆破，再卸钩子并关闭本地句柄；模块映射保留。
         session, channel, process = self._session()
         with (
             patch.object(guard, "PolicyChannel", return_value=channel),
@@ -204,7 +206,9 @@ class GuardSessionTests(unittest.TestCase):
         self.assertLess(names.index("JiyuGuardBoom"), names.index("JiyuGuardUninstall"))
         self.assertTrue(channel.closed)
         self.assertTrue(process.closed)
-        self.assertEqual(process.freed, [0x1000])
+        # 卸载只撤钩子，不调用 FreeLibrary：回调可能仍在别的线程栈上，
+        # 模块映射留到目标进程退出。
+        self.assertEqual(process.freed, [])
 
     def test_force_stop_reports_unconfirmed_boom(self):
         # 真实 DLL 的爆破通过 ExitProcess(0) 结束，远程线程退出码是 0；

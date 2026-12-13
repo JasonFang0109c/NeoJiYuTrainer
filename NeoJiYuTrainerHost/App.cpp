@@ -167,9 +167,11 @@ int JiyuHotkeyTakeMask(void)
 static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     // 注入等待期间宿主会泵消息以接收 hkb:succ；此时卸载/结束/改配置等
-    // 控制消息必须回投延后，不能在 install 还没结束时重入。
+    // 控制消息必须回投延后，不能在 install 还没结束时重入。密码查询
+    // （WM_APP+9）只同步读注册表，不需要串行化，延后会让调用方拿到 0。
     if (g_hostWorker != nullptr && g_hostWorker->Injecting() && msg >= WM_APP + 1 &&
-        msg <= WM_APP + 20 && msg != WM_APP + 13 && msg != WM_APP + 14)
+        msg <= WM_APP + 20 && msg != WM_APP + 9 && msg != WM_APP + 13 &&
+        msg != WM_APP + 14)
     {
         if (msg == WM_APP + 10)
         {

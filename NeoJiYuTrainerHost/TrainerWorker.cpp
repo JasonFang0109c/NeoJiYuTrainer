@@ -396,16 +396,6 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 {
     switch (op)
     {
-    case TrainerWorkerOpVirusBoom:
-    {
-        MsgCenterSendToVirus(L"ss:0", hWndMain);
-        return nullptr;
-    }
-    case TrainerWorkerOpVirusQuit:
-    {
-        MsgCenterSendToVirus((LPWSTR)L"hk:ckend", hWndMain);
-        return nullptr;
-    }
     case TrainerWorkerOp1:
     {
         WCHAR s[300];
@@ -530,16 +520,26 @@ void TrainerWorkerInternal::RunResetPid()
 
             if (InstallVirus())
             {
-                _VirusInstalled = true;
-                _NextLoopGetCkStat = true;
-
-                currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
-                if (_Callback != nullptr)
+                if (_StudentMainPid == newPid)
                 {
-                    wchar_t message[64] = {};
-                    swprintf_s(message, L"inject_ok:%lu",
-                               static_cast<unsigned long>(newPid));
-                    _Callback->OnSimpleMessageCallback(message);
+                    _VirusInstalled = true;
+                    _NextLoopGetCkStat = true;
+
+                    currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
+                    if (_Callback != nullptr)
+                    {
+                        wchar_t message[64] = {};
+                        swprintf_s(message, L"inject_ok:%lu",
+                                   static_cast<unsigned long>(newPid));
+                        _Callback->OnSimpleMessageCallback(message);
+                    }
+                }
+                else
+                {
+                    // DllMain 的自检可能通过 hkb:wtf 把 PID/受控状态清掉；
+                    // 此时 LoadLibraryW 仍算成功，但不能把拒绝写成注入成功。
+                    currentLogger->LogWarn2(
+                        L"StudentMain.exe [%d] 的自检拒绝了防护注入", newPid);
                 }
             }
             else
@@ -556,7 +556,10 @@ void TrainerWorkerInternal::RunResetPid()
                 }
             }
 
-            currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
+            if (_StudentMainPid == newPid)
+            {
+                currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
+            }
 
             UpdateState();
             UpdateStudentMainInfo(false);
@@ -1039,8 +1042,8 @@ static void WriteHostPolicy(HANDLE mapping, bool allowMonitor, bool allowControl
         reserved |= 1u << 2;
     if (autoForceKill)
         reserved |= 1u << 0;
-    // 与 Python 的 guard_extend 一致：显式爆破/失联始终允许注入端自杀。
-    reserved |= 1u << 3;
+    // bit3（AutoForceKill）是上游遗留的“自动爆破”位，DLL 与 Python 都已
+    // 不再读取；不再写入，避免三处常量互相矛盾。
     if (allowAllRun)
         reserved |= 1u << 4;
     if (bandAllRun)
@@ -1392,6 +1395,22 @@ static HWND FindGuardWindowForProcess(DWORD pid)
     return owner == pid ? window : nullptr;
 }
 
+// DLL 安装成功时创建 Local\JiyuGuardStatus_<pid>，卸载末尾关闭。模块可能
+// 因为“不再释放映射”的新策略继续留在目标里，所以判断是否还装着防护要看
+// 状态区，而不是模块是否存在。
+static bool IsGuardStatusPresent(DWORD pid)
+{
+    wchar_t name[64] = {};
+    swprintf_s(name, L"Local\\JiyuGuardStatus_%lu", pid);
+    HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+    if (mapping == nullptr)
+    {
+        return false;
+    }
+    CloseHandle(mapping);
+    return true;
+}
+
 bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid, LPCWSTR moduleName,
                                                   bool rejected)
 {
@@ -1408,11 +1427,12 @@ bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid, LPCWSTR moduleName,
     HWND window = FindGuardWindowForProcess(pid);
     if (window == nullptr)
     {
-        // 状态窗可能被用户关闭，但模块和钩子仍在；只有模块确实不在时
-        // 才能按“无需卸载”直接放行，否则保留 DLL、不在加载锁下强卸。
-        if (FindRemoteModuleBase(pid, moduleName) != 0)
+        // 状态窗可能被用户关闭，但钩子仍在；只有状态区也消失（DLL 卸载
+        // 末尾才关闭）才能按“无需卸载”直接放行。模块本身可能按新策略
+        // 保留映射，不能再拿模块是否存在当判断依据。
+        if (FindRemoteModuleBase(pid, moduleName) != 0 && IsGuardStatusPresent(pid))
         {
-            currentLogger->LogError(L"注入端状态窗缺失但模块仍加载，保留 DLL");
+            currentLogger->LogError(L"注入端状态窗缺失但防护状态区仍在，保留 DLL");
             return false;
         }
         if (pid == _StudentMainPid)
@@ -1497,6 +1517,14 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName, bool reje
     if (!RequestVirusUninstall(pid, moduleName, rejected))
     {
         return FALSE;
+    }
+    if (!rejected)
+    {
+        // 正常卸载时只撤钩子，不释放模块映射：钩子/窗口回调可能仍在别的
+        // 线程栈上，FreeLibrary 会把返回地址变成已解除的代码。模块留在
+        // 目标进程里到它退出为止，重新启用时 JiyuGuardInstall 会复用。
+        currentLogger->Log(L"已撤掉防护钩子，保留 %s 映射到进程退出", moduleName);
+        return TRUE;
     }
     if (IsWow64Target(pid))
     {
