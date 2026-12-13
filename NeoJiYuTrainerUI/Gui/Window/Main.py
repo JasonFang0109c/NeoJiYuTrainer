@@ -2,7 +2,6 @@
 
 import contextlib
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,7 +59,11 @@ from NeoJiYuTrainer.Features.Settings.Service import (
     portable_settings,
 )
 from NeoJiYuTrainer.Shared import Crash
-from NeoJiYuTrainer.Shared.Paths import portable_data_dir, portable_log_path
+from NeoJiYuTrainer.Shared.Paths import (
+    clear_data_dir,
+    portable_data_dir,
+    portable_log_path,
+)
 from NeoJiYuTrainer.System.Windows import Relaunch
 from NeoJiYuTrainer.System.Windows.DriverLoader import (
     DriverSession,
@@ -1182,7 +1185,16 @@ class MainWindow(FluentWindow):
                     raise OSError("拒绝删除非数据目录路径：%s" % resolved)
                 # Fatal.log 由 faulthandler 长期持有，Windows 上不关句柄删不掉。
                 Crash.close()
-                shutil.rmtree(resolved)
+                # 驱动服务 ImagePath 指向 Data/Driver，安装过驱动时保留该副本。
+                driver_copy = resolved / "Driver" / "JiYuGuardDriver.sys"
+                keeps_driver = driver_copy.is_file()
+                clear_data_dir(resolved)
+                if keeps_driver:
+                    self.logs.info(
+                        "关于",
+                        "已安装的内核驱动副本保留在 Data/Driver",
+                        "需要移除请使用设置页的“停止并卸载”",
+                    )
         except OSError as error:
             self.logs.log_path = log_path
             if self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable():

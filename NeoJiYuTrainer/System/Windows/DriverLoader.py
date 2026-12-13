@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
+from NeoJiYuTrainer.Shared.Paths import portable_data_dir
 from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.System.Windows.Process import (
     is_process_alive,
@@ -35,10 +36,9 @@ ERROR_SERVICE_ALREADY_RUNNING = 1056
 ERROR_SERVICE_DOES_NOT_EXIST = 1060
 ERROR_SERVICE_MARKED_FOR_DELETE = 1072
 SERVICE_KEY = rf"SYSTEM\CurrentControlSet\Services\{SERVICE_NAME}"
-# 驱动安装副本放在 ProgramData：PyInstaller 的 _MEIPASS 每次启动都会重建，
-# 服务 ImagePath 指向那里会在进程退出后失效。ProgramData 需要管理员写入，
-# 而安装内核驱动本来就要求管理员权限。
-DRIVER_STORE_ROOT = "NeoJiYuTrainer"
+# 驱动安装副本放在 EXE 同级的 Data/Driver：PyInstaller 的 _MEIPASS 每次启动
+# 都会重建，服务 ImagePath 指向那里会在进程退出后失效；Data 是可写的数据目录，
+# 与设置、日志一起随 EXE 移动。安装内核驱动本身要求管理员权限。
 DRIVER_STORE_DIR = "Driver"
 # Windows Driver Policy（26H2 起内置）的审核与强制策略 GUID。来源：
 # Microsoft Support《The Windows Driver Policy》，用 CiTool -lp -json 查询。
@@ -134,10 +134,8 @@ def default_driver_path() -> Path:
 
 
 def installed_driver_dir() -> Path:
-    """返回驱动安装副本的固定目录（ProgramData 下）。"""
-    root = os.environ.get("PROGRAMDATA")
-    base = Path(root) if root else Path(r"C:\ProgramData")
-    return base / DRIVER_STORE_ROOT / DRIVER_STORE_DIR
+    """返回驱动安装副本的固定目录（EXE 同级 ``Data/Driver``）。"""
+    return portable_data_dir() / DRIVER_STORE_DIR
 
 
 def installed_driver_path(sys_path: Path | None = None) -> Path:
@@ -238,8 +236,8 @@ class DriverSession:
     """安装、打开并控制 JiyuGuard 驱动。
 
     驱动是可选组件，默认随启动自保护自动安装，可在设置里关闭。安装时先把
-    SYS 复制到 ``%ProgramData%\\NeoJiYuTrainer\\Driver``，服务 ImagePath 指向
-    该固定文件，避免 PyInstaller 临时解包目录被清理后服务无法再次启动。
+    SYS 复制到 EXE 同级的 ``Data/Driver``，服务 ImagePath 指向该固定文件，
+    避免 PyInstaller 临时解包目录被清理后服务无法再次启动。
     """
 
     def __init__(
@@ -294,7 +292,7 @@ class DriverSession:
             "create",
             SERVICE_NAME,
             "binPath=",
-            str(image_path),
+            f'"{image_path}"',
             "type=",
             "kernel",
             "start=",
@@ -313,7 +311,7 @@ class DriverSession:
         raise OSError(f"创建驱动服务失败：{output.strip()}")
 
     def _ensure_driver_file(self) -> Path:
-        """把随包 SYS 复制到 ProgramData 的固定位置，返回该路径。
+        """把随包 SYS 复制到 ``Data/Driver`` 的固定位置，返回该路径。
 
         服务 ImagePath 必须指向一个进程退出后仍然存在的文件，否则下次启动
         会因为映像丢失而无法启动服务。内容一致时跳过复制，避免每次启动都
@@ -389,7 +387,7 @@ class DriverSession:
     def install(self) -> None:
         """安装并启动内核服务。
 
-        先把 SYS 复制到 ProgramData 的固定目录，再检查现有服务的 ImagePath；
+        先把 SYS 复制到 ``Data/Driver`` 的固定目录，再检查现有服务的 ImagePath；
         旧版本把服务指向 PyInstaller 的临时解包目录，检测到路径不一致时重建
         服务，避免重启后服务起不来。
         """
@@ -425,7 +423,7 @@ class DriverSession:
         runtime.info("驱动", "驱动服务已启动")
 
     def uninstall(self) -> None:
-        """停止并删除内核服务，最后删除 ProgramData 下的安装副本。"""
+        """停止并删除内核服务，最后删除 ``Data/Driver`` 下的安装副本。"""
         runtime.info("驱动", "停止并卸载驱动服务")
         self._stop_service()
         code, output = self._run_sc("delete", SERVICE_NAME)

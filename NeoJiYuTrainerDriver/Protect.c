@@ -1,8 +1,9 @@
-// 进程自保护：用 ObRegisterCallbacks 拦进程句柄的危险权限。
+// 进程自保护：用 ObRegisterCallbacks 拦进程/线程句柄的危险权限。
 //
-// 受保护进程的普通句柄打开、句柄复制都会被剥掉 PROCESS_TERMINATE /
-// PROCESS_VM_OPERATION / PROCESS_VM_READ / PROCESS_VM_WRITE，因此任务管理器、
-// 常见结束进程工具拿不到强杀权限；受保护进程自己不受影响，仍可正常退出。
+// 受保护进程的普通句柄打开、句柄复制会被剥掉 PROCESS_TERMINATE /
+// PROCESS_VM_OPERATION / PROCESS_VM_READ / PROCESS_VM_WRITE；其线程句柄会被
+// 剥掉 THREAD_TERMINATE，堵住“先打开线程再逐个结束”的绕过。受保护进程自己
+// 不受影响，仍可正常退出或管理自己的线程。
 #include "Driver.h"
 #include "Protect.h"
 
@@ -18,7 +19,7 @@ static JIYU_GUARD_PROTECT_STATE g_JiyuGuardProtect;
 static PVOID g_JiyuGuardRegistration = NULL;
 
 // 回调函数：进程句柄即将创建或复制时调用。
-static OB_PREOP_CALLBACK_STATUS JiyuGuardPreOperation(
+static OB_PREOP_CALLBACK_STATUS JiyuGuardProcessPreOperation(
     _In_ PVOID RegistrationContext, _In_ POB_PRE_OPERATION_INFORMATION Information)
 {
     ULONG process_id;
@@ -59,10 +60,50 @@ static OB_PREOP_CALLBACK_STATUS JiyuGuardPreOperation(
     return OB_PREOP_SUCCESS;
 }
 
+// 回调函数：受保护进程的线程句柄即将创建或复制时调用，去掉结束线程权限。
+static OB_PREOP_CALLBACK_STATUS JiyuGuardThreadPreOperation(
+    _In_ PVOID RegistrationContext, _In_ POB_PRE_OPERATION_INFORMATION Information)
+{
+    ULONG process_id;
+
+    UNREFERENCED_PARAMETER(RegistrationContext);
+
+    if (Information->KernelHandle)
+    {
+        return OB_PREOP_SUCCESS;
+    }
+    if (Information->ObjectType != *PsThreadType)
+    {
+        return OB_PREOP_SUCCESS;
+    }
+
+    process_id = HandleToULong(
+        PsGetProcessId(IoThreadToProcess((PETHREAD)Information->Object)));
+    if (!JiyuGuardIsProtected(process_id))
+    {
+        return OB_PREOP_SUCCESS;
+    }
+    if (HandleToULong(PsGetCurrentProcessId()) == process_id)
+    {
+        return OB_PREOP_SUCCESS;
+    }
+
+    if (Information->Operation == OB_OPERATION_HANDLE_CREATE)
+    {
+        Information->Parameters->CreateHandleInformation.DesiredAccess &= ~THREAD_TERMINATE;
+    }
+    else if (Information->Operation == OB_OPERATION_HANDLE_DUPLICATE)
+    {
+        Information->Parameters->DuplicateHandleInformation.DesiredAccess &=
+            ~THREAD_TERMINATE;
+    }
+    return OB_PREOP_SUCCESS;
+}
+
 NTSTATUS
 JiyuGuardProtectInit(VOID)
 {
-    OB_OPERATION_REGISTRATION operation;
+    OB_OPERATION_REGISTRATION operations[2];
     OB_CALLBACK_REGISTRATION registration;
     UNICODE_STRING altitude;
     NTSTATUS status;
@@ -71,18 +112,21 @@ JiyuGuardProtectInit(VOID)
     g_JiyuGuardProtect.Count = 0;
     g_JiyuGuardProtect.CallbackActive = FALSE;
 
-    RtlZeroMemory(&operation, sizeof(operation));
-    operation.ObjectType = PsProcessType;
-    operation.Operations = OB_OPERATION_HANDLE_CREATE | OB_OPERATION_HANDLE_DUPLICATE;
-    operation.PreOperation = JiyuGuardPreOperation;
+    RtlZeroMemory(operations, sizeof(operations));
+    operations[0].ObjectType = PsProcessType;
+    operations[0].Operations = OB_OPERATION_HANDLE_CREATE | OB_OPERATION_HANDLE_DUPLICATE;
+    operations[0].PreOperation = JiyuGuardProcessPreOperation;
+    operations[1].ObjectType = PsThreadType;
+    operations[1].Operations = OB_OPERATION_HANDLE_CREATE | OB_OPERATION_HANDLE_DUPLICATE;
+    operations[1].PreOperation = JiyuGuardThreadPreOperation;
 
     RtlInitUnicodeString(&altitude, JIYU_GUARD_ALTITUDE);
     RtlZeroMemory(&registration, sizeof(registration));
     registration.Version = ObGetFilterVersion();
-    registration.OperationRegistrationCount = 1;
+    registration.OperationRegistrationCount = 2;
     registration.Altitude = altitude;
     registration.RegistrationContext = NULL;
-    registration.OperationRegistration = &operation;
+    registration.OperationRegistration = operations;
 
     status = ObRegisterCallbacks(&registration, &g_JiyuGuardRegistration);
     if (!NT_SUCCESS(status))

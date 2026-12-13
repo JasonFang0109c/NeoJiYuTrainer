@@ -122,8 +122,14 @@ class DriverProtocolTests(unittest.TestCase):
         ensure.assert_not_called()
         run_sc.assert_not_called()
 
+    def test_installed_driver_dir_uses_portable_data_dir(self):
+        with patch.object(
+            driver, "portable_data_dir", return_value=Path("C:/app/Data")
+        ):
+            self.assertEqual(driver.installed_driver_dir(), Path("C:/app/Data/Driver"))
+
     def test_install_creates_missing_service(self):
-        install_path = Path("C:/ProgramData/NeoJiYuTrainer/Driver/JiYuGuardDriver.sys")
+        install_path = Path("C:/app/Data/Driver/JiYuGuardDriver.sys")
         session = driver.DriverSession(Path("C:/driver.sys"))
         calls = []
 
@@ -138,11 +144,12 @@ class DriverProtocolTests(unittest.TestCase):
         ):
             session.install()
         self.assertEqual(calls[0][0], "create")
-        self.assertIn(str(install_path), calls[0])
+        self.assertIn(str(install_path), " ".join(calls[0]))
+        self.assertIn(f'"{install_path}"', calls[0])
         self.assertEqual(calls[1], ("start", "JiyuGuardDriver"))
 
     def test_install_retries_after_marked_for_delete(self):
-        install_path = Path("C:/ProgramData/NeoJiYuTrainer/Driver/JiYuGuardDriver.sys")
+        install_path = Path("C:/app/Data/Driver/JiYuGuardDriver.sys")
         session = driver.DriverSession(Path("C:/driver.sys"))
         calls = []
         results = [
@@ -166,7 +173,7 @@ class DriverProtocolTests(unittest.TestCase):
         self.assertEqual([call[0] for call in calls], ["create", "create", "start"])
 
     def test_install_treats_running_service_as_success(self):
-        install_path = Path("C:/ProgramData/NeoJiYuTrainer/Driver/JiYuGuardDriver.sys")
+        install_path = Path("C:/app/Data/Driver/JiYuGuardDriver.sys")
         session = driver.DriverSession(Path("C:/driver.sys"))
 
         def fake_run(*args):
@@ -181,7 +188,7 @@ class DriverProtocolTests(unittest.TestCase):
             session.install()
 
     def test_install_rebuilds_service_when_image_path_is_stale(self):
-        install_path = Path("C:/ProgramData/NeoJiYuTrainer/Driver/JiYuGuardDriver.sys")
+        install_path = Path("C:/app/Data/Driver/JiYuGuardDriver.sys")
         session = driver.DriverSession(Path("C:/driver.sys"))
         calls = []
 

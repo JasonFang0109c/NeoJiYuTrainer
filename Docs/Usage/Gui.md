@@ -327,10 +327,10 @@ cmd 在 EXE 所在目录可直接写 `NeoJiYuTrainer-<显示版本>.exe ...`；P
 
 | 开关 | 设置键 | 作用 |
 | --- | --- | --- |
-| 禁用内核驱动 | `core/app/disable_driver` | 本次运行不安装、不打开驱动，内核强杀与自保护都失效 |
-| 驱动层自我保护 | `core/app/self_protect` | 启动后用可选内核驱动保护本程序进程，默认开启；驱动没装只写警告日志，不影响其它功能 |
+| 禁用内核驱动 | `core/app/disable_driver` | 本次运行跳过启动时的自动安装与自动保护；不会主动打开驱动，但上次运行或手动安装的服务仍在时，内核强杀仍可用 |
+| 驱动层自我保护 | `core/app/self_protect` | 启动后自动安装可选内核驱动并保护本程序进程，默认开启；关闭后启动时也不会自动安装驱动。驱动没装只写警告日志，不影响其它功能 |
 
-按钮行是“安装并启用”“停止并卸载”，右侧 PID 输入框与“强杀”按钮按进程号调用驱动结束进程。驱动默认随启动自保护安装：`disable_driver=false`、`self_protect=true` 时，程序启动后会先把随包 SYS 复制到 `%ProgramData%\NeoJiYuTrainer\Driver\JiYuGuardDriver.sys`，再用 `sc.exe` 创建服务，ImagePath 指向该固定副本；退出程序不会卸载服务，重装或换版本后启动时会检测旧服务的 ImagePath 并自动重建。
+按钮行是“安装并启用”“停止并卸载”，右侧 PID 输入框与“强杀”按钮按进程号调用驱动结束进程。驱动默认随启动自保护安装：`disable_driver=false`、`self_protect=true` 时，程序启动后会先把随包 SYS 复制到 EXE 同级 `Data\Driver\JiYuGuardDriver.sys`（源码运行时为项目根目录下的 `Data\Driver`），再用 `sc.exe` 创建服务，ImagePath 指向该固定副本；退出程序不会卸载服务，重装或换版本后启动时会检测旧服务的 ImagePath 并自动重建。EXE 所在目录必须可写，否则驱动副本无法创建。
 
 ### 软件高级配置
 
@@ -380,7 +380,7 @@ cmd 在 EXE 所在目录可直接写 `NeoJiYuTrainer-<显示版本>.exe ...`；P
 - 程序同一时间只允许运行一个实例（含托盘中的隐藏窗口）。再次启动 EXE 时不会打开第二个窗口，而是唤醒已运行的主窗口并置于前台。
 - “设置”页底部的“清除数据”会先显示确认框；确认后删除程序数据目录（包括使用须知确认、设备备注、界面设置与运行日志），取消则不做修改。清除后关闭窗口行为、高级配置、快捷键、主题色与运行日志等级都恢复默认，首次关闭提示与使用须知会重新出现，窗口大小与位置回到默认并居中显示；本次运行的文件日志暂停，重启程序后恢复写入。已安装的 JiyuGuard 驱动不会因此卸载，也不会立刻重装；下次启动会按恢复后的默认配置重新加载。
 - “设置”页的“快捷键”卡片可改“紧急全屏”和“快速显示 / 隐藏窗口”两个热键，默认分别为 `Ctrl+Alt+F` 与 `Ctrl+Alt+D`（与上游的默认值一致；输入框里的写法会被转成上游的热键编码，再由本程序的主程序层注册）；输入框留空表示禁用，格式支持 `Ctrl`、`Alt`、`Shift`、`Win` 加字母、数字、F1–F24 或方向键。保存后立即重新注册；被其它程序占用时只在运行日志里提示，不会阻止启动，并最多自动重试两次，仍失败就保持未注册状态。上游改完热键要重启程序，这里不必。
-- “设置”页的“本软件驱动（可选）”卡片默认随启动自保护自动安装：`disable_driver=false`、`self_protect=true` 时，程序启动后把随 EXE 提供的 `JiYuGuardDriver.sys` 复制到 `%ProgramData%\NeoJiYuTrainer\Driver\`，再通过 `sc.exe` 创建并启动 `JiyuGuardDriver` 服务，保护当前进程并可按 PID 执行内核强杀；设置页的“安装并启用/停止并卸载”走同一条路径。驱动已用 `Pack/SignDriver.ps1` 做测试签名，仍需在启用了测试签名且关闭 Secure Boot 的隔离环境中使用；停止按钮会先取消保护再删除服务与安装副本。
+- “设置”页的“本软件驱动（可选）”卡片默认随启动自保护自动安装：`disable_driver=false`、`self_protect=true` 时，程序启动后把随 EXE 提供的 `JiYuGuardDriver.sys` 复制到 EXE 同级 `Data\Driver\`，再通过 `sc.exe` 创建并启动 `JiyuGuardDriver` 服务，保护当前进程并可按 PID 执行内核强杀；设置页的“安装并启用/停止并卸载”走同一条路径。驱动已用 `Pack/SignDriver.ps1` 做测试签名，仍需在启用了测试签名且关闭 Secure Boot 的隔离环境中使用；停止按钮会先取消保护再删除服务与安装副本。“清除数据”会保留已安装的 `Data\Driver` 副本，需要移除请用“停止并卸载”。
 - 安装/启动驱动需要管理员权限。Windows 11 26H2 起系统内置 Windows Driver Policy：审核模式只记录事件 3076，满足 250 小时与 3 次重启后转为强制模式，强制模式下未通过 WHCP 签名的驱动会被阻止加载（事件 3077）。程序在启动失败时会用 `CiTool.exe -lp -json` 查询策略状态并在提示里写明原因；测试环境可用管理员执行 `CiTool.exe --remove-policy "{8F9CB695-5D48-48D6-A329-7202B44607E3}"` 后重启关闭强制策略，生产分发应走 WHCP 正式签名。完整前提见[构建说明](../Dev/Build.md#windows-11-26h2-兼容性)。
 - Windows 11 26H2 的 Memory Integrity（HVCI）要求内核驱动只使用不可执行的内存池；本项目的 APC 分配已改用 `NonPagedPoolNx`。Smart App Control 会拦截未签名应用及其子模块，若双击无反应，先确认系统是否开启了应用控制；Administrator Protection 下提权进程使用独立账户，提权助手的结果文件现在放在 `%ProgramData%\NeoJiYuTrainer\Elevation` 并显式授权 SYSTEM、Administrators 与当前用户，避免 SMAA 与标准用户互相读写失败；首次提权仍需要 Windows Hello/PIN。
 - “设置”页顶部的“界面主题”卡片先给颜色模式，再给“窗口材质”下拉框，样式与“关于”页的仓库信息卡片一致。窗口材质有三项，默认 Mica（云母）：Mica（云母）由系统按桌面壁纸采样，需要 Windows 11（内部版本 22000 及以上）；Acrylic（亚克力）实时模糊窗口下方的内容，既透出桌面壁纸，也透出压在下面的其他应用窗口，切换或拖动下层窗口时背景会跟着变，需要 Windows 10（内部版本 17763 及以上）；纯色（无材质）关闭材质，改用不透明底色，任何系统都可用。当前系统不支持的选项在下拉框里置灰。卡片标题用默认的正文字号，下方的“颜色模式”“窗口材质”“主题色”标签再小一档，两行之间留出的间距大于普通设置卡片，视觉上与仓库信息卡片一致。卡片下方紧跟“主题色”下拉框，三档：跟随系统、蓝色（默认）与橙色。跟随系统时读取 Windows 设置里的强调色（注册表 `Explorer\Accent` 的 `AccentColorMenu`），切换系统强调色后重新激活窗口即同步；读不到时退回默认蓝。选择写入 `NeoJiYuTrainer.ini` 的 `[Gui] ThemeAccent`，下次启动沿用。窗口材质的选择写入 `[Gui] WindowMaterial`，下次启动沿用；早期版本只有“背景模糊”开关，读取旧键 `[Gui] MicaEnabled` 时按开启换算成 Mica、按关闭换算成纯色。

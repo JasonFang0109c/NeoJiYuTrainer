@@ -1,139 +1,74 @@
 ﻿// JiyuGuard 可选内核驱动：设备与 IOCTL 分发、内核强杀、卸载清理。
 //
-// 仅作为本地/隔离环境中的可选组件构建，不随主程序自动加载。
-// 设备名 \Device\JiyuGuard、符号链接 \??\JiyuGuard 与 5 个 IOCTL 功能码由用户态
-// 与已签名产物依赖，保持与旧实现完全一致。
+// 由用户态 DriverLoader 按高级配置安装为内核服务。设备名 \Device\JiyuGuard、
+// 符号链接 \??\JiyuGuard 与 5 个 IOCTL 功能码由用户态与已签名产物依赖，
+// 名称与数值都不能改。
 #include "Driver.h"
 #include "Monitor.h"
 #include "Protect.h"
 #include "UnExp.h"
 
-// METHOD_BUFFERED 的 SystemBuffer 由 IO 管理器分配，不保证 8 字节对齐：
-// 写回 NTSTATUS / 句柄时用 RtlCopyMemory，避免未对齐访问；固定布局、
-// 只含 4 字节字段的请求结构按普通指针读取。
-static NTSTATUS JiyuGuardOpenObjectHandle(_In_ PVOID Object,
-                                          _In_ POBJECT_TYPE ObjectType,
-                                          _In_ ACCESS_MASK DesiredAccess,
-                                          _Out_ PHANDLE Handle)
+// 句柄优先：与上游一致，先按进程对象开 PROCESS_ALL_ACCESS 句柄再终止。
+// 对受保护进程，Ob 回调或 ZwTerminateProcess 会返回 STATUS_ACCESS_DENIED，
+// 由调用方退回逐线程强杀。
+static NTSTATUS JiyuGuardKillProcessByHandle(_In_ PEPROCESS Process,
+                                             _In_ ULONG ExitCode)
 {
-    return ObOpenObjectByPointer(Object, 0, NULL, DesiredAccess, ObjectType, UserMode,
-                                 Handle);
-}
-
-// 主路径：按指针开 PROCESS_ALL_ACCESS 句柄再 ZwTerminateProcess；
-// 受保护进程拿不到 PROCESS_TERMINATE，ObOpenObjectByPointer 或
-// ZwTerminateProcess 会回 STATUS_ACCESS_DENIED，此时退回逐线程强杀。
-static NTSTATUS JiyuGuardKillProcessByHandle(_In_ ULONG_PTR ProcessId)
-{
-    PEPROCESS process = NULL;
     HANDLE handle = NULL;
     NTSTATUS status;
 
-    if (ProcessId == 0 || ProcessId > (ULONG_PTR)MAXULONG)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    status = PsLookupProcessByProcessId(ULongToHandle((ULONG)ProcessId), &process);
+    status = ObOpenObjectByPointer(Process, 0, NULL, PROCESS_ALL_ACCESS, *PsProcessType,
+                                   UserMode, &handle);
     if (!NT_SUCCESS(status))
     {
-        return status;
-    }
-
-    status =
-        JiyuGuardOpenObjectHandle(process, *PsProcessType, PROCESS_ALL_ACCESS, &handle);
-    if (NT_SUCCESS(status))
-    {
-        status = ZwTerminateProcess(handle, STATUS_SUCCESS);
-        ZwClose(handle);
-    }
-    if (status == STATUS_ACCESS_DENIED)
-    {
-        ULONG terminated = 0;
-        status = JiyuGuardTerminateProcessThreads(process, 0, &terminated);
-        if (NT_SUCCESS(status) && terminated > 0)
-        {
-            status = STATUS_SUCCESS;
-        }
-    }
-    ObDereferenceObject(process);
-    return status;
-}
-
-// 只按线程级强杀，不走进程句柄；受保护进程拿不到进程句柄时使用。
-static NTSTATUS JiyuGuardKillProcessByThreads(_In_ ULONG_PTR ProcessId)
-{
-    PEPROCESS process = NULL;
-    NTSTATUS status;
-    ULONG terminated = 0;
-
-    if (ProcessId == 0)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    // 进程 ID 超出句柄可表示范围时 PsLookupProcessByProcessId 会直接失败，
-    // 这里先挡掉截断，避免把截断后的 ID 当成真实进程。
-    if (ProcessId > (ULONG_PTR)MAXULONG)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    status = PsLookupProcessByProcessId(ULongToHandle((ULONG)ProcessId), &process);
-    if (!NT_SUCCESS(status))
-    {
-        return status;
-    }
-
-    status = JiyuGuardTerminateProcessThreads(process, 0, &terminated);
-    ObDereferenceObject(process);
-    return status;
-}
-
-// 内核强杀：先走未导出例程逐线程终止，失败再回退 ZwTerminateProcess。
-static NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode)
-{
-    PEPROCESS process = NULL;
-    NTSTATUS status;
-    ULONG terminated = 0;
-    HANDLE handle = NULL;
-    CLIENT_ID client_id;
-    OBJECT_ATTRIBUTES attributes;
-
-    if (ProcessId == 0)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    status = PsLookupProcessByProcessId(ULongToHandle((ULONG)ProcessId), &process);
-    if (!NT_SUCCESS(status))
-    {
-        return status;
-    }
-
-    // 首选：拿到 ETHREAD 后用未导出函数终止，能越过普通句柄拿不到
-    // PROCESS_TERMINATE 的受保护进程。
-    status = JiyuGuardTerminateProcessThreads(process, ExitCode, &terminated);
-    ObDereferenceObject(process);
-    if (NT_SUCCESS(status) && terminated > 0)
-    {
-        return STATUS_SUCCESS;
-    }
-
-    // 回退：按句柄终止，走的是系统正常路径。
-    client_id.UniqueProcess = ULongToHandle(ProcessId);
-    client_id.UniqueThread = NULL;
-    InitializeObjectAttributes(&attributes, NULL,
-                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    status = ZwOpenProcess(&handle, PROCESS_TERMINATE, &attributes, &client_id);
-    if (!NT_SUCCESS(status))
-    {
-        DbgPrint("JiyuGuard: ZwOpenProcess(%u) failed 0x%08X\n", ProcessId, status);
         return status;
     }
     status = ZwTerminateProcess(handle, (NTSTATUS)ExitCode);
     ZwClose(handle);
     return status;
+}
+
+// 内核强杀：先走进程句柄，被拒绝后再逐线程终止；线程路径也失败时返回
+// 线程路径的真实状态（例如未导出例程不可用），便于用户态区分失败原因。
+static NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode)
+{
+    PEPROCESS process = NULL;
+    NTSTATUS status;
+    NTSTATUS handle_status;
+    ULONG terminated = 0;
+
+    if (ProcessId == 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    // System 进程（PID 4）只允许内核自己操作，用户请求一律拒绝；
+    // 线程辅助函数里还有一道防御性检查。
+    if (ProcessId == 4)
+    {
+        return STATUS_ACCESS_DENIED;
+    }
+
+    status = PsLookupProcessByProcessId(ULongToHandle(ProcessId), &process);
+    if (!NT_SUCCESS(status))
+    {
+        return status;
+    }
+
+    handle_status = JiyuGuardKillProcessByHandle(process, ExitCode);
+    if (handle_status == STATUS_ACCESS_DENIED)
+    {
+        status = JiyuGuardTerminateProcessThreads(process, ExitCode, &terminated);
+        if (NT_SUCCESS(status) && terminated > 0)
+        {
+            handle_status = STATUS_SUCCESS;
+        }
+        else if (!NT_SUCCESS(status))
+        {
+            handle_status = status;
+        }
+    }
+    ObDereferenceObject(process);
+    return handle_status;
 }
 
 static NTSTATUS JiyuGuardDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp)
@@ -261,7 +196,8 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 
     UNREFERENCED_PARAMETER(RegistryPath);
 
-    // 解析未导出例程：拿不到只记录，强杀自动走 ZwTerminateProcess 回退。
+    // 解析未导出例程：拿不到只记录。强杀先走进程句柄，只有句柄被拒绝时
+    // 才需要线程路径；线程例程不可用则直接返回句柄路径的状态。
     JiyuGuardResolveUnexported();
 
     RtlInitUnicodeString(&device_name, JIYU_GUARD_DEVICE_NAME);

@@ -24,9 +24,12 @@
 #ifndef PROCESS_VM_WRITE
 #define PROCESS_VM_WRITE 0x0020
 #endif
+#ifndef THREAD_TERMINATE
+#define THREAD_TERMINATE 0x0001
+#endif
 
 // 未导出例程原型：这些函数在 WDK 头里没有声明，统一按内核真实调用约定自己声明，
-// 使用前一律判空，拿不到就走 ZwTerminateProcess 回退，绝不空指针调用。
+// 使用前一律判空，拿不到时线程路径直接失败，绝不空指针调用。
 typedef NTSTATUS(NTAPI* JIYU_PSP_TERMINATE_THREAD)(_In_ PETHREAD Thread,
                                                    _In_ NTSTATUS ExitStatus,
                                                    _In_ BOOLEAN DirectTerminate);

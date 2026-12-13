@@ -1,10 +1,10 @@
 // 未导出内核例程定位与线程级强杀。
 //
-// 思路照搬上游 NeoJiYuTrainerDriver 的 UnExp.c + KillProcess：先定位未导出的
+// 思路照搬上游 JiYuTrainerDriver 的 UnExp.c + KillProcess：先定位未导出的
 // PspTerminateThreadByPointer，再对目标进程的每个 ETHREAD 调用它。区别在于
 // 这里只保留 Win10/11（19041–26100）可用路径，去掉了 XP/2003 的特征码分支，
-// 并且所有地址解析都做了映像范围校验，解析不出来就返回失败交给
-// ZwTerminateProcess 回退，不会调用到野指针。
+// 并且所有地址解析都做了映像范围校验，解析不出来就返回失败；强杀仍可先走
+// 进程句柄，只有句柄被拒绝时才依赖这里的线程路径。
 #include "Driver.h"
 #include "UnExp.h"
 
@@ -255,22 +255,35 @@ NTKERNELAPI BOOLEAN KeInsertQueueApc(_In_ PKAPC Apc, _In_opt_ PVOID SystemArgume
                                      _In_ ULONG Increment);
 
 // 上游 KxTerminateThreadApc：把 PspExitThread 包进内核 APC，让线程自己退出。
-// KAPC 由内核在分发期间持有，这里不在回调里释放，避免释放后仍被引用；
-// 每次强杀每线程最多留一个 KAPC，量很小。
+// KernelRoutine 在 APC 从队列取出、正式分发前执行，此时可以释放 KAPC；
+// 线程若在分发前退出，内核改调 RundownRoutine，两条路径只会走一条。
 VOID JiyuGuardExitThreadApc(_In_ PKAPC Apc, _Inout_ PVOID* NormalRoutine,
                             _Inout_ PVOID* NormalContext,
                             _Inout_ PVOID* SystemArgument1,
                             _Inout_ PVOID* SystemArgument2)
 {
-    UNREFERENCED_PARAMETER(Apc);
+    NTSTATUS exit_status = STATUS_SUCCESS;
+
     UNREFERENCED_PARAMETER(NormalRoutine);
     UNREFERENCED_PARAMETER(NormalContext);
-    UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
+
+    if (SystemArgument1 != NULL)
+    {
+        // KeInsertQueueApc 的第一个参数按值存入 KAPC，KernelRoutine 收到的是
+        // 指向该字段的指针，取一次内容才是请求里的退出码。
+        exit_status = (NTSTATUS)(ULONG_PTR)*SystemArgument1;
+    }
+    ExFreePoolWithTag(Apc, JIYU_GUARD_POOL_TAG);
     if (g_JiyuGuardExitThread != NULL)
     {
-        g_JiyuGuardExitThread(STATUS_SUCCESS);
+        g_JiyuGuardExitThread(exit_status);
     }
+}
+
+VOID JiyuGuardExitThreadApcRundown(_In_ PKAPC Apc)
+{
+    ExFreePoolWithTag(Apc, JIYU_GUARD_POOL_TAG);
 }
 
 static NTSTATUS JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG ExitCode)
@@ -289,9 +302,9 @@ static NTSTATUS JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG Exi
                                                  JIYU_GUARD_POOL_TAG);
         if (apc != NULL)
         {
-            KeInitializeApc(apc, Thread, 0, (PVOID)JiyuGuardExitThreadApc, NULL, NULL,
-                            KernelMode, NULL);
-            if (KeInsertQueueApc(apc, apc, NULL, 2))
+            KeInitializeApc(apc, Thread, 0, (PVOID)JiyuGuardExitThreadApc,
+                            (PVOID)JiyuGuardExitThreadApcRundown, NULL, KernelMode, NULL);
+            if (KeInsertQueueApc(apc, (PVOID)(ULONG_PTR)ExitCode, NULL, 2))
             {
                 return STATUS_SUCCESS;
             }
