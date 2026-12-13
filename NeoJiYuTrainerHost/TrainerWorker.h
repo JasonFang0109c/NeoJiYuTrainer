@@ -58,12 +58,6 @@ public:
 };
 #ifdef JTEXPORT
 
-struct IncorrectStudentMainFilterData
-{
-    DWORD pid;
-    bool checked;
-};
-
 class TrainerWorkerInternal
 {
 public:
@@ -139,7 +133,7 @@ private:
     std::wstring _StatusTextMore;
     std::wstring _TopDomainPassword;
 
-    std::list<IncorrectStudentMainFilterData> incorrectStudentMainPids;
+    std::list<DWORD> incorrectStudentMainPids;
 
     HHOOK hMsgBoxHook;
     HWND hWndMain;
@@ -162,7 +156,6 @@ private:
     bool _NextLoopGetCkStat = false;
 
     bool _FakeFull = false;
-    bool _LastResoveBroadcastWindow = false, _LastResoveBlackScreenWindow = false;
     bool _FirstBlackScreenWindow = false;
     int _LastResolveWindowCount = 0;
     bool _FakeBroadcastFull = false, _FakeBlackScreenFull = false;

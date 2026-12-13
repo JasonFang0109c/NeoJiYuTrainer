@@ -1171,7 +1171,7 @@ class MainWindow(FluentWindow):
         # 宿主常驻后也会打开 Data 下的 INI/日志；不先停掉，删除目录后它会
         # 立刻把文件写回来。
         self._classroom_service._stop_classroom_host()
-        self._remove_tray(destroy=False)
+        self._remove_tray()
         try:
             if target.exists():
                 resolved = target.resolve()

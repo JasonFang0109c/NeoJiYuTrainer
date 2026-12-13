@@ -201,6 +201,16 @@ class StudentTests(OfflineCase):
         native.assert_not_called()
         self.assertTrue(results[0]["success"])
 
+    def test_stop_student_processes_treats_missing_explicit_pid_as_gone(self):
+        with (
+            patch.object(student_service, "find_student_processes", return_value=[]),
+            patch.object(student_service, "is_process_alive", return_value=False),
+        ):
+            results = student_service.stop_student_processes([17600], guardian=False)
+        self.assertTrue(results[0]["success"])
+        self.assertTrue(results[0]["gone"])
+        self.assertEqual(results[0]["output"], "进程已退出")
+
     def test_stop_student_processes_checks_respawn_when_other_student_stays(self):
         target = _record(17600)
         other = _record(18000, genuine=False)
@@ -330,10 +340,8 @@ class StudentTests(OfflineCase):
                 student_service, "nt_terminate_process", return_value=dict(denied)
             ),
             patch.object(student_service, "kernel_kill", return_value=False),
-            patch.object(student_service, "_run_student_elevated") as elevate,
         ):
             results = student_service.stop_student_processes([17600], guardian=False)
-        elevate.assert_not_called()
         self.assertFalse(results[0]["success"])
         self.assertIn("管理员", results[0]["output"])
 
@@ -608,10 +616,6 @@ class StudentTests(OfflineCase):
             patch.object(student_service, "find_student_processes", return_value=[]),
             patch.object(
                 student_service,
-                "_run_student_elevated",
-            ) as elevate,
-            patch.object(
-                student_service,
                 "_spawn",
                 return_value={"path": str(exe), "success": True},
             ) as spawn,
@@ -624,7 +628,6 @@ class StudentTests(OfflineCase):
         ):
             student_service.start_student_process(str(exe))
         spawn.assert_called_once_with(str(exe.resolve()))
-        elevate.assert_not_called()
 
     def test_student_helper_starts_the_executable_and_reports_it(self):
         exe = Path(self.test_root) / "StudentMain.exe"

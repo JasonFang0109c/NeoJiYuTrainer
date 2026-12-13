@@ -146,6 +146,13 @@ class StudentService:
         page.set_snapshot(snapshot)
         self._snapshot_signature = signature
         if purpose == "toggle":
+            if window.thread is not None:
+                window.logs.info(
+                    "课堂助手",
+                    "已有任务在运行，本次启停未执行",
+                    "任务：%s" % (window.active_kind or "无"),
+                )
+                return
             if processes:
                 self._stop(snapshot)
             else:
@@ -349,10 +356,17 @@ class StudentService:
             bool: 所有发现的进程都已结束时为 True。
         """
         try:
-            return bool(student_service.kill_before_exit())
+            success = bool(student_service.kill_before_exit())
         except Exception as error:
             self.window.logs.error("课堂助手", "退出前结束学生端失败", str(error))
             return False
+        if not success:
+            self.window.logs.warning(
+                "课堂助手",
+                "退出前结束学生端失败",
+                "学生端可能仍在运行，需要管理员权限或启用驱动",
+            )
+        return success
 
     def copy_student_port(self):
         """把当前学生端 UDP 端口复制到剪贴板。"""

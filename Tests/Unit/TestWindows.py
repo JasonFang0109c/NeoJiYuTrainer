@@ -3,9 +3,12 @@
 from pathlib import Path
 from unittest.mock import patch
 
-import NeoJiYuTrainer.Features.Student.Service as student_service
 import NeoJiYuTrainer.System.Windows.Command as windows_command
 import NeoJiYuTrainer.System.Windows.Elevation as elevation
+from NeoJiYuTrainer.Features.Student.Data import (
+    STUDENT_HELPER_ARGUMENT,
+    STUDENT_RESULT_ARGUMENT,
+)
 from Tests.Fixtures.Offline import OfflineCase
 
 
@@ -28,7 +31,14 @@ class WindowsTests(OfflineCase):
             fake_sys.executable = "python.exe"
             fake_sys.frozen = False
             with self.assertRaises(RuntimeError):
-                student_service._run_student_elevated("17600")
+                elevation.run_elevated_helper(
+                    STUDENT_HELPER_ARGUMENT,
+                    ["17600"],
+                    STUDENT_RESULT_ARGUMENT,
+                    "结束或启动学生端",
+                    "jiyu-student-",
+                    "管理员权限进程未返回结果（助手退出码 %d）",
+                )
         self.assertTrue(seen["parameters"].startswith("-m NeoJiYuTrainer"))
         self.assertTrue(seen["parameters"].endswith(".json"))
         self.assertEqual(

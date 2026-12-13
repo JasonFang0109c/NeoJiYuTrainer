@@ -441,8 +441,6 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 bool TrainerWorkerInternal::RunCk()
 {
     _LastResolveWindowCount = 0;
-    _LastResoveBroadcastWindow = false;
-    _LastResoveBlackScreenWindow = false;
     _FirstBlackScreenWindow = false;
     EnumDesktopWindows(hDesktop, EnumWindowsProc, (LPARAM)this);
 
@@ -841,17 +839,14 @@ bool TrainerWorkerInternal::CheckPidFilterd(DWORD pid)
     for (auto it = incorrectStudentMainPids.begin();
          it != incorrectStudentMainPids.end(); it++)
     {
-        if ((*it).pid == pid)
+        if (*it == pid)
             return true;
     }
     return false;
 }
 void TrainerWorkerInternal::AddFilterdPid(DWORD pid)
 {
-    IncorrectStudentMainFilterData data;
-    data.checked = true;
-    data.pid = pid;
-    incorrectStudentMainPids.push_back(data);
+    incorrectStudentMainPids.push_back(pid);
 }
 void TrainerWorkerInternal::ClearFilterdPid()
 {
@@ -860,7 +855,7 @@ void TrainerWorkerInternal::ClearFilterdPid()
         auto it = incorrectStudentMainPids.begin();
         while (it != incorrectStudentMainPids.end())
         {
-            const DWORD pid = it->pid;
+            const DWORD pid = *it;
             bool founded = false;
             bool done = false;
             for (PSYSTEM_PROCESSES p = current_system_process; !done;
@@ -1781,7 +1776,6 @@ bool TrainerWorkerInternal::CheckIsTargetWindow(LPWSTR text, HWND hWnd)
     if (StrEqual(text, L"BlackScreen Window"))
     {
         b = true;
-        _LastResoveBlackScreenWindow = true;
         if (!_FirstBlackScreenWindow)
         {
             _FirstBlackScreenWindow = true;
@@ -1795,7 +1789,6 @@ bool TrainerWorkerInternal::CheckIsTargetWindow(LPWSTR text, HWND hWnd)
     else if (CheckWindowTextIsGb(text))
     {
         b = true;
-        _LastResoveBroadcastWindow = true;
         _CurrentBroadcastWnd = hWnd;
         if (_FakeBroadcastFull)
             return false;

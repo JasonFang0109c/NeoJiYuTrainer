@@ -4198,19 +4198,30 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
 
 extern "C" __declspec(dllexport) int JiyuGuardUninstall()
 {
+    // 安装可能还在 DllMain 线程里进行；等它有界结束，避免 HookAll 与
+    // UnhookAll 并发改同一批钩子状态。等不到就保留现场交给宿主重试。
+    for (int wait = 0; wait < 500 && g_install_busy != 0; ++wait)
+    {
+        Sleep(10);
+    }
+    if (g_install_busy != 0)
+    {
+        GuardLog(L"防护安装尚未结束，放弃本次卸载");
+        return 0;
+    }
     const bool was_installed = g_installed;
     g_installed = false;
     GuardLog(L"防护已卸载");
-    // 助手卸载不能通知学生端宿主，否则会把 _StudentMainControlled 清掉；
-    // 注入失败回滚时 was_installed 为假，也不能发 quit。
-    if (was_installed && !g_helper_mode)
-    {
-        SendHostMessage(L"hkb:quit");
-    }
     StopGuardMenu();
     const bool guard_stopped = StopGuardWindow();
     const bool confirm_stopped = StopConfirmThread();
     UnhookAll();
+    // 钩子已经撤掉后再通知宿主；这条消息只是 Python 直接调用导出时的
+    // best-effort 通知，宿主卸载状态以命名事件为准。
+    if (was_installed && !g_helper_mode)
+    {
+        SendHostMessage(L"hkb:quit");
+    }
     CloseProtectedDeviceHandles();
     // LibTDMaster 的锁键钩子指向本 DLL 的回调；卸载前必须由这里主动解除，
     // 否则 FreeLibrary 后下一次输入事件会跳到已释放的代码。
