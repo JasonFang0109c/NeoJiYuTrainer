@@ -201,6 +201,35 @@ class StudentTests(OfflineCase):
         native.assert_not_called()
         self.assertTrue(results[0]["success"])
 
+    def test_stop_student_processes_checks_respawn_when_other_student_stays(self):
+        target = _record(17600)
+        other = _record(18000, genuine=False)
+        done = {
+            "pid": 17600,
+            "code": 0,
+            "output": "已结束",
+            "success": True,
+            "forced": False,
+            "gone": True,
+        }
+        with (
+            patch.object(
+                student_service,
+                "find_student_processes",
+                side_effect=[[target, other], [other]],
+            ),
+            patch.object(student_service, "_terminate", return_value=dict(done)),
+            patch.object(student_service.time, "sleep"),
+            patch.object(
+                student_service,
+                "_respawned",
+                return_value=[{"pid": 19000, "respawned": True}],
+            ) as respawn,
+        ):
+            results = student_service.stop_student_processes([17600])
+        respawn.assert_called_once_with({17600, 18000})
+        self.assertTrue(any(item.get("respawned") for item in results))
+
     def test_stop_student_processes_respects_driver_choice(self):
         denied = {
             "pid": 17600,

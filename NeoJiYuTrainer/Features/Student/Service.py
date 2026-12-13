@@ -573,19 +573,22 @@ def stop_student_processes(
             )
         if report:
             report("有 %d 个学生端未能结束，需要管理员权限或启用驱动" % len(pending))
-    # 以最终查询为准：进程消失就算成功，不管上面哪一步报了什么。
+    # 以最终查询为准：目标进程消失就算成功，不管上面哪一步报了什么。
     alive = {item["pid"] for item in find_student_processes()}
+    target_pids = {item["pid"] for item in targets}
     for item in results:
         item["gone"] = item["pid"] not in alive
         if item["gone"]:
             item["success"] = True
             item.setdefault("output", "已结束")
-    if alive and report:
-        report("仍有 %d 个学生端进程未被结束" % len(alive))
-    if guardian and not alive:
+    remaining = target_pids & alive
+    if remaining and report:
+        report("仍有 %d 个学生端进程未被结束" % len(remaining))
+    if guardian and not remaining:
         with suppress(OSError, RuntimeError):
             time.sleep(RESPAWN_WINDOW)
-            results.extend(_respawned({item["pid"] for item in targets}))
+            # 以操作前的完整快照为基线，本就在运行的非目标进程不算重拉。
+            results.extend(_respawned({item["pid"] for item in everything}))
     return results
 
 

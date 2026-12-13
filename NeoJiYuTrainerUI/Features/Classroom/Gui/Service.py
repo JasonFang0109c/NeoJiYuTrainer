@@ -71,7 +71,8 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
     started = time.monotonic()
     for index, item in enumerate(sessions, 1):
         if cancel_event is not None and cancel_event.is_set():
-            return {"guard_stopped": True, "cancelled": True, "done": index - 1}
+            # 还有会话没停，不能按“已停止”清理界面状态。
+            return {"guard_stopped": False, "cancelled": True, "done": index - 1}
         if report:
             report(_guard_progress("正在停止防护会话", index, total, started))
         item.deny_remote_all()
@@ -235,6 +236,12 @@ class ClassroomService:
             self.page.set_guard_state(True, flags)
             self._sync_remote_timer(flags)
             self.window.logs.debug(CATEGORY, "课堂防护策略已更新", "策略位：%d" % flags)
+            return
+        if result.get("cancelled") and not result.get("guard_stopped"):
+            self.page.set_busy(False)
+            message = "已取消停止课堂防护（已停止 %d 条）" % (result.get("done", 0))
+            self.window.logs.info(CATEGORY, message)
+            self.window._notify("课堂助手", message, "信息")
             return
         if result.get("guard_forced") or result.get("guard_stopped"):
             self._clear_guard_runtime()
@@ -657,14 +664,14 @@ class ClassroomService:
         if self._guard is None or self._action is not None or self.page is None:
             return
         sessions = self._guard_sessions or ([self._guard] if self._guard else [])
-        self._guard = None
-        self._guard_sessions = []
-        self._remote_timer.stop()
-        self._heartbeat_timer.stop()
-        self._remote_allow_all = False
-        if self.page is not None:
-            self.page.set_guard_state(False)
         if blocking:
+            self._guard = None
+            self._guard_sessions = []
+            self._remote_timer.stop()
+            self._heartbeat_timer.stop()
+            self._remote_allow_all = False
+            if self.page is not None:
+                self.page.set_guard_state(False)
             try:
                 for item in sessions:
                     item.deny_remote_all()
@@ -674,6 +681,8 @@ class ClassroomService:
                 self.window.logs.error(CATEGORY, "停止课堂防护失败", str(error))
             classroom.Native.detach()
             return
+        # 非阻塞停止：会话状态等动作线程真正完成后再清，取消/失败时
+        # 页面仍显示防护存在，不会出现“显示已停止但实际还在跑”。
         cancel_event = threading.Event()
         self._guard_cancel = cancel_event
         self._run_action(

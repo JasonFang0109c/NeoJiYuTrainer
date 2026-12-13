@@ -77,6 +77,7 @@ class StudentService:
             if purpose == "poll":
                 window.logs.debug("课堂助手", "启动学生端查询线程失败", details)
             else:
+                window.pages["studentproc"].set_busy(False)
                 window.logs.error("课堂助手", "启动学生端查询线程失败", details)
                 if not window._quit_requested:
                     window._notify("查询学生端状态失败", "后台线程创建失败", "错误")
@@ -170,6 +171,7 @@ class StudentService:
         window = self.window
         if not window._claim_task("课堂助手", "启停学生端"):
             return
+        window.pages["studentproc"].set_busy(True)
         window._probe_student_processes("toggle")
 
     def _start(self):

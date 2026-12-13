@@ -290,9 +290,11 @@ bool TrainerWorkerInternal::Kill(bool autoWork)
         }
         if (vkill)
         {
-            // Stop sginal
-            SendMessageToVirus(L"ss2:0");
-            return true;
+            // 状态窗不在时消息发不出去，不能就此报成功；继续走进程结束回退。
+            if (MsgCenterSendToVirus(L"ss2:0", hWndMain))
+            {
+                return true;
+            }
         }
     }
 
