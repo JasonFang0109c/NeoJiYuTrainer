@@ -161,6 +161,19 @@ int JiyuHotkeyTakeMask(void)
 
 static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+    // 注入等待期间宿主会泵消息以接收 hkb:succ；此时卸载/结束/改配置等
+    // 控制消息必须回投延后，不能在 install 还没结束时重入。
+    if (g_hostWorker != nullptr && g_hostWorker->Injecting() && msg >= WM_APP + 1 &&
+        msg <= WM_APP + 20 && msg != WM_APP + 13 && msg != WM_APP + 14)
+    {
+        if (msg == WM_APP + 10)
+        {
+            // lParam 是调用方栈上的路径指针，不能延后投递。
+            return 0;
+        }
+        PostMessageW(hWnd, msg, wParam, lParam);
+        return 0;
+    }
     switch (msg)
     {
     case WM_APP + 1:
@@ -358,9 +371,13 @@ void JiyuTrainerStopHostWorker()
     // 否则 Windows 上目录句柄未释放，rmtree 会失败或文件立刻被写回。
     if (g_hostThread != nullptr)
     {
-        WaitForSingleObject(g_hostThread, 5000);
-        CloseHandle(g_hostThread);
-        g_hostThread = nullptr;
+        // 注入器最长 15 秒，卸载确认/FreeLibrary 还要更久；等太短会在
+        // 宿主线程仍工作时销毁对象。正常路径远快于这个上限。
+        if (WaitForSingleObject(g_hostThread, 60000) == WAIT_OBJECT_0)
+        {
+            CloseHandle(g_hostThread);
+            g_hostThread = nullptr;
+        }
     }
 }
 

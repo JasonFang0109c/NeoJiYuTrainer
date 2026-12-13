@@ -87,6 +87,12 @@ public:
     {
         return _StudentMainControlled;
     }
+    // 注入等待期间宿主会继续分发注入端的确认消息；界面线程的其它
+    // 控制消息必须延后，避免卸载/结束命令重入到安装过程。
+    bool Injecting()
+    {
+        return InterlockedCompareExchange(&_injecting, 0, 0) != 0;
+    }
     void* RunOperation(TrainerWorkerOp op);
 
     void SetUpdateInfoCallback(TrainerWorkerCallback* callback);
@@ -123,6 +129,7 @@ private:
     bool _VirusInstalled = false;
     HANDLE _policyMapping = nullptr;
     DWORD _StudentMainPid = 0;
+    volatile LONG _injecting = 0;
     std::wstring _StudentMainPath;
     bool _StudentMainFileLocated = false;
     bool _StudentMainFileLocatedByProcess = false;
