@@ -69,6 +69,16 @@ class GuardProtocolTests(unittest.TestCase):
     def test_policy_name_and_supported(self):
         self.assertEqual(guard.policy_name(17600), "Local\\JiyuGuardPolicy_17600")
         self.assertEqual(guard.supported(), sys.platform == "win32")
+        self.assertEqual(guard.GUARD_HOOK_TOTAL, 39)
+
+    def test_unlock_keyboard_sends_ukt(self):
+        session = guard.GuardSession(17600, "GuardX86.dll")
+        with (
+            patch.object(guard, "_find_guard_window", return_value=1234),
+            patch.object(guard, "_send_guard_message", return_value=True) as send,
+        ):
+            self.assertTrue(session.unlock_keyboard())
+        send.assert_called_once_with(1234, "ukt")
 
 
 class RemoteChannelTests(unittest.TestCase):
@@ -421,13 +431,20 @@ class GuardArtifactTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2] / "NeoJiYuTrainer" / "Resources"
         for name in ("GuardX64.dll", "GuardX86.dll"):
             data = (root / "Native" / name).read_bytes()
-            self.assertIn(b"TDAjustCreateInstance", data)
+            for text in (
+                b"TDAjustCreateInstance",
+                b"CreateProcessAsUserW",
+                b"CreateProcessWithTokenW",
+            ):
+                with self.subTest(dll=name, text=text):
+                    self.assertIn(text, data)
             for text in (
                 "JiyuGuardStatus_",
                 "LibTDAjust.dll.bak.dll",
                 "NeoJiYuTrainerGuard.ini",
                 "策略已更新",
-                "远程命令：",
+                "远程命令（",
+                "最小化",
             ):
                 with self.subTest(dll=name, text=text):
                     self.assertIn(text.encode("utf-16-le"), data)

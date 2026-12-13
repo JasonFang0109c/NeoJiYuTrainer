@@ -93,6 +93,9 @@ GUARD_BLOCK_TERMINATE = 1 << 3
 GUARD_ALL = (
     GUARD_ANTI_MONITOR | GUARD_ANTI_CONTROL | GUARD_BLOCK_CLOSE | GUARD_BLOCK_TERMINATE
 )
+# DLL 可能安装的钩子总数（0-36 原有，37/38 为 CreateProcessAsUserW/
+# CreateProcessWithTokenW）；界面和命令行用它显示“已装 X/39”。
+GUARD_HOOK_TOTAL = 39
 
 # 策略扩展位：``Policy.h`` 里 ``reserved`` 字段按位约定，桌面端每次刷新都会写。
 # 与 DLL 端一一对应，改动必须两边同步，否则开关静默失效。
@@ -1120,6 +1123,15 @@ class GuardSession:
             except OSError, RuntimeError:
                 return None
         return self.status_channel.read()
+
+    def unlock_keyboard(self):
+        """请注入端调用 LibTDMaster 解锁键盘；请求发出返回 ``True``。"""
+        if sys.platform != "win32":
+            return False
+        hwnd = _find_guard_window(1.0)
+        if not hwnd:
+            return False
+        return _send_guard_message(hwnd, "ukt")
 
     def start(self, flags, extend=0, main_exe=None, ini_path=None):
         """创建策略、注入 DLL 并安装钩子；任一步失败都回滚。

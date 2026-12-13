@@ -27,6 +27,7 @@ COMMANDS = (
     DebugCommand("ssr", "", "立即重启", True),
     DebugCommand("sst", "<second> | -c", "定时在指定秒后关机，-c 取消", True),
     DebugCommand("ckend", "", "分离本程序与极域（卸载注入端）", True),
+    DebugCommand("ukt", "", "解锁被极域锁定的键盘与鼠标"),
     DebugCommand("whereisi", "", "显示当前程序目录"),
     DebugCommand("version", "", "显示当前程序版本"),
     DebugCommand("testupdate", "", "打开项目 Releases 页面"),

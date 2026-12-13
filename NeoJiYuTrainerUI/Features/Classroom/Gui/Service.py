@@ -461,7 +461,11 @@ class ClassroomService:
         source = status.get("source_label", "未知")
         detail = ""
         if status:
-            detail = "钩子 %d/37 · 策略 %s" % (bin(hooked).count("1"), source)
+            detail = "钩子 %d/%d · 策略 %s" % (
+                bin(hooked).count("1"),
+                guard.GUARD_HOOK_TOTAL,
+                source,
+            )
             if failed:
                 detail += " · 失败 0x%X" % failed
         self.page.set_guard_state(
@@ -476,6 +480,18 @@ class ClassroomService:
                     CATEGORY,
                     "CreateProcessW 钩子未安装",
                     "拦截教师运行程序所需的钩子安装失败（失败位 0x800），请查看 Guard 日志",
+                )
+            if failed & (1 << 37):
+                self.window.logs.warning(
+                    CATEGORY,
+                    "CreateProcessAsUserW 钩子未安装",
+                    "服务/跨会话启动路径将无法拦截（失败位 bit37），请查看 Guard 日志",
+                )
+            if failed & (1 << 38):
+                self.window.logs.warning(
+                    CATEGORY,
+                    "CreateProcessWithTokenW 钩子未安装",
+                    "令牌启动路径将无法拦截（失败位 bit38），请查看 Guard 日志",
                 )
         self._guard_pid_timer.start()
         self._guard_missing_logged = False
@@ -749,6 +765,12 @@ class ClassroomService:
         elif text.startswith("inject_ok:"):
             pid = text.split(":", 1)[1]
             self.window.logs.info(CATEGORY, "宿主已自动注入课堂防护", "PID：%s" % pid)
+        elif text == "unlock_ok":
+            self.window.logs.info(CATEGORY, "已解锁被极域锁定的键盘与鼠标")
+        elif text == "unlock_failed":
+            self.window.logs.warning(
+                CATEGORY, "解锁键盘失败", "注入端未找到 LibTDMaster 的解锁导出"
+            )
         elif text == "allow_top":
             # 右键菜单首次置顶时宿主会自动打开 AllowGbTop；同步课堂窗口页开关。
             self.options["allow_top"] = True

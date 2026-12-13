@@ -21,6 +21,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_HIDE_CONTROL_WINDOW,
 )
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
+from NeoJiYuTrainer.System.Windows import Guard as guard
 
 CATEGORY = "课堂助手"
 
@@ -178,18 +179,36 @@ def _guard_command(arguments, data_dir):
             failed = int(status.get("failed") or 0)
             source = status.get("policy_source") or "未知"
             print(
-                "学生端 PID：%s；DLL：%s；心跳：%s；钩子：%d/37（失败位 0x%X）；"
+                "学生端 PID：%s；DLL：%s；心跳：%s；钩子：%d/%d（失败位 0x%X）；"
                 "策略来源：%s"
                 % (
                     status.get("pid") or "-",
                     "已加载" if status.get("loaded") else "未加载",
                     status.get("heartbeat") if status.get("heartbeat") else "无",
                     bin(hooked).count("1"),
+                    guard.GUARD_HOOK_TOTAL,
                     failed,
                     source,
                 )
             )
         return 0
+    if arguments.unlock_keyboard:
+        sessions = classroom.attach_guard_sessions(data_dir)
+        if not sessions:
+            print("[-] 没有找到已注入的课堂防护")
+            return 1
+        sent = 0
+        try:
+            for session in sessions:
+                sent += 1 if session.unlock_keyboard() else 0
+        finally:
+            for session in sessions:
+                session.detach()
+        if arguments.json:
+            _print_json({"unlock_requested": sent, "sessions": len(sessions)})
+        else:
+            print("已请求解锁键盘" if sent else "[-] 注入端未响应解锁请求")
+        return 0 if sent else 1
     if arguments.boom or arguments.force_stop:
         sessions = classroom.attach_guard_sessions(data_dir)
         if not sessions:
@@ -280,6 +299,9 @@ def register(commands, defaults):
     guard_actions.add_argument("--boom", action="store_true", help="通知注入端退出")
     guard_actions.add_argument(
         "--force-stop", action="store_true", help="强制卸载注入端"
+    )
+    guard_actions.add_argument(
+        "--unlock-keyboard", action="store_true", help="解锁被极域锁定的键盘与鼠标"
     )
     guard_actions.add_argument(
         "--unload-netfilter", action="store_true", help="停止并删除 TDNetFilter"

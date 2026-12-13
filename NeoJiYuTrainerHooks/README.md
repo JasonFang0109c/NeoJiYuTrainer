@@ -8,7 +8,7 @@
 - 阻止远程控制：拦截低级鼠标、键盘、CBT 钩子与 `SendInput`/`mouse_event`，拒绝极域键鼠与网络过滤驱动句柄。
 - 禁止关闭窗口：拒绝其它进程发来的 `WM_CLOSE` / `WM_DESTROY`，并拦截关闭菜单与 `CS_NOCLOSE` 清除。
 - 禁止结束进程：拒绝其它进程对本进程调用 `TerminateProcess`。
-- 监控远程命令：拦截 `CreateProcessW/A`、`WinExec` 与 `ExitWindowsEx`，在被控进程内弹出确认窗口；同一时刻只显示一个对话框，30 秒无人处理会自动按拒绝收尾。判定顺序与上游一致（AllowAllRunOp 最先），每次允许/拒绝/等待确认都会写一行“远程命令：路径 → 结果”，静默拒绝也能在 `Guard-<pid>.log` 里查到。
+- 监控远程命令：拦截 `CreateProcessW/A`、`WinExec`、`CreateProcessAsUserW` 与 `CreateProcessWithTokenW`，在被控进程内弹出确认窗口；同一时刻只显示一个对话框，30 秒无人处理会自动按拒绝收尾。判定顺序与上游一致（AllowAllRunOp 最先），每次允许/拒绝/等待确认都会写一行“远程命令（API）：路径 → 结果”，静默拒绝也能在 `Guard-<pid>.log` 里查到。`CreateProcessAsUserW` 等令牌启动路径是上游没有覆盖的补充，用于服务/跨会话启动。
 - 运行白名单：确认窗口的“允许全部运行”会写入主程序目录的 `JiYuKillerOpWhiteList.txt`；拿不到主程序路径时优先使用 INI 所在目录（`Data/` 的上一级），最后才退回 DLL 目录。
 - 广播窗口右键菜单：在注入进程内子类化标题含“广播/演示/共享”的窗口，提供全屏、还原、置顶与关闭；窗口的枚举、修复、假全屏与置顶由主程序宿主 `TrainerWorker.cpp` 执行，与上游分工一致。
 
@@ -24,8 +24,8 @@
 
 ## 注入目标与模式
 
-- 允许的宿主映像名：`StudentMain.exe`、`StudentMain64.exe`、`MasterHelper.exe`、`ProcHelper64.exe`。四者都要求可执行文件同目录存在 `LibTDMaster.dll`，否则安装返回 `-2`。
-- 学生端模式安装完整防护、状态窗、右键菜单、看门狗与窗口扫描；助手模式只安装上游 `VirusModeMaster` 对应的关机、进程启动与输入钩子子集，不创建状态窗、菜单、看门狗或伪桌面。
+- 允许的宿主映像名：`StudentMain.exe`、`StudentMain64.exe`、`MasterHelper.exe`、`ProcHelper64.exe`。四者都要求可执行文件同目录存在 `LibTDMaster.dll`；学生端还要求该模块已经加载（与上游 DllMain 一致），否则安装返回 `-2`，宿主会延后卸载被拒绝目标里的 DLL。
+- 学生端模式安装完整防护、状态窗、右键菜单、看门狗与窗口扫描；助手模式只安装上游 `VirusModeMaster` 对应的关机、进程启动与输入钩子子集，不创建状态窗、菜单、看门狗或伪桌面。状态窗提供最小化（任务栏恢复）、隐藏、备用杀死与 `ukt` 手动解锁键鼠。
 - 助手模式卸载时不发送 `hkb:quit`，`JiyuGuardBoom` 返回 0，避免杀掉教师的 `MasterHelper.exe`/`ProcHelper64.exe`。
 - 修改本目录源码后必须重新编译 x86/x64 并同步到 `NeoJiYuTrainer/Resources/Native/`；只改 Python 不会让助手模式生效。
 

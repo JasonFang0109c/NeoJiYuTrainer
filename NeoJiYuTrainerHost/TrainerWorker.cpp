@@ -23,6 +23,7 @@ using namespace std;
 
 #define TIMER_RESET_PID 40115
 #define TIMER_CK 40116
+#define TIMER_REJECT_UNLOAD 40117
 
 PSYSTEM_PROCESSES current_system_process = NULL;
 
@@ -222,11 +223,19 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
                     return;
                 }
                 AddFilterdPid(pid);
+                // DLL 可能仍在 SendHostMessage 里等待本消息返回；延后
+                // 600ms 再 FreeLibrary，避免在它的调用栈上卸载模块。
+                _RejectedPid = pid;
+                if (hWndMain != nullptr)
+                {
+                    SetTimer(hWndMain, TIMER_REJECT_UNLOAD, 600, TimerProc);
+                }
 
                 if (_StudentMainFileLocatedByProcess)
                     _StudentMainFileLocated = false;
                 _StudentMainPid = 0;
                 _StudentMainControlled = false;
+                _VirusInstalled = false;
 
                 currentLogger->Log(L"插入了奇怪的 StudentMain.exe");
 
@@ -239,6 +248,15 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
                 _StudentMainControlled = false;
                 _VirusInstalled = false;
                 UpdateState();
+            }
+        }
+        else if (arr[0] == L"ukt")
+        {
+            const bool unlocked = arr.size() >= 2 && arr[1] == L"succ";
+            if (_Callback != nullptr)
+            {
+                _Callback->OnSimpleMessageCallback(unlocked ? L"unlock_ok"
+                                                            : L"unlock_failed");
             }
         }
         else if (arr[0] == L"wcd")
@@ -1374,8 +1392,19 @@ static HWND FindGuardWindowForProcess(DWORD pid)
     return owner == pid ? window : nullptr;
 }
 
-bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid, LPCWSTR moduleName)
+bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid, LPCWSTR moduleName,
+                                                  bool rejected)
 {
+    if (rejected)
+    {
+        // 目标自检失败时 DLL 没有创建状态窗/线程，直接进入 FreeLibrary 路径。
+        if (pid == _StudentMainPid)
+        {
+            _StudentMainControlled = false;
+            _VirusInstalled = false;
+        }
+        return true;
+    }
     HWND window = FindGuardWindowForProcess(pid);
     if (window == nullptr)
     {
@@ -1463,9 +1492,9 @@ bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid, LPCWSTR moduleName)
     return true;
 }
 
-bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
+bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName, bool rejected)
 {
-    if (!RequestVirusUninstall(pid, moduleName))
+    if (!RequestVirusUninstall(pid, moduleName, rejected))
     {
         return FALSE;
     }
@@ -1601,6 +1630,24 @@ static LPCWSTR JiyuHookerModuleName()
         wcsncpy_s(name, base ? base + 1 : (full ? full : L""), _TRUNCATE);
     }
     return name;
+}
+
+void TrainerWorkerInternal::UnloadRejectedVirus()
+{
+    const DWORD pid = _RejectedPid;
+    _RejectedPid = 0;
+    if (pid == 0)
+    {
+        return;
+    }
+    if (currentLogger != nullptr)
+    {
+        currentLogger->Log(L"卸载被拒绝目标中的防护 DLL：PID %lu", pid);
+    }
+    if (!UnInjectDll(pid, JiyuHookerModuleName(), true) && currentLogger != nullptr)
+    {
+        currentLogger->LogError(L"卸载被拒绝目标中的防护 DLL 失败：PID %lu", pid);
+    }
 }
 
 bool TrainerWorkerInternal::UnLoadAllVirus()
@@ -1944,6 +1991,11 @@ VOID CALLBACK TrainerWorkerInternal::TimerProc(HWND hWnd, UINT message,
         else if (iTimerID == TIMER_CK)
         {
             currentTrainerWorker->RunCk();
+        }
+        else if (iTimerID == TIMER_REJECT_UNLOAD)
+        {
+            KillTimer(hWnd, TIMER_REJECT_UNLOAD);
+            currentTrainerWorker->UnloadRejectedVirus();
         }
     }
 }

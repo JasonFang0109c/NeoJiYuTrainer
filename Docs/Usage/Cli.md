@@ -263,6 +263,7 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--status` | 开关 | — | 查看学生端 PID、DLL/心跳、钩子安装数、失败位与策略来源 |
 | `--boom` | 开关 | — | 通知注入端走失联退出路径 |
 | `--force-stop` | 开关 | — | 强制卸载注入端 |
+| `--unlock-keyboard` | 开关 | — | 让注入端调用 LibTDMaster 解锁被极域锁定的键盘与鼠标 |
 | `--unload-netfilter` | 开关 | — | 停止并删除极域网络过滤驱动 `TDNetFilter` |
 | `--startup-hook on/off` | 选项 | 不改 | 学生端启动时自动加载防护：安装/恢复极域目录下的 `LibTDAjust.dll` 替换桩；启用前需结束学生端 |
 | `--flags MASK` | 整数 | 已保存值 | 直接指定防护位掩码 |
@@ -352,6 +353,7 @@ Data 目录保留。主题深浅模式（浅色/深色/跟随系统）本身不�
 | `debug kill <pid> [--force\|--kernel]` | 结束指定进程；`--force` 失败后走内核强杀，`--kernel` 直接走内核驱动 |
 | `debug findps <进程名>` | 按进程名查找 PID |
 | `debug ss` / `debug ckend` / `debug uj` | 通知注入端爆破 / 卸载注入端 / 爆破并强制卸载 |
+| `debug ukt` | 让注入端调用 LibTDMaster 解锁被极域锁定的键盘与鼠标 |
 | `debug sss` / `ssr` | 立即关机 / 重启（先尝试卸载注入端） |
 | `debug sst <秒>`、`debug sst --cancel` | 定时关机 / 取消 |
 | `debug unloaddrv` / `floaddrv` | 停止并卸载 / 安装并加载本软件驱动 |

@@ -72,10 +72,10 @@ namespace
     void LoadWhitelist();
     void AddTrackedWindow(HWND window);
     void AddCanSizeWindow(HWND window);
-    void UnlockKeyboardWithLibTDMaster();
+    bool UnlockKeyboardWithLibTDMaster();
     void GuardLog(const wchar_t* text);
     void LogProcessDecision(const std::wstring& path, const std::wstring& params,
-                            const wchar_t* decision);
+                            const wchar_t* api, const wchar_t* decision);
 
     // 策略来源：INI 优先，读不到时退回注入方写的共享内存。来源写进状态
     // 共享内存，界面与命令行用它判断当前生效的是哪一份设置。
@@ -159,6 +159,13 @@ namespace
         {
             ExitProcess(0);
         }
+        if (text == L"ukt")
+        {
+            // 上游 ukt：手动解锁极域锁定的键盘/鼠标，结果回执给宿主。
+            const bool unlocked = UnlockKeyboardWithLibTDMaster();
+            SendHostMessage(unlocked ? L"ukt:succ" : L"ukt:fail");
+            return;
+        }
         if (text.rfind(L"hk:", 0) != 0)
         {
             return;
@@ -236,6 +243,15 @@ namespace
                                            LPCSTR, LPSTARTUPINFOA,
                                            LPPROCESS_INFORMATION);
     using WinExecFn = UINT(WINAPI*)(LPCSTR, UINT);
+    using CreateProcessAsUserWFn = BOOL(WINAPI*)(HANDLE, LPCWSTR, LPWSTR,
+                                                 LPSECURITY_ATTRIBUTES,
+                                                 LPSECURITY_ATTRIBUTES, BOOL, DWORD,
+                                                 LPVOID, LPCWSTR, LPSTARTUPINFOW,
+                                                 LPPROCESS_INFORMATION);
+    using CreateProcessWithTokenWFn = BOOL(WINAPI*)(HANDLE, DWORD, LPCWSTR, LPWSTR,
+                                                    DWORD, LPVOID, LPCWSTR,
+                                                    LPSTARTUPINFOW,
+                                                    LPPROCESS_INFORMATION);
     using SetForegroundWindowFn = BOOL(WINAPI*)(HWND);
     using SetWindowPosFn = BOOL(WINAPI*)(HWND, HWND, int, int, int, int, UINT);
     using DeferWindowPosFn = HDWP(WINAPI*)(HDWP, HWND, HWND, int, int, int, int, UINT);
@@ -281,6 +297,8 @@ namespace
     CreateProcessWFn TrueCreateProcessW = nullptr;
     CreateProcessAFn TrueCreateProcessA = nullptr;
     WinExecFn TrueWinExec = nullptr;
+    CreateProcessAsUserWFn TrueCreateProcessAsUserW = nullptr;
+    CreateProcessWithTokenWFn TrueCreateProcessWithTokenW = nullptr;
     SetForegroundWindowFn TrueSetForegroundWindow = nullptr;
     SetWindowPosFn TrueSetWindowPos = nullptr;
     DeferWindowPosFn TrueDeferWindowPos = nullptr;
@@ -319,6 +337,21 @@ namespace
     // 伪句柄：极域拿到的不是真实 HHOOK，真正 hook 由本 DLL 持有。
     const ULONG_PTR kPseudoMouseHook = 0x0001;
     const ULONG_PTR kPseudoKeyboardHook = 0x0002;
+
+    // CreateProcessAsUserW 等 API 内部可能再调用另一个被钩住的启动函数；
+    // 用线程局部深度避免同一条命令被评估/弹框两次。
+    thread_local int g_launch_hook_depth = 0;
+    struct LaunchHookGuard
+    {
+        LaunchHookGuard()
+        {
+            ++g_launch_hook_depth;
+        }
+        ~LaunchHookGuard()
+        {
+            --g_launch_hook_depth;
+        }
+    };
 
     // ---------------------------------------------------------------------------
     // 基础工具
@@ -836,12 +869,12 @@ namespace
 
     // 上游 VUnHookKeyBoard：极域锁键时已经装好的输入钩子不会因为本 DLL 的
     // 新钩子而消失，这里直接调 LibTDMaster 自己的解锁导出，失败再退回 DoneHook。
-    void UnlockKeyboardWithLibTDMaster()
+    bool UnlockKeyboardWithLibTDMaster()
     {
         HMODULE td_master = GetModuleHandleW(L"LibTDMaster.dll");
         if (td_master == nullptr)
         {
-            return;
+            return false;
         }
         using DoneHookFn = HHOOK (*)();
         using UnlockLocalInputFn = HMODULE (*)();
@@ -850,13 +883,15 @@ namespace
         if (unlock != nullptr)
         {
             unlock();
-            return;
+            return true;
         }
         auto done = reinterpret_cast<DoneHookFn>(GetProcAddress(td_master, "DoneHook"));
         if (done != nullptr)
         {
             done();
+            return true;
         }
+        return false;
     }
 
     void SetControlFont(HWND control)
@@ -1339,6 +1374,7 @@ namespace
     const int kGuardStatusLock = 3002;
     const int kGuardStatusFakeFull = 3003;
     const int kGuardButtonHide = 3004;
+    const int kGuardButtonMinimize = 3008;
     const int kGuardStatusHint = 3005;
     const int kGuardStatusLog = 3006;
     const int kGuardButtonKill = 3007;
@@ -1504,6 +1540,13 @@ namespace
             MoveWindow(hide, width - ScaleGuard(100), ScaleGuard(204), ScaleGuard(82),
                        ScaleGuard(28), TRUE);
             SetGuardFont(hide);
+        }
+        HWND minimize = GetDlgItem(window, kGuardButtonMinimize);
+        if (minimize != nullptr)
+        {
+            MoveWindow(minimize, width - ScaleGuard(280), ScaleGuard(204),
+                       ScaleGuard(82), ScaleGuard(28), TRUE);
+            SetGuardFont(minimize);
         }
         HWND kill = GetDlgItem(window, kGuardButtonKill);
         if (kill != nullptr)
@@ -2108,6 +2151,11 @@ namespace
             width - ScaleGuard(100), ScaleGuard(204), ScaleGuard(82), ScaleGuard(28),
             window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardButtonHide)),
             g_module, nullptr);
+        HWND minimize = CreateWindowExW(
+            0, L"BUTTON", L"最小化", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            width - ScaleGuard(280), ScaleGuard(204), ScaleGuard(82), ScaleGuard(28),
+            window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kGuardButtonMinimize)),
+            g_module, nullptr);
         HWND kill = CreateWindowExW(
             0, L"BUTTON", L"备用杀死", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
             width - ScaleGuard(190), ScaleGuard(204), ScaleGuard(82), ScaleGuard(28),
@@ -2128,6 +2176,10 @@ namespace
         {
             SetGuardFont(hide);
         }
+        if (minimize != nullptr)
+        {
+            SetGuardFont(minimize);
+        }
         if (kill != nullptr)
         {
             SetGuardFont(kill);
@@ -2144,11 +2196,11 @@ namespace
         const int height = 240;
         const int x = (ScreenWidth() - width) / 2;
         // WS_EX_NOACTIVATE：点它不抢焦点、不影响被监视的课堂窗口；
-        // WS_EX_TOOLWINDOW：不出现在任务栏与 Alt+Tab 列表。
-        return CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        // WS_EX_APPWINDOW：给出任务栏按钮，最小化后能从任务栏恢复。
+        return CreateWindowExW(WS_EX_TOPMOST | WS_EX_APPWINDOW | WS_EX_NOACTIVATE,
                                kGuardClass, kGuardTitle,
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU, x, 24, width, height,
-                               nullptr, nullptr, g_module, nullptr);
+                               WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, x,
+                               24, width, height, nullptr, nullptr, g_module, nullptr);
     }
 
     LRESULT CALLBACK GuardWindowProc(HWND window, UINT message, WPARAM wparam,
@@ -2231,6 +2283,12 @@ namespace
             if (LOWORD(wparam) == kGuardButtonHide)
             {
                 SlideGuardWindowOut(window);
+                return 0;
+            }
+            if (LOWORD(wparam) == kGuardButtonMinimize)
+            {
+                // 与标题栏最小化一致；窗口带 WS_EX_APPWINDOW，可从任务栏恢复。
+                ShowWindow(window, SW_MINIMIZE);
                 return 0;
             }
             if (LOWORD(wparam) == kGuardButtonKill)
@@ -2908,11 +2966,14 @@ namespace
     }
 
     void LogProcessDecision(const std::wstring& path, const std::wstring& params,
-                            const wchar_t* decision)
+                            const wchar_t* api, const wchar_t* decision)
     {
         // 静默拒绝过去不留痕迹，真机上没法判断“钩子到底看到命令没有”。
-        // 每次评估都写一行（路径与参数截断），状态窗和 Guard-<pid>.log 都能查。
-        std::wstring text = L"远程命令：";
+        // 每次评估都写一行（API、路径与参数截断），状态窗和 Guard-<pid>.log
+        // 都能查；API 一栏能直接区分命令走的是 CreateProcessW 还是 AsUser。
+        std::wstring text = L"远程命令（";
+        text += api != nullptr ? api : L"未知 API";
+        text += L"）：";
         text += TruncateForLog(path.empty() ? L"(unknown)" : path, 300);
         if (!params.empty() && params != path)
         {
@@ -2924,7 +2985,8 @@ namespace
         GuardLog(text.c_str());
     }
 
-    bool EvaluateProcessStart(LPCWSTR application, LPCWSTR command_line)
+    bool EvaluateProcessStart(LPCWSTR application, LPCWSTR command_line,
+                              const wchar_t* api_name)
     {
         const std::wstring exe = ResolveExecutablePath(application, command_line);
         const std::wstring lower = ToLowerString(exe);
@@ -2936,39 +2998,39 @@ namespace
         // 关掉后仍会被 BandAll 拦下，与界面说明和上游行为都不一致。
         if (HasReservedFlag(JIYU_GUARD_RESERVED_ALLOW_RUN))
         {
-            LogProcessDecision(exe, params, L"允许（AllowAllRunOp）");
+            LogProcessDecision(exe, params, api_name, L"允许（AllowAllRunOp）");
             return true;
         }
         if (SessionAllowsAll())
         {
-            LogProcessDecision(exe, params, L"允许（本次运行期间全部允许）");
+            LogProcessDecision(exe, params, api_name, L"允许（本次运行期间全部允许）");
             return true;
         }
         if (ContainsText(lower, L"shutdown.exe"))
         {
             const bool allowed = ConfirmOrRemote(L"shutdown.exe", params);
-            LogProcessDecision(L"shutdown.exe", params,
+            LogProcessDecision(L"shutdown.exe", params, api_name,
                                allowed ? L"允许（关机/重启询问）"
                                        : L"拒绝（关机/重启询问）");
             return allowed;
         }
         if (IsBenignProcess(lower) || IsWhitelisted(exe))
         {
-            LogProcessDecision(exe, params, L"允许（常见程序或白名单）");
+            LogProcessDecision(exe, params, api_name, L"允许（常见程序或白名单）");
             return true;
         }
         if (ContainsText(lower, L"tdchalk.exe"))
         {
-            LogProcessDecision(exe, params, L"拒绝（tdchalk.exe）");
+            LogProcessDecision(exe, params, api_name, L"拒绝（tdchalk.exe）");
             return false;
         }
         if (HasReservedFlag(JIYU_GUARD_RESERVED_BAND_ALL_RUN) ||
             InterlockedCompareExchange(&g_band_all_run_override, 0, 0) != 0)
         {
-            LogProcessDecision(exe, params, L"拒绝（BandAllRunOp）");
+            LogProcessDecision(exe, params, api_name, L"拒绝（BandAllRunOp）");
             return false;
         }
-        LogProcessDecision(exe, params, L"等待确认");
+        LogProcessDecision(exe, params, api_name, L"等待确认");
         return ConfirmOrRemote(exe.empty() ? L"(unknown)" : exe, params);
     }
 
@@ -3539,7 +3601,19 @@ namespace
                                    LPSTARTUPINFOW startup_info,
                                    LPPROCESS_INFORMATION process_information)
     {
-        if (g_installed && !EvaluateProcessStart(application, command_line))
+        if (g_launch_hook_depth != 0)
+        {
+            return TrueCreateProcessW
+                       ? TrueCreateProcessW(application, command_line,
+                                            process_attributes, thread_attributes,
+                                            inherit_handles, creation_flags,
+                                            environment, current_directory,
+                                            startup_info, process_information)
+                       : FALSE;
+        }
+        LaunchHookGuard guard;
+        if (g_installed &&
+            !EvaluateProcessStart(application, command_line, L"CreateProcessW"))
         {
             // 上游约定：拒绝启动时返回 TRUE，避免极域重试弹框。
             return TRUE;
@@ -3560,13 +3634,25 @@ namespace
                                    LPSTARTUPINFOA startup_info,
                                    LPPROCESS_INFORMATION process_information)
     {
+        if (g_launch_hook_depth != 0)
+        {
+            return TrueCreateProcessA
+                       ? TrueCreateProcessA(application, command_line,
+                                            process_attributes, thread_attributes,
+                                            inherit_handles, creation_flags,
+                                            environment, current_directory,
+                                            startup_info, process_information)
+                       : FALSE;
+        }
+        LaunchHookGuard guard;
         if (g_installed)
         {
             const std::wstring wide_application = AnsiToWideString(application);
             const std::wstring wide_command = AnsiToWideString(command_line);
             if (!EvaluateProcessStart(
                     wide_application.empty() ? nullptr : wide_application.c_str(),
-                    wide_command.empty() ? nullptr : wide_command.c_str()))
+                    wide_command.empty() ? nullptr : wide_command.c_str(),
+                    L"CreateProcessA"))
             {
                 return TRUE;
             }
@@ -3581,15 +3667,85 @@ namespace
 
     UINT WINAPI HookWinExec(LPCSTR command_line, UINT show_command)
     {
+        if (g_launch_hook_depth != 0)
+        {
+            return TrueWinExec ? TrueWinExec(command_line, show_command) : 0;
+        }
+        LaunchHookGuard guard;
         if (g_installed)
         {
             const std::wstring wide = AnsiToWideString(command_line);
-            if (!EvaluateProcessStart(nullptr, wide.c_str()))
+            if (!EvaluateProcessStart(nullptr, wide.c_str(), L"WinExec"))
             {
                 return 32;
             }
         }
         return TrueWinExec ? TrueWinExec(command_line, show_command) : 0;
+    }
+
+    BOOL WINAPI HookCreateProcessAsUserW(HANDLE token, LPCWSTR application,
+                                         LPWSTR command_line,
+                                         LPSECURITY_ATTRIBUTES process_attributes,
+                                         LPSECURITY_ATTRIBUTES thread_attributes,
+                                         BOOL inherit_handles, DWORD creation_flags,
+                                         LPVOID environment, LPCWSTR current_directory,
+                                         LPSTARTUPINFOW startup_info,
+                                         LPPROCESS_INFORMATION process_information)
+    {
+        if (g_launch_hook_depth != 0)
+        {
+            return TrueCreateProcessAsUserW
+                       ? TrueCreateProcessAsUserW(token, application, command_line,
+                                                  process_attributes, thread_attributes,
+                                                  inherit_handles, creation_flags,
+                                                  environment, current_directory,
+                                                  startup_info, process_information)
+                       : FALSE;
+        }
+        LaunchHookGuard guard;
+        if (g_installed &&
+            !EvaluateProcessStart(application, command_line, L"CreateProcessAsUserW"))
+        {
+            // 与 CreateProcessW 一致：拒绝时伪装成功，避免极域重试。
+            return TRUE;
+        }
+        return TrueCreateProcessAsUserW
+                   ? TrueCreateProcessAsUserW(token, application, command_line,
+                                              process_attributes, thread_attributes,
+                                              inherit_handles, creation_flags,
+                                              environment, current_directory,
+                                              startup_info, process_information)
+                   : FALSE;
+    }
+
+    BOOL WINAPI HookCreateProcessWithTokenW(HANDLE token, DWORD logon_flags,
+                                            LPCWSTR application, LPWSTR command_line,
+                                            DWORD creation_flags, LPVOID environment,
+                                            LPCWSTR current_directory,
+                                            LPSTARTUPINFOW startup_info,
+                                            LPPROCESS_INFORMATION process_information)
+    {
+        if (g_launch_hook_depth != 0)
+        {
+            return TrueCreateProcessWithTokenW
+                       ? TrueCreateProcessWithTokenW(token, logon_flags, application,
+                                                     command_line, creation_flags,
+                                                     environment, current_directory,
+                                                     startup_info, process_information)
+                       : FALSE;
+        }
+        LaunchHookGuard guard;
+        if (g_installed && !EvaluateProcessStart(application, command_line,
+                                                 L"CreateProcessWithTokenW"))
+        {
+            return TRUE;
+        }
+        return TrueCreateProcessWithTokenW
+                   ? TrueCreateProcessWithTokenW(token, logon_flags, application,
+                                                 command_line, creation_flags,
+                                                 environment, current_directory,
+                                                 startup_info, process_information)
+                   : FALSE;
     }
 
     // ---------------------------------------------------------------------------
@@ -3749,8 +3905,10 @@ namespace
 
     HWND WINAPI HookGetForegroundWindow()
     {
-        // 与上游 allowMonitor 对齐：只有反监视策略开启时才隐藏前台窗口。
-        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR) && !SessionAllowsAll())
+        // 与上游 hkGetForegroundWindow 一致：AllowAllRunOp 没开（正在监控
+        // 教师运行）就返回空；会话级“全部允许”是本地额外放行。
+        if (g_installed && !HasReservedFlag(JIYU_GUARD_RESERVED_ALLOW_RUN) &&
+            !SessionAllowsAll())
         {
             return nullptr;
         }
@@ -3892,6 +4050,36 @@ namespace
         return true;
     }
 
+    // CreateProcessAsUserW / CreateProcessWithTokenW 只在 advapi32 已加载且
+    // 导出存在时安装；缺失不算失败（目标本来就不会走这条路径）。
+    bool HookUserLaunchHooks()
+    {
+        bool ok = true;
+        HMODULE advapi = GetModuleHandleW(L"advapi32.dll");
+        if (advapi != nullptr)
+        {
+            TrueCreateProcessAsUserW = reinterpret_cast<CreateProcessAsUserWFn>(
+                GetProcAddress(advapi, "CreateProcessAsUserW"));
+            TrueCreateProcessWithTokenW = reinterpret_cast<CreateProcessWithTokenWFn>(
+                GetProcAddress(advapi, "CreateProcessWithTokenW"));
+        }
+        if (TrueCreateProcessAsUserW != nullptr)
+        {
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateProcessAsUserW),
+                         reinterpret_cast<PVOID>(HookCreateProcessAsUserW),
+                         1ull << 37) &&
+                 ok;
+        }
+        if (TrueCreateProcessWithTokenW != nullptr)
+        {
+            ok = HookOne(reinterpret_cast<PVOID*>(&TrueCreateProcessWithTokenW),
+                         reinterpret_cast<PVOID>(HookCreateProcessWithTokenW),
+                         1ull << 38) &&
+                 ok;
+        }
+        return ok;
+    }
+
     bool HookAll()
     {
         g_hooked = 0;
@@ -4008,6 +4196,7 @@ namespace
             ok = HookOne(reinterpret_cast<PVOID*>(&TrueExitWindowsEx),
                          reinterpret_cast<PVOID>(HookExitWindowsEx), 1ull << 28) &&
                  ok;
+            ok = HookUserLaunchHooks() && ok;
             if (g_hook_failed != 0)
             {
                 wchar_t text[64] = {};
@@ -4137,6 +4326,7 @@ namespace
                     reinterpret_cast<PVOID>(HookFilterConnectCommunicationPort),
                     1ull << 36);
         }
+        ok = HookUserLaunchHooks() && ok;
         if (g_hook_failed != 0)
         {
             wchar_t text[64] = {};
@@ -4268,6 +4458,12 @@ namespace
                 Mhook_Unhook(
                     reinterpret_cast<PVOID*>(&TrueFilterConnectCommunicationPort));
                 break;
+            case 37:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateProcessAsUserW));
+                break;
+            case 38:
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateProcessWithTokenW));
+                break;
             default:
                 break;
             }
@@ -4278,6 +4474,10 @@ namespace
     // ---------------------------------------------------------------------------
     // 运行状态共享内存（供 Python 诊断钩子与策略）
     // ---------------------------------------------------------------------------
+
+    // 学生端与助手模式可能安装的全部钩子位数：0-36 为原有钩子，
+    // 37/38 是 CreateProcessAsUserW / CreateProcessWithTokenW。
+    constexpr int kGuardHookTotal = 39;
 
     int CountBits(uint64_t value)
     {
@@ -4437,6 +4637,13 @@ bool IsExpectedStudentTarget()
     {
         return false;
     }
+    // 与上游 DllMain 的自检一致：学生端必须已经加载 LibTDMaster.dll，
+    // 只有同目录存在文件还不够，避免注入到改名冒牌的 StudentMain。
+    // 助手进程本来就不加载它，仍按同目录文件判断。
+    if (!g_helper_mode && GetModuleHandleW(L"LibTDMaster.dll") == nullptr)
+    {
+        return false;
+    }
     name[1] = L'\0';
     if (wcslen(path) + 16 >= MAX_PATH)
     {
@@ -4540,8 +4747,8 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
                                          JIYU_GUARD_POLICY_SOURCE_SHARED
                                      ? L"共享内存"
                                      : L"默认";
-    swprintf_s(summary, L"防护已安装：钩子 %d/37，失败 %d 个（0x%llX），策略来源 %s",
-               CountBits(g_hooked), CountBits(g_hook_failed),
+    swprintf_s(summary, L"防护已安装：钩子 %d/%d，失败 %d 个（0x%llX），策略来源 %s",
+               CountBits(g_hooked), kGuardHookTotal, CountBits(g_hook_failed),
                static_cast<unsigned long long>(g_hook_failed), source_name);
     GuardLog(summary);
     return TRUE;

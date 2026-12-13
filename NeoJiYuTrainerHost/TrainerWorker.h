@@ -88,6 +88,9 @@ public:
         return InterlockedCompareExchange(&_injecting, 0, 0) != 0;
     }
     void* RunOperation(TrainerWorkerOp op);
+    // 被拒绝的目标（DLL 返回 -2）没有状态窗和线程，定时器到点后用
+    // 直接 FreeLibrary 路径卸载，避免宿主注入路径留下已加载模块。
+    void UnloadRejectedVirus();
 
     void SetUpdateInfoCallback(TrainerWorkerCallback* callback);
     void HandleMessageFromVirus(LPCWSTR buf);
@@ -123,6 +126,7 @@ private:
     bool _VirusInstalled = false;
     HANDLE _policyMapping = nullptr;
     DWORD _StudentMainPid = 0;
+    DWORD _RejectedPid = 0;
     volatile LONG _injecting = 0;
     std::wstring _StudentMainPath;
     bool _StudentMainFileLocated = false;
@@ -184,8 +188,8 @@ private:
 
     bool InstallVirus();
     bool InjectDll(DWORD pid, LPCWSTR dllPath);
-    bool UnInjectDll(DWORD pid, LPCWSTR moduleName);
-    bool RequestVirusUninstall(DWORD pid, LPCWSTR moduleName);
+    bool UnInjectDll(DWORD pid, LPCWSTR moduleName, bool rejected = false);
+    bool RequestVirusUninstall(DWORD pid, LPCWSTR moduleName, bool rejected = false);
     bool UnLoadAllVirus();
     bool UnLoadNetFilterDriver();
     // 设置重读后按当前 INI 值重写策略共享内存；DLL 也自己读 INI，
