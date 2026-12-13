@@ -344,8 +344,8 @@ def set_student_path(full_path) -> bool:
 def unload_virus() -> bool:
     """强制卸载已经注入学生端的 Hook DLL。
 
-    仅测试/外部兼容：产品代码不调用；保留该包装，避免仓库外脚本 import
-    时失效。
+    退出、分离防护与停止防护都会调用；返回 False 表示宿主没有确认
+    卸载完成，调用方不应把界面显示成“已停止”。
     """
     library = _load()
     if library is None:

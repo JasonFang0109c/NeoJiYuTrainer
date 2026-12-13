@@ -2095,6 +2095,19 @@ namespace
         }
     }
 
+    HWND CreateGuardWindowInstance()
+    {
+        const int width = 360;
+        const int height = 240;
+        const int x = (ScreenWidth() - width) / 2;
+        // WS_EX_NOACTIVATE：点它不抢焦点、不影响被监视的课堂窗口；
+        // WS_EX_TOOLWINDOW：不出现在任务栏与 Alt+Tab 列表。
+        return CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                               kGuardClass, kGuardTitle,
+                               WS_POPUP | WS_CAPTION | WS_SYSMENU, x, 24, width, height,
+                               nullptr, nullptr, g_module, nullptr);
+    }
+
     LRESULT CALLBACK GuardWindowProc(HWND window, UINT message, WPARAM wparam,
                                      LPARAM lparam)
     {
@@ -2321,6 +2334,18 @@ namespace
                 }
             }
             g_guard_hwnd = nullptr;
+            // 外部进程 DestroyWindow 时重建状态窗，保证宿主仍能通过
+            // hk:ckend 正常卸载；只有主动停止/卸载才退出消息循环。
+            if (InterlockedCompareExchange(&g_guard_stop, 0, 0) == 0 && g_installed)
+            {
+                HWND replacement = CreateGuardWindowInstance();
+                if (replacement != nullptr)
+                {
+                    g_guard_hwnd = replacement;
+                    ShowWindow(replacement, SW_SHOWNOACTIVATE);
+                    return 0;
+                }
+            }
             PostQuitMessage(0);
             return 0;
         default:
@@ -2361,15 +2386,7 @@ namespace
         {
             return 0;
         }
-        const int width = 360;
-        const int height = 240;
-        const int x = (ScreenWidth() - width) / 2;
-        // WS_EX_NOACTIVATE：点它不抢焦点、不影响被监视的课堂窗口；
-        // WS_EX_TOOLWINDOW：不出现在任务栏与 Alt+Tab 列表。
-        HWND window = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kGuardClass,
-            kGuardTitle, WS_POPUP | WS_CAPTION | WS_SYSMENU, x, 24, width, height,
-            nullptr, nullptr, g_module, nullptr);
+        HWND window = CreateGuardWindowInstance();
         if (window == nullptr)
         {
             return 0;

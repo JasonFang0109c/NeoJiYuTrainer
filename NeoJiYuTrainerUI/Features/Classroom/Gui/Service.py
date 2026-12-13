@@ -75,11 +75,18 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
             return {"guard_stopped": False, "cancelled": True, "done": index - 1}
         if report:
             report(_guard_progress("正在停止防护会话", index, total, started))
-        item.deny_remote_all()
         item.stop(cancel_event)
     # 宿主可能也持有一次 LoadLibrary 引用；让宿主释放，避免 DLL 留在学生端。
-    classroom.Native.unload_virus()
-    return {"guard_stopped": True, "cancelled": False, "done": total}
+    host_running = classroom.Native.running()
+    host_unloaded = True
+    if host_running:
+        host_unloaded = classroom.Native.unload_virus()
+    return {
+        "guard_stopped": True,
+        "cancelled": False,
+        "done": total,
+        "host_unloaded": host_unloaded,
+    }
 
 
 class ClassroomService:
@@ -175,9 +182,6 @@ class ClassroomService:
         if self._guard_sessions or self._guard is not None:
             sessions = self._guard_sessions or [self._guard]
             try:
-                for item in sessions:
-                    if item is not None:
-                        item.deny_remote_all()
                 classroom.stop_guard(sessions)
                 classroom.Native.unload_virus()
             except Exception as error:
@@ -243,39 +247,26 @@ class ClassroomService:
             self.window.logs.info(CATEGORY, message)
             self.window._notify("课堂助手", message, "信息")
             return
-        if result.get("guard_forced") or result.get("guard_stopped"):
-            self._clear_guard_runtime()
-            if result.get("guard_forced"):
-                message = "注入端已强制卸载（爆破 %d 条，处理 %d 条）" % (
-                    result.get("boomed", 0),
-                    result.get("stopped", 0),
+        if result.get("guard_stopped"):
+            if not result.get("host_unloaded", True):
+                # 宿主仍可能持有 DLL/钩子，不能显示成“已停止”。
+                self.page.set_busy(False)
+                self.window.logs.warning(
+                    CATEGORY,
+                    "课堂防护会话已停止，但宿主未确认卸载",
+                    "宿主可能仍在学生端保留防护模块；退出或再次停止时会重试",
                 )
-            else:
-                message = "课堂防护已停止"
+                self.window._notify(
+                    "课堂助手", "课堂防护未完全停止，宿主未确认卸载", "警告"
+                )
+                return
+            self._clear_guard_runtime()
+            message = "课堂防护已停止"
             if result.get("cancelled"):
                 message += "（已取消剩余会话）"
             self.page.set_busy(False)
             self.window.logs.info(CATEGORY, message)
             self.window._notify("课堂助手", message, "成功")
-            return
-        if "boomed" in result:
-            message = "已通知注入端退出（%d 条会话）" % result.get("boomed", 0)
-            if result.get("cancelled"):
-                message += "，已取消剩余会话"
-            self.page.set_busy(False)
-            self.window.logs.info(CATEGORY, message)
-            self.window._notify("课堂助手", message, "成功")
-            return
-        if "netfilter" in result:
-            payload = result.get("netfilter") or {}
-            self.page.set_busy(False)
-            message = payload.get("message") or "操作完成"
-            if payload.get("ok"):
-                self.window.logs.info(CATEGORY, "卸载网络过滤驱动", message)
-                self.window._notify("课堂助手", message, "成功")
-            else:
-                self.window.logs.warning(CATEGORY, "卸载网络过滤驱动失败", message)
-                self.window._notify("课堂助手", message, "警告")
             return
         if "enabled" in result:
             previous = self._fake_full
@@ -646,7 +637,11 @@ class ClassroomService:
             if sessions:
                 classroom.stop_guard(sessions)
             # 宿主自动注入时没有 Python 会话，也要让宿主释放它持有的引用。
-            classroom.Native.unload_virus()
+            if classroom.Native.running() and not classroom.Native.unload_virus():
+                self.window.logs.warning(
+                    CATEGORY, "分离极域未完成", "宿主未确认卸载防护模块"
+                )
+                return False
         except Exception as error:
             self.window.logs.warning(CATEGORY, "分离极域失败", str(error))
             return False
@@ -673,10 +668,11 @@ class ClassroomService:
             if self.page is not None:
                 self.page.set_guard_state(False)
             try:
-                for item in sessions:
-                    item.deny_remote_all()
                 classroom.stop_guard(sessions)
-                classroom.Native.unload_virus()
+                if classroom.Native.running() and not classroom.Native.unload_virus():
+                    self.window.logs.warning(
+                        CATEGORY, "停止课堂防护未完成", "宿主未确认卸载防护模块"
+                    )
             except Exception as error:
                 self.window.logs.error(CATEGORY, "停止课堂防护失败", str(error))
             classroom.Native.detach()
