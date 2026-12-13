@@ -71,8 +71,14 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
     started = time.monotonic()
     for index, item in enumerate(sessions, 1):
         if cancel_event is not None and cancel_event.is_set():
-            # 还有会话没停，不能按“已停止”清理界面状态。
-            return {"guard_stopped": False, "cancelled": True, "done": index - 1}
+            # 还有会话没停，不能按“已停止”清理界面状态；把从当前条开始
+            # 的会话交回界面，能重新接管的继续显示为防护中。
+            return {
+                "guard_stopped": False,
+                "cancelled": True,
+                "done": index - 1,
+                "remaining": list(sessions[index - 1 :]),
+            }
         if report:
             report(_guard_progress("正在停止防护会话", index, total, started))
         item.stop(cancel_event)
@@ -242,8 +248,27 @@ class ClassroomService:
             self.window.logs.debug(CATEGORY, "课堂防护策略已更新", "策略位：%d" % flags)
             return
         if result.get("cancelled") and not result.get("guard_stopped"):
+            remaining = result.get("remaining") or []
+            reattached = []
+            for item in remaining:
+                try:
+                    reattached.append(classroom.attach_guard(item.pid))
+                except Exception:
+                    continue
             self.page.set_busy(False)
-            message = "已取消停止课堂防护（已停止 %d 条）" % (result.get("done", 0))
+            if reattached:
+                self._guard_sessions = reattached
+                self._guard = next(
+                    (item for item in reattached if item.role == "student"),
+                    reattached[0],
+                )
+                flags = int(self.options.get("guard_flags") or 0)
+                self.page.set_guard_state(True, flags, self._guard.pid)
+                self._sync_remote_timer(flags)
+                message = "停止已取消，仍有 %d 条防护会话" % len(reattached)
+            else:
+                self._clear_guard_runtime()
+                message = "停止已取消，剩余防护已不存在"
             self.window.logs.info(CATEGORY, message)
             self.window._notify("课堂助手", message, "信息")
             return
