@@ -170,7 +170,7 @@ class StudentTests(OfflineCase):
             patch.object(student_service, "is_process_alive", return_value=False),
         ):
             results = student_service.stop_student_processes([17600], guardian=False)
-        kill.assert_called_once_with(17600)
+        kill.assert_called_once_with(17600, creation=123)
         self.assertTrue(results[0]["success"])
         self.assertTrue(results[0]["kernel"])
         self.assertEqual(results[0]["output"], "已通过内核驱动强制结束")

@@ -62,6 +62,14 @@ if ($LASTEXITCODE -ne 0) {
 
 $signature = Get-AuthenticodeSignature -LiteralPath $driver
 Write-Host "签名状态：$($signature.Status)"
+$manifest = "$driver.sha256"
+$hash = (Get-FileHash -LiteralPath $driver -Algorithm SHA256).Hash.ToLowerInvariant()
+[System.IO.File]::WriteAllText(
+    $manifest,
+    $hash + [Environment]::NewLine,
+    [System.Text.Encoding]::ASCII
+)
+Write-Host "哈希清单：$manifest"
 Write-Host "签名文件：$driver"
 Write-Host "证书文件：$cer"
 Write-Host "PFX 文件：$pfx"

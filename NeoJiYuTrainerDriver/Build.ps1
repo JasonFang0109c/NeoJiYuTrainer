@@ -4,7 +4,7 @@
     在 Windows 容器内构建可选内核驱动。
 
 .DESCRIPTION
-    对应 JiYuTrainer 上游的 NeoJiYuTrainerDriver 工程。宿主机不安装 WDK 与
+    对应 JiYuTrainer 上游的 JiYuTrainerDriver 工程。宿主机不安装 WDK 与
     MSVC:源码通过容器的 C:\src 绑定装入容器,再调用容器内的 Build.bat
     编译,产物写入 Build/Native/Driver/。
 
@@ -52,7 +52,7 @@ Copy-Item -LiteralPath $built -Destination $target -Force
 Write-Host "已更新打包用驱动：$target"
 
 if ($SkipSign) {
-    Write-Host "已跳过签名（-SkipSign）"
+    Write-Host "已跳过签名（-SkipSign）；哈希清单未更新，Pack/Build.ps1 会拒绝未签名或与清单不一致的驱动。"
     return
 }
 
@@ -65,4 +65,12 @@ $signature = Get-AuthenticodeSignature -LiteralPath $target
 if ($signature.Status -ne "Valid") {
     throw "驱动签名状态不是 Valid：$($signature.Status)"
 }
+$manifest = "$target.sha256"
+$hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+[System.IO.File]::WriteAllText(
+    $manifest,
+    $hash + [Environment]::NewLine,
+    [System.Text.Encoding]::ASCII
+)
 Write-Host "驱动已签名并更新到 Resources（$($signature.SignerCertificate.Subject)）"
+Write-Host "驱动哈希清单：$manifest"

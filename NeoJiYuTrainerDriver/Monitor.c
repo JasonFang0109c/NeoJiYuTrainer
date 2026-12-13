@@ -9,15 +9,15 @@ static BOOLEAN g_monitor_active = FALSE;
 static VOID JiyuGuardProcessNotify(_In_ PEPROCESS Process, _In_ HANDLE ProcessId,
                                    _In_opt_ PPS_CREATE_NOTIFY_INFO CreateInfo)
 {
-    UNREFERENCED_PARAMETER(Process);
-
     // CreateInfo 非空表示进程创建，这里只关心退出。
     if (CreateInfo != NULL)
     {
         return;
     }
 
-    JiyuGuardProtectRemove((ULONG)(ULONG_PTR)ProcessId);
+    // 只摘除 PID 和创建时间都匹配的表项；PID 复用后不会误删新进程。
+    JiyuGuardProtectRemoveExact((ULONG)(ULONG_PTR)ProcessId,
+                                PsGetProcessCreateTimeQuadPart(Process));
 }
 
 NTSTATUS
@@ -46,4 +46,10 @@ VOID JiyuGuardMonitorUninit(VOID)
 
     PsSetCreateProcessNotifyRoutineEx(JiyuGuardProcessNotify, TRUE);
     g_monitor_active = FALSE;
+}
+
+BOOLEAN
+JiyuGuardMonitorActive(VOID)
+{
+    return g_monitor_active;
 }

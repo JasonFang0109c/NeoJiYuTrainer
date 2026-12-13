@@ -51,7 +51,9 @@ class _FakeDriver:
         self.killed.append(pid)
 
     def status(self):
-        return SimpleNamespace(protected_count=1, callback_active=True)
+        return SimpleNamespace(
+            protected_count=1, callback_active=True, monitor_active=True
+        )
 
     def close(self):
         self.closed = True

@@ -6,11 +6,14 @@
 
 import contextlib
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
 
 DATA_DIRECTORY_NAME = "Data"
+DRIVER_DIRECTORY_NAME = "Driver"
+DRIVER_FILE_NAME = "JiYuGuardDriver.sys"
 LEGACY_DATA_DIRECTORY_NAMES = (
     "NeoJiYuTrainerData",
     "JiYuAttackNextData",
@@ -96,6 +99,36 @@ def portable_data_dir(executable=None):
         executable_dir = Path(__file__).resolve().parents[2]
     _migrate_legacy_data_dir(executable_dir)
     return executable_dir / DATA_DIRECTORY_NAME
+
+
+def clear_data_dir(data_dir=None, keep_driver=True):
+    """删除数据目录里的用户数据，保留已安装的内核驱动副本。
+
+    驱动服务 ImagePath 指向 ``Data/Driver/JiYuGuardDriver.sys``；删除用户数据
+    时若该文件存在，保留整个 ``Driver`` 子目录，避免把正在使用的驱动删掉。
+    其它内容清空后，数据目录本身也一并删除；保留驱动时目录继续存在。
+
+    Args:
+        data_dir: 数据目录；None 表示由 :func:`portable_data_dir` 推断。
+        keep_driver: 是否保留 ``Driver`` 子目录。
+
+    Returns:
+        bool: 是否执行了清理；目录不存在时为 False。
+    """
+    root = Path(data_dir).resolve() if data_dir is not None else portable_data_dir()
+    if not root.is_dir():
+        return False
+    keep = keep_driver and (root / DRIVER_DIRECTORY_NAME / DRIVER_FILE_NAME).is_file()
+    for item in root.iterdir():
+        if keep and item.is_dir() and item.name == DRIVER_DIRECTORY_NAME:
+            continue
+        if item.is_dir():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+    if not keep and not any(root.iterdir()):
+        root.rmdir()
+    return True
 
 
 def log_dir(data_dir=None):

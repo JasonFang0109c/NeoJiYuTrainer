@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
+from NeoJiYuTrainer.Shared.Paths import portable_data_dir
 from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.System.Windows.Process import (
     is_process_alive,
@@ -24,21 +25,25 @@ from NeoJiYuTrainer.System.Windows.Process import (
 
 DEVICE_PATH = r"\\.\JiyuGuard"
 SERVICE_NAME = "JiyuGuardDriver"
+# 与 IoCtl.h 的 JIYU_GUARD_DRIVER_VERSION 保持一致；KILL 请求从 v2 起携带
+# 进程创建时间，防止 PID 复用时误杀。
+DRIVER_PROTOCOL_VERSION = 2
 FILE_DEVICE_UNKNOWN = 0x22
 METHOD_BUFFERED = 0
 FILE_ANY_ACCESS = 0
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
+FILE_SHARE_READ = 0x00000001
+FILE_SHARE_WRITE = 0x00000002
 OPEN_EXISTING = 3
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 ERROR_SERVICE_ALREADY_RUNNING = 1056
 ERROR_SERVICE_DOES_NOT_EXIST = 1060
 ERROR_SERVICE_MARKED_FOR_DELETE = 1072
 SERVICE_KEY = rf"SYSTEM\CurrentControlSet\Services\{SERVICE_NAME}"
-# 驱动安装副本放在 ProgramData：PyInstaller 的 _MEIPASS 每次启动都会重建，
-# 服务 ImagePath 指向那里会在进程退出后失效。ProgramData 需要管理员写入，
-# 而安装内核驱动本来就要求管理员权限。
-DRIVER_STORE_ROOT = "NeoJiYuTrainer"
+# 驱动安装副本放在 EXE 同级的 Data/Driver：PyInstaller 的 _MEIPASS 每次启动
+# 都会重建，服务 ImagePath 指向那里会在进程退出后失效；Data 是可写的数据目录，
+# 与设置、日志一起随 EXE 移动。安装内核驱动本身要求管理员权限。
 DRIVER_STORE_DIR = "Driver"
 # Windows Driver Policy（26H2 起内置）的审核与强制策略 GUID。来源：
 # Microsoft Support《The Windows Driver Policy》，用 CiTool -lp -json 查询。
@@ -118,6 +123,7 @@ class DriverStatus:
     version: int
     protected_count: int
     callback_active: bool
+    monitor_active: bool = False
 
 
 def _is_admin():
@@ -134,10 +140,8 @@ def default_driver_path() -> Path:
 
 
 def installed_driver_dir() -> Path:
-    """返回驱动安装副本的固定目录（ProgramData 下）。"""
-    root = os.environ.get("PROGRAMDATA")
-    base = Path(root) if root else Path(r"C:\ProgramData")
-    return base / DRIVER_STORE_ROOT / DRIVER_STORE_DIR
+    """返回驱动安装副本的固定目录（EXE 同级 ``Data/Driver``）。"""
+    return portable_data_dir() / DRIVER_STORE_DIR
 
 
 def installed_driver_path(sys_path: Path | None = None) -> Path:
@@ -238,8 +242,8 @@ class DriverSession:
     """安装、打开并控制 JiyuGuard 驱动。
 
     驱动是可选组件，默认随启动自保护自动安装，可在设置里关闭。安装时先把
-    SYS 复制到 ``%ProgramData%\\NeoJiYuTrainer\\Driver``，服务 ImagePath 指向
-    该固定文件，避免 PyInstaller 临时解包目录被清理后服务无法再次启动。
+    SYS 复制到 EXE 同级的 ``Data/Driver``，服务 ImagePath 指向该固定文件，
+    避免 PyInstaller 临时解包目录被清理后服务无法再次启动。
     """
 
     def __init__(
@@ -294,7 +298,7 @@ class DriverSession:
             "create",
             SERVICE_NAME,
             "binPath=",
-            str(image_path),
+            f'"{image_path}"',
             "type=",
             "kernel",
             "start=",
@@ -313,7 +317,7 @@ class DriverSession:
         raise OSError(f"创建驱动服务失败：{output.strip()}")
 
     def _ensure_driver_file(self) -> Path:
-        """把随包 SYS 复制到 ProgramData 的固定位置，返回该路径。
+        """把随包 SYS 复制到 ``Data/Driver`` 的固定位置，返回该路径。
 
         服务 ImagePath 必须指向一个进程退出后仍然存在的文件，否则下次启动
         会因为映像丢失而无法启动服务。内容一致时跳过复制，避免每次启动都
@@ -386,30 +390,46 @@ class DriverSession:
         if code != 0 and str(ERROR_SERVICE_DOES_NOT_EXIST) not in output:
             runtime.warning("驱动", "删除驱动服务失败", output.strip())
 
+    def _driver_file_differs(self) -> bool:
+        """安装副本与随包 SYS 内容是否不同（副本不存在视为不同）。"""
+        try:
+            return (
+                not self.install_path.is_file()
+                or self.install_path.stat().st_size != self.sys_path.stat().st_size
+                or self.install_path.read_bytes() != self.sys_path.read_bytes()
+            )
+        except OSError:
+            return True
+
     def install(self) -> None:
         """安装并启动内核服务。
 
-        先把 SYS 复制到 ProgramData 的固定目录，再检查现有服务的 ImagePath；
-        旧版本把服务指向 PyInstaller 的临时解包目录，检测到路径不一致时重建
-        服务，避免重启后服务起不来。
+        先把 SYS 复制到 ``Data/Driver`` 的固定目录，再按服务状态决定是否
+        重建：ImagePath 变化、或服务正在运行但 SYS 内容变化时，先停服务再
+        复制并重建，避免覆盖升级后内存里仍是旧驱动。
         """
         if not _is_admin():
             message = "需要管理员权限才能安装驱动，请右键以管理员身份运行本程序后重试"
             runtime.warning("驱动", "驱动服务未安装", message)
             raise OSError(message)
+        state = self.service_state()
+        current = self._service_image_path() if state != "absent" else None
+        stale_path = current is not None and not _same_file_path(
+            current, self.install_path
+        )
+        changed = self._driver_file_differs()
+        if state != "absent" and (stale_path or (changed and state == "running")):
+            runtime.info(
+                "驱动",
+                "驱动文件或服务路径已变化，重建服务",
+                "旧路径：%s" % current,
+            )
+            self._stop_service()
+            self._delete_service()
+            self._force_delete_service_key()
+            state = "absent"
         target = self._ensure_driver_file()
         runtime.info("驱动", "安装并启动驱动服务", "文件：%s" % target)
-        state = self.service_state()
-        if state != "absent":
-            current = self._service_image_path()
-            if current is not None and not _same_file_path(current, target):
-                runtime.info(
-                    "驱动", "驱动服务指向旧路径，重建服务", "旧路径：%s" % current
-                )
-                self._stop_service()
-                self._delete_service()
-                self._force_delete_service_key()
-                state = "absent"
         if state == "absent":
             self._create_service(target)
         code, output = self._run_sc("start", SERVICE_NAME)
@@ -425,7 +445,7 @@ class DriverSession:
         runtime.info("驱动", "驱动服务已启动")
 
     def uninstall(self) -> None:
-        """停止并删除内核服务，最后删除 ProgramData 下的安装副本。"""
+        """停止并删除内核服务，最后删除 ``Data/Driver`` 下的安装副本。"""
         runtime.info("驱动", "停止并卸载驱动服务")
         self._stop_service()
         code, output = self._run_sc("delete", SERVICE_NAME)
@@ -454,7 +474,7 @@ class DriverSession:
         handle = kernel32.CreateFileW(
             DEVICE_PATH,
             GENERIC_READ | GENERIC_WRITE,
-            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
             None,
             OPEN_EXISTING,
             0,
@@ -516,22 +536,34 @@ class DriverSession:
         """移除进程保护。"""
         self._ioctl(IOCTL_UNPROTECT, struct.pack("<I", int(pid)))
 
-    def kill(self, pid: int, exit_code: int = 1) -> None:
-        """从内核直接结束指定进程。"""
-        self._ioctl(IOCTL_KILL, struct.pack("<II", int(pid), int(exit_code)))
+    def kill(self, pid: int, exit_code: int = 1, creation: int | None = None) -> None:
+        """从内核直接结束指定进程。
+
+        ``creation`` 非 0 时驱动会比对 PID 当前持有者的创建时间，避免 PID
+        被复用后误杀无关进程。
+        """
+        self._ioctl(
+            IOCTL_KILL,
+            struct.pack("<IIQ", int(pid), int(exit_code), int(creation or 0)),
+        )
 
     def status(self) -> DriverStatus:
-        """读取驱动状态。"""
+        """读取驱动状态；协议版本不一致时提示重新安装驱动。"""
         data = self._ioctl(IOCTL_STATUS, b"", 16)
-        version, count, active, _reserved = struct.unpack("<IIII", data)
-        return DriverStatus(version, count, bool(active))
+        version, count, active, flags = struct.unpack("<IIII", data)
+        if version != DRIVER_PROTOCOL_VERSION:
+            raise OSError(
+                "驱动协议版本不匹配：驱动 %d，程序需要 %d；请停止并重新安装驱动"
+                % (version, DRIVER_PROTOCOL_VERSION)
+            )
+        return DriverStatus(version, count, bool(active), bool(flags & 1))
 
     def clear(self) -> None:
-        """清空全部受保护 PID。"""
+        """移除本进程的保护（驱动只允许调用者清理自己的表项）。"""
         self._ioctl(IOCTL_CLEAR, b"")
 
 
-def kernel_kill(pid: int, exit_code: int = 1) -> bool:
+def kernel_kill(pid: int, exit_code: int = 1, creation: int | None = None) -> bool:
     """通过已加载的 JiyuGuard 驱动结束进程。
 
     驱动是可选组件：没有安装或没有运行时这里只返回 False，不主动安装，
@@ -541,20 +573,25 @@ def kernel_kill(pid: int, exit_code: int = 1) -> bool:
     Args:
         pid: 目标进程号。
         exit_code: 传给 ``ZwTerminateProcess`` 的退出码。
+        creation: 进程创建时间；None 表示自行读取。非 0 时驱动会校验目标
+            仍是同一进程，避免 PID 复用误杀。
 
     Returns:
         bool: 进程真的消失时为 True；仅“请求已发出”但进程仍在时返回 False。
     """
-    creation = process_creation_time(pid)
+    if creation is None:
+        creation = process_creation_time(pid)
     if creation is None and not is_process_alive(pid):
         # 进程已经退出，按成功处理，不要求驱动再开一次设备。
         return True
     session = DriverSession()
     try:
         session.open()
-        session.kill(int(pid), int(exit_code))
+        session.kill(int(pid), int(exit_code), creation)
     except OSError:
-        return False
+        # 目标可能在检查之后、IOCTL 之前退出：驱动找不到进程会返回错误，
+        # 只要复核确认进程真的消失就按成功处理，避免误报“驱动不可用”。
+        return not is_process_alive(pid, creation)
     finally:
         session.close()
     # 驱动返回成功只代表终止请求被接受；给进程一点退出时间，再以“真的

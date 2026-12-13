@@ -130,10 +130,12 @@ SETTINGS_COMMENTS = {
     ),
     "core/classroom/hide_black_screen": ("课堂助手是否隐藏黑屏窗口",),
     "core/app/disable_driver": (
-        "高级配置：true 时本次运行不加载内核驱动，内核强杀与自保护都失效",
+        "高级配置：true 时本次运行跳过启动自动安装与自动保护；"
+        "已安装的服务仍可用于内核强杀",
     ),
     "core/app/self_protect": (
-        "高级配置：true 时启动后让驱动保护本程序进程，防止被极域结束",
+        "高级配置：true 时启动后自动安装驱动并保护本程序进程，"
+        "false 时连启动自动安装一并跳过",
     ),
     "core/app/auto_force_kill": (
         "高级配置：对应上游 AutoForceKill；true 时与主程序失联后自动重启并退出注入端，"

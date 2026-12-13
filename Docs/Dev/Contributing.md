@@ -189,6 +189,7 @@ Python 排版交给 `ruff format`，静态检查交给 `ruff check`；C/C++ 排�
 | `settings` | 设置 |
 | `packets` | 报文 |
 | `system` | 系统适配 |
+| `driver` | 内核驱动、安装与内核强杀 |
 | `shared` | 公共基础 |
 | `resources` | 图标资源 |
 | `pack` | 打包 |

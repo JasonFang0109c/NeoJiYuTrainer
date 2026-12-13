@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -79,7 +78,7 @@ from NeoJiYuTrainer.Features.Settings.Service import (
 from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
-from NeoJiYuTrainer.Shared.Paths import portable_data_dir
+from NeoJiYuTrainer.Shared.Paths import clear_data_dir, portable_data_dir
 from NeoJiYuTrainer.System.Windows.DriverLoader import (
     DriverSession,
     default_driver_path,
@@ -304,8 +303,12 @@ def _run_driver(arguments):
             status = session.status()
             session.close()
             print(
-                "已启用驱动：保护 %d 个进程，回调=%s"
-                % (status.protected_count, status.callback_active)
+                "已启用驱动：保护 %d 个进程，回调=%s，清理=%s"
+                % (
+                    status.protected_count,
+                    status.callback_active,
+                    status.monitor_active,
+                )
             )
         elif arguments.stop:
             DriverSession().uninstall()
@@ -325,7 +328,7 @@ def _run_driver(arguments):
 
 
 def _run_clear_data(arguments):
-    """删除本地 Data 目录，对应 GUI 设置页的“清除数据”。"""
+    """删除本地 Data 目录里的用户数据，保留已安装的驱动副本。"""
     target = portable_data_dir()
     if not target.exists():
         print("数据目录不存在：%s" % target)
@@ -342,12 +345,16 @@ def _run_clear_data(arguments):
     with suppress(OSError):
         cli_log.LOG.close()
     Crash.close()
+    driver_copy = resolved / "Driver" / "JiYuGuardDriver.sys"
+    keeps_driver = driver_copy.is_file()
     try:
-        shutil.rmtree(resolved)
+        clear_data_dir(resolved)
     except OSError as error:
         print("[-] 清除数据失败：%s" % error)
         return 1
     print("已清除数据目录：%s" % resolved)
+    if keeps_driver:
+        print("已安装的内核驱动副本保留在：%s" % driver_copy.parent)
     return 0
 
 
