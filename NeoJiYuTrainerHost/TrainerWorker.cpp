@@ -91,11 +91,12 @@ void TrainerWorkerInternal::InitSettings()
     setForceDisableWatchDog = settings->GetSettingBool(L"ForceDisableWatchDog", false);
     setAutoForceKill = settings->GetSettingBool(L"AutoForceKill", false);
     // 与上游 InitSettings 一致：间隔只在 1–10 秒之间有效，默认 3.1 秒；
-    // 黑屏窗口没有开关，发现后总是隐藏。
-    if (setCkInterval < 1000 || setCkInterval > 10000)
+    // 0 表示用户关闭了自动修复，必须原样保留，宿主据此停掉扫描定时器。
+    if (setCkInterval != 0 && (setCkInterval < 1000 || setCkInterval > 10000))
         setCkInterval = 3000;
 
-    if (_StudentMainControlled)
+    RefreshHostPolicy();
+    if (_StudentMainControlled || _VirusInstalled)
         SendMessageToVirus(L"hk:reset");
 }
 void TrainerWorkerInternal::UpdateScreenSize()
@@ -515,9 +516,27 @@ void TrainerWorkerInternal::RunResetPid()
                 _NextLoopGetCkStat = true;
 
                 currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
+                if (_Callback != nullptr)
+                {
+                    wchar_t message[64] = {};
+                    swprintf_s(message, L"inject_ok:%lu",
+                               static_cast<unsigned long>(newPid));
+                    _Callback->OnSimpleMessageCallback(message);
+                }
             }
             else
+            {
                 currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败", newPid);
+                // 宿主自动注入失败过去只写 Host.log，界面看不到；这里补一条
+                // 通知，与 Python 注入失败的提示走同一条界面通道。
+                if (_Callback != nullptr)
+                {
+                    wchar_t message[64] = {};
+                    swprintf_s(message, L"inject_failed:%lu",
+                               static_cast<unsigned long>(newPid));
+                    _Callback->OnSimpleMessageCallback(message);
+                }
+            }
 
             currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
 
@@ -971,25 +990,20 @@ void TrainerWorkerInternal::UpdateState()
     }
 }
 
-static HANDLE CreateHostPolicy(DWORD pid, bool allowMonitor, bool allowControl,
-                               bool prohibitClose, bool prohibitKill,
-                               bool doNotShowWindow, bool allowAllRun, bool bandAllRun,
-                               bool disableWatchDog, bool autoForceKill)
+static void WriteHostPolicy(HANDLE mapping, bool allowMonitor, bool allowControl,
+                            bool prohibitClose, bool prohibitKill, bool doNotShowWindow,
+                            bool allowAllRun, bool bandAllRun, bool disableWatchDog,
+                            bool autoForceKill)
 {
-    wchar_t name[64] = {};
-    swprintf_s(name, L"Local\\JiyuGuardPolicy_%lu", pid);
-    HANDLE mapping =
-        CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 16, name);
     if (mapping == nullptr)
     {
-        return nullptr;
+        return;
     }
     auto* policy =
         static_cast<DWORD*>(MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 16));
     if (policy == nullptr)
     {
-        CloseHandle(mapping);
-        return nullptr;
+        return;
     }
     DWORD flags = 0;
     if (!allowMonitor)
@@ -1018,7 +1032,39 @@ static HANDLE CreateHostPolicy(DWORD pid, bool allowMonitor, bool allowControl,
     policy[2] = flags;
     policy[3] = reserved;
     UnmapViewOfFile(policy);
+}
+
+static HANDLE CreateHostPolicy(DWORD pid, bool allowMonitor, bool allowControl,
+                               bool prohibitClose, bool prohibitKill,
+                               bool doNotShowWindow, bool allowAllRun, bool bandAllRun,
+                               bool disableWatchDog, bool autoForceKill)
+{
+    wchar_t name[64] = {};
+    swprintf_s(name, L"Local\\JiyuGuardPolicy_%lu", pid);
+    HANDLE mapping =
+        CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 16, name);
+    if (mapping == nullptr)
+    {
+        return nullptr;
+    }
+    WriteHostPolicy(mapping, allowMonitor, allowControl, prohibitClose, prohibitKill,
+                    doNotShowWindow, allowAllRun, bandAllRun, disableWatchDog,
+                    autoForceKill);
     return mapping;
+}
+
+void TrainerWorkerInternal::RefreshHostPolicy()
+{
+    if (_policyMapping == nullptr)
+    {
+        return;
+    }
+    WriteHostPolicy(_policyMapping, setAllowMonitor, setAllowControl,
+                    setProhibitCloseWindow, setProhibitKillProcess,
+                    setDoNotShowVirusWindow, setAllowAllRunOp, setBandAllRunOp,
+                    setForceDisableWatchDog, setAutoForceKill);
+    if (currentLogger != nullptr)
+        currentLogger->LogInfo(L"已按当前设置重写课堂防护策略共享内存");
 }
 
 static std::wstring DirectoryOf(LPCWSTR path)

@@ -250,6 +250,25 @@ class GuardSessionTests(unittest.TestCase):
             session.start(1)
         self.assertEqual(seen, [guard.INJECT_NT_CREATE_THREAD])
 
+    def test_auto_mode_uses_inject32_for_guardx86(self):
+        # 32 位目标默认交给同位数注入器，不再从 64 位进程跨位数开远程线程。
+        session = guard.GuardSession(
+            17600, "C:/NeoJiYuTrainer/Resources/Native/GuardX86.dll"
+        )
+        channel = FakeChannel(17600)
+        process = FakeProcess(17600)
+        with (
+            patch.object(guard, "PolicyChannel", return_value=channel),
+            patch.object(guard, "RemoteProcess", return_value=process),
+            patch.object(session, "_load_with_inject32", return_value=0x3000),
+            patch.object(session, "status", return_value=None),
+        ):
+            session.start(7)
+        self.assertEqual(session.inject_path, "Inject32")
+        self.assertEqual(session.module, 0x3000)
+        self.assertNotIn(("load", session.dll_path), process.calls)
+        self.assertIn(("call", "JiyuGuardInstall"), process.calls)
+
 
 def _alloc(*args):
     return 0x5000
@@ -388,13 +407,28 @@ class InjectModeTests(unittest.TestCase):
 
 
 class GuardArtifactTests(unittest.TestCase):
-    """打包进 Resources 的 Guard DLL 必须包含助手模式的目标名。"""
+    """打包进 Resources 的 Guard DLL 必须包含新增协议与自加载通道。"""
 
     def test_bundled_dlls_recognize_helper_processes(self):
         root = Path(__file__).resolve().parents[2] / "NeoJiYuTrainer" / "Resources"
         for name in ("GuardX64.dll", "GuardX86.dll"):
             data = (root / "Native" / name).read_bytes()
             for text in ("MasterHelper.exe", "ProcHelper64.exe", "LibTDMaster.dll"):
+                with self.subTest(dll=name, text=text):
+                    self.assertIn(text.encode("utf-16-le"), data)
+
+    def test_bundled_dlls_include_status_and_stub_channel(self):
+        root = Path(__file__).resolve().parents[2] / "NeoJiYuTrainer" / "Resources"
+        for name in ("GuardX64.dll", "GuardX86.dll"):
+            data = (root / "Native" / name).read_bytes()
+            self.assertIn(b"TDAjustCreateInstance", data)
+            for text in (
+                "JiyuGuardStatus_",
+                "LibTDAjust.dll.bak.dll",
+                "NeoJiYuTrainerGuard.ini",
+                "策略已更新",
+                "远程命令：",
+            ):
                 with self.subTest(dll=name, text=text):
                     self.assertIn(text.encode("utf-16-le"), data)
 

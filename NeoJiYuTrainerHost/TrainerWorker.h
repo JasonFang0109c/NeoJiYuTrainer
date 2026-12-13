@@ -188,6 +188,9 @@ private:
     bool RequestVirusUninstall(DWORD pid, LPCWSTR moduleName);
     bool UnLoadAllVirus();
     bool UnLoadNetFilterDriver();
+    // 设置重读后按当前 INI 值重写策略共享内存；DLL 也自己读 INI，
+    // 这一步保证旧版本 DLL 与状态查看方看到的是同一份策略。
+    void RefreshHostPolicy();
 
     /*Window resolver*/
 

@@ -12,7 +12,6 @@ SETTINGS_INTERVAL = "core/classroom/interval"
 SETTINGS_HOST_INTERVAL = "core/classroom/host_interval"
 SETTINGS_ALLOW_TOP = "core/classroom/allow_top"
 SETTINGS_INCLUDE_FULLSCREEN = "core/classroom/include_fullscreen"
-SETTINGS_HIDE_BLACK_SCREEN = "core/classroom/hide_black_screen"
 SETTINGS_GUARD_FLAGS = "core/classroom/guard_flags"
 # 对应上游 DoNotShowVirusWindow：注入端的状态窗口缩到屏幕外后隐藏。
 SETTINGS_HIDE_CONTROL_WINDOW = "core/classroom/hide_control_window"
@@ -27,7 +26,6 @@ DEFAULT_INTERVAL = 3
 INTERVAL_RANGE = (1, 10)
 DEFAULT_ALLOW_TOP = False
 DEFAULT_INCLUDE_FULLSCREEN = False
-DEFAULT_HIDE_BLACK_SCREEN = True
 # 上游该项默认是 TRUE，注入成功后不再显示状态窗口。
 DEFAULT_HIDE_CONTROL_WINDOW = True
 # 上游 AllowAllRunOp 默认 FALSE，也就是默认逐条询问。
@@ -55,7 +53,6 @@ OPTION_NAMES = {
     SETTINGS_INTERVAL: "interval",
     SETTINGS_ALLOW_TOP: "allow_top",
     SETTINGS_INCLUDE_FULLSCREEN: "include_fullscreen",
-    SETTINGS_HIDE_BLACK_SCREEN: "hide_black_screen",
     SETTINGS_GUARD_FLAGS: "guard_flags",
     SETTINGS_HIDE_CONTROL_WINDOW: "hide_control_window",
     SETTINGS_ALLOW_RUN: "allow_run_operations",

@@ -15,6 +15,7 @@ import json
 from NeoJiYuTrainer.Features.Classroom import Service as classroom
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_GUARD_FLAGS,
+    SETTINGS_AUTO_REPAIR,
     SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
@@ -69,6 +70,12 @@ def _apply_policy_settings(arguments, data_dir):
     """保存课堂防护里不属于 flags 的开关；返回是否给出了任一开关。"""
     changed = _set_option_if_given(
         SETTINGS_HIDE_CONTROL_WINDOW, _on_off(arguments.hide_window), data_dir
+    )
+    changed = (
+        _set_option_if_given(
+            SETTINGS_AUTO_REPAIR, _on_off(arguments.auto_repair), data_dir
+        )
+        or changed
     )
     changed = (
         _set_option_if_given(
@@ -134,6 +141,14 @@ def _guard_command(arguments, data_dir):
         else:
             print(result["message"])
         return 0 if result["ok"] else 1
+    if arguments.startup_hook is not None:
+        enabled = _on_off(arguments.startup_hook)
+        result = classroom.set_startup_hook(enabled, data_dir)
+        if arguments.json:
+            _print_json(result)
+        else:
+            print(result.get("message") or ("已启用" if enabled else "已关闭"))
+        return 0 if result.get("ok") else 1
     if arguments.stop:
         sessions = classroom.attach_guard_sessions(data_dir)
         if not sessions:
@@ -159,12 +174,19 @@ def _guard_command(arguments, data_dir):
         if arguments.json:
             _print_json(status)
         else:
+            hooked = int(status.get("hooked") or 0)
+            failed = int(status.get("failed") or 0)
+            source = status.get("policy_source") or "未知"
             print(
-                "学生端 PID：%s；DLL：%s；心跳：%s"
+                "学生端 PID：%s；DLL：%s；心跳：%s；钩子：%d/37（失败位 0x%X）；"
+                "策略来源：%s"
                 % (
                     status.get("pid") or "-",
                     "已加载" if status.get("loaded") else "未加载",
                     status.get("heartbeat") if status.get("heartbeat") else "无",
+                    bin(hooked).count("1"),
+                    failed,
+                    source,
                 )
             )
         return 0
@@ -203,19 +225,25 @@ def _guard_command(arguments, data_dir):
                     "pid": result.get("pid"),
                     "flags": result.get("flags"),
                     "inject_mode": result.get("inject_mode"),
+                    "inject_path": result.get("inject_path"),
+                    "status": result.get("status"),
                     "sessions": len(result.get("sessions") or ()),
                     "skipped": list(result.get("skipped") or ()),
                     "running": True,
                 }
             )
             return 0
+        status = result.get("status") or {}
         print(
-            "课堂防护已启用：PID %s，策略位 %s，注入方式 %s，会话数 %s"
+            "课堂防护已启用：PID %s，策略位 %s，注入路径 %s，会话数 %s，"
+            "钩子失败位 0x%X，策略来源 %s"
             % (
                 result.get("pid"),
                 result.get("flags"),
-                result.get("inject_mode"),
+                result.get("inject_path") or result.get("inject_mode"),
                 len(result.get("sessions") or ()),
+                int(status.get("failed") or 0),
+                status.get("source_label") or "未知",
             )
         )
         for item in result.get("skipped") or ():
@@ -256,6 +284,11 @@ def register(commands, defaults):
     guard_actions.add_argument(
         "--unload-netfilter", action="store_true", help="停止并删除 TDNetFilter"
     )
+    guard_actions.add_argument(
+        "--startup-hook",
+        choices=("on", "off"),
+        help="学生端启动时自动加载防护（把 GuardX86.dll 安装为 LibTDAjust.dll）",
+    )
     guard_command.add_argument("--flags", type=int, help="直接指定防护位掩码")
     guard_command.add_argument("--allow-monitor", choices=("on", "off"))
     guard_command.add_argument("--allow-control", choices=("on", "off"))
@@ -264,6 +297,9 @@ def register(commands, defaults):
     guard_command.add_argument("--monitor-run", choices=("on", "off"))
     guard_command.add_argument("--band-all", choices=("on", "off"))
     guard_command.add_argument("--hide-window", choices=("on", "off"))
+    guard_command.add_argument(
+        "--auto-repair", choices=("on", "off"), help="是否自动修复课堂窗口"
+    )
     guard_command.add_argument("--json", action="store_true", help="输出 JSON")
 
     password = commands.add_parser("password", help="破解极域的密码：读取解锁/卸载密码")

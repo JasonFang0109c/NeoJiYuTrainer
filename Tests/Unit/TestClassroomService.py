@@ -65,11 +65,11 @@ class ClassroomServiceTests(OfflineCase):
                 "interval": DEFAULT_INTERVAL,
                 "allow_top": False,
                 "include_fullscreen": False,
-                "hide_black_screen": True,
                 "guard_flags": classroom.DEFAULT_GUARD_FLAGS,
                 "hide_control_window": True,
                 "allow_run_operations": False,
                 "band_all_run_operations": True,
+                "startup_hook": False,
             },
         )
 
@@ -210,12 +210,18 @@ class ClassroomServiceTests(OfflineCase):
                 self.pid = pid
                 self.dll_path = dll_path
                 self.inject_mode = inject_mode
+                self.inject_path = ""
                 self.flags = None
                 self.stopped = False
 
-            def start(self, flags, extend=0):
+            def status(self):
+                return None
+
+            def start(self, flags, extend=0, main_exe=None, ini_path=None):
                 self.flags = flags
                 self.extend = extend
+                self.main_exe = main_exe
+                self.ini_path = ini_path
 
             def stop(self):
                 self.stopped = True
@@ -283,6 +289,16 @@ class ClassroomServiceTests(OfflineCase):
         self.assertIn("CKInterval=5000", text)
         self.assertIn("Interval=5", text)
         self.assertIn("AutoIncludeFullWindow=FALSE", text)
+
+    def test_auto_repair_disabled_writes_zero_host_interval(self):
+        result = classroom.save_option(SETTINGS_AUTO_REPAIR, False, self.data_dir)
+        self.assertTrue(result["ok"], result["message"])
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertEqual(store.value("core/classroom/host_interval"), 0)
+        classroom.save_option(SETTINGS_INTERVAL, 5, self.data_dir)
+        self.assertEqual(store.value("core/classroom/host_interval"), 0)
+        classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
+        self.assertEqual(store.value("core/classroom/host_interval"), 5000)
 
     def test_guard_status_reports_not_loaded_when_module_missing(self):
         with (

@@ -8,13 +8,19 @@
 - 阻止远程控制：拦截低级鼠标、键盘、CBT 钩子与 `SendInput`/`mouse_event`，拒绝极域键鼠与网络过滤驱动句柄。
 - 禁止关闭窗口：拒绝其它进程发来的 `WM_CLOSE` / `WM_DESTROY`，并拦截关闭菜单与 `CS_NOCLOSE` 清除。
 - 禁止结束进程：拒绝其它进程对本进程调用 `TerminateProcess`。
-- 监控远程命令：拦截 `CreateProcessW/A`、`WinExec` 与 `ExitWindowsEx`，在被控进程内弹出确认窗口；同一时刻只显示一个对话框，30 秒无人处理会自动按拒绝收尾。
-- 运行白名单：确认窗口的“允许全部运行”会写入主程序目录的 `JiYuKillerOpWhiteList.txt`（拿不到主程序路径时退回 DLL 同目录），下次启动自动放行。
+- 监控远程命令：拦截 `CreateProcessW/A`、`WinExec` 与 `ExitWindowsEx`，在被控进程内弹出确认窗口；同一时刻只显示一个对话框，30 秒无人处理会自动按拒绝收尾。判定顺序与上游一致（AllowAllRunOp 最先），每次允许/拒绝/等待确认都会写一行“远程命令：路径 → 结果”，静默拒绝也能在 `Guard-<pid>.log` 里查到。
+- 运行白名单：确认窗口的“允许全部运行”会写入主程序目录的 `JiYuKillerOpWhiteList.txt`；拿不到主程序路径时优先使用 INI 所在目录（`Data/` 的上一级），最后才退回 DLL 目录。
 - 广播窗口右键菜单：在注入进程内子类化标题含“广播/演示/共享”的窗口，提供全屏、还原、置顶与关闭；窗口的枚举、修复、假全屏与置顶由主程序宿主 `TrainerWorker.cpp` 执行，与上游分工一致。
 
-策略通过命名共享内存 `Local\JiyuGuardPolicy_<pid>` 传递，Python 侧见
-`NeoJiYuTrainer/System/Windows/Guard.py`。DLL 不安装驱动、不写注册表、不改系统设置，
-卸载时恢复全部钩子并释放自身。
+策略优先读取 `NeoJiYuTrainer.ini` 的 `[JTSettings]`（与上游 `VInitSettings` 同一组键），读不到时才使用命名共享内存 `Local\JiyuGuardPolicy_<pid>`；`Status.h` 另外定义 `Local\JiyuGuardStatus_<pid>`，记录钩子安装位图与生效策略来源，Python 侧见 `NeoJiYuTrainer/System/Windows/Guard.py`。DLL 不安装驱动、不写注册表、不改系统设置，卸载时恢复全部钩子并释放自身。
+
+## 启动期自加载（LibTDAjust 替换桩）
+
+`Features/Classroom/StartupHook.py` 可以把 `GuardX86.dll` 安装为极域目录下的 `LibTDAjust.dll`，原组件改名为 `LibTDAjust.dll.bak.dll`，并写入侧车 `NeoJiYuTrainerGuard.ini`（主程序与 INI 路径）。学生端下次启动加载该文件时，DLL 会：
+
+- 用 `LoadLibraryW` 加载备份的真实组件，导出同名 `TDAjustCreateInstance` 转发给它，保证极域自己的“调整”功能不受影响；
+- 从侧车读取 INI 路径，按最后一次保存的策略安装防护，不依赖桌面端先运行；
+- 关闭自加载时由安装器校验哈希后恢复原组件。该功能默认关闭，属于对极域安装目录的写操作。
 
 ## 注入目标与模式
 

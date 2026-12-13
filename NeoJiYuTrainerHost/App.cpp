@@ -64,6 +64,11 @@ public:
         // 对应上游 MainWindow::OnResolveBlackScreenWindow 的快速提示。
         NotifyHost(L"black");
     }
+    void OnSimpleMessageCallback(LPCWSTR text) override
+    {
+        // 注入成功/失败等简单事件直接转给 Python 界面，不再只写 Host.log。
+        NotifyHost(text);
+    }
     HWND GetMainHWND() override
     {
         return g_hostWindow;

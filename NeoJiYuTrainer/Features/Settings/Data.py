@@ -123,6 +123,8 @@ DEFAULT_KILL_MODE = KILL_MODE_NT
 
 INJECT_MODE_SETTINGS_KEY = "core/app/inject_mode"
 
+INJECT_MODE_AUTO = "Auto"
+
 INJECT_MODE_REMOTE_THREAD = "RemoteThread"
 
 INJECT_MODE_NT_CREATE_THREAD = "NtCreateThread"
@@ -130,18 +132,26 @@ INJECT_MODE_NT_CREATE_THREAD = "NtCreateThread"
 INJECT_MODE_QUEUE_APC = "QueueUserAPC"
 
 INJECT_MODES = (
+    INJECT_MODE_AUTO,
     INJECT_MODE_REMOTE_THREAD,
     INJECT_MODE_NT_CREATE_THREAD,
     INJECT_MODE_QUEUE_APC,
 )
 
 INJECT_MODE_LABELS = {
-    INJECT_MODE_REMOTE_THREAD: "远程线程（CreateRemoteThread，默认）",
+    INJECT_MODE_AUTO: "自动（32 位用同位数注入器，64 位用远程线程，推荐）",
+    INJECT_MODE_REMOTE_THREAD: "远程线程（CreateRemoteThread）",
     INJECT_MODE_NT_CREATE_THREAD: "原生线程（NtCreateThreadEx，绕开 kernel32 钩子）",
     INJECT_MODE_QUEUE_APC: "线程 APC（QueueUserAPC，不新建线程）",
 }
 
-DEFAULT_INJECT_MODE = INJECT_MODE_REMOTE_THREAD
+DEFAULT_INJECT_MODE = INJECT_MODE_AUTO
+
+# 学生端启动时自动加载防护：把 GuardX86.dll 复制成极域目录里的
+# LibTDAjust.dll，学生端下次启动就会带着防护起来（对应上游的替换桩）。
+STARTUP_HOOK_SETTINGS_KEY = "core/app/startup_hook"
+
+DEFAULT_STARTUP_HOOK = False
 
 TOP_MOST_SETTINGS_KEY = "gui/window/top_most"
 
@@ -219,7 +229,7 @@ def normalize_inject_mode(value):
         value: 从 ``NeoJiYuTrainer.ini`` 读出的方式标识或显示名。
 
     Returns:
-        str: ``INJECT_MODES`` 中的标识，无法识别时退回默认的远程线程。
+        str: ``INJECT_MODES`` 中的标识，无法识别时退回默认的自动。
     """
     text = str(value or "").strip()
     for mode in INJECT_MODES:

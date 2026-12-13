@@ -21,18 +21,21 @@ from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_ALLOW_TOP,
+    DEFAULT_AUTO_REPAIR,
     DEFAULT_INCLUDE_FULLSCREEN,
     DEFAULT_INTERVAL,
     GUARD_ITEMS,
     INVERTED_GUARD_FLAGS,
     SETTINGS_ALLOW_RUN,
     SETTINGS_ALLOW_TOP,
+    SETTINGS_AUTO_REPAIR,
     SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
+from NeoJiYuTrainer.Features.Settings.Data import STARTUP_HOOK_SETTINGS_KEY
 from NeoJiYuTrainerUI.Gui.Theme import tone_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     ReadableSpinBox,
@@ -198,6 +201,15 @@ class ClassroomGuardPage(ClassroomPane):
             lambda checked: self._emit_option(SETTINGS_BAND_ALL_RUN, bool(checked))
         )
         self._option_row(card, "禁止极域运行进程", self.band_all_run_switch)
+        self.startup_hook_switch = SwitchButton(card)
+        self.startup_hook_switch.setToolTip(
+            "对应上游的替换桩：把 GuardX86.dll 安装为极域目录下的 LibTDAjust.dll，"
+            "学生端下次启动时自动带防护。需要先结束学生端；关闭开关会恢复原组件。"
+        )
+        self.startup_hook_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(STARTUP_HOOK_SETTINGS_KEY, bool(checked))
+        )
+        self._option_row(card, "学生端启动时自动加载防护", self.startup_hook_switch)
 
         card.body.addWidget(CaptionLabel("启停防护", card))
         primary = QHBoxLayout()
@@ -246,8 +258,15 @@ class ClassroomGuardPage(ClassroomPane):
                 flags |= flag
         return flags
 
-    def set_guard_state(self, enabled, flags=0, pid=0):
-        """刷新课堂防护的启用状态与按钮。"""
+    def set_guard_state(self, enabled, flags=0, pid=0, detail=""):
+        """刷新课堂防护的启用状态与按钮。
+
+        Args:
+            enabled: 当前是否有 Python 防护会话。
+            flags: 当前生效的四个防护位。
+            pid: 学生端进程号，0 表示未知。
+            detail: 钩子安装与策略来源的一句话摘要，为空时不显示。
+        """
         self.guard_enabled = bool(enabled)
         self.guard_flags = int(flags)
         if enabled:
@@ -255,6 +274,8 @@ class ClassroomGuardPage(ClassroomPane):
             text = "已启用 %d 项" % count
             if pid:
                 text += " · 学生端 %d" % pid
+            if detail:
+                text += " · " + str(detail)
             self.guard_status.setText(text)
             self.guard_status.setStyleSheet("color: %s;" % tone_color("ok").name())
         else:
@@ -281,6 +302,9 @@ class ClassroomGuardPage(ClassroomPane):
             )
             self.band_all_run_switch.setChecked(
                 bool(options.get("band_all_run_operations", True))
+            )
+            self.startup_hook_switch.setChecked(
+                bool(options.get("startup_hook", False))
             )
         finally:
             self._suspend_options = False
@@ -314,6 +338,16 @@ class ClassroomWindowConfigPage(ClassroomPane):
         header.addWidget(title)
         header.addStretch()
         card.body.addLayout(header)
+
+        self.auto_repair_switch = SwitchButton(card)
+        self.auto_repair_switch.setToolTip(
+            "对应上游的“启用控制器”：关闭后宿主不再定时扫描和修复课堂窗口，"
+            "已打开的全屏/黑屏窗口保持现状；课堂防护本身不受影响。"
+        )
+        self.auto_repair_switch.checkedChanged.connect(
+            lambda checked: self._emit_option(SETTINGS_AUTO_REPAIR, bool(checked))
+        )
+        self._option_row(card, "自动修复课堂窗口", self.auto_repair_switch)
 
         self.interval_box = ReadableSpinBox(card)
         self.interval_box.setRange(1, 10)
@@ -351,6 +385,10 @@ class ClassroomWindowConfigPage(ClassroomPane):
                 (
                     self.allow_top_switch,
                     options.get("allow_top", DEFAULT_ALLOW_TOP),
+                ),
+                (
+                    self.auto_repair_switch,
+                    options.get("auto_repair", DEFAULT_AUTO_REPAIR),
                 ),
             ):
                 with QSignalBlocker(control):
@@ -481,9 +519,9 @@ class ClassroomViews:
         for page in self.pages:
             page.set_busy(busy)
 
-    def set_guard_state(self, enabled, flags=0, pid=0):
+    def set_guard_state(self, enabled, flags=0, pid=0, detail=""):
         """刷新课堂防护页的启用状态。"""
-        self.guard.set_guard_state(enabled, flags, pid)
+        self.guard.set_guard_state(enabled, flags, pid, detail)
 
     def set_action_status(self, text):
         """在课堂防护页显示当前后台动作的进度。"""

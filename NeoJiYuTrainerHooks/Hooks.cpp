@@ -5,6 +5,7 @@
 // 这里只保留 Win10+ 可用的用户态钩子，不加载驱动、不改系统设置。
 #include <windows.h>
 
+#include <objbase.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -28,6 +29,7 @@
 #include "Mhook/mhook.h"
 #include "Policy.h"
 #include "Remote.h"
+#include "Status.h"
 
 volatile LONG g_jiyu_fake_full = 0;
 
@@ -72,6 +74,24 @@ namespace
     void AddCanSizeWindow(HWND window);
     void UnlockKeyboardWithLibTDMaster();
     void GuardLog(const wchar_t* text);
+    void LogProcessDecision(const std::wstring& path, const std::wstring& params,
+                            const wchar_t* decision);
+
+    // 策略来源：INI 优先，读不到时退回注入方写的共享内存。来源写进状态
+    // 共享内存，界面与命令行用它判断当前生效的是哪一份设置。
+    volatile LONG g_policy_source = JIYU_GUARD_POLICY_SOURCE_NONE;
+    // 以 LibTDAjust.dll 身份随学生端启动时，真实极域组件在其 .bak.dll 里。
+    using TDAjustCreateInstanceFn = HRESULT(__cdecl*)(CLSID*, LPUNKNOWN, DWORD, IID*,
+                                                      LPVOID*);
+    bool g_stub_mode = false;
+    TDAjustCreateInstanceFn g_true_td_adjust_create = nullptr;
+    void LoadStubEnvironment();
+    // 钩子安装结果与策略快照，Python 侧通过 Local\JiyuGuardStatus_<pid> 读取。
+    HANDLE g_status_mapping = nullptr;
+    JiyuGuardStatus* g_status = nullptr;
+    void EnsureGuardStatusChannel();
+    void WriteGuardStatus();
+    void CloseGuardStatusChannel();
 
     HWND FindHostWindow()
     {
@@ -528,20 +548,49 @@ namespace
         return directory;
     }
 
-    std::wstring WhitelistPath()
+    std::wstring WhitelistDirectory()
     {
         // 上游把白名单放在主程序 EXE 同目录；注入端自己的模块目录在 PyInstaller
-        // 单文件里是临时解包目录，退出即删，所以优先用 hk:path 给的主程序目录。
+        // 单文件里是临时解包目录，不能当默认位置。源码运行时主程序是 python.exe，
+        // 写进 Python 安装目录没有意义，改用 INI 所在目录（Data/ 的上一级）。
+        std::wstring directory;
         if (!g_main_exe_path.empty())
         {
             const size_t slash = g_main_exe_path.find_last_of(L"\\/");
-            if (slash != std::wstring::npos)
+            const std::wstring name = slash == std::wstring::npos
+                                          ? g_main_exe_path
+                                          : g_main_exe_path.substr(slash + 1);
+            if (slash != std::wstring::npos &&
+                _wcsicmp(name.c_str(), L"python.exe") != 0 &&
+                _wcsicmp(name.c_str(), L"pythonw.exe") != 0)
             {
-                return g_main_exe_path.substr(0, slash) +
-                       L"\\JiYuKillerOpWhiteList.txt";
+                directory = g_main_exe_path.substr(0, slash);
             }
         }
-        return ModuleDirectory() + L"\\JiYuKillerOpWhiteList.txt";
+        if (directory.empty() && !g_ini_path.empty())
+        {
+            const size_t slash = g_ini_path.find_last_of(L"\\/");
+            if (slash != std::wstring::npos)
+            {
+                directory = g_ini_path.substr(0, slash);
+                const size_t parent = directory.find_last_of(L"\\/");
+                if (parent != std::wstring::npos &&
+                    _wcsicmp(directory.c_str() + parent + 1, L"Data") == 0)
+                {
+                    directory.resize(parent);
+                }
+            }
+        }
+        if (directory.empty())
+        {
+            directory = ModuleDirectory();
+        }
+        return directory;
+    }
+
+    std::wstring WhitelistPath()
+    {
+        return WhitelistDirectory() + L"\\JiYuKillerOpWhiteList.txt";
     }
 
     std::string ReadAllBytes(const std::wstring& path)
@@ -834,11 +883,12 @@ namespace
         }
         g_confirm_finalized = true;
         ConfirmRequest* request = g_confirm_current;
-        if (g_confirm_hwnd != nullptr &&
-            IsDlgButtonChecked(g_confirm_hwnd, kConfirmCheckBandAll) == BST_CHECKED)
-        {
-            InterlockedExchange(&g_band_all_run_override, 1);
-        }
+        // 上游的复选框是双向开关：勾上立即静默拒绝，取消后恢复逐条确认。
+        // 之前只置位不清零，卸载重装后仍会停在“全部拒绝”，这里一并修正。
+        const bool band_all =
+            g_confirm_hwnd != nullptr &&
+            IsDlgButtonChecked(g_confirm_hwnd, kConfirmCheckBandAll) == BST_CHECKED;
+        InterlockedExchange(&g_band_all_run_override, band_all ? 1 : 0);
         if (decision != kConfirmDeny)
         {
             if (IsDlgButtonChecked(g_confirm_hwnd, kConfirmCheckSession) == BST_CHECKED)
@@ -850,7 +900,10 @@ namespace
                 AddWhitelist(request->path);
             }
         }
-        GuardLog(decision == kConfirmDeny ? L"远程命令已拒绝" : L"远程命令已允许");
+        std::wstring log_text =
+            decision == kConfirmDeny ? L"远程命令已拒绝：" : L"远程命令已允许：";
+        log_text += request->path;
+        GuardLog(log_text.c_str());
         CompleteConfirmRequest(request, decision);
         if (g_confirm_hwnd != nullptr)
         {
@@ -2440,15 +2493,79 @@ namespace
     // 远程命令共享内存通道（保留给无人值守/无会话场景）
     // ---------------------------------------------------------------------------
 
-    void ReadPolicy()
+    bool ReadIniBool(const wchar_t* key, bool default_value)
+    {
+        if (g_ini_path.empty())
+        {
+            return default_value;
+        }
+        wchar_t buffer[32] = {};
+        GetPrivateProfileStringW(L"JTSettings", key, default_value ? L"TRUE" : L"FALSE",
+                                 buffer, 32, g_ini_path.c_str());
+        return _wcsicmp(buffer, L"TRUE") == 0 || _wcsicmp(buffer, L"true") == 0 ||
+               _wcsicmp(buffer, L"1") == 0;
+    }
+
+    bool ReadPolicyFromIni(unsigned int& flags, unsigned int& reserved)
+    {
+        if (g_ini_path.empty() ||
+            GetFileAttributesW(g_ini_path.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            return false;
+        }
+        // 与上游 VInitSettings 同一组键、同一套默认值，INI 是策略的唯一事实源：
+        // 桌面端不在、设置改过或学生端重启时，DLL 都能按最新设置工作。
+        flags = 0;
+        if (!ReadIniBool(L"AllowMonitor", true))
+        {
+            flags |= JIYU_GUARD_ANTI_MONITOR;
+        }
+        if (!ReadIniBool(L"AllowControl", false))
+        {
+            flags |= JIYU_GUARD_ANTI_CONTROL;
+        }
+        if (ReadIniBool(L"ProhibitCloseWindow", true))
+        {
+            flags |= JIYU_GUARD_BLOCK_CLOSE;
+        }
+        if (ReadIniBool(L"ProhibitKillProcess", true))
+        {
+            flags |= JIYU_GUARD_BLOCK_TERMINATE;
+        }
+        reserved = 0;
+        if (ReadIniBool(L"AutoForceKill", false))
+        {
+            reserved |= JIYU_GUARD_RESERVED_FORCE_KILL;
+        }
+        if (ReadIniBool(L"DoNotShowVirusWindow", true))
+        {
+            reserved |= JIYU_GUARD_RESERVED_NO_VIRUS_WINDOW;
+        }
+        if (ReadIniBool(L"ForceDisableWatchDog", false))
+        {
+            reserved |= JIYU_GUARD_RESERVED_DISABLE_WATCHDOG;
+        }
+        if (ReadIniBool(L"AllowAllRunOp", false))
+        {
+            reserved |= JIYU_GUARD_RESERVED_ALLOW_RUN;
+        }
+        if (ReadIniBool(L"BandAllRunOp", true))
+        {
+            reserved |= JIYU_GUARD_RESERVED_BAND_ALL_RUN;
+        }
+        return true;
+    }
+
+    bool ReadPolicyFromShared(unsigned int& flags, unsigned int& reserved)
     {
         wchar_t name[64] = {};
         swprintf_s(name, L"Local\\JiyuGuardPolicy_%lu", GetCurrentProcessId());
         HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
         if (mapping == nullptr)
         {
-            return;
+            return false;
         }
+        bool valid = false;
         auto* policy = static_cast<JiyuGuardPolicy*>(
             MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(JiyuGuardPolicy)));
         if (policy != nullptr)
@@ -2456,14 +2573,113 @@ namespace
             if (policy->magic == JIYU_GUARD_POLICY_MAGIC &&
                 policy->version == JIYU_GUARD_POLICY_VERSION)
             {
-                InterlockedExchange(&g_flags, static_cast<LONG>(policy->flags));
-                InterlockedExchange(&g_policy_reserved,
-                                    static_cast<LONG>(policy->reserved));
+                flags = policy->flags;
+                reserved = policy->reserved;
+                valid = true;
             }
             UnmapViewOfFile(policy);
         }
         CloseHandle(mapping);
+        return valid;
+    }
+
+    void ReadPolicy()
+    {
+        // 默认值与 Python 的 DEFAULT_GUARD_FLAGS / guard_extend 一致：允许监视、
+        // 禁止控制/关窗/结束进程，静默拒绝教师程序。两份来源都读不到时才使用。
+        unsigned int flags = JIYU_GUARD_ANTI_CONTROL | JIYU_GUARD_BLOCK_CLOSE |
+                             JIYU_GUARD_BLOCK_TERMINATE;
+        unsigned int reserved =
+            JIYU_GUARD_RESERVED_NO_VIRUS_WINDOW | JIYU_GUARD_RESERVED_BAND_ALL_RUN;
+        unsigned int shared_flags = 0;
+        unsigned int shared_reserved = 0;
+        const bool shared = ReadPolicyFromShared(shared_flags, shared_reserved);
+        unsigned int source = JIYU_GUARD_POLICY_SOURCE_NONE;
+        if (ReadPolicyFromIni(flags, reserved))
+        {
+            source = JIYU_GUARD_POLICY_SOURCE_INI;
+        }
+        else if (shared)
+        {
+            flags = shared_flags;
+            reserved = shared_reserved;
+            source = JIYU_GUARD_POLICY_SOURCE_SHARED;
+        }
+        const bool changed =
+            flags !=
+                static_cast<unsigned int>(InterlockedCompareExchange(&g_flags, 0, 0)) ||
+            reserved != static_cast<unsigned int>(
+                            InterlockedCompareExchange(&g_policy_reserved, 0, 0)) ||
+            static_cast<LONG>(source) !=
+                InterlockedCompareExchange(&g_policy_source, 0, 0);
+        if (changed)
+        {
+            InterlockedExchange(&g_flags, static_cast<LONG>(flags));
+            InterlockedExchange(&g_policy_reserved, static_cast<LONG>(reserved));
+            InterlockedExchange(&g_policy_source, static_cast<LONG>(source));
+            const wchar_t* source_name = source == JIYU_GUARD_POLICY_SOURCE_INI ? L"INI"
+                                         : source == JIYU_GUARD_POLICY_SOURCE_SHARED
+                                             ? L"共享内存"
+                                             : L"默认";
+            wchar_t text[160] = {};
+            swprintf_s(text, L"策略已更新：flags=0x%X，reserved=0x%X，来源=%s", flags,
+                       reserved, source_name);
+            GuardLog(text);
+        }
         ApplyPolicySwitches();
+        WriteGuardStatus();
+    }
+
+    void LoadStubEnvironment()
+    {
+        wchar_t module[MAX_PATH] = {};
+        if (GetModuleFileNameW(g_module, module, MAX_PATH) == 0)
+        {
+            return;
+        }
+        const std::wstring path(module);
+        const size_t slash = path.find_last_of(L"\\/");
+        if (slash == std::wstring::npos)
+        {
+            return;
+        }
+        const std::wstring name = path.substr(slash + 1);
+        const std::wstring directory = path.substr(0, slash);
+        if (_wcsicmp(name.c_str(), L"LibTDAjust.dll") != 0)
+        {
+            return;
+        }
+        // 安装方把本项目 DLL 复制成极域的 LibTDAjust.dll，原组件改名为
+        // LibTDAjust.dll.bak.dll。这里加载真实组件并转发它唯一的导出，
+        // 保证极域自己的“调整”功能不受影响。
+        g_stub_mode = true;
+        const std::wstring backup = directory + L"\\LibTDAjust.dll.bak.dll";
+        HMODULE real = LoadLibraryW(backup.c_str());
+        if (real != nullptr)
+        {
+            g_true_td_adjust_create = reinterpret_cast<TDAjustCreateInstanceFn>(
+                GetProcAddress(real, "TDAjustCreateInstance"));
+        }
+        // 侧车 INI 由安装方写入，提供主程序与 NeoJiYuTrainer.ini 的路径；
+        // 没有桌面端运行时，DLL 仍能按 INI 读取最新策略并写日志。
+        const std::wstring sidecar = directory + L"\\NeoJiYuTrainerGuard.ini";
+        wchar_t value[1024] = {};
+        GetPrivateProfileStringW(L"Guard", L"IniPath", L"", value, 1024,
+                                 sidecar.c_str());
+        if (g_ini_path.empty() && value[0] != L'\0')
+        {
+            g_ini_path.assign(value);
+        }
+        value[0] = L'\0';
+        GetPrivateProfileStringW(L"Guard", L"MainExe", L"", value, 1024,
+                                 sidecar.c_str());
+        if (g_main_exe_path.empty() && value[0] != L'\0')
+        {
+            g_main_exe_path.assign(value);
+        }
+        GuardLog(g_true_td_adjust_create != nullptr
+                     ? L"以 LibTDAjust.dll 启动：已转发真实组件"
+                     : L"以 LibTDAjust.dll 启动：未找到真实组件备份，转发不可用");
     }
 
     bool EnsureRemoteChannel()
@@ -2686,6 +2902,28 @@ namespace
                ContainsText(lower_path, L"baidupinyin");
     }
 
+    std::wstring TruncateForLog(const std::wstring& text, size_t limit)
+    {
+        return text.size() <= limit ? text : text.substr(0, limit) + L"…";
+    }
+
+    void LogProcessDecision(const std::wstring& path, const std::wstring& params,
+                            const wchar_t* decision)
+    {
+        // 静默拒绝过去不留痕迹，真机上没法判断“钩子到底看到命令没有”。
+        // 每次评估都写一行（路径与参数截断），状态窗和 Guard-<pid>.log 都能查。
+        std::wstring text = L"远程命令：";
+        text += TruncateForLog(path.empty() ? L"(unknown)" : path, 300);
+        if (!params.empty() && params != path)
+        {
+            text += L" 参数：";
+            text += TruncateForLog(params, 160);
+        }
+        text += L" → ";
+        text += decision;
+        GuardLog(text.c_str());
+    }
+
     bool EvaluateProcessStart(LPCWSTR application, LPCWSTR command_line)
     {
         const std::wstring exe = ResolveExecutablePath(application, command_line);
@@ -2694,28 +2932,43 @@ namespace
 
         // 上游顺序：AllowAllRunOp 直接放行，shutdown.exe 单独询问，常见输入法/
         // 资源管理器/白名单放行，tdchalk.exe 硬拒绝，BandAllRunOp 静默拒绝，
-        // 其余才弹确认框。
+        // 其余才弹确认框。AllowAll 必须在 BandAll 之前，否则“监控极域运行进程”
+        // 关掉后仍会被 BandAll 拦下，与界面说明和上游行为都不一致。
+        if (HasReservedFlag(JIYU_GUARD_RESERVED_ALLOW_RUN))
+        {
+            LogProcessDecision(exe, params, L"允许（AllowAllRunOp）");
+            return true;
+        }
         if (SessionAllowsAll())
         {
+            LogProcessDecision(exe, params, L"允许（本次运行期间全部允许）");
             return true;
         }
         if (ContainsText(lower, L"shutdown.exe"))
         {
-            return ConfirmOrRemote(L"shutdown.exe", params);
+            const bool allowed = ConfirmOrRemote(L"shutdown.exe", params);
+            LogProcessDecision(L"shutdown.exe", params,
+                               allowed ? L"允许（关机/重启询问）"
+                                       : L"拒绝（关机/重启询问）");
+            return allowed;
         }
         if (IsBenignProcess(lower) || IsWhitelisted(exe))
         {
+            LogProcessDecision(exe, params, L"允许（常见程序或白名单）");
             return true;
         }
         if (ContainsText(lower, L"tdchalk.exe"))
         {
+            LogProcessDecision(exe, params, L"拒绝（tdchalk.exe）");
             return false;
         }
         if (HasReservedFlag(JIYU_GUARD_RESERVED_BAND_ALL_RUN) ||
             InterlockedCompareExchange(&g_band_all_run_override, 0, 0) != 0)
         {
+            LogProcessDecision(exe, params, L"拒绝（BandAllRunOp）");
             return false;
         }
+        LogProcessDecision(exe, params, L"等待确认");
         return ConfirmOrRemote(exe.empty() ? L"(unknown)" : exe, params);
     }
 
@@ -4022,6 +4275,91 @@ namespace
         g_hooked = 0;
     }
 
+    // ---------------------------------------------------------------------------
+    // 运行状态共享内存（供 Python 诊断钩子与策略）
+    // ---------------------------------------------------------------------------
+
+    int CountBits(uint64_t value)
+    {
+        int count = 0;
+        while (value != 0)
+        {
+            value &= value - 1;
+            ++count;
+        }
+        return count;
+    }
+
+    void EnsureGuardStatusChannel()
+    {
+        if (g_status != nullptr)
+        {
+            return;
+        }
+        wchar_t name[64] = {};
+        swprintf_s(name, L"Local\\JiyuGuardStatus_%lu", GetCurrentProcessId());
+        g_status_mapping =
+            CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                               sizeof(JiyuGuardStatus), name);
+        if (g_status_mapping == nullptr)
+        {
+            return;
+        }
+        g_status = static_cast<JiyuGuardStatus*>(MapViewOfFile(
+            g_status_mapping, FILE_MAP_WRITE, 0, 0, sizeof(JiyuGuardStatus)));
+        if (g_status == nullptr)
+        {
+            CloseHandle(g_status_mapping);
+            g_status_mapping = nullptr;
+        }
+    }
+
+    void WriteGuardStatus()
+    {
+        EnsureGuardStatusChannel();
+        if (g_status == nullptr)
+        {
+            return;
+        }
+        g_status->magic = JIYU_GUARD_STATUS_MAGIC;
+        g_status->version = JIYU_GUARD_STATUS_VERSION;
+        g_status->hooked_low = static_cast<unsigned int>(g_hooked & 0xFFFFFFFFull);
+        g_status->hooked_high = static_cast<unsigned int>(g_hooked >> 32);
+        g_status->failed_low = static_cast<unsigned int>(g_hook_failed & 0xFFFFFFFFull);
+        g_status->failed_high = static_cast<unsigned int>(g_hook_failed >> 32);
+        g_status->flags =
+            static_cast<unsigned int>(InterlockedCompareExchange(&g_flags, 0, 0));
+        g_status->reserved = static_cast<unsigned int>(
+            InterlockedCompareExchange(&g_policy_reserved, 0, 0));
+        g_status->source = static_cast<unsigned int>(
+            InterlockedCompareExchange(&g_policy_source, 0, 0));
+        MemoryBarrier();
+    }
+
+    void CloseGuardStatusChannel()
+    {
+        if (g_status != nullptr)
+        {
+            g_status->magic = 0;
+            g_status->version = 0;
+            g_status->hooked_low = 0;
+            g_status->hooked_high = 0;
+            g_status->failed_low = 0;
+            g_status->failed_high = 0;
+            g_status->flags = 0;
+            g_status->reserved = 0;
+            g_status->source = JIYU_GUARD_POLICY_SOURCE_NONE;
+            MemoryBarrier();
+            UnmapViewOfFile(g_status);
+            g_status = nullptr;
+        }
+        if (g_status_mapping != nullptr)
+        {
+            CloseHandle(g_status_mapping);
+            g_status_mapping = nullptr;
+        }
+    }
+
     void EnsureLocks()
     {
         if (!g_window_lock_ready)
@@ -4049,7 +4387,20 @@ namespace
 
 extern "C" __declspec(dllexport) const char* JiyuGuardVersion()
 {
-    return "1.3.0";
+    return "1.4.0";
+}
+
+// 以 LibTDAjust.dll 身份随学生端启动时，极域会调用这个导出创建它自己的
+// “调整”组件。这里转发给改名备份的真实 DLL；普通注入路径没有真实组件，
+// 返回失败即可，防护本身不受影响。
+extern "C" __declspec(dllexport) HRESULT __cdecl TDAjustCreateInstance(
+    CLSID* rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsContext, IID* riid, LPVOID* ppv)
+{
+    if (g_true_td_adjust_create != nullptr)
+    {
+        return g_true_td_adjust_create(rclsid, pUnkOuter, dwClsContext, riid, ppv);
+    }
+    return static_cast<HRESULT>(0x80004005L);
 }
 
 // 上游 DllMain 的自检：宿主必须是极域主程序或它加载的助手进程，且同目录有
@@ -4116,10 +4467,14 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
             InterlockedExchange(&g_install_busy, 0);
         }
     } release;
+    // 以 LibTDAjust.dll 随学生端启动时，先恢复真实组件与侧车配置；
+    // 普通注入路径没有这两个文件，函数会直接返回。
+    LoadStubEnvironment();
     if (g_installed)
     {
         ReadPolicy();
         LoadWhitelist();
+        WriteGuardStatus();
         if (!g_helper_mode)
         {
             SendHostMessage(L"hkb:succ");
@@ -4153,6 +4508,7 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
         StartGuardWindow();
     }
     g_installed = HookAll();
+    WriteGuardStatus();
     if (!g_installed)
     {
         GuardLog(L"防护安装失败：有钩子未能安装");
@@ -4162,6 +4518,7 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
         CloseProtectedDeviceHandles();
         CloseRemoteChannel();
         CloseHeartbeat();
+        CloseGuardStatusChannel();
         if (g_fake_desktop != nullptr)
         {
             DestroyWindow(g_fake_desktop);
@@ -4175,7 +4532,18 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
         StartGuardMenu();
         SendHostMessage(L"hkb:succ");
     }
-    GuardLog(L"防护已安装");
+    wchar_t summary[192] = {};
+    const wchar_t* source_name = InterlockedCompareExchange(&g_policy_source, 0, 0) ==
+                                         JIYU_GUARD_POLICY_SOURCE_INI
+                                     ? L"INI"
+                                 : InterlockedCompareExchange(&g_policy_source, 0, 0) ==
+                                         JIYU_GUARD_POLICY_SOURCE_SHARED
+                                     ? L"共享内存"
+                                     : L"默认";
+    swprintf_s(summary, L"防护已安装：钩子 %d/37，失败 %d 个（0x%llX），策略来源 %s",
+               CountBits(g_hooked), CountBits(g_hook_failed),
+               static_cast<unsigned long long>(g_hook_failed), source_name);
+    GuardLog(summary);
     return TRUE;
 }
 
@@ -4238,6 +4606,10 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     InterlockedExchange(&g_locked, 0);
     InterlockedExchange(&g_is_gb_founded, 0);
     InterlockedExchange(&g_allow_all_session, 0);
+    // 确认框里勾过“拒绝极域继续运行任何程序”同样要复位，否则同一学生端
+    // 进程重新启用防护后仍会保持静默拒绝。
+    InterlockedExchange(&g_band_all_run_override, 0);
+    CloseGuardStatusChannel();
     // 清理全部结束后再通知宿主；宿主收到后才释放模块，保证 FreeLibrary
     // 触发的 DLL_PROCESS_DETACH 里没有需要等待的线程。用命名事件而不是
     // WM_COPYDATA，是因为宿主等待期间不能处理窗口消息，发消息会互相等。
@@ -4263,18 +4635,13 @@ extern "C" __declspec(dllexport) void JiyuGuardRefresh()
 
 // 被要求自杀时等价上游 VBoom：先拆状态窗口再 ExitProcess。
 // 拉起主程序 -r2 由 Python 侧负责，见 BoomProcess 的注释。
-// 返回 1 表示已发起自杀（函数不会返回），返回 0 表示 forceKill /
-// autoForceKill 两个扩展位都没打开，因此按未启用处理、不动宿主进程。
+// 这是 Python/宿主主动发起的爆破，和失联自动重启无关，调用即生效；
+// 未启用自杀位时也允许，避免“停止防护”被旧策略卡住。
 extern "C" __declspec(dllexport) int JiyuGuardBoom()
 {
     if (g_helper_mode)
     {
         // 助手进程只卸载 DLL，不能把教师的 MasterHelper/ProcHelper64 杀掉。
-        return 0;
-    }
-    if (!HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL) &&
-        !HasReservedFlag(JIYU_GUARD_RESERVED_AUTO_FORCE_KILL))
-    {
         return 0;
     }
     BoomProcess(1);

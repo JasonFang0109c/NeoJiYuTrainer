@@ -9,6 +9,7 @@ import contextlib
 import ctypes
 import os
 import struct
+import subprocess
 import sys
 import time
 from ctypes import wintypes
@@ -16,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
+from NeoJiYuTrainer.Shared.Resources import resource_path
 
 PROCESS_CREATE_THREAD = 0x0002
 PROCESS_VM_OPERATION = 0x0008
@@ -38,19 +40,33 @@ THREAD_SET_CONTEXT = 0x0010
 THREAD_ALL_ACCESS = 0x1F03FF
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
-# 注入方式：对应上游高级配置里的 InjectMode。上游那份代码只把选项存进了
-# 配置文件，注入路径始终走 CreateRemoteThread，等于没实现；这里三种都接通。
-# 慢速路径（APC）没有线程句柄可等，改为轮询目标进程的模块表确认 DLL 进来。
+# 注入方式：Auto 与上游链路一致——位数相同的目标直接远程线程，32 位目标
+# 交给 32 位注入器（宿主也是这么做的），避免从 64 位进程跨位数调用。
+# 其余三种保留给调试与特殊环境，手动选择时仍走原来的 ctypes 路径。
+INJECT_AUTO = "Auto"
 INJECT_REMOTE_THREAD = "RemoteThread"
 INJECT_NT_CREATE_THREAD = "NtCreateThread"
 INJECT_QUEUE_APC = "QueueUserAPC"
-INJECT_MODES = (INJECT_REMOTE_THREAD, INJECT_NT_CREATE_THREAD, INJECT_QUEUE_APC)
+INJECT_MODES = (
+    INJECT_AUTO,
+    INJECT_REMOTE_THREAD,
+    INJECT_NT_CREATE_THREAD,
+    INJECT_QUEUE_APC,
+)
 INJECT_MODE_LABELS = {
-    INJECT_REMOTE_THREAD: "远程线程（CreateRemoteThread，默认）",
+    INJECT_AUTO: "自动（32 位用同位数注入器，64 位用远程线程，推荐）",
+    INJECT_REMOTE_THREAD: "远程线程（CreateRemoteThread）",
     INJECT_NT_CREATE_THREAD: "原生线程（NtCreateThreadEx，绕开 kernel32 钩子）",
     INJECT_QUEUE_APC: "线程 APC（QueueUserAPC，不新建线程）",
 }
-DEFAULT_INJECT_MODE = INJECT_REMOTE_THREAD
+DEFAULT_INJECT_MODE = INJECT_AUTO
+INJECT32_HELPER_NAME = "NeoJiYuTrainerInject32.exe"
+INJECT32_TIMEOUT_MS = 20000
+CREATE_NO_WINDOW = 0x08000000
+# 宿主协议：注入端状态窗口的类名与标题，Python 用它把主程序与 INI 路径
+# 送进目标进程，DLL 才能读 INI 并把日志落到数据目录。
+GUARD_WINDOW_CLASS = "JiyuGuardStatusWindow"
+GUARD_WINDOW_TITLE = "NeoJiYuTrainer Guard Window"
 REMOTE_TIMEOUT_MS = 15000
 # APC 只能在目标线程进入可警告等待时执行，给它一段时间等目标自己进等待。
 APC_POLL_MS = 150
@@ -83,6 +99,7 @@ GUARD_ALL = (
 GUARD_EXT_FORCE_KILL = 1 << 0
 GUARD_EXT_DO_NOT_SHOW_WINDOW = 1 << 1
 GUARD_EXT_DISABLE_WATCHDOG = 1 << 2
+# 保留位：显式爆破由 JiyuGuardBoom 导出直接触发，DLL 不再读取该位。
 GUARD_EXT_AUTO_FORCE_KILL = 1 << 3
 # 对应上游 AllowAllRunOp：置位后教师发起的程序与命令不再逐条询问。
 GUARD_EXT_ALLOW_RUN = 1 << 4
@@ -104,6 +121,19 @@ REMOTE_PENDING = 1
 REMOTE_ALLOW = 2
 REMOTE_DENY = 3
 FILE_MAP_ALL_ACCESS = 0x000F001F
+
+# 注入端状态共享内存：钩子安装位图与当前策略，供界面与命令行诊断。
+STATUS_MAGIC = 0x3153474A
+STATUS_VERSION = 1
+STATUS_SIZE = 36
+POLICY_SOURCE_NONE = 0
+POLICY_SOURCE_SHARED = 1
+POLICY_SOURCE_INI = 2
+POLICY_SOURCE_LABELS = {
+    POLICY_SOURCE_NONE: "默认",
+    POLICY_SOURCE_SHARED: "共享内存",
+    POLICY_SOURCE_INI: "INI",
+}
 
 _KERNEL32 = None
 
@@ -224,6 +254,11 @@ def heartbeat_name(pid):
     return "Local\\JiyuGuardHeartbeat_%d" % int(pid)
 
 
+def status_name(pid):
+    """按目标进程号生成钩子/策略状态共享内存名。"""
+    return "Local\\JiyuGuardStatus_%d" % int(pid)
+
+
 def pack_policy(flags, extend=0):
     """把策略位与扩展位打包成 DLL 读取的 16 字节结构。
 
@@ -244,6 +279,55 @@ def unpack_policy(data):
     if magic != POLICY_MAGIC or version != POLICY_VERSION:
         raise ValueError("策略数据标识无效")
     return flags
+
+
+class _CopyDataStruct(ctypes.Structure):
+    """WM_COPYDATA 的载荷描述。"""
+
+    _fields_ = [
+        ("dwData", ctypes.c_size_t),
+        ("cbData", wintypes.DWORD),
+        ("lpData", ctypes.c_void_p),
+    ]
+
+
+def _find_guard_window(timeout=0.0):
+    """按类名与标题找注入端状态窗；最多等待 ``timeout`` 秒，没有时返回 0。"""
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while True:
+        hwnd = int(user32.FindWindowW(GUARD_WINDOW_CLASS, GUARD_WINDOW_TITLE) or 0)
+        if hwnd or time.monotonic() >= deadline:
+            return hwnd
+        time.sleep(0.05)
+
+
+def _send_guard_message(hwnd, text):
+    """向注入端状态窗发一条 ``hk:`` 文本，返回是否送达。"""
+    if not hwnd:
+        return False
+    payload = str(text).encode("utf-16-le") + b"\0\0"
+    buffer = ctypes.create_string_buffer(payload)
+    data = _CopyDataStruct(0, len(payload), ctypes.cast(buffer, ctypes.c_void_p))
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.SendMessageTimeoutW.restype = ctypes.c_size_t
+    user32.SendMessageTimeoutW.argtypes = (
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        ctypes.POINTER(_CopyDataStruct),
+        wintypes.UINT,
+        wintypes.UINT,
+        ctypes.POINTER(ctypes.c_size_t),
+    )
+    result = ctypes.c_size_t()
+    # SMTO_ABORTIFHUNG：目标无响应时不要卡住界面线程，1 秒足够。
+    sent = user32.SendMessageTimeoutW(
+        hwnd, 0x004A, 0, ctypes.byref(data), 0x0002, 1000, ctypes.byref(result)
+    )
+    return bool(sent)
 
 
 class PolicyChannel:
@@ -744,9 +828,10 @@ class RemoteProcess:
     def _thread(self, address, parameter):
         """调用远程函数并返回退出码，按注入方式选择投递路径。
 
-        线程 APC 拿不到返回值，只能在加载 DLL 时用，这里退化为原生线程。
+        线程 APC 拿不到返回值，只能在加载 DLL 时用，这里退化为原生线程；
+        Auto 在不需要 32 位注入器的场景等价于远程线程。
         """
-        if self.inject_mode == INJECT_REMOTE_THREAD:
+        if self.inject_mode in (INJECT_REMOTE_THREAD, INJECT_AUTO):
             return self._remote_thread(address, parameter)
         return self._native_thread(address, parameter)
 
@@ -860,6 +945,77 @@ class HeartbeatChannel:
             self.handle = None
 
 
+class StatusChannel:
+    """只读打开 DLL 写的钩子安装位图与生效策略。"""
+
+    def __init__(self, pid):
+        if not supported():
+            raise RuntimeError("课堂防护状态只支持 Windows")
+        self.name = status_name(pid)
+        kernel32 = _kernel32()
+        kernel32.OpenFileMappingW.restype = wintypes.HANDLE
+        kernel32.OpenFileMappingW.argtypes = (
+            wintypes.DWORD,
+            wintypes.BOOL,
+            wintypes.LPCWSTR,
+        )
+        kernel32.MapViewOfFile.restype = wintypes.LPVOID
+        kernel32.MapViewOfFile.argtypes = (
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_size_t,
+        )
+        handle = kernel32.OpenFileMappingW(FILE_MAP_READ, False, self.name)
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        view = kernel32.MapViewOfFile(handle, FILE_MAP_READ, 0, 0, STATUS_SIZE)
+        if not view:
+            error = ctypes.get_last_error()
+            kernel32.CloseHandle(handle)
+            raise ctypes.WinError(error)
+        self.handle = handle
+        self.view = view
+
+    def read(self):
+        """返回钩子位图与策略；结构无效时返回 ``None``。"""
+        if not self.view:
+            return None
+        (
+            magic,
+            version,
+            hooked_low,
+            hooked_high,
+            failed_low,
+            failed_high,
+            flags,
+            reserved,
+            source,
+        ) = struct.unpack("<IIIIIIIII", ctypes.string_at(self.view, STATUS_SIZE))
+        if magic != STATUS_MAGIC or version != STATUS_VERSION:
+            return None
+        source = int(source)
+        return {
+            "hooked": int(hooked_low) | (int(hooked_high) << 32),
+            "failed": int(failed_low) | (int(failed_high) << 32),
+            "flags": int(flags),
+            "reserved": int(reserved),
+            "source": source,
+            "source_label": POLICY_SOURCE_LABELS.get(source, "未知"),
+        }
+
+    def close(self):
+        """释放视图与句柄；重复调用无副作用。"""
+        kernel32 = _kernel32()
+        if self.view:
+            kernel32.UnmapViewOfFile(self.view)
+            self.view = None
+        if self.handle:
+            kernel32.CloseHandle(self.handle)
+            self.handle = None
+
+
 class GuardSession:
     """一次课堂防护注入的生命周期：策略共享内存 + DLL 加载/卸载。"""
 
@@ -873,6 +1029,9 @@ class GuardSession:
         self.process = None
         self.module = 0
         self.heartbeat = None
+        self.status_channel = None
+        # 实际使用的注入路径：Auto 在 32 位目标上会落到 Inject32。
+        self.inject_path = ""
 
     def attach(self, role="student"):
         """连接到已经注入的 Guard DLL，不重新加载模块。
@@ -897,18 +1056,79 @@ class GuardSession:
             self.heartbeat = HeartbeatChannel(self.pid)
         with contextlib.suppress(OSError, RuntimeError):
             self.remote = RemoteCommandChannel(self.pid)
+        with contextlib.suppress(OSError, RuntimeError):
+            self.status_channel = StatusChannel(self.pid)
         # 策略区在注入方退出后可能已不存在；这里尽力重建，供 update() 使用。
         if self.channel is None:
             with contextlib.suppress(OSError, RuntimeError):
                 self.channel = PolicyChannel(self.pid)
         return self
 
-    def start(self, flags, extend=0):
+    def _load_with_inject32(self):
+        """32 位目标交给同位数注入器；文件缺失或执行失败时返回 0 供调用方回退。"""
+        helper = resource_path("Native", INJECT32_HELPER_NAME)
+        if not helper.is_file():
+            runtime.warning("课堂防护", "缺少 32 位注入器，回退远程线程", str(helper))
+            return 0
+        runtime.info("课堂防护", "使用 32 位注入器加载防护 DLL", "PID：%d" % self.pid)
+        try:
+            completed = subprocess.run(
+                [str(helper), str(self.pid), str(self.dll_path)],
+                creationflags=CREATE_NO_WINDOW,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=INJECT32_TIMEOUT_MS / 1000.0,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            runtime.warning("课堂防护", "32 位注入器执行失败，回退远程线程", str(error))
+            return 0
+        if completed.returncode != 0:
+            runtime.warning(
+                "课堂防护",
+                "32 位注入器返回失败，回退远程线程",
+                "退出码：%d" % completed.returncode,
+            )
+            return 0
+        try:
+            return _module_base(self.pid, Path(self.dll_path).name)
+        except (OSError, RuntimeError) as error:
+            runtime.warning("课堂防护", "32 位注入器已执行但未找到模块", str(error))
+            return 0
+
+    def send_paths(self, main_exe=None, ini_path=None):
+        """把主程序与 INI 路径送给注入端，DLL 据此读 INI 并写日志。"""
+        if sys.platform != "win32":
+            return False
+        # 安装返回时状态窗线程可能还没把窗口建好，给它 1.5 秒；拿不到时
+        # 宿主稍后的 announce 还会再送一次，命令行场景则靠这次等待。
+        hwnd = _find_guard_window(1.5)
+        if not hwnd:
+            return False
+        sent = False
+        if main_exe:
+            sent = _send_guard_message(hwnd, "hk:path:%s" % main_exe) or sent
+        if ini_path:
+            sent = _send_guard_message(hwnd, "hk:inipath:%s" % ini_path) or sent
+        return sent
+
+    def status(self):
+        """读一次钩子/策略状态；DLL 没建状态区时返回 ``None``。"""
+        if self.status_channel is None:
+            try:
+                self.status_channel = StatusChannel(self.pid)
+            except OSError, RuntimeError:
+                return None
+        return self.status_channel.read()
+
+    def start(self, flags, extend=0, main_exe=None, ini_path=None):
         """创建策略、注入 DLL 并安装钩子；任一步失败都回滚。
 
         Args:
             flags: ``GUARD_*`` 四个防护位。
             extend: ``GUARD_EXT_*`` 扩展位，写入策略结构的 ``reserved``。
+            main_exe: 主程序路径；送给 DLL 用于白名单目录与失联重启。
+            ini_path: ``NeoJiYuTrainer.ini`` 路径；DLL 优先按它读取策略。
         """
         self.channel = PolicyChannel(self.pid)
         runtime.info(
@@ -924,7 +1144,22 @@ class GuardSession:
             with contextlib.suppress(OSError, RuntimeError):
                 self.remote = RemoteCommandChannel(self.pid)
             self.process = RemoteProcess(self.pid, self.inject_mode)
-            self.module = self.process.load_library(self.dll_path)
+            self.inject_path = self.inject_mode
+            # Auto：32 位目标用同位数注入器，与宿主 RunInject32 一致；
+            # 64 位目标仍由同位数 Python 直接开远程线程。
+            module = (
+                self._load_with_inject32()
+                if self.inject_mode == INJECT_AUTO
+                and Path(self.dll_path).name.casefold() == "guardx86.dll"
+                else 0
+            )
+            if module:
+                self.module = module
+                self.inject_path = "Inject32"
+            else:
+                self.module = self.process.load_library(self.dll_path)
+                if self.inject_mode == INJECT_AUTO:
+                    self.inject_path = "RemoteThread"
             result = self.process.call_export(
                 self.module, self.dll_path, "JiyuGuardInstall"
             )
@@ -940,14 +1175,29 @@ class GuardSession:
             # 不影响防护本身，界面上的“心跳”一栏显示为未知。
             with contextlib.suppress(OSError, RuntimeError):
                 self.heartbeat = HeartbeatChannel(self.pid)
+            with contextlib.suppress(OSError, RuntimeError):
+                self.status_channel = StatusChannel(self.pid)
+            if main_exe or ini_path:
+                self.send_paths(main_exe, ini_path)
+                # DLL 安装时还没有 INI 路径，先按共享内存或缺省值装好；
+                # 路径送到后立即刷新一次，首次安装就按 INI 生效。
+                self.process.call_export(self.module, self.dll_path, "JiyuGuardRefresh")
         except Exception:
             self.stop()
             raise
+        status = self.status()
         runtime.info(
             "课堂防护",
             "防护 DLL 已安装",
-            "PID：%d；模块基址：0x%X；心跳：%s"
-            % (self.pid, self.module, "可用" if self.heartbeat else "不可用"),
+            "PID：%d；模块基址：0x%X；注入路径：%s；心跳：%s；钩子失败位：0x%X；策略来源：%s"
+            % (
+                self.pid,
+                self.module,
+                self.inject_path,
+                "可用" if self.heartbeat else "不可用",
+                status.get("failed", 0) if status else 0,
+                status.get("source_label", "未知") if status else "未知",
+            ),
         )
         return self
 
@@ -1050,6 +1300,9 @@ class GuardSession:
         if self.heartbeat is not None:
             self.heartbeat.close()
             self.heartbeat = None
+        if self.status_channel is not None:
+            self.status_channel.close()
+            self.status_channel = None
         if self.remote is not None:
             self.remote.close()
             self.remote = None
@@ -1066,6 +1319,9 @@ class GuardSession:
         if self.heartbeat is not None:
             self.heartbeat.close()
             self.heartbeat = None
+        if self.status_channel is not None:
+            self.status_channel.close()
+            self.status_channel = None
         if self.remote is not None:
             with contextlib.suppress(Exception):
                 self.remote.deny_all()

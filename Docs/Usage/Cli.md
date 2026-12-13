@@ -254,16 +254,17 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 
 ### classroom guard（课堂防护）
 
-不带动作时显示当前策略位。四个防护位与图形界面的“课堂防护”页一致：位 1 反监视、位 2 防控制、位 4 阻止关闭窗口、位 8 阻止结束进程；`--allow-monitor` / `--allow-control` 是前两位的反向开关。
+不带动作时显示当前策略位。四个防护位与图形界面的“课堂防护”页一致：位 1 反监视、位 2 防控制、位 4 阻止关闭窗口、位 8 阻止结束进程；`--allow-monitor` / `--allow-control` 是前两位的反向开关。注入端优先读取 `NeoJiYuTrainer.ini` 的 `[JTSettings]`，共享内存只作为注入参数与兜底；`--start` 成功后会打印实际注入路径、钩子失败位与策略来源。
 
 | 参数 | 类型 | 默认值 | 用途与说明 |
 | --- | --- | --- | --- |
 | `--start` | 开关 | — | 启动课堂防护；CLI 退出后防护继续运行，用 `--stop` 停止 |
 | `--stop` | 开关 | — | 停止并卸载防护 |
-| `--status` | 开关 | — | 查看学生端 PID、DLL 是否加载与心跳 |
+| `--status` | 开关 | — | 查看学生端 PID、DLL/心跳、钩子安装数、失败位与策略来源 |
 | `--boom` | 开关 | — | 通知注入端走失联退出路径 |
 | `--force-stop` | 开关 | — | 强制卸载注入端 |
 | `--unload-netfilter` | 开关 | — | 停止并删除极域网络过滤驱动 `TDNetFilter` |
+| `--startup-hook on/off` | 选项 | 不改 | 学生端启动时自动加载防护：安装/恢复极域目录下的 `LibTDAjust.dll` 替换桩；启用前需结束学生端 |
 | `--flags MASK` | 整数 | 已保存值 | 直接指定防护位掩码 |
 | `--allow-monitor on/off` | 选项 | 不改 | 允许屏幕监视（位 1 取反） |
 | `--allow-control on/off` | 选项 | 不改 | 允许输入控制（位 2 取反） |
@@ -271,8 +272,11 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--block-terminate on/off` | 选项 | 不改 | 阻止结束学生端进程（位 8） |
 | `--monitor-run on/off` | 选项 | 不改 | 是否监控极域运行进程；`off` 即 AllowAllRunOp |
 | `--band-all on/off` | 选项 | 不改 | 是否全局静默拒绝运行操作（BandAllRunOp） |
+| `--auto-repair on/off` | 选项 | 不改 | 是否自动修复课堂窗口；`off` 时宿主把 `CKInterval` 置 0 并停掉扫描定时器 |
 | `--hide-window on/off` | 选项 | 不改 | 是否隐藏注入端状态窗口 |
 | `--json` | 开关 | 关 | 以 JSON 输出结果 |
+
+`--startup-hook on` 会把 `GuardX86.dll` 复制成极域安装目录下的 `LibTDAjust.dll`，原组件备份为 `LibTDAjust.dll.bak.dll`，并在同目录写入 `NeoJiYuTrainerGuard.ini`；`off` 会校验文件哈希后恢复原组件。目前只支持 32 位学生端。该操作会改动极域安装目录，需要相应写权限，关闭前应先结束学生端。
 
 ### classroom password（破解密码）
 
@@ -313,7 +317,7 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--json` | 开关 | 关 | `settings show` 以 JSON 输出 |
 | `键 值` | 字符串 | 无 | 直接设置 `core/app/` 或 `core/classroom/` 下的键 |
 | `--kill-mode terminate/nt/kernel` | 选项 | 不改 | 结束进程方式 |
-| `--inject-mode remote/nt/apc` | 选项 | 不改 | 课堂防护注入方式 |
+| `--inject-mode auto/remote/nt/apc` | 选项 | 不改 | 课堂防护注入方式 |
 | `--auto-guard on/off` | 选项 | 不改 | 启动时自动启用课堂防护 |
 | `--disable-watchdog on/off` | 选项 | 不改 | 禁用防护心跳与失联检测 |
 | `--auto-force-kill on/off` | 选项 | 不改 | 与主程序失联时自动重启并退出注入端 |
