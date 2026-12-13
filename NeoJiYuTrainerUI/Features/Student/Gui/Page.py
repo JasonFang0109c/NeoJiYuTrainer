@@ -48,6 +48,7 @@ class StudentProcessPage(Page):
     def __init__(self, parent=None):
         super().__init__("studentproc", parent)
         self.processes = []
+        self._busy = False
         self.port_owner = 0
         self.exe_path = ""
         self.port_probe = {}
@@ -133,15 +134,17 @@ class StudentProcessPage(Page):
 
     # ---- 状态刷新 ---------------------------------------------------------
 
-    def _update_toggle(self, busy=False):
-        """按运行状态刷新按钮文案、图标与提示。"""
+    def _update_toggle(self, busy=None):
+        """按运行状态刷新按钮文案、图标与提示；不传时沿用当前忙状态。"""
+        if busy is not None:
+            self._busy = bool(busy)
         running = self.is_running()
         label = STOP_LABEL if running else START_LABEL
         self.toggle_button.setText(label)
         self.toggle_button.setIcon(STOP_ICON if running else START_ICON)
         self.toggle_button.setToolTip(STOP_HINT if running else START_HINT)
         self.toggle_button.setAccessibleName(label)
-        self.toggle_button.setEnabled(not busy)
+        self.toggle_button.setEnabled(not self._busy)
 
     def _set_status(self, text, tone="neutral", icon="", detail=""):
         """更新状态行；``detail`` 为空时隐藏第二行。

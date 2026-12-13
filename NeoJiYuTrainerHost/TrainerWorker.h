@@ -58,12 +58,6 @@ public:
 };
 #ifdef JTEXPORT
 
-struct IncorrectStudentMainFilterData
-{
-    DWORD pid;
-    bool checked;
-};
-
 class TrainerWorkerInternal
 {
 public:
@@ -81,6 +75,17 @@ public:
     bool Running()
     {
         return _Running;
+    }
+    // 对应上游 currentControlled：注入端回报成功或界面登记过受控 PID。
+    bool Controlled()
+    {
+        return _StudentMainControlled;
+    }
+    // 注入等待期间宿主会继续分发注入端的确认消息；界面线程的其它
+    // 控制消息必须延后，避免卸载/结束命令重入到安装过程。
+    bool Injecting()
+    {
+        return InterlockedCompareExchange(&_injecting, 0, 0) != 0;
     }
     void* RunOperation(TrainerWorkerOp op);
 
@@ -118,7 +123,7 @@ private:
     bool _VirusInstalled = false;
     HANDLE _policyMapping = nullptr;
     DWORD _StudentMainPid = 0;
-    DWORD _MasterHelperPid = 0;
+    volatile LONG _injecting = 0;
     std::wstring _StudentMainPath;
     bool _StudentMainFileLocated = false;
     bool _StudentMainFileLocatedByProcess = false;
@@ -128,7 +133,7 @@ private:
     std::wstring _StatusTextMore;
     std::wstring _TopDomainPassword;
 
-    std::list<IncorrectStudentMainFilterData> incorrectStudentMainPids;
+    std::list<DWORD> incorrectStudentMainPids;
 
     HHOOK hMsgBoxHook;
     HWND hWndMain;
@@ -151,7 +156,6 @@ private:
     bool _NextLoopGetCkStat = false;
 
     bool _FakeFull = false;
-    bool _LastResoveBroadcastWindow = false, _LastResoveBlackScreenWindow = false;
     bool _FirstBlackScreenWindow = false;
     int _LastResolveWindowCount = 0;
     bool _FakeBroadcastFull = false, _FakeBlackScreenFull = false;
@@ -181,7 +185,7 @@ private:
     bool InstallVirus();
     bool InjectDll(DWORD pid, LPCWSTR dllPath);
     bool UnInjectDll(DWORD pid, LPCWSTR moduleName);
-    bool RequestVirusUninstall(DWORD pid);
+    bool RequestVirusUninstall(DWORD pid, LPCWSTR moduleName);
     bool UnLoadAllVirus();
     bool UnLoadNetFilterDriver();
 

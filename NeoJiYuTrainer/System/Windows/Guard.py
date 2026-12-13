@@ -1021,11 +1021,6 @@ class GuardSession:
         if not cancelled and self.role != "helper":
             with contextlib.suppress(Exception):
                 boomed = self.boom(cancel_event)
-        if not cancelled and self.process is not None and self.module:
-            with contextlib.suppress(Exception):
-                self.process.call_export(
-                    self.module, self.dll_path, "JiyuGuardUninstall"
-                )
         with contextlib.suppress(Exception):
             self.stop(cancel_event)
         return boomed
@@ -1075,11 +1070,22 @@ class GuardSession:
             with contextlib.suppress(Exception):
                 self.remote.deny_all()
         if not cancelled and self.process is not None and self.module:
+            uninstalled = False
             with contextlib.suppress(Exception):
-                self.process.call_export(
-                    self.module, self.dll_path, "JiyuGuardUninstall"
+                uninstalled = bool(
+                    self.process.call_export(
+                        self.module, self.dll_path, "JiyuGuardUninstall"
+                    )
                 )
-                self.process.free_library(self.module)
+            if uninstalled:
+                with contextlib.suppress(Exception):
+                    self.process.free_library(self.module)
+            else:
+                runtime.warning(
+                    "课堂防护",
+                    "注入端线程未能全部退出，保留 DLL",
+                    "PID：%d" % self.pid,
+                )
             self.module = 0
         if self.process is not None:
             self.process.close()

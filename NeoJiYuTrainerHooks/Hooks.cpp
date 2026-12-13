@@ -63,7 +63,7 @@ namespace
     volatile LONG g_disconnect_handled = 0;
     extern HWND g_guard_hwnd;
 
-    extern "C" __declspec(dllexport) void JiyuGuardUninstall();
+    extern "C" __declspec(dllexport) int JiyuGuardUninstall();
 
     void ReadPolicy();
     void ApplyPolicySwitches();
@@ -98,9 +98,12 @@ namespace
         data.dwData = 0;
         data.cbData = static_cast<DWORD>(sizeof(wchar_t) * (wcslen(text) + 1));
         data.lpData = const_cast<wchar_t*>(text);
+        // 宿主正在同步等待注入结果时，界面线程可能暂时不处理消息；确认
+        // 受控的 hkb:succ 多等一会儿，注入返回后宿主即可收到，不能丢。
+        const DWORD timeout = wcscmp(text, L"hkb:succ") == 0 ? 5000 : 500;
         SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(g_guard_hwnd),
                             reinterpret_cast<LPARAM>(&data),
-                            SMTO_ABORTIFHUNG | SMTO_NORMAL, 500, nullptr);
+                            SMTO_ABORTIFHUNG | SMTO_NORMAL, timeout, nullptr);
         InterlockedExchange(&g_host_seen, 1);
         InterlockedExchange(&g_disconnect_handled, 0);
         return true;
@@ -1533,16 +1536,6 @@ namespace
         InterlockedExchange(&g_heartbeat->counter, static_cast<LONG>(counter));
     }
 
-    // Python 在心跳区 reserved 写 1 表示已判定失联；0 表示正常。
-    bool HeartbeatMarkedLost()
-    {
-        if (g_heartbeat == nullptr)
-        {
-            return false;
-        }
-        return g_heartbeat->reserved == JIYU_GUARD_HEARTBEAT_LOST;
-    }
-
     // 状态窗里的注入端日志：上游 IDD_MSGCT 的列表，这里用只读多行 EDIT 代替。
     // 同一条记录同时追加到 数据目录\Log\Guard-<pid>.log：
     // 学生端没有桌面、状态窗起不来时，仍能在事后查到防护做了什么。
@@ -2092,6 +2085,19 @@ namespace
         }
     }
 
+    HWND CreateGuardWindowInstance()
+    {
+        const int width = 360;
+        const int height = 240;
+        const int x = (ScreenWidth() - width) / 2;
+        // WS_EX_NOACTIVATE：点它不抢焦点、不影响被监视的课堂窗口；
+        // WS_EX_TOOLWINDOW：不出现在任务栏与 Alt+Tab 列表。
+        return CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                               kGuardClass, kGuardTitle,
+                               WS_POPUP | WS_CAPTION | WS_SYSMENU, x, 24, width, height,
+                               nullptr, nullptr, g_module, nullptr);
+    }
+
     LRESULT CALLBACK GuardWindowProc(HWND window, UINT message, WPARAM wparam,
                                      LPARAM lparam)
     {
@@ -2188,11 +2194,11 @@ namespace
         }
         case WM_SYSCOMMAND:
         {
-            // 与上游 MainWndProc 一致：关闭按钮直接拆掉状态窗口，防护与钩子
-            // 继续保留；之后仍可用停止防护或爆破卸载。
+            // 关闭按钮只把状态窗滑出屏幕，方便从托盘/热键恢复；不销毁
+            // 窗口，否则宿主卸载前找不到窗口，会误判模块也无需清理。
             if ((wparam & 0xFFF0) == SC_CLOSE)
             {
-                DestroyWindow(window);
+                SlideGuardWindowOut(window);
                 return 0;
             }
             break;
@@ -2281,13 +2287,6 @@ namespace
                                      ? (fake_full ? kGuardLightGreen : kGuardLightRed)
                                      : kGuardLightGrey);
                 SetGuardLight(2, fake_full ? kGuardLightGreen : kGuardLightGrey);
-                // 失联自检：Python 判定主程序失联后把心跳区 reserved 写成 1，
-                // forceKill 位有效时本地自杀。拉起主程序 -r2 由 Python 完成。
-                if (HeartbeatMarkedLost() &&
-                    HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL))
-                {
-                    BoomProcess();
-                }
                 return 0;
             }
             if (wparam == kGuardTimerLightDelay)
@@ -2318,6 +2317,18 @@ namespace
                 }
             }
             g_guard_hwnd = nullptr;
+            // 外部进程 DestroyWindow 时重建状态窗，保证宿主仍能通过
+            // hk:ckend 正常卸载；只有主动停止/卸载才退出消息循环。
+            if (InterlockedCompareExchange(&g_guard_stop, 0, 0) == 0 && g_installed)
+            {
+                HWND replacement = CreateGuardWindowInstance();
+                if (replacement != nullptr)
+                {
+                    g_guard_hwnd = replacement;
+                    ShowWindow(replacement, SW_SHOWNOACTIVATE);
+                    return 0;
+                }
+            }
             PostQuitMessage(0);
             return 0;
         default:
@@ -2358,15 +2369,7 @@ namespace
         {
             return 0;
         }
-        const int width = 360;
-        const int height = 240;
-        const int x = (ScreenWidth() - width) / 2;
-        // WS_EX_NOACTIVATE：点它不抢焦点、不影响被监视的课堂窗口；
-        // WS_EX_TOOLWINDOW：不出现在任务栏与 Alt+Tab 列表。
-        HWND window = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kGuardClass,
-            kGuardTitle, WS_POPUP | WS_CAPTION | WS_SYSMENU, x, 24, width, height,
-            nullptr, nullptr, g_module, nullptr);
+        HWND window = CreateGuardWindowInstance();
         if (window == nullptr)
         {
             return 0;
@@ -2400,30 +2403,37 @@ namespace
         return true;
     }
 
-    void StopGuardWindow()
+    bool StopGuardWindow()
     {
         if (g_guard_thread == nullptr)
         {
-            return;
+            return true;
         }
         InterlockedExchange(&g_guard_stop, 1);
         if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd))
         {
             PostMessageW(g_guard_hwnd, kGuardMessageDestroy, 0, 0);
         }
+        const bool self =
+            g_guard_thread_id != 0 && g_guard_thread_id == GetCurrentThreadId();
         if (g_guard_thread_id != 0)
         {
             PostThreadMessageW(g_guard_thread_id, WM_QUIT, 0, 0);
         }
-        // hk:ckend 就在状态窗线程里执行卸载，等待自己会白白耗满 3 秒。
-        if (g_guard_thread_id != GetCurrentThreadId())
+        // hk:ckend 就在状态窗线程里执行卸载，等待自己会白白耗满 3 秒；
+        // 返回后该线程会自行退出。
+        const bool stopped =
+            self || WaitForSingleObject(g_guard_thread, 3000) == WAIT_OBJECT_0;
+        if (stopped)
         {
-            WaitForSingleObject(g_guard_thread, 3000);
+            CloseHandle(g_guard_thread);
+            g_guard_thread = nullptr;
+            g_guard_thread_id = 0;
         }
-        CloseHandle(g_guard_thread);
-        g_guard_thread = nullptr;
-        g_guard_thread_id = 0;
+        // 超时保留线程句柄和线程 id，供宿主继续等待；但不能再让其它线程
+        // 向卡住的窗口发消息。
         g_guard_hwnd = nullptr;
+        return stopped;
     }
 
     // ---------------------------------------------------------------------------
@@ -3764,9 +3774,11 @@ namespace
              ok;
         if (TrueDwmEnableComposition != nullptr)
         {
-            // 新版 Windows 可能已移除 DwmEnableComposition，缺这一项不算失败。
+            // 新版 Windows 的 DwmEnableComposition 常是转发导出，钩不上也不
+            // 影响假全屏；缺这一项或安装失败都不算防护失败。
             HookOne(reinterpret_cast<PVOID*>(&TrueDwmEnableComposition),
                     reinterpret_cast<PVOID>(HookDwmEnableComposition), 1ull << 3);
+            g_hook_failed &= ~(1ull << 3);
         }
         ok = HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW),
                      reinterpret_cast<PVOID>(HookSetWindowsHookExW), 1ull << 4) &&
@@ -4167,21 +4179,32 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     return TRUE;
 }
 
-extern "C" __declspec(dllexport) void JiyuGuardUninstall()
+extern "C" __declspec(dllexport) int JiyuGuardUninstall()
 {
+    // 安装可能还在 DllMain 线程里进行；等它有界结束，避免 HookAll 与
+    // UnhookAll 并发改同一批钩子状态。等不到就保留现场交给宿主重试。
+    for (int wait = 0; wait < 500 && g_install_busy != 0; ++wait)
+    {
+        Sleep(10);
+    }
+    if (g_install_busy != 0)
+    {
+        GuardLog(L"防护安装尚未结束，放弃本次卸载");
+        return 0;
+    }
     const bool was_installed = g_installed;
     g_installed = false;
     GuardLog(L"防护已卸载");
-    // 助手卸载不能通知学生端宿主，否则会把 _StudentMainControlled 清掉；
-    // 注入失败回滚时 was_installed 为假，也不能发 quit。
+    StopGuardMenu();
+    const bool guard_stopped = StopGuardWindow();
+    const bool confirm_stopped = StopConfirmThread();
+    UnhookAll();
+    // 钩子已经撤掉后再通知宿主；这条消息只是 Python 直接调用导出时的
+    // best-effort 通知，宿主卸载状态以命名事件为准。
     if (was_installed && !g_helper_mode)
     {
         SendHostMessage(L"hkb:quit");
     }
-    StopGuardMenu();
-    StopGuardWindow();
-    const bool confirm_stopped = StopConfirmThread();
-    UnhookAll();
     CloseProtectedDeviceHandles();
     // LibTDMaster 的锁键钩子指向本 DLL 的回调；卸载前必须由这里主动解除，
     // 否则 FreeLibrary 后下一次输入事件会跳到已释放的代码。
@@ -4218,7 +4241,7 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall()
     // 清理全部结束后再通知宿主；宿主收到后才释放模块，保证 FreeLibrary
     // 触发的 DLL_PROCESS_DETACH 里没有需要等待的线程。用命名事件而不是
     // WM_COPYDATA，是因为宿主等待期间不能处理窗口消息，发消息会互相等。
-    if (was_installed && !g_helper_mode && confirm_stopped)
+    if (was_installed && !g_helper_mode && confirm_stopped && guard_stopped)
     {
         wchar_t name[80] = {};
         swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", g_current_pid);
@@ -4229,6 +4252,7 @@ extern "C" __declspec(dllexport) void JiyuGuardUninstall()
             CloseHandle(done);
         }
     }
+    return guard_stopped && confirm_stopped ? 1 : 0;
 }
 
 extern "C" __declspec(dllexport) void JiyuGuardRefresh()

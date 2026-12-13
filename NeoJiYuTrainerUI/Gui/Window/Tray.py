@@ -86,9 +86,6 @@ class TrayService:
     def quit_from_tray(self):
         """托盘菜单退出：有任务在跑时等任务结束再退出。"""
         window = self.window
-        window._first_close_dialog_open = False
-        if window.tray_icon is not None:
-            window.tray_icon.hide()
         window.quit_application()
         if window.isVisible():
             window.logs.info(

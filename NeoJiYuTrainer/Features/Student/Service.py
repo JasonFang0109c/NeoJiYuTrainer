@@ -56,7 +56,6 @@ from NeoJiYuTrainer.Features.Student.Data import (
 )
 from NeoJiYuTrainer.System.Windows.Command import run_windows_command
 from NeoJiYuTrainer.System.Windows.DriverLoader import kernel_kill
-from NeoJiYuTrainer.System.Windows.Elevation import run_elevated_helper
 from NeoJiYuTrainer.System.Windows.Ports import listening_ports
 from NeoJiYuTrainer.System.Windows.Process import (
     close_main_windows,
@@ -426,37 +425,6 @@ def _terminate(entry, report=None, allow_blast=True, allow_driver=True):
     return outcome
 
 
-def _run_student_elevated(target):
-    """通过 UAC 启动助手进程结束或启动学生端，返回助手回传的结果。
-
-    Args:
-        target: 逗号分隔的进程号，或 ``start=程序路径``。
-
-    Returns:
-        list[dict]: 助手回传的每个进程的结果。
-
-    Raises:
-        RuntimeError: 授权被取消、助手没有回传结果或结果格式不对。
-    """
-    exit_code, payload = run_elevated_helper(
-        STUDENT_HELPER_ARGUMENT,
-        [target],
-        STUDENT_RESULT_ARGUMENT,
-        "结束或启动学生端",
-        "jiyu-student-",
-        "管理员权限进程未返回结果（助手退出码 %d），可能是授权被取消、"
-        "被安全软件拦截或程序路径含中文",
-    )
-    if payload.get("error"):
-        raise RuntimeError(payload["error"])
-    results = payload.get("results")
-    if not isinstance(results, list) or not results:
-        raise RuntimeError("管理员权限进程返回的结果无效")
-    if exit_code and not any(item.get("success") for item in results):
-        raise RuntimeError("管理员权限操作失败（退出码 %d）" % exit_code)
-    return results
-
-
 def _respawned(known_pids):
     """找出结束后被守护服务重新拉起的进程，返回追加的结果项。"""
     extra = []
@@ -488,12 +456,7 @@ def kill_before_exit() -> bool:
     Returns:
         bool: 要处理的进程都已结束时为 True；没有可处理进程也算 True。
     """
-    found = find_student_processes()
-    targets = [
-        item
-        for item in found
-        if item.get("genuine") or STUDENT_PORT in item.get("ports", ())
-    ]
+    targets = operable_student_processes()
     if not targets:
         return True
     try:
@@ -536,13 +499,10 @@ def stop_student_processes(
         ValueError: 进程号不合法。
     """
     everything = find_student_processes()
+    missing_results = []
     if pids is None:
         # 只默认结束真身或占用 4705 的进程；同名冒牌进程需要 --pid 显式指定。
-        targets = [
-            item
-            for item in everything
-            if item.get("genuine") or STUDENT_PORT in item.get("ports", ())
-        ]
+        targets = operable_student_processes(everything)
         if not targets:
             raise RuntimeError("本机没有可结束的学生端真身进程")
     else:
@@ -552,12 +512,30 @@ def stop_student_processes(
                 raise ValueError("进程号必须是数字")
             wanted.append(int(str(value).strip()))
         by_pid = {item["pid"]: item for item in everything}
-        targets = [by_pid[pid] for pid in wanted if pid in by_pid]
-    if not targets:
+        targets = []
+        for pid in wanted:
+            if pid in by_pid:
+                targets.append(by_pid[pid])
+            elif is_process_alive(pid):
+                raise RuntimeError("本机没有正在运行的学生端进程")
+            else:
+                # 显式指定的进程已经退出：按已结束成功处理，与上游 Kill
+                # 对无效 PID 的语义一致。
+                missing_results.append(
+                    {
+                        "pid": pid,
+                        "code": 0,
+                        "output": "进程已退出",
+                        "success": True,
+                        "forced": False,
+                        "gone": True,
+                    }
+                )
+    if not targets and not missing_results:
         raise RuntimeError("本机没有正在运行的学生端进程")
-    if report:
+    if targets and report:
         report("正在结束 %d 个学生端进程…" % len(targets))
-    results = []
+    results = list(missing_results)
     for entry in targets:
         outcome = _terminate(entry, report, allow_blast, allow_driver)
         results.append(outcome)
@@ -573,19 +551,22 @@ def stop_student_processes(
             )
         if report:
             report("有 %d 个学生端未能结束，需要管理员权限或启用驱动" % len(pending))
-    # 以最终查询为准：进程消失就算成功，不管上面哪一步报了什么。
+    # 以最终查询为准：目标进程消失就算成功，不管上面哪一步报了什么。
     alive = {item["pid"] for item in find_student_processes()}
+    target_pids = {item["pid"] for item in targets}
     for item in results:
         item["gone"] = item["pid"] not in alive
         if item["gone"]:
             item["success"] = True
             item.setdefault("output", "已结束")
-    if alive and report:
-        report("仍有 %d 个学生端进程未被结束" % len(alive))
-    if guardian and not alive:
+    remaining = target_pids & alive
+    if remaining and report:
+        report("仍有 %d 个学生端进程未被结束" % len(remaining))
+    if guardian and not remaining:
         with suppress(OSError, RuntimeError):
             time.sleep(RESPAWN_WINDOW)
-            results.extend(_respawned({item["pid"] for item in targets}))
+            # 以操作前的完整快照为基线，本就在运行的非目标进程不算重拉。
+            results.extend(_respawned({item["pid"] for item in everything}))
     return results
 
 

@@ -18,6 +18,7 @@ int JiyuHotkeyUnregisterHost(int id);
 int JiyuHotkeyTakeMask(void);
 LPCWSTR JiyuTrainerHostPassword();
 long JiyuTrainerHostStudentPid();
+bool JiyuTrainerHostControlled();
 void JiyuTrainerStopHostWorker();
 void JiyuTrainerDestroyHost();
 typedef void(__stdcall* HostNotifyCallback)(const wchar_t* text);
@@ -114,6 +115,11 @@ int __stdcall JiyuClassroomRunning(void)
 long __stdcall JiyuClassroomStudentPid(void)
 {
     return JiyuTrainerHostStudentPid();
+}
+
+int __stdcall JiyuClassroomControlled(void)
+{
+    return JiyuTrainerHostControlled() ? 1 : 0;
 }
 
 int __stdcall JiyuClassroomKill(void)

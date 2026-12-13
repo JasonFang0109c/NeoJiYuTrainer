@@ -290,9 +290,11 @@ bool TrainerWorkerInternal::Kill(bool autoWork)
         }
         if (vkill)
         {
-            // Stop sginal
-            SendMessageToVirus(L"ss2:0");
-            return true;
+            // 状态窗不在时消息发不出去，不能就此报成功；继续走进程结束回退。
+            if (MsgCenterSendToVirus(L"ss2:0", hWndMain))
+            {
+                return true;
+            }
         }
     }
 
@@ -439,8 +441,6 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 bool TrainerWorkerInternal::RunCk()
 {
     _LastResolveWindowCount = 0;
-    _LastResoveBroadcastWindow = false;
-    _LastResoveBlackScreenWindow = false;
     _FirstBlackScreenWindow = false;
     EnumDesktopWindows(hDesktop, EnumWindowsProc, (LPARAM)this);
 
@@ -504,6 +504,10 @@ void TrainerWorkerInternal::RunResetPid()
         if (_StudentMainPid != newPid)
         {
             _StudentMainPid = newPid;
+            // 旧进程的受控标记作废；新进程注入后由 hkb:succ 重新置真。
+            _StudentMainControlled = false;
+            _VirusInstalled = false;
+            InterlockedExchange(&_injecting, 1);
 
             if (InstallVirus())
             {
@@ -519,6 +523,7 @@ void TrainerWorkerInternal::RunResetPid()
 
             UpdateState();
             UpdateStudentMainInfo(false);
+            InterlockedExchange(&_injecting, 0);
         }
     }
     else
@@ -527,6 +532,9 @@ void TrainerWorkerInternal::RunResetPid()
         if (_StudentMainPid != 0)
         {
             _StudentMainPid = 0;
+            // 进程退出时 DLL 不会发 hkb:quit，旧受控标记必须主动作废。
+            _StudentMainControlled = false;
+            _VirusInstalled = false;
 
             currentLogger->Log(L"极域主进程 StudentMain.exe 已退出", newPid);
 
@@ -549,21 +557,44 @@ bool TrainerWorkerInternal::FlushProcess()
     DWORD dwSize = 0;
     NTSTATUS status =
         NtQuerySystemInformation(SystemProcessInformation, NULL, 0, &dwSize);
-    if (status == STATUS_INFO_LENGTH_MISMATCH && dwSize > 0)
+    // 进程列表在两次查询之间可能变长，第二次仍可能返回长度不足；
+    // 留出余量并最多重试三次，避免一次瞬时变化就整轮扫描失败。
+    for (int attempt = 0; attempt < 3; ++attempt)
     {
-        current_system_process = (PSYSTEM_PROCESSES)malloc(dwSize);
-        status = NtQuerySystemInformation(SystemProcessInformation,
-                                          current_system_process, dwSize, 0);
-        if (!NT_SUCCESS(status))
+        if (status != STATUS_INFO_LENGTH_MISMATCH || dwSize == 0)
+        {
+            if (!NT_SUCCESS(status))
+            {
+                currentLogger->LogError2(L"NtQuerySystemInformation failed ! 0x%08X",
+                                         status);
+            }
+            return NT_SUCCESS(status) != FALSE;
+        }
+        const DWORD bufferSize = dwSize + 64 * 1024;
+        current_system_process = (PSYSTEM_PROCESSES)malloc(bufferSize);
+        if (current_system_process == nullptr)
+        {
+            currentLogger->LogError(L"分配进程快照缓冲区失败");
+            return false;
+        }
+        DWORD returned = 0;
+        status = NtQuerySystemInformation(
+            SystemProcessInformation, current_system_process, bufferSize, &returned);
+        if (NT_SUCCESS(status))
+        {
+            return true;
+        }
+        ClearProcess();
+        if (status != STATUS_INFO_LENGTH_MISMATCH)
         {
             currentLogger->LogError2(L"NtQuerySystemInformation failed ! 0x%08X",
                                      status);
-            ClearProcess();
             return false;
         }
+        dwSize = returned;
     }
-
-    return true;
+    currentLogger->LogError(L"NtQuerySystemInformation 连续长度不足，跳过本轮扫描");
+    return false;
 }
 void TrainerWorkerInternal::ClearProcess()
 {
@@ -747,6 +778,9 @@ bool TrainerWorkerInternal::LocateStudentMain(DWORD* outFirstPid)
         for (PSYSTEM_PROCESSES p = current_system_process; !done;
              p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset))
         {
+            // 先记录是否已到末尾：下面两处 continue 会跳过循环体尾部，
+            // 末项被过滤时 p 不会前进，不提前记录就会原地死循环。
+            done = p->NextEntryOffset == 0;
             if (p->ImageName.Length &&
                 (StrEqual(p->ImageName.Buffer, L"StudentMain.exe") ||
                  StrEqual(p->ImageName.Buffer, L"StudentMain64.exe")))
@@ -795,7 +829,6 @@ bool TrainerWorkerInternal::LocateStudentMain(DWORD* outFirstPid)
                 ClearFilterdPid();
                 return true;
             }
-            done = p->NextEntryOffset == 0;
         }
         ClearFilterdPid();
     }
@@ -806,26 +839,23 @@ bool TrainerWorkerInternal::CheckPidFilterd(DWORD pid)
     for (auto it = incorrectStudentMainPids.begin();
          it != incorrectStudentMainPids.end(); it++)
     {
-        if ((*it).pid == pid)
+        if (*it == pid)
             return true;
     }
     return false;
 }
 void TrainerWorkerInternal::AddFilterdPid(DWORD pid)
 {
-    IncorrectStudentMainFilterData data;
-    data.checked = true;
-    data.pid = pid;
-    incorrectStudentMainPids.push_back(data);
+    incorrectStudentMainPids.push_back(pid);
 }
 void TrainerWorkerInternal::ClearFilterdPid()
 {
     if (current_system_process)
     {
-        for (auto it = incorrectStudentMainPids.begin();
-             it != incorrectStudentMainPids.end(); it++)
+        auto it = incorrectStudentMainPids.begin();
+        while (it != incorrectStudentMainPids.end())
         {
-            auto pid = (*it).pid;
+            const DWORD pid = *it;
             bool founded = false;
             bool done = false;
             for (PSYSTEM_PROCESSES p = current_system_process; !done;
@@ -839,7 +869,13 @@ void TrainerWorkerInternal::ClearFilterdPid()
                 done = p->NextEntryOffset == 0;
             }
             if (!founded)
+            {
                 it = incorrectStudentMainPids.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
         }
     }
 }
@@ -992,6 +1028,36 @@ static std::wstring DirectoryOf(LPCWSTR path)
     return slash == std::wstring::npos ? std::wstring() : text.substr(0, slash);
 }
 
+// 等注入线程/注入器结束时保持消息泵工作：注入端在 DllMain 里用
+// SendMessageTimeout 发 hkb:succ，宿主不处理就会超时并与注入器互相等待。
+// 这里只让系统分发跨线程 sent 消息；本线程的 posted 消息（定时器等）
+// 不取，避免在注入中途重入。
+static DWORD WaitWithSentMessages(HANDLE handle, DWORD timeout)
+{
+    const DWORD started = GetTickCount();
+    for (;;)
+    {
+        const DWORD elapsed = GetTickCount() - started;
+        if (elapsed >= timeout)
+        {
+            return WAIT_TIMEOUT;
+        }
+        const DWORD slice = timeout - elapsed;
+        const DWORD wait = MsgWaitForMultipleObjects(
+            1, &handle, FALSE, slice < 50 ? slice : 50, QS_SENDMESSAGE);
+        if (wait == WAIT_OBJECT_0)
+        {
+            return WAIT_OBJECT_0;
+        }
+        if (wait == WAIT_FAILED)
+        {
+            return WAIT_FAILED;
+        }
+        MSG message = {};
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
+    }
+}
+
 static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
 {
     const std::wstring directory = DirectoryOf(hookerPath);
@@ -1025,7 +1091,7 @@ static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
         currentLogger->LogError2(L"32 位注入失败：启动注入器错误 %d", GetLastError());
         return false;
     }
-    const DWORD waited = WaitForSingleObject(process.hProcess, 15000);
+    const DWORD waited = WaitWithSentMessages(process.hProcess, 15000);
     DWORD exit_code = 1;
     if (waited == WAIT_OBJECT_0)
     {
@@ -1199,7 +1265,7 @@ bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
     }
 
     // 等远程 LoadLibrary 结束再看退出码，避免把“线程创建成功”当成注入成功。
-    const DWORD waitResult = WaitForSingleObject(hRemoteThread, 5000);
+    const DWORD waitResult = WaitWithSentMessages(hRemoteThread, 5000);
     DWORD exitCode = 0;
     if (waitResult == WAIT_OBJECT_0)
         GetExitCodeThread(hRemoteThread, &exitCode);
@@ -1262,12 +1328,23 @@ static HWND FindGuardWindowForProcess(DWORD pid)
     return owner == pid ? window : nullptr;
 }
 
-bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid)
+bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid, LPCWSTR moduleName)
 {
     HWND window = FindGuardWindowForProcess(pid);
     if (window == nullptr)
     {
-        // 没有状态窗说明没有需要清理的实例（或安装失败已回滚）。
+        // 状态窗可能被用户关闭，但模块和钩子仍在；只有模块确实不在时
+        // 才能按“无需卸载”直接放行，否则保留 DLL、不在加载锁下强卸。
+        if (FindRemoteModuleBase(pid, moduleName) != 0)
+        {
+            currentLogger->LogError(L"注入端状态窗缺失但模块仍加载，保留 DLL");
+            return false;
+        }
+        if (pid == _StudentMainPid)
+        {
+            _StudentMainControlled = false;
+            _VirusInstalled = false;
+        }
         return true;
     }
     const DWORD guard_thread_id = GetWindowThreadProcessId(window, nullptr);
@@ -1292,7 +1369,24 @@ bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid)
         return false;
     }
     ResetEvent(done);
-    MsgCenterSendToVirus(L"hk:ckend", hWndMain);
+    if (!MsgCenterSendToVirus(L"hk:ckend", hWndMain))
+    {
+        // 发送时状态窗已消失：确认状态窗线程已退出才按卸载成功处理。
+        const bool exited = WaitForSingleObject(guard_thread, 3000) == WAIT_OBJECT_0;
+        CloseHandle(guard_thread);
+        CloseHandle(done);
+        if (exited)
+        {
+            if (pid == _StudentMainPid)
+            {
+                _StudentMainControlled = false;
+                _VirusInstalled = false;
+            }
+            return true;
+        }
+        currentLogger->LogError(L"注入端状态窗已消失且线程未退出，保留 DLL");
+        return false;
+    }
     const DWORD waited = WaitForSingleObject(done, 12000);
     CloseHandle(done);
     if (waited != WAIT_OBJECT_0)
@@ -1314,12 +1408,18 @@ bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid)
         currentLogger->LogError(L"注入端状态窗线程未退出，保留 DLL");
         return false;
     }
+    if (pid == _StudentMainPid)
+    {
+        _StudentMainControlled = false;
+        _VirusInstalled = false;
+        UpdateState();
+    }
     return true;
 }
 
 bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 {
-    if (!RequestVirusUninstall(pid))
+    if (!RequestVirusUninstall(pid, moduleName))
     {
         return FALSE;
     }
@@ -1334,6 +1434,17 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
     NTSTATUS ntStatus = MOpenProcessNt(pid, &hProcess);
     if (!NT_SUCCESS(ntStatus))
     {
+        if (ntStatus == STATUS_INVALID_CID || ntStatus == STATUS_INVALID_HANDLE)
+        {
+            // 进程已经退出，模块随进程一起消失；与上游 Kill 的处理一致。
+            if (pid == _StudentMainPid)
+            {
+                _StudentMainPid = 0;
+                _StudentMainControlled = false;
+                _VirusInstalled = false;
+            }
+            return TRUE;
+        }
         currentLogger->LogError2(L"卸载病毒失败！打开进程失败：0x%08X", ntStatus);
         return FALSE;
     }
@@ -1396,9 +1507,15 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
     CloseHandle(hThread);
     if (dwHandle == 0)
     {
-        currentLogger->LogError2(L"卸载病毒失败：目标进程里找不到模块 %s", moduleName);
+        // 模块已经不在了（例如 Python 先释放过引用）；目标状态已满足。
+        currentLogger->Log(L"模块已不在目标进程中：%s", moduleName);
+        if (pid == _StudentMainPid)
+        {
+            _StudentMainControlled = false;
+            _VirusInstalled = false;
+        }
         CloseHandle(hProcess);
-        return FALSE;
+        return TRUE;
     }
     // 使目标进程调用FreeLibrary，卸载DLL
     pFunc = GetProcAddress(GetModuleHandle(TEXT("Kernel32")), "FreeLibrary");
@@ -1443,15 +1560,6 @@ static LPCWSTR JiyuHookerModuleName()
 bool TrainerWorkerInternal::UnLoadAllVirus()
 {
     bool unloaded = false;
-    if (_MasterHelperPid > 4)
-    {
-        if (UnInjectDll(_MasterHelperPid, JiyuHookerModuleName()))
-        {
-            unloaded = true;
-            currentLogger->Log(L"已强制卸载 MasterHelper 病毒");
-        }
-        // KillProcess(_MasterHelperPid, false);
-    }
     if (_StudentMainPid > 4)
         if (UnInjectDll(_StudentMainPid, JiyuHookerModuleName()))
         {
@@ -1668,7 +1776,6 @@ bool TrainerWorkerInternal::CheckIsTargetWindow(LPWSTR text, HWND hWnd)
     if (StrEqual(text, L"BlackScreen Window"))
     {
         b = true;
-        _LastResoveBlackScreenWindow = true;
         if (!_FirstBlackScreenWindow)
         {
             _FirstBlackScreenWindow = true;
@@ -1682,7 +1789,6 @@ bool TrainerWorkerInternal::CheckIsTargetWindow(LPWSTR text, HWND hWnd)
     else if (CheckWindowTextIsGb(text))
     {
         b = true;
-        _LastResoveBroadcastWindow = true;
         _CurrentBroadcastWnd = hWnd;
         if (_FakeBroadcastFull)
             return false;

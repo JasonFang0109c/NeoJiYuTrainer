@@ -5,6 +5,8 @@
 不再经过注入端 DLL，也不依赖课堂防护是否启用。
 """
 
+from contextlib import suppress
+
 from NeoJiYuTrainer.Features.Classroom import Native
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_ALLOW_RUN,
@@ -338,10 +340,10 @@ def guard_extend(data_dir=None):
     return extend
 
 
-def _inject_targets(data_dir=None):
+def _inject_targets(data_dir=None, student=None):
     """列出本轮要注入的进程号：学生端在前，可选的助手进程在后。"""
     targets = []
-    pid = student_pid()
+    pid = int(student or student_pid() or 0)
     if pid:
         targets.append((pid, "学生端"))
     options = advanced_options(data_dir)
@@ -378,6 +380,9 @@ def start_guard(flags, data_dir=None):
     masked = int(flags) & guard.GUARD_ALL
     extend = guard_extend(data_dir)
     mode = advanced_options(data_dir).get("inject_mode")
+    # 目标列表不依赖注入结果，先算好；枚举失败时还没有任何会话，不会
+    # 出现“界面报失败、学生端里却已经装了防护”的泄漏状态。
+    targets = _inject_targets(data_dir, student=pid)
     session = guard.GuardSession(pid, str(_guard_dll(pid)), mode)
     try:
         session.start(masked, extend)
@@ -389,18 +394,24 @@ def start_guard(flags, data_dir=None):
         ) from error
     sessions = [session]
     skipped = []
-    for target_pid, label in _inject_targets(data_dir):
-        if target_pid == pid:
-            continue
-        try:
-            extra = guard.GuardSession(
-                target_pid, str(_guard_dll(target_pid)), mode, role="helper"
-            )
-            extra.start(masked, extend)
-        except Exception as error:
-            skipped.append("%s（进程 %d）：%s" % (label, target_pid, error))
-            continue
-        sessions.append(extra)
+    try:
+        for target_pid, label in targets:
+            if target_pid == pid:
+                continue
+            try:
+                extra = guard.GuardSession(
+                    target_pid, str(_guard_dll(target_pid)), mode, role="helper"
+                )
+                extra.start(masked, extend)
+            except Exception as error:
+                skipped.append("%s（进程 %d）：%s" % (label, target_pid, error))
+                continue
+            sessions.append(extra)
+    except BaseException:
+        for item in sessions:
+            with suppress(Exception):
+                item.stop()
+        raise
     return {
         "pid": pid,
         "flags": masked,

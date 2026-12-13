@@ -36,6 +36,8 @@ __declspec(dllexport) int __stdcall JiyuClassroomReloadSettings(void);
 __declspec(dllexport) int __stdcall JiyuClassroomStop(void);
 __declspec(dllexport) int __stdcall JiyuClassroomRunning(void);
 __declspec(dllexport) long __stdcall JiyuClassroomStudentPid(void);
+// 对应上游 currentControlled：宿主是否已经控制学生端（注入端回报成功）。
+__declspec(dllexport) int __stdcall JiyuClassroomControlled(void);
 __declspec(dllexport) int __stdcall JiyuClassroomKill(void);
 __declspec(dllexport) int __stdcall JiyuClassroomRerun(void);
 // 对应上游 SwitchFakeFull：翻转假全屏，返回翻转后的状态。

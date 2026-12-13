@@ -2,8 +2,6 @@
 
 from functools import partial
 
-from PySide6.QtCore import QTimer
-
 import NeoJiYuTrainer.Features.Student.Service as student_service
 from NeoJiYuTrainer.Features.Student.Data import STUDENT_PORT
 from NeoJiYuTrainer.System.Windows.DriverLoader import driver_ready
@@ -21,8 +19,9 @@ class StudentService:
         """刷新学生端状态。
 
         Args:
-            purpose: 默认 ``poll`` 静默轮询；``toggle`` / ``stop`` / ``start``
-                表示动作前的状态确认。页面不再提供手动刷新入口。
+            purpose: 默认 ``poll`` 静默轮询；``toggle`` 表示启停前的状态确认；
+                ``debug`` 由调试命令触发，强制刷新页面快照。页面不再提供
+                手动刷新入口。
         """
         self.window._probe_student_processes(purpose)
 
@@ -43,9 +42,18 @@ class StudentService:
         if window._quit_requested:
             return
         if window._student_probe_thread is not None:
-            # 轮询可以丢弃，手动操作要排队，否则点了没反应。
-            if purpose != "poll":
-                window._student_probe_queued = purpose
+            # 轮询和同目的请求可以丢弃（在途结果会做同样的事）；动作请求
+            # 排队，但调试刷新不能覆盖尚未执行的动作。
+            running = getattr(window._student_probe_thread, "purpose", None)
+            if purpose == "poll" or purpose == running:
+                return
+            if purpose == "debug" and window._student_probe_queued in (
+                "toggle",
+                "stop",
+                "start",
+            ):
+                return
+            window._student_probe_queued = purpose
             return
         thread = ProbeWorker(
             student_service.student_status,
@@ -56,19 +64,29 @@ class StudentService:
         thread.failed.connect(partial(window._student_processes_failed, purpose))
         thread.finished.connect(window._student_probe_finished)
         thread.finished.connect(thread.deleteLater)
+        thread.purpose = purpose
         window._student_probe_thread = thread
         thread.start()
+        # Qt 在线程创建失败时只打印警告，不会发 finished；不清理引用会让
+        # 后续轮询全部被丢弃，退出流程也会一直等一个不会到来的信号。
+        if not (thread.isRunning() or thread.isFinished()):
+            window._student_probe_thread = None
+            window._student_probe_queued = None
+            thread.deleteLater()
+            details = "QThread::start 未能创建线程"
+            if purpose == "poll":
+                window.logs.debug("课堂助手", "启动学生端查询线程失败", details)
+            else:
+                window.pages["studentproc"].set_busy(False)
+                window.logs.error("课堂助手", "启动学生端查询线程失败", details)
+                if not window._quit_requested:
+                    window._notify("查询学生端状态失败", "后台线程创建失败", "错误")
+            return
 
     def _student_probe_finished(self):
-        """查询结束后释放引用；退出时丢弃排队请求并继续关闭窗口。"""
+        """查询结束后释放引用，并按排队情况继续下一次查询或任务。"""
         window = self.window
         window._student_probe_thread = None
-        if window._exit_probe_pending:
-            # 退出前的补探测结束，重新走关闭流程；丢掉落后的轮询/动作请求。
-            window._exit_probe_pending = False
-            window._student_probe_queued = None
-            QTimer.singleShot(0, window.close)
-            return
         purpose, window._student_probe_queued = window._student_probe_queued, None
         if window._quit_requested:
             window._task_dispatch_timer.start(0)
@@ -128,17 +146,18 @@ class StudentService:
         page.set_snapshot(snapshot)
         self._snapshot_signature = signature
         if purpose == "toggle":
+            if window.thread is not None:
+                window.logs.info(
+                    "课堂助手",
+                    "已有任务在运行，本次启停未执行",
+                    "任务：%s" % (window.active_kind or "无"),
+                )
+                return
             if processes:
                 self._stop(snapshot)
             else:
                 self._start()
             return
-        if purpose in ("stop", "start"):
-            # 动作前的确认查询：以最新状态为准，页面上的列表可能已经过期。
-            if purpose == "stop":
-                self._stop(snapshot)
-            else:
-                self._start()
 
     def _student_processes_failed(self, purpose, message, details):
         """查询失败：恢复按钮并记录堆栈，退出过程与轮询不弹提示。"""
@@ -159,6 +178,7 @@ class StudentService:
         window = self.window
         if not window._claim_task("课堂助手", "启停学生端"):
             return
+        window.pages["studentproc"].set_busy(True)
         window._probe_student_processes("toggle")
 
     def _start(self):
@@ -336,10 +356,17 @@ class StudentService:
             bool: 所有发现的进程都已结束时为 True。
         """
         try:
-            return bool(student_service.kill_before_exit())
+            success = bool(student_service.kill_before_exit())
         except Exception as error:
             self.window.logs.error("课堂助手", "退出前结束学生端失败", str(error))
             return False
+        if not success:
+            self.window.logs.warning(
+                "课堂助手",
+                "退出前结束学生端失败",
+                "学生端可能仍在运行，需要管理员权限或启用驱动",
+            )
+        return success
 
     def copy_student_port(self):
         """把当前学生端 UDP 端口复制到剪贴板。"""

@@ -1134,11 +1134,8 @@ class GuiTests(unittest.TestCase):
 
     def test_stop_of_empty_snapshot_warns(self):
         page = self.window.pages["studentproc"]
-        with (
-            patch.object(self.window, "_begin_task") as begin_task,
-            patch.object(self.window, "thread", None),
-        ):
-            self.window._student_processes_ready("stop", {"processes": []})
+        with patch.object(self.window, "_begin_task") as begin_task:
+            self.window._student_service._stop({"processes": []})
         begin_task.assert_not_called()
         self.notify.assert_called_once()
         self.assertIn("没有可结束", self.notify.call_args.args[0])
@@ -3167,6 +3164,12 @@ class GuiTests(unittest.TestCase):
         apply_guard.assert_called_once_with(classroom_data.DEFAULT_GUARD_FLAGS)
         self.assertFalse(self.window._auto_guard_timer.isActive())
 
+    def test_student_probe_finished_does_not_depend_on_removed_exit_probe_state(self):
+        self.window._student_probe_thread = None
+        self.window._student_probe_queued = None
+        self.window._quit_requested = False
+        self.window._student_service._student_probe_finished()
+
     def test_auto_guard_switch_off_stops_the_timer(self):
         settings_page = self.window.pages["settings"]
         self.window._start_auto_guard()
@@ -3273,7 +3276,7 @@ class GuiTests(unittest.TestCase):
         self.window.close_behavior = settings_data.CLOSE_BEHAVIOR_TRAY
         with patch.object(self.window.pages["shell"], "stop_listen") as stop:
             self.window.close()
-            # 关闭前会先异步探测学生端，探测结束后才真正走退出流程。
+            # 关闭可能因后台线程延后，等退出真正完成。
             self.wait_for(lambda: self.window._quit_finished)
         stop.assert_called_once_with()
         self.assertTrue(self.window._quit_finished)
@@ -3412,6 +3415,27 @@ class GuiTests(unittest.TestCase):
             window._quit_requested = True
             window.close()
             window.deleteLater()
+
+    def test_cancel_student_exit_restores_window_and_quit_state(self):
+        self.window.close_behavior = settings_data.CLOSE_BEHAVIOR_TRAY
+        self.window.enable_tray = True
+        tray = TestTrayIcon(self.window)
+        self.window.tray_icon = tray
+        self.window.hide()
+        with (
+            patch.object(self.window, "_student_controlled", return_value=True),
+            patch.object(
+                self.window, "_ask_student_exit_choice", return_value="cancel"
+            ),
+        ):
+            self.window.quit_from_tray()
+        # 用例直接 patch 了询问函数，需自行复位重入标记，避免清理被挡住。
+        self.window._first_close_dialog_open = False
+        self.assertFalse(self.window._quit_requested)
+        self.assertTrue(self.window.isVisible())
+        self.assertEqual(tray.hideCount, 0)
+        self.window._studentproc_timer.stop()
+        self.window.hide()
 
     def test_tray_menu_shows_window_and_quits(self):
         window = gui.MainWindow(
