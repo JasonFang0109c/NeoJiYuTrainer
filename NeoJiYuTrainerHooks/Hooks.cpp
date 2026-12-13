@@ -1536,16 +1536,6 @@ namespace
         InterlockedExchange(&g_heartbeat->counter, static_cast<LONG>(counter));
     }
 
-    // Python 在心跳区 reserved 写 1 表示已判定失联；0 表示正常。
-    bool HeartbeatMarkedLost()
-    {
-        if (g_heartbeat == nullptr)
-        {
-            return false;
-        }
-        return g_heartbeat->reserved == JIYU_GUARD_HEARTBEAT_LOST;
-    }
-
     // 状态窗里的注入端日志：上游 IDD_MSGCT 的列表，这里用只读多行 EDIT 代替。
     // 同一条记录同时追加到 数据目录\Log\Guard-<pid>.log：
     // 学生端没有桌面、状态窗起不来时，仍能在事后查到防护做了什么。
@@ -2297,13 +2287,6 @@ namespace
                                      ? (fake_full ? kGuardLightGreen : kGuardLightRed)
                                      : kGuardLightGrey);
                 SetGuardLight(2, fake_full ? kGuardLightGreen : kGuardLightGrey);
-                // 失联自检：Python 判定主程序失联后把心跳区 reserved 写成 1，
-                // forceKill 位有效时本地自杀。拉起主程序 -r2 由 Python 完成。
-                if (HeartbeatMarkedLost() &&
-                    HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL))
-                {
-                    BoomProcess();
-                }
                 return 0;
             }
             if (wparam == kGuardTimerLightDelay)
