@@ -40,6 +40,8 @@ class DriverArtifactTests(unittest.TestCase):
         self.assertIn("0x8664", verify_text)
         self.assertIn("Get-AuthenticodeSignature", verify_text)
         self.assertIn("Get-FileHash", verify_text)
+        # CI 没有导入测试证书时签名状态是 UnknownError，校验脚本要按测试证书放行。
+        self.assertIn("UnknownError", verify_text)
 
     def test_driver_build_updates_manifest(self):
         build_text = DRIVER_BUILD_SCRIPT.read_text(encoding="utf-8")
