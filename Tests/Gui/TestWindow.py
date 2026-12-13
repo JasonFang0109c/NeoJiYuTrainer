@@ -3276,7 +3276,7 @@ class GuiTests(unittest.TestCase):
         self.window.close_behavior = settings_data.CLOSE_BEHAVIOR_TRAY
         with patch.object(self.window.pages["shell"], "stop_listen") as stop:
             self.window.close()
-            # 关闭前会先异步探测学生端，探测结束后才真正走退出流程。
+            # 关闭可能因后台线程延后，等退出真正完成。
             self.wait_for(lambda: self.window._quit_finished)
         stop.assert_called_once_with()
         self.assertTrue(self.window._quit_finished)
