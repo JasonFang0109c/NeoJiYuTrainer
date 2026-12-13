@@ -182,6 +182,7 @@ NeoJiYuTrainer/
 |   `-- NeoJiYuTrainer.spec         # PyInstaller 配置
 |-- Scripts/
 |   |-- RunGui.ps1                 # 使用虚拟环境启动 GUI
+|   |-- TestDriver.py              # 测试签名环境下的真实内核驱动冒烟
 |   `-- TestLocalIp.py            # 本机 IPv4 报文收发自测
 |-- Tests/
 |   |-- Fixtures/Offline.py         # 离线网络替身与共用 fixture
@@ -251,7 +252,7 @@ NeoJiYuTrainer/
 - `.github/workflows/Build.yml` 为可复用打包流程；`NightlyBuild.yml` 在推送 `main` 且涉及核心包、界面项目、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件时构建；`Release.yml` 仍仅手动触发，详见[版本规范](Versioning.md)。
 - `Tests/Unit/` 检查报文、业务与配置单元;`Tests/Integration/` 检查入口和跨模块协作,其中 `TestLayout.py` 检查底层依赖方向、显式导入、核心包除 `Start/` 外不出现 Qt 与界面项目导入,并确认业务模块能在没有 Qt 的环境里导入;`Tests/Gui/` 检查窗口与页面,`Tests/Pack/` 检查版本、工作流与打包布局。公共离线替身集中在 `Tests/Fixtures/Offline.py`,测试不执行真实目标发送或网络配置变更。
 - 全量发现使用 `python -B -m unittest discover -s Tests -t .`，保证按 `Tests` 包导入；单个模块使用完整包名，例如 `python -B -m unittest Tests.Gui.TestWindow -v`。截图工具为 `python -B -m Tests.Gui.VerifyGui --screenshot <截图路径>`。
-- `Scripts/` 保留虚拟环境启动与本机自测入口；`TestLocalIp.py` 是真实本机报文收发自测，与离线测试套件分开。
+- `Scripts/` 保留虚拟环境启动与本机自测入口；`TestLocalIp.py` 是真实本机报文收发自测，`TestDriver.py` 是测试签名隔离机上的真实内核驱动冒烟，二者都与离线测试套件分开。
 
 ## 新增功能
 

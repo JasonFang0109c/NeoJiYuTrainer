@@ -5,3 +5,4 @@
 
 NTSTATUS JiyuGuardMonitorInit(VOID);
 VOID JiyuGuardMonitorUninit(VOID);
+BOOLEAN JiyuGuardMonitorActive(VOID);

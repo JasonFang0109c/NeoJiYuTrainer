@@ -16,7 +16,9 @@ typedef struct _JIYU_GUARD_PROTECT_ENTRY
 
 typedef struct _JIYU_GUARD_PROTECT_STATE
 {
-    KSPIN_LOCK Lock;
+    // Ob 回调在 PASSIVE_LEVEL 运行；读写锁让大量并发的无关句柄操作可以并行
+    // 查询，只有登记/移除保护时独占。
+    EX_PUSH_LOCK Lock;
     JIYU_GUARD_PROTECT_ENTRY Entries[JIYU_GUARD_MAX_PIDS];
     ULONG Count;
     BOOLEAN CallbackActive;
@@ -110,6 +112,93 @@ static OB_PREOP_CALLBACK_STATUS JiyuGuardThreadPreOperation(
     return OB_PREOP_SUCCESS;
 }
 
+// 保护表满时清除已经退出或 PID 已被复用的表项，避免进程通知注册失败后
+// 旧 PID 永久占满 64 个槽位。只在 Add 的满表路径调用。
+static VOID JiyuGuardProtectPrune(VOID)
+{
+    ULONG index = 0;
+
+    for (;;)
+    {
+        JIYU_GUARD_PROTECT_ENTRY entry;
+        PEPROCESS process = NULL;
+        BOOLEAN dead = TRUE;
+        ULONG i;
+
+        ExAcquirePushLockShared(&g_JiyuGuardProtect.Lock);
+        if (index >= g_JiyuGuardProtect.Count)
+        {
+            ExReleasePushLockShared(&g_JiyuGuardProtect.Lock);
+            break;
+        }
+        entry = g_JiyuGuardProtect.Entries[index];
+        ExReleasePushLockShared(&g_JiyuGuardProtect.Lock);
+
+        if (NT_SUCCESS(
+                PsLookupProcessByProcessId(ULongToHandle(entry.ProcessId), &process)))
+        {
+            dead = PsGetProcessCreateTimeQuadPart(process) != entry.CreateTime;
+            ObDereferenceObject(process);
+        }
+
+        if (!dead)
+        {
+            ++index;
+            continue;
+        }
+
+        ExAcquirePushLockExclusive(&g_JiyuGuardProtect.Lock);
+        for (i = 0; i < g_JiyuGuardProtect.Count; ++i)
+        {
+            if (g_JiyuGuardProtect.Entries[i].ProcessId == entry.ProcessId &&
+                g_JiyuGuardProtect.Entries[i].CreateTime == entry.CreateTime)
+            {
+                g_JiyuGuardProtect.Entries[i] =
+                    g_JiyuGuardProtect.Entries[g_JiyuGuardProtect.Count - 1];
+                --g_JiyuGuardProtect.Count;
+                break;
+            }
+        }
+        ExReleasePushLockExclusive(&g_JiyuGuardProtect.Lock);
+        // 不递增 index：交换过来的表项还要继续检查。
+    }
+}
+
+static NTSTATUS JiyuGuardProtectAddInternal(_In_ ULONG ProcessId,
+                                            _In_ LONGLONG CreateTime,
+                                            _In_ BOOLEAN AllowPrune)
+{
+    ULONG index;
+
+    ExAcquirePushLockExclusive(&g_JiyuGuardProtect.Lock);
+    for (index = 0; index < g_JiyuGuardProtect.Count; ++index)
+    {
+        if (g_JiyuGuardProtect.Entries[index].ProcessId == ProcessId)
+        {
+            // 同一 PID 但创建时间不同说明发生了 PID 复用，直接刷新表项。
+            g_JiyuGuardProtect.Entries[index].CreateTime = CreateTime;
+            ExReleasePushLockExclusive(&g_JiyuGuardProtect.Lock);
+            return STATUS_SUCCESS;
+        }
+    }
+    if (g_JiyuGuardProtect.Count >= JIYU_GUARD_MAX_PIDS)
+    {
+        ExReleasePushLockExclusive(&g_JiyuGuardProtect.Lock);
+        if (!AllowPrune)
+        {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        JiyuGuardProtectPrune();
+        return JiyuGuardProtectAddInternal(ProcessId, CreateTime, FALSE);
+    }
+
+    g_JiyuGuardProtect.Entries[g_JiyuGuardProtect.Count].ProcessId = ProcessId;
+    g_JiyuGuardProtect.Entries[g_JiyuGuardProtect.Count].CreateTime = CreateTime;
+    ++g_JiyuGuardProtect.Count;
+    ExReleasePushLockExclusive(&g_JiyuGuardProtect.Lock);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 JiyuGuardProtectInit(VOID)
 {
@@ -118,7 +207,7 @@ JiyuGuardProtectInit(VOID)
     UNICODE_STRING altitude;
     NTSTATUS status;
 
-    KeInitializeSpinLock(&g_JiyuGuardProtect.Lock);
+    ExInitializePushLock(&g_JiyuGuardProtect.Lock);
     g_JiyuGuardProtect.Count = 0;
     g_JiyuGuardProtect.CallbackActive = FALSE;
 
@@ -152,18 +241,16 @@ JiyuGuardProtectInit(VOID)
 
 VOID JiyuGuardProtectUninit(VOID)
 {
-    KIRQL irql;
-
     if (g_JiyuGuardRegistration != NULL)
     {
         ObUnRegisterCallbacks(g_JiyuGuardRegistration);
         g_JiyuGuardRegistration = NULL;
     }
 
-    KeAcquireSpinLock(&g_JiyuGuardProtect.Lock, &irql);
+    ExAcquirePushLockExclusive(&g_JiyuGuardProtect.Lock);
     g_JiyuGuardProtect.CallbackActive = FALSE;
     g_JiyuGuardProtect.Count = 0;
-    KeReleaseSpinLock(&g_JiyuGuardProtect.Lock, irql);
+    ExReleasePushLockExclusive(&g_JiyuGuardProtect.Lock);
 }
 
 // 按“PID + 创建时间”判断对象是否为受保护进程。Ob 回调持有的是对象指针，
@@ -175,7 +262,6 @@ JiyuGuardIsProtected(_In_ PEPROCESS Process)
     LONGLONG create_time;
     ULONG index;
     BOOLEAN found = FALSE;
-    KIRQL irql;
 
     if (Process == NULL)
     {
@@ -188,7 +274,7 @@ JiyuGuardIsProtected(_In_ PEPROCESS Process)
     }
     create_time = PsGetProcessCreateTimeQuadPart(Process);
 
-    KeAcquireSpinLock(&g_JiyuGuardProtect.Lock, &irql);
+    ExAcquirePushLockShared(&g_JiyuGuardProtect.Lock);
     for (index = 0; index < g_JiyuGuardProtect.Count; ++index)
     {
         if (g_JiyuGuardProtect.Entries[index].ProcessId == process_id &&
@@ -198,7 +284,7 @@ JiyuGuardIsProtected(_In_ PEPROCESS Process)
             break;
         }
     }
-    KeReleaseSpinLock(&g_JiyuGuardProtect.Lock, irql);
+    ExReleasePushLockShared(&g_JiyuGuardProtect.Lock);
     return found;
 }
 
@@ -208,9 +294,6 @@ JiyuGuardProtectAdd(_In_ ULONG ProcessId)
     PEPROCESS process = NULL;
     LONGLONG create_time;
     NTSTATUS status;
-    ULONG index;
-    KIRQL irql;
-    BOOLEAN exists = FALSE;
 
     if (ProcessId == 0)
     {
@@ -231,37 +314,13 @@ JiyuGuardProtectAdd(_In_ ULONG ProcessId)
     create_time = PsGetProcessCreateTimeQuadPart(process);
     ObDereferenceObject(process);
 
-    KeAcquireSpinLock(&g_JiyuGuardProtect.Lock, &irql);
-    for (index = 0; index < g_JiyuGuardProtect.Count; ++index)
-    {
-        if (g_JiyuGuardProtect.Entries[index].ProcessId == ProcessId)
-        {
-            // 同一 PID 但创建时间不同说明发生了 PID 复用，直接刷新表项。
-            g_JiyuGuardProtect.Entries[index].CreateTime = create_time;
-            exists = TRUE;
-            break;
-        }
-    }
-    if (!exists)
-    {
-        if (g_JiyuGuardProtect.Count >= JIYU_GUARD_MAX_PIDS)
-        {
-            KeReleaseSpinLock(&g_JiyuGuardProtect.Lock, irql);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-        g_JiyuGuardProtect.Entries[g_JiyuGuardProtect.Count].ProcessId = ProcessId;
-        g_JiyuGuardProtect.Entries[g_JiyuGuardProtect.Count].CreateTime = create_time;
-        ++g_JiyuGuardProtect.Count;
-    }
-    KeReleaseSpinLock(&g_JiyuGuardProtect.Lock, irql);
-    return STATUS_SUCCESS;
+    return JiyuGuardProtectAddInternal(ProcessId, create_time, TRUE);
 }
 
 NTSTATUS
 JiyuGuardProtectRemove(_In_ ULONG ProcessId)
 {
     ULONG index;
-    KIRQL irql;
     NTSTATUS status = STATUS_NOT_FOUND;
 
     if (ProcessId == 0)
@@ -269,7 +328,7 @@ JiyuGuardProtectRemove(_In_ ULONG ProcessId)
         return STATUS_INVALID_PARAMETER;
     }
 
-    KeAcquireSpinLock(&g_JiyuGuardProtect.Lock, &irql);
+    ExAcquirePushLockExclusive(&g_JiyuGuardProtect.Lock);
     for (index = 0; index < g_JiyuGuardProtect.Count; ++index)
     {
         if (g_JiyuGuardProtect.Entries[index].ProcessId == ProcessId)
@@ -281,7 +340,7 @@ JiyuGuardProtectRemove(_In_ ULONG ProcessId)
             break;
         }
     }
-    KeReleaseSpinLock(&g_JiyuGuardProtect.Lock, irql);
+    ExReleasePushLockExclusive(&g_JiyuGuardProtect.Lock);
     return status;
 }
 
@@ -291,7 +350,6 @@ BOOLEAN
 JiyuGuardProtectRemoveExact(_In_ ULONG ProcessId, _In_ LONGLONG CreateTime)
 {
     ULONG index;
-    KIRQL irql;
     BOOLEAN removed = FALSE;
 
     if (ProcessId == 0)
@@ -299,7 +357,7 @@ JiyuGuardProtectRemoveExact(_In_ ULONG ProcessId, _In_ LONGLONG CreateTime)
         return FALSE;
     }
 
-    KeAcquireSpinLock(&g_JiyuGuardProtect.Lock, &irql);
+    ExAcquirePushLockExclusive(&g_JiyuGuardProtect.Lock);
     for (index = 0; index < g_JiyuGuardProtect.Count; ++index)
     {
         if (g_JiyuGuardProtect.Entries[index].ProcessId == ProcessId &&
@@ -312,7 +370,7 @@ JiyuGuardProtectRemoveExact(_In_ ULONG ProcessId, _In_ LONGLONG CreateTime)
             break;
         }
     }
-    KeReleaseSpinLock(&g_JiyuGuardProtect.Lock, irql);
+    ExReleasePushLockExclusive(&g_JiyuGuardProtect.Lock);
     return removed;
 }
 
@@ -320,16 +378,20 @@ ULONG
 JiyuGuardProtectedCount(VOID)
 {
     ULONG count;
-    KIRQL irql;
 
-    KeAcquireSpinLock(&g_JiyuGuardProtect.Lock, &irql);
+    ExAcquirePushLockShared(&g_JiyuGuardProtect.Lock);
     count = g_JiyuGuardProtect.Count;
-    KeReleaseSpinLock(&g_JiyuGuardProtect.Lock, irql);
+    ExReleasePushLockShared(&g_JiyuGuardProtect.Lock);
     return count;
 }
 
 BOOLEAN
 JiyuGuardCallbackActive(VOID)
 {
-    return g_JiyuGuardProtect.CallbackActive;
+    BOOLEAN active;
+
+    ExAcquirePushLockShared(&g_JiyuGuardProtect.Lock);
+    active = g_JiyuGuardProtect.CallbackActive;
+    ExReleasePushLockShared(&g_JiyuGuardProtect.Lock);
+    return active;
 }

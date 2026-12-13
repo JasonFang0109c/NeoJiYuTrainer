@@ -47,3 +47,9 @@ VOID JiyuGuardMonitorUninit(VOID)
     PsSetCreateProcessNotifyRoutineEx(JiyuGuardProcessNotify, TRUE);
     g_monitor_active = FALSE;
 }
+
+BOOLEAN
+JiyuGuardMonitorActive(VOID)
+{
+    return g_monitor_active;
+}

@@ -14,6 +14,7 @@
 #define JIYU_GUARD_DEVICE_NAME L"\\Device\\JiyuGuard"
 #define JIYU_GUARD_SYMLINK_NAME L"\\??\\JiyuGuard"
 #define JIYU_GUARD_DRIVER_VERSION 2u
+#define JIYU_GUARD_STATUS_MONITOR_ACTIVE 0x1u
 
 #define IOCTL_JIYU_GUARD_PROTECT \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -46,6 +47,6 @@ typedef struct _JIYU_GUARD_STATUS
     unsigned int version;         /**< 驱动协议版本。 */
     unsigned int protected_count; /**< 当前受保护的进程数。 */
     unsigned int callback_active; /**< 回调保护是否生效。 */
-    unsigned int reserved;        /**< 保留，必须为 0。 */
+    unsigned int flags; /**< 状态标志：bit0 表示进程退出清理回调已生效。 */
 } JIYU_GUARD_STATUS;
 #pragma pack(pop)

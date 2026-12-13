@@ -11,6 +11,14 @@
 
 JIYU_PSP_TERMINATE_THREAD g_JiyuGuardTerminateThread = NULL;
 
+// 该 WDK 头没有声明 ZwGetNextThread，但 19041+ 的 ntoskrnl 导出它；
+// 用它按进程线程链枚举，避免按线程号盲扫漏掉高 CID 线程。
+NTKERNELAPI NTSTATUS ZwGetNextThread(_In_ HANDLE ProcessHandle,
+                                     _In_opt_ HANDLE ThreadHandle,
+                                     _In_ ACCESS_MASK DesiredAccess,
+                                     _In_ ULONG HandleAttributes, _In_ ULONG Flags,
+                                     _Out_ PHANDLE NewThreadHandle);
+
 static PVOID g_JiyuGuardKernelBase = NULL;
 static ULONG g_JiyuGuardKernelSize = 0;
 
@@ -263,10 +271,83 @@ static ULONG JiyuGuardTerminateThreadRange(_In_ PEPROCESS Process, _In_ ULONG St
     return count;
 }
 
+// 按进程线程链枚举并终止：ZwGetNextThread 的游标线程必须保持存活，因此每次
+// 先取到下一个线程，再终止上一轮作为游标的线程。句柄和对象在同一轮内释放，
+// 不会随线程数增长而累积。
+static ULONG JiyuGuardTerminateThreadsByHandle(_In_ PEPROCESS Process,
+                                               _In_ ULONG ExitCode,
+                                               _Out_ PBOOLEAN Complete)
+{
+    HANDLE process_handle = NULL;
+    HANDLE cursor = NULL;
+    HANDLE previous_handle = NULL;
+    PETHREAD previous_thread = NULL;
+    ULONG count = 0;
+    NTSTATUS status;
+
+    *Complete = FALSE;
+
+    status = ObOpenObjectByPointer(Process, OBJ_KERNEL_HANDLE, NULL,
+                                   PROCESS_QUERY_INFORMATION, *PsProcessType,
+                                   KernelMode, &process_handle);
+    if (!NT_SUCCESS(status))
+    {
+        return 0;
+    }
+
+    for (;;)
+    {
+        HANDLE next_handle = NULL;
+        PETHREAD next_thread = NULL;
+
+        status =
+            ZwGetNextThread(process_handle, cursor, THREAD_QUERY_LIMITED_INFORMATION,
+                            OBJ_KERNEL_HANDLE, 0, &next_handle);
+
+        // 上一轮的线程已经作为游标完成使命；先终止再关闭它的句柄。
+        if (previous_thread != NULL)
+        {
+            if (NT_SUCCESS(JiyuGuardTerminateOneThread(previous_thread, ExitCode)))
+            {
+                ++count;
+            }
+            ObDereferenceObject(previous_thread);
+            previous_thread = NULL;
+        }
+        if (previous_handle != NULL)
+        {
+            ZwClose(previous_handle);
+            previous_handle = NULL;
+        }
+        cursor = NULL;
+
+        if (!NT_SUCCESS(status))
+        {
+            *Complete = (status == STATUS_NO_MORE_ENTRIES);
+            break;
+        }
+        if (!NT_SUCCESS(ObReferenceObjectByHandle(
+                next_handle, THREAD_QUERY_LIMITED_INFORMATION, *PsThreadType,
+                KernelMode, (PVOID*)&next_thread, NULL)))
+        {
+            // 打不开对象的线程无法终止；结束枚举，让调用方回退到线程号扫描。
+            ZwClose(next_handle);
+            break;
+        }
+        cursor = next_handle;
+        previous_handle = next_handle;
+        previous_thread = next_thread;
+    }
+
+    ZwClose(process_handle);
+    return count;
+}
+
 NTSTATUS
 JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode)
 {
     ULONG count;
+    BOOLEAN complete;
     BOOLEAN suspended;
 
     if (Process == NULL)
@@ -286,10 +367,12 @@ JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode)
     // 只有挂起成功才恢复，避免把外部调试器/工具已有的挂起计数减掉。
     suspended = NT_SUCCESS(PsSuspendProcess(Process));
 
-    count = JiyuGuardTerminateThreadRange(Process, 8, 0x10000, ExitCode);
-    if (count == 0)
+    count = JiyuGuardTerminateThreadsByHandle(Process, ExitCode, &complete);
+    if (!complete)
     {
-        count = JiyuGuardTerminateThreadRange(Process, 0x10000, 0x100000, ExitCode);
+        // 线程链枚举不可用（受保护目标或旧系统）：回退到线程号探测。
+        count += JiyuGuardTerminateThreadRange(Process, 8, 0x10000, ExitCode);
+        count += JiyuGuardTerminateThreadRange(Process, 0x10000, 0x100000, ExitCode);
     }
 
     if (suspended)

@@ -519,8 +519,12 @@ class MainWindow(FluentWindow):
                 self._driver_session = session
                 status = session.status()
                 self.pages["settings"].set_driver_status(
-                    "已启用，保护 %d 个进程，回调=%s"
-                    % (status.protected_count, status.callback_active),
+                    "已启用，保护 %d 个进程，回调=%s，清理=%s"
+                    % (
+                        status.protected_count,
+                        status.callback_active,
+                        status.monitor_active,
+                    ),
                     True,
                 )
             elif action == "stop":

@@ -16,8 +16,8 @@ NTKERNELAPI NTSTATUS ZwQueryInformationProcess(
     _Out_opt_ PULONG ReturnLength);
 
 // 关键进程（csrss/wininit/services 等）被结束时内核会直接 bugcheck；
-// 强杀前用 ProcessBreakOnTermination 查询并拒绝，避免一个误输入的 PID
-// 把系统带蓝屏。查询失败时按非关键处理，保持强杀可用性。
+// 强杀前用 ProcessBreakOnTermination 查询并拒绝。查询被拒绝时按关键处理
+// （保守失败关闭），其它查询失败按非关键处理，保持强杀可用性。
 static BOOLEAN JiyuGuardIsCriticalProcess(_In_ PEPROCESS Process)
 {
     HANDLE handle = NULL;
@@ -29,14 +29,16 @@ static BOOLEAN JiyuGuardIsCriticalProcess(_In_ PEPROCESS Process)
                                    KernelMode, &handle);
     if (!NT_SUCCESS(status))
     {
-        return FALSE;
+        DbgPrint("JiyuGuard: critical query open failed 0x%08X\n", status);
+        return status == STATUS_ACCESS_DENIED;
     }
     status = ZwQueryInformationProcess(handle, ProcessBreakOnTermination, &critical,
                                        sizeof(critical), NULL);
     ZwClose(handle);
     if (!NT_SUCCESS(status))
     {
-        return FALSE;
+        DbgPrint("JiyuGuard: critical query failed 0x%08X\n", status);
+        return status == STATUS_ACCESS_DENIED;
     }
     return critical != 0;
 }
@@ -211,7 +213,8 @@ static NTSTATUS JiyuGuardDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ PI
             driver_status->version = JIYU_GUARD_DRIVER_VERSION;
             driver_status->protected_count = JiyuGuardProtectedCount();
             driver_status->callback_active = JiyuGuardCallbackActive() ? 1u : 0u;
-            driver_status->reserved = 0;
+            driver_status->flags =
+                JiyuGuardMonitorActive() ? JIYU_GUARD_STATUS_MONITOR_ACTIVE : 0u;
             bytes = sizeof(JIYU_GUARD_STATUS);
         }
         break;

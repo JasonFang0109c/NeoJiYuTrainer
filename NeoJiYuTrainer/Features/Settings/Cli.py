@@ -303,8 +303,12 @@ def _run_driver(arguments):
             status = session.status()
             session.close()
             print(
-                "已启用驱动：保护 %d 个进程，回调=%s"
-                % (status.protected_count, status.callback_active)
+                "已启用驱动：保护 %d 个进程，回调=%s，清理=%s"
+                % (
+                    status.protected_count,
+                    status.callback_active,
+                    status.monitor_active,
+                )
             )
         elif arguments.stop:
             DriverSession().uninstall()

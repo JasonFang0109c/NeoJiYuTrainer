@@ -33,6 +33,8 @@ METHOD_BUFFERED = 0
 FILE_ANY_ACCESS = 0
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
+FILE_SHARE_READ = 0x00000001
+FILE_SHARE_WRITE = 0x00000002
 OPEN_EXISTING = 3
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 ERROR_SERVICE_ALREADY_RUNNING = 1056
@@ -121,6 +123,7 @@ class DriverStatus:
     version: int
     protected_count: int
     callback_active: bool
+    monitor_active: bool = False
 
 
 def _is_admin():
@@ -471,7 +474,7 @@ class DriverSession:
         handle = kernel32.CreateFileW(
             DEVICE_PATH,
             GENERIC_READ | GENERIC_WRITE,
-            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
             None,
             OPEN_EXISTING,
             0,
@@ -547,13 +550,13 @@ class DriverSession:
     def status(self) -> DriverStatus:
         """读取驱动状态；协议版本不一致时提示重新安装驱动。"""
         data = self._ioctl(IOCTL_STATUS, b"", 16)
-        version, count, active, _reserved = struct.unpack("<IIII", data)
+        version, count, active, flags = struct.unpack("<IIII", data)
         if version != DRIVER_PROTOCOL_VERSION:
             raise OSError(
                 "驱动协议版本不匹配：驱动 %d，程序需要 %d；请停止并重新安装驱动"
                 % (version, DRIVER_PROTOCOL_VERSION)
             )
-        return DriverStatus(version, count, bool(active))
+        return DriverStatus(version, count, bool(active), bool(flags & 1))
 
     def clear(self) -> None:
         """移除本进程的保护（驱动只允许调用者清理自己的表项）。"""

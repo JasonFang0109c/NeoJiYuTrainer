@@ -305,4 +305,12 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 .\.venv\Scripts\python.exe -B .\Scripts\TestLocalIp.py
 ```
 
+驱动真实内核冒烟只在开启测试签名、关闭 Secure Boot 的隔离 Windows 机器上以管理员运行：
+
+```powershell
+.\.venv\Scripts\python.exe -B .\Scripts\TestDriver.py
+```
+
+脚本会安装驱动、验证自保护与内核强杀（含创建时间校验）后卸载；Secure Boot 开启或未开启测试签名时脚本直接拒绝运行，不会改系统设置。
+
 生成的 EXE 无参数时打开图形界面，带参数时运行命令行模式；两种模式都无需安装 Python。EXE 打包为窗口化子系统（`console=False`），双击启动不会出现控制台窗口；带参数运行时由 `NeoJiYuTrainer/Start/Service.py` 调用 `NeoJiYuTrainer/Start/Console.py` 的 `_show_cli_console()` 把标准流接回调用方的终端：优先沿用调用方传入的句柄（命令提示符的控制台句柄、Windows Terminal 的伪控制台管道、重定向到的文件），取不到时再挂到父进程的控制台，任何情况下都不新建控制台窗口；确实拿不到终端时丢弃输出，命令本身照常执行。因此从终端启动不会阻塞提示符，需要等待命令结束时用 `start /wait`。EXE 不强制请求管理员权限；启动/结束学生端等操作在需要时单独弹出 UAC，并由隐藏助手执行。

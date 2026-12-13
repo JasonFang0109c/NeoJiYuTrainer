@@ -45,12 +45,13 @@ class DriverProtocolTests(unittest.TestCase):
 
     def test_status_decodes_payload(self):
         session = driver.DriverSession(Path("unused.sys"))
-        payload = struct.pack("<IIII", 2, 3, 1, 0)
+        payload = struct.pack("<IIII", 2, 3, 1, 1)
         with patch.object(session, "_ioctl", return_value=payload):
             status = session.status()
         self.assertEqual(status.version, 2)
         self.assertEqual(status.protected_count, 3)
         self.assertTrue(status.callback_active)
+        self.assertTrue(status.monitor_active)
 
     def test_status_rejects_protocol_mismatch(self):
         session = driver.DriverSession(Path("unused.sys"))
