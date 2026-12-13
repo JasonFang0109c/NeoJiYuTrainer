@@ -280,7 +280,7 @@ def _kernel_outcome(pid, creation, report, fallback=None):
     """
     if report:
         report("PID %d 改由内核驱动强制结束…" % pid)
-    requested = kernel_kill(pid)
+    requested = kernel_kill(pid, creation=creation)
     gone = not is_process_alive(pid, creation)
     if not requested and fallback is not None:
         # 驱动没装或没启动：保持原来用户态的失败结果，让上层继续走提权。

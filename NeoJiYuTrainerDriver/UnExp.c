@@ -2,29 +2,74 @@
 //
 // 思路照搬上游 JiYuTrainerDriver 的 UnExp.c + KillProcess：先定位未导出的
 // PspTerminateThreadByPointer，再对目标进程的每个 ETHREAD 调用它。区别在于
-// 这里只保留 Win10/11（19041–26100）可用路径，去掉了 XP/2003 的特征码分支，
-// 并且所有地址解析都做了映像范围校验，解析不出来就返回失败；强杀仍可先走
-// 进程句柄，只有句柄被拒绝时才依赖这里的线程路径。
+// 这里只保留 Win10/11（19041–26100）可用路径，去掉了 XP/2003 的特征码分支；
+// 不再把退出 APC 排队到目标线程（APC 回调指向驱动映像，驱动卸载后目标线程
+// 再执行会蓝屏），改为在 IOCTL 上下文里同步终止。所有地址解析都做了映像
+// 范围与交叉校验，解析不出来就返回失败。
 #include "Driver.h"
 #include "UnExp.h"
 
 JIYU_PSP_TERMINATE_THREAD g_JiyuGuardTerminateThread = NULL;
-JIYU_PSP_EXIT_THREAD g_JiyuGuardExitThread = NULL;
-JIYU_PS_SUSPEND_PROCESS g_JiyuGuardSuspendProcess = NULL;
-JIYU_PS_SUSPEND_PROCESS g_JiyuGuardResumeProcess = NULL;
 
 static PVOID g_JiyuGuardKernelBase = NULL;
 static ULONG g_JiyuGuardKernelSize = 0;
 
-// 从任意内核地址按页回退找 MZ 头，得到 ntoskrnl 映像基址。
-static PVOID JiyuGuardFindKernelBase(_In_ PVOID Address)
+// 把候选页按 PE32+ 头解析成内核映像范围；解析失败时继续向下找，避免某页
+// 恰好以 MZ 开头就让整个线程路径失效。
+static BOOLEAN JiyuGuardTryLoadKernelRange(_In_ PUCHAR Base, _In_ PVOID RoutineAddress)
+{
+    LONG lfanew;
+    ULONG size;
+
+    if (!MmIsAddressValid(Base + 0x40))
+    {
+        return FALSE;
+    }
+
+    lfanew = *(LONG*)(Base + 0x3C);
+    if (lfanew <= 0 || lfanew > 0x1000)
+    {
+        return FALSE;
+    }
+    if (!MmIsAddressValid(Base + lfanew + 0x60))
+    {
+        return FALSE;
+    }
+    if (*(ULONG*)(Base + lfanew) != 0x00004550)
+    { // "PE\0\0"
+        return FALSE;
+    }
+    // 可选头 Magic：PE32+ 为 0x20B。驱动只支持 x64，遇到其它格式直接放弃。
+    if (*(USHORT*)(Base + lfanew + 0x18) != 0x20B)
+    {
+        return FALSE;
+    }
+
+    // PE32+ 可选头偏移 0x18，SizeOfImage 在可选头内偏移 0x38。
+    size = *(ULONG*)(Base + lfanew + 0x18 + 0x38);
+    if (size == 0 || size > 0x4000000)
+    {
+        return FALSE;
+    }
+    if ((ULONG_PTR)RoutineAddress < (ULONG_PTR)Base ||
+        (ULONG_PTR)RoutineAddress >= (ULONG_PTR)Base + size)
+    {
+        return FALSE;
+    }
+
+    g_JiyuGuardKernelBase = Base;
+    g_JiyuGuardKernelSize = size;
+    return TRUE;
+}
+
+static VOID JiyuGuardLoadKernelRange(_In_ PVOID Address)
 {
     PUCHAR page;
     ULONG index;
 
-    if (Address == NULL)
+    if (g_JiyuGuardKernelBase != NULL || Address == NULL)
     {
-        return NULL;
+        return;
     }
 
     page = (PUCHAR)((ULONG_PTR)Address & ~(ULONG_PTR)(PAGE_SIZE - 1));
@@ -32,63 +77,15 @@ static PVOID JiyuGuardFindKernelBase(_In_ PVOID Address)
     {
         if (!MmIsAddressValid(page))
         {
-            return NULL;
+            return;
         }
-        if (page[0] == 'M' && page[1] == 'Z')
+        if (page[0] == 'M' && page[1] == 'Z' &&
+            JiyuGuardTryLoadKernelRange(page, Address))
         {
-            return page;
+            return;
         }
         page -= PAGE_SIZE;
     }
-    return NULL;
-}
-
-// 解析 ntoskrnl 的文件头，记下映像范围，用于校验后面的特征码命中是否可信。
-static VOID JiyuGuardLoadKernelRange(_In_ PVOID Address)
-{
-    PUCHAR base;
-    LONG lfanew;
-    ULONG size;
-
-    if (g_JiyuGuardKernelBase != NULL)
-    {
-        return;
-    }
-
-    base = (PUCHAR)JiyuGuardFindKernelBase(Address);
-    if (base == NULL)
-    {
-        DbgPrint("JiyuGuard: kernel base not found\n");
-        return;
-    }
-    if (!MmIsAddressValid(base + 0x40))
-    {
-        return;
-    }
-
-    lfanew = *(LONG*)(base + 0x3C);
-    if (lfanew <= 0 || lfanew > 0x1000)
-    {
-        return;
-    }
-    if (!MmIsAddressValid(base + lfanew + 0x60))
-    {
-        return;
-    }
-    if (*(ULONG*)(base + lfanew) != 0x00004550)
-    { // "PE\0\0"
-        return;
-    }
-
-    // PE32+ 可选头偏移 0x18，SizeOfImage 在可选头内偏移 0x38。
-    size = *(ULONG*)(base + lfanew + 0x18 + 0x38);
-    if (size == 0 || size > 0x4000000)
-    {
-        return;
-    }
-
-    g_JiyuGuardKernelBase = base;
-    g_JiyuGuardKernelSize = size;
 }
 
 static BOOLEAN JiyuGuardIsKernelAddress(_In_ ULONG_PTR Address)
@@ -104,8 +101,48 @@ static BOOLEAN JiyuGuardIsKernelAddress(_In_ ULONG_PTR Address)
     return Address < (ULONG_PTR)g_JiyuGuardKernelBase + g_JiyuGuardKernelSize;
 }
 
-// 在 PsTerminateSystemThread 体内找唯一一条 call rel32，它的目标就是
-// PspTerminateThreadByPointer。命中必须落在 ntoskrnl 映像内才算数。
+// 在候选函数体内确认存在 call PspExitThread + int3 的特征。它不直接使用
+// PspExitThread，只作为“候选确实是终止线程函数”的交叉校验，避免多个 E8
+// 字节并存时绑定到错误函数。
+static BOOLEAN JiyuGuardContainsExitThreadCall(_In_ PUCHAR Start)
+{
+    ULONG offset;
+
+    if (Start == NULL)
+    {
+        return FALSE;
+    }
+    for (offset = 1; offset + 5 < 0x60; ++offset)
+    {
+        LONG relative;
+        ULONG_PTR target;
+
+        if (!MmIsAddressValid(Start + offset + 5))
+        {
+            break;
+        }
+        if (Start[offset] != 0xE8 || Start[offset + 5] != 0xCC)
+        {
+            continue;
+        }
+        RtlCopyMemory(&relative, Start + offset + 1, sizeof(relative));
+        target = (ULONG_PTR)(Start + offset + 5) + (ULONG_PTR)(LONG_PTR)relative;
+        if (target == (ULONG_PTR)Start || !JiyuGuardIsKernelAddress(target) ||
+            !MmIsAddressValid((PVOID)target))
+        {
+            continue;
+        }
+        if (*(PUCHAR)target == 0xCC || *(PUCHAR)target == 0x00)
+        {
+            continue;
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
+// 在 PsTerminateSystemThread 体内找候选 call rel32，并要求候选函数体内确实
+// 存在 call PspExitThread + int3；找不到就返回 0，线程路径返回失败。
 static ULONG_PTR JiyuGuardResolveTerminateThread(VOID)
 {
     UNICODE_STRING name;
@@ -152,42 +189,7 @@ static ULONG_PTR JiyuGuardResolveTerminateThread(VOID)
         {
             continue;
         }
-        return target;
-    }
-    return 0;
-}
-
-// 在 PspTerminateThreadByPointer 体内找 call PspExitThread 后紧跟 int 3 的特征。
-// 上游用固定偏移；这里沿用映像范围与目标首字节校验，避免补丁改变序言后误跳。
-static ULONG_PTR JiyuGuardResolveExitThread(_In_ PUCHAR Start)
-{
-    ULONG offset;
-
-    if (Start == NULL)
-    {
-        return 0;
-    }
-    for (offset = 1; offset + 5 < 0x60; ++offset)
-    {
-        LONG relative;
-        ULONG_PTR target;
-
-        if (!MmIsAddressValid(Start + offset + 5))
-        {
-            break;
-        }
-        if (Start[offset] != 0xE8 || Start[offset + 5] != 0xCC)
-        {
-            continue;
-        }
-        RtlCopyMemory(&relative, Start + offset + 1, sizeof(relative));
-        target = (ULONG_PTR)(Start + offset + 5) + (ULONG_PTR)(LONG_PTR)relative;
-        if (target == (ULONG_PTR)Start || !JiyuGuardIsKernelAddress(target) ||
-            !MmIsAddressValid((PVOID)target))
-        {
-            continue;
-        }
-        if (*(PUCHAR)target == 0xCC || *(PUCHAR)target == 0x00)
+        if (!JiyuGuardContainsExitThreadCall((PUCHAR)target))
         {
             continue;
         }
@@ -208,82 +210,15 @@ VOID JiyuGuardResolveUnexported(VOID)
 
     if (g_JiyuGuardTerminateThread == NULL)
     {
-        ULONG_PTR address = JiyuGuardResolveTerminateThread();
-        if (address != 0)
+        ULONG_PTR terminate_thread = JiyuGuardResolveTerminateThread();
+        if (terminate_thread != 0)
         {
-            g_JiyuGuardTerminateThread = (JIYU_PSP_TERMINATE_THREAD)address;
-        }
-    }
-    if (g_JiyuGuardExitThread == NULL && g_JiyuGuardTerminateThread != NULL)
-    {
-        ULONG_PTR address =
-            JiyuGuardResolveExitThread((PUCHAR)g_JiyuGuardTerminateThread);
-        if (address != 0)
-        {
-            g_JiyuGuardExitThread = (JIYU_PSP_EXIT_THREAD)address;
+            g_JiyuGuardTerminateThread = (JIYU_PSP_TERMINATE_THREAD)terminate_thread;
         }
     }
 
-    if (g_JiyuGuardSuspendProcess == NULL)
-    {
-        RtlInitUnicodeString(&name, L"PsSuspendProcess");
-        *(PVOID*)&g_JiyuGuardSuspendProcess = MmGetSystemRoutineAddress(&name);
-    }
-    if (g_JiyuGuardResumeProcess == NULL)
-    {
-        RtlInitUnicodeString(&name, L"PsResumeProcess");
-        *(PVOID*)&g_JiyuGuardResumeProcess = MmGetSystemRoutineAddress(&name);
-    }
-
-    DbgPrint("JiyuGuard: PspTerminateThreadByPointer 0x%p, PsSuspendProcess 0x%p, "
-             "PsResumeProcess 0x%p\n",
-             g_JiyuGuardTerminateThread, g_JiyuGuardSuspendProcess,
-             g_JiyuGuardResumeProcess);
-}
-
-// 这版 WDK 的 ntifs.h 没有带出 APC 的公开声明，按内核真实 ABI 自行声明；
-// 只在这里使用，参数用 PVOID 承载函数指针，避免依赖未定义的类型名。
-NTKERNELAPI VOID KeInitializeApc(_In_ PKAPC Apc, _In_ PVOID Thread,
-                                 _In_ ULONG Environment, _In_ PVOID KernelRoutine,
-                                 _In_opt_ PVOID RundownRoutine,
-                                 _In_opt_ PVOID NormalRoutine,
-                                 _In_ KPROCESSOR_MODE ApcMode,
-                                 _In_opt_ PVOID NormalContext);
-
-NTKERNELAPI BOOLEAN KeInsertQueueApc(_In_ PKAPC Apc, _In_opt_ PVOID SystemArgument1,
-                                     _In_opt_ PVOID SystemArgument2,
-                                     _In_ ULONG Increment);
-
-// 上游 KxTerminateThreadApc：把 PspExitThread 包进内核 APC，让线程自己退出。
-// KernelRoutine 在 APC 从队列取出、正式分发前执行，此时可以释放 KAPC；
-// 线程若在分发前退出，内核改调 RundownRoutine，两条路径只会走一条。
-VOID JiyuGuardExitThreadApc(_In_ PKAPC Apc, _Inout_ PVOID* NormalRoutine,
-                            _Inout_ PVOID* NormalContext,
-                            _Inout_ PVOID* SystemArgument1,
-                            _Inout_ PVOID* SystemArgument2)
-{
-    NTSTATUS exit_status = STATUS_SUCCESS;
-
-    UNREFERENCED_PARAMETER(NormalRoutine);
-    UNREFERENCED_PARAMETER(NormalContext);
-    UNREFERENCED_PARAMETER(SystemArgument2);
-
-    if (SystemArgument1 != NULL)
-    {
-        // KeInsertQueueApc 的第一个参数按值存入 KAPC，KernelRoutine 收到的是
-        // 指向该字段的指针，取一次内容才是请求里的退出码。
-        exit_status = (NTSTATUS)(ULONG_PTR)*SystemArgument1;
-    }
-    ExFreePoolWithTag(Apc, JIYU_GUARD_POOL_TAG);
-    if (g_JiyuGuardExitThread != NULL)
-    {
-        g_JiyuGuardExitThread(exit_status);
-    }
-}
-
-VOID JiyuGuardExitThreadApcRundown(_In_ PKAPC Apc)
-{
-    ExFreePoolWithTag(Apc, JIYU_GUARD_POOL_TAG);
+    DbgPrint("JiyuGuard: PspTerminateThreadByPointer 0x%p\n",
+             g_JiyuGuardTerminateThread);
 }
 
 static NTSTATUS JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG ExitCode)
@@ -296,63 +231,20 @@ static NTSTATUS JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG Exi
         return STATUS_THREAD_IS_TERMINATING;
     if (PsIsSystemThread(Thread))
         return STATUS_ACCESS_DENIED;
-    if (g_JiyuGuardExitThread != NULL)
-    {
-        PKAPC apc = (PKAPC)ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(KAPC),
-                                                 JIYU_GUARD_POOL_TAG);
-        if (apc != NULL)
-        {
-            KeInitializeApc(apc, Thread, 0, (PVOID)JiyuGuardExitThreadApc,
-                            (PVOID)JiyuGuardExitThreadApcRundown, NULL, KernelMode, NULL);
-            if (KeInsertQueueApc(apc, (PVOID)(ULONG_PTR)ExitCode, NULL, 2))
-            {
-                return STATUS_SUCCESS;
-            }
-            ExFreePoolWithTag(apc, JIYU_GUARD_POOL_TAG);
-        }
-    }
     return g_JiyuGuardTerminateThread(Thread, (NTSTATUS)ExitCode, TRUE);
 }
 
-// 逐个线程调用未导出的 PspTerminateThreadByPointer。
-// 线程链没有导出可用，按线程 ID 探测；至少结束一个线程才算成功。
-NTSTATUS
-JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode,
-                                 _Out_ PULONG TerminatedCount)
+// 线程链没有导出接口，只能按线程 ID 探测。第一段覆盖常见范围；整段都没
+// 命中时再扫到 0x100000，避免繁忙机器上线程号整体超过 16 位时一个都杀不到。
+// 两段都找不到就按失败返回，由用户态复核，不做无限范围扫描。
+static ULONG JiyuGuardTerminateThreadRange(_In_ PEPROCESS Process, _In_ ULONG Start,
+                                           _In_ ULONG End, _In_ ULONG ExitCode)
 {
-    PETHREAD thread;
     ULONG count = 0;
     ULONG index;
+    PETHREAD thread;
 
-    if (TerminatedCount == NULL)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-    *TerminatedCount = 0;
-    if (Process == NULL)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-    // System 进程（PID 4）只允许由内核自己动，用户请求一律拒绝。
-    if (PsGetProcessId(Process) == (HANDLE)4)
-    {
-        return STATUS_ACCESS_DENIED;
-    }
-    if (g_JiyuGuardTerminateThread == NULL)
-    {
-        return STATUS_NOT_SUPPORTED;
-    }
-
-    // 先挂起，避免目标在遍历线程时又开出新线程。上游无论挂起是否成功，
-    // 结束遍历后都会恢复一次，这里保持一致。
-    BOOLEAN suspendAttempted = FALSE;
-    if (g_JiyuGuardSuspendProcess != NULL)
-    {
-        suspendAttempted = TRUE;
-        g_JiyuGuardSuspendProcess(Process);
-    }
-
-    for (index = 8; index < 0x10000; index += 4)
+    for (index = Start; index < End; index += 4)
     {
         thread = NULL;
         if (!NT_SUCCESS(PsLookupThreadByThreadId(ULongToHandle(index), &thread)))
@@ -368,12 +260,46 @@ JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode,
         }
         ObDereferenceObject(thread);
     }
+    return count;
+}
 
-    if (suspendAttempted && g_JiyuGuardResumeProcess != NULL)
+NTSTATUS
+JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode)
+{
+    ULONG count;
+    BOOLEAN suspended;
+
+    if (Process == NULL)
     {
-        g_JiyuGuardResumeProcess(Process);
+        return STATUS_INVALID_PARAMETER;
+    }
+    // System 进程（PID 4）只允许由内核自己动，用户请求一律拒绝。
+    if (PsGetProcessId(Process) == (HANDLE)JIYU_GUARD_SYSTEM_PROCESS_ID)
+    {
+        return STATUS_ACCESS_DENIED;
+    }
+    if (g_JiyuGuardTerminateThread == NULL)
+    {
+        return STATUS_NOT_SUPPORTED;
     }
 
-    *TerminatedCount = count;
+    // 只有挂起成功才恢复，避免把外部调试器/工具已有的挂起计数减掉。
+    suspended = NT_SUCCESS(PsSuspendProcess(Process));
+
+    count = JiyuGuardTerminateThreadRange(Process, 8, 0x10000, ExitCode);
+    if (count == 0)
+    {
+        count = JiyuGuardTerminateThreadRange(Process, 0x10000, 0x100000, ExitCode);
+    }
+
+    if (suspended)
+    {
+        NTSTATUS resume_status = PsResumeProcess(Process);
+        if (!NT_SUCCESS(resume_status))
+        {
+            DbgPrint("JiyuGuard: PsResumeProcess failed 0x%08X\n", resume_status);
+        }
+    }
+
     return (count > 0) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }

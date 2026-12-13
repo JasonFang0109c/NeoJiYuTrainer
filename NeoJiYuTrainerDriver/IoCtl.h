@@ -13,7 +13,7 @@
 
 #define JIYU_GUARD_DEVICE_NAME L"\\Device\\JiyuGuard"
 #define JIYU_GUARD_SYMLINK_NAME L"\\??\\JiyuGuard"
-#define JIYU_GUARD_DRIVER_VERSION 1u
+#define JIYU_GUARD_DRIVER_VERSION 2u
 
 #define IOCTL_JIYU_GUARD_PROTECT \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -27,11 +27,17 @@
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 #pragma pack(push, 1)
-/** @brief 按进程号强杀的请求。 */
+/** @brief 按进程号强杀的请求。
+ *
+ * ``create_time`` 是用户态读到的进程创建时间（FILETIME，100ns）；
+ * 非 0 时驱动会比对该 PID 当前持有者的创建时间，避免 PID 复用导致误杀。
+ * 旧版用户态只发前 8 字节，驱动会因长度不足拒绝；用户态与驱动需同版本。
+ */
 typedef struct _JIYU_GUARD_KILL_REQUEST
 {
-    unsigned int process_id; /**< 目标进程号。 */
-    unsigned int exit_code;  /**< 强杀后使用的退出码。 */
+    unsigned int process_id;        /**< 目标进程号。 */
+    unsigned int exit_code;         /**< 强杀后使用的退出码。 */
+    unsigned long long create_time; /**< 进程创建时间；0 表示不校验。 */
 } JIYU_GUARD_KILL_REQUEST;
 
 /** @brief 驱动运行状态。 */

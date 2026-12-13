@@ -134,7 +134,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 
 ### 内核驱动（可选）
 
-- 源码在 `NeoJiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `JiYuTrainerDriver`）：`Driver.c` 是旧式（legacy）内核驱动入口，`Protect.c` 用 `ObRegisterCallbacks` 阻止其它进程结束受保护进程、并去掉其线程句柄的结束权限，`UnExp.c` 定位 `PspTerminateThreadByPointer`/`PspExitThread`；强杀先走进程句柄，被拒绝后再逐线程用 APC 或直接调用终止。`IoCtl.h` 定义设备名与请求结构；只保留本项目自己的 `0x800–0x804` 五个功能码，不再提供上游兼容 IOCTL。驱动 IOCTL 成功只代表强杀请求已发出，进程是否真的消失由 Python 侧复核。
+- 源码在 `NeoJiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `JiYuTrainerDriver`）：`Driver.c` 是旧式（legacy）内核驱动入口，`Protect.c` 用 `ObRegisterCallbacks` 阻止其它进程结束/挂起/改上下文受保护进程，`UnExp.c` 定位 `PspTerminateThreadByPointer`；强杀先走最小权限的进程句柄，被拒绝后再逐线程同步终止（不把指向驱动映像的 APC 排到目标线程）。`IoCtl.h` 定义设备名与请求结构（协议版本 2，强杀请求携带进程创建时间）；只保留本项目自己的 `0x800–0x804` 五个功能码，不再提供上游兼容 IOCTL。保护表按“PID + 创建时间”匹配，且只允许调用者登记/移除自己的进程；强杀会拒绝 PID 4 与 `ProcessBreakOnTermination` 关键系统进程。驱动 IOCTL 成功只代表强杀请求已发出，进程是否真的消失由 Python 侧复核。
 - 在同一个 `jiyu-native` 容器内执行 `NeoJiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集；签名成功后同一目录会写入 `JiYuGuardDriver.sys.sha256` 哈希清单。
 - 驱动是可选组件，GUI 启动时按高级配置自动安装并保护本进程（`disable_driver=false`、`self_protect=true`，默认如此），可在设置页关闭。安装时先把 SYS 复制到 EXE 同级 `Data\Driver\JiYuGuardDriver.sys`（源码运行时为仓库根目录下的 `Data\Driver`），再调用 `sc.exe` 创建服务，ImagePath 带引号指向这个固定文件；不要指向 PyInstaller 的临时解包目录，进程退出后会被清理，服务下次就起不来。卸载时同时清理 `Services\JiyuGuardDriver` 与 `Enum\Root\LEGACY_JIYUGUARDDRIVER` 残留。EXE 必须放在可写目录，否则 Data 下的驱动副本无法创建。测试时必须使用可丢弃的隔离虚拟机或启用了测试签名的环境，宿主机不要加载未通过微软正式签名的驱动。
 - 打包前校验：CI 与普通打包都不重编驱动，`Pack/Build.ps1` 会先调用 `Pack/VerifyDriver.ps1`，确认随包 SYS 是 x64、Authenticode 签名存在且签名者是测试证书（构建机未导入该证书时状态为 `UnknownError`，按测试签名放行；哈希不匹配等损坏仍会失败），并与 `JiYuGuardDriver.sys.sha256` 清单一致；任一项不通过就终止打包，避免发出旧产物或与源码漂移的驱动。
@@ -236,7 +236,7 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 
 ### Memory Integrity（HVCI）
 
-- HVCI 要求内核驱动只从不可执行池分配内存。`UnExp.c` 的 APC 已改用 `NonPagedPoolNx`，新增分配时必须继续使用 `NonPagedPoolNx` 或 `ExAllocatePool2(POOL_FLAG_NON_PAGED, ...)`。
+- HVCI 要求内核驱动只从不可执行池分配内存。驱动当前不做内核内存分配；后续新增分配必须使用 `NonPagedPoolNx` 或 `ExAllocatePool2(POOL_FLAG_NON_PAGED, ...)`。
 - 冒烟：在开启“内存完整性”的 26H2 上加载驱动并执行一次内核强杀；驱动加载失败时先看设备管理器与 CodeIntegrity 事件，确认不是池类型或签名问题。
 
 ### Smart App Control 与 Administrator Protection

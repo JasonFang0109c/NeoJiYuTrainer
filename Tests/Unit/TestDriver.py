@@ -27,12 +27,13 @@ class DriverProtocolTests(unittest.TestCase):
         self.assertEqual(driver.IOCTL_CLEAR, 0x00222010)
 
     def test_user_mode_structs_match_driver_headers(self):
-        # JIYU_GUARD_KILL_REQUEST (two uint32) 与 JIYU_GUARD_STATUS (four
-        # uint32) 都是 1 字节对齐的固定布局。
-        self.assertEqual(struct.calcsize("<II"), 8)
+        # JIYU_GUARD_KILL_REQUEST (two uint32 + one uint64) 与
+        # JIYU_GUARD_STATUS (four uint32) 都是 1 字节对齐的固定布局。
+        self.assertEqual(struct.calcsize("<IIQ"), 16)
         self.assertEqual(struct.calcsize("<IIII"), 16)
-        status = struct.unpack("<IIII", struct.pack("<IIII", 1, 3, 1, 0))
-        self.assertEqual(status, (1, 3, 1, 0))
+        status = struct.unpack("<IIII", struct.pack("<IIII", 2, 3, 1, 0))
+        self.assertEqual(status, (2, 3, 1, 0))
+        self.assertEqual(driver.DRIVER_PROTOCOL_VERSION, 2)
 
     def test_available_requires_existing_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -44,12 +45,21 @@ class DriverProtocolTests(unittest.TestCase):
 
     def test_status_decodes_payload(self):
         session = driver.DriverSession(Path("unused.sys"))
-        payload = struct.pack("<IIII", 1, 3, 1, 0)
+        payload = struct.pack("<IIII", 2, 3, 1, 0)
         with patch.object(session, "_ioctl", return_value=payload):
             status = session.status()
-        self.assertEqual(status.version, 1)
+        self.assertEqual(status.version, 2)
         self.assertEqual(status.protected_count, 3)
         self.assertTrue(status.callback_active)
+
+    def test_status_rejects_protocol_mismatch(self):
+        session = driver.DriverSession(Path("unused.sys"))
+        payload = struct.pack("<IIII", 1, 0, 1, 0)
+        with (
+            patch.object(session, "_ioctl", return_value=payload),
+            self.assertRaises(OSError),
+        ):
+            session.status()
 
     def test_protect_and_kill_pack_arguments(self):
         session = driver.DriverSession(Path("unused.sys"))
@@ -60,9 +70,12 @@ class DriverProtocolTests(unittest.TestCase):
             side_effect=lambda code, data, size=0: calls.append((code, data)),
         ):
             session.protect(123)
-            session.kill(456, 7)
+            session.kill(456, 7, 123456789)
         self.assertEqual(calls[0], (driver.IOCTL_PROTECT, struct.pack("<I", 123)))
-        self.assertEqual(calls[1], (driver.IOCTL_KILL, struct.pack("<II", 456, 7)))
+        self.assertEqual(
+            calls[1],
+            (driver.IOCTL_KILL, struct.pack("<IIQ", 456, 7, 123456789)),
+        )
 
     def test_kernel_kill_opens_and_closes_session(self):
         fake = unittest.mock.MagicMock()
@@ -73,7 +86,31 @@ class DriverProtocolTests(unittest.TestCase):
         ):
             self.assertTrue(driver.kernel_kill(123, 9))
         fake.open.assert_called_once_with()
-        fake.kill.assert_called_once_with(123, 9)
+        fake.kill.assert_called_once_with(123, 9, 1)
+        fake.close.assert_called_once_with()
+
+    def test_kernel_kill_honors_explicit_creation(self):
+        fake = unittest.mock.MagicMock()
+        with (
+            patch.object(driver, "DriverSession", return_value=fake),
+            patch.object(driver, "process_creation_time") as creation,
+            patch.object(driver, "is_process_alive", return_value=False),
+        ):
+            self.assertTrue(driver.kernel_kill(123, 9, creation=777))
+        creation.assert_not_called()
+        fake.kill.assert_called_once_with(123, 9, 777)
+        fake.close.assert_called_once_with()
+
+    def test_kernel_kill_returns_true_when_process_exits_before_ioctl(self):
+        fake = unittest.mock.MagicMock()
+        fake.kill.side_effect = OSError("process already gone")
+        with (
+            patch.object(driver, "DriverSession", return_value=fake),
+            patch.object(driver, "process_creation_time", return_value=1),
+            patch.object(driver, "is_process_alive", return_value=False),
+        ):
+            self.assertTrue(driver.kernel_kill(123))
+        fake.kill.assert_called_once_with(123, 1, 1)
         fake.close.assert_called_once_with()
 
     def test_kernel_kill_returns_false_when_process_survives(self):
@@ -85,7 +122,7 @@ class DriverProtocolTests(unittest.TestCase):
             patch.object(driver.time, "monotonic", side_effect=[0.0, 2.0]),
         ):
             self.assertFalse(driver.kernel_kill(123, 9))
-        fake.kill.assert_called_once_with(123, 9)
+        fake.kill.assert_called_once_with(123, 9, 1)
         fake.close.assert_called_once_with()
 
     def test_kernel_kill_returns_false_when_driver_missing(self):
@@ -212,6 +249,52 @@ class DriverProtocolTests(unittest.TestCase):
             [call[0] for call in calls], ["stop", "delete", "create", "start"]
         )
         force.assert_called_once_with()
+
+    def test_install_restarts_running_service_when_driver_changes(self):
+        install_path = Path("C:/app/Data/Driver/JiYuGuardDriver.sys")
+        session = driver.DriverSession(Path("C:/driver.sys"), install_path=install_path)
+        calls = []
+
+        def fake_run(*args):
+            calls.append(args)
+            return (0, "")
+
+        with (
+            patch.object(session, "service_state", return_value="running"),
+            patch.object(
+                session, "_service_image_path", return_value=str(install_path)
+            ),
+            patch.object(session, "_driver_file_differs", return_value=True),
+            patch.object(session, "_ensure_driver_file", return_value=install_path),
+            patch.object(session, "_run_sc", side_effect=fake_run),
+            patch.object(session, "_force_delete_service_key") as force,
+        ):
+            session.install()
+        self.assertEqual(
+            [call[0] for call in calls], ["stop", "delete", "create", "start"]
+        )
+        force.assert_called_once_with()
+
+    def test_install_keeps_running_service_when_driver_matches(self):
+        install_path = Path("C:/app/Data/Driver/JiYuGuardDriver.sys")
+        session = driver.DriverSession(Path("C:/driver.sys"), install_path=install_path)
+        calls = []
+
+        def fake_run(*args):
+            calls.append(args)
+            return (0, "")
+
+        with (
+            patch.object(session, "service_state", return_value="running"),
+            patch.object(
+                session, "_service_image_path", return_value=str(install_path)
+            ),
+            patch.object(session, "_driver_file_differs", return_value=False),
+            patch.object(session, "_ensure_driver_file", return_value=install_path),
+            patch.object(session, "_run_sc", side_effect=fake_run),
+        ):
+            session.install()
+        self.assertEqual([call[0] for call in calls], ["start"])
 
     def test_ensure_driver_file_copies_once(self):
         with tempfile.TemporaryDirectory() as directory:

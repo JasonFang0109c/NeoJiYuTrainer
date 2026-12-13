@@ -5,5 +5,4 @@
 
 VOID JiyuGuardResolveUnexported(VOID);
 
-NTSTATUS JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode,
-                                          _Out_ PULONG TerminatedCount);
+NTSTATUS JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode);
