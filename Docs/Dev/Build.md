@@ -22,7 +22,7 @@ python -m pip install -r requirements.txt
 
 已有虚拟环境时无需重新创建，GUI 和打包依赖的版本以根目录 [requirements.txt](../../requirements.txt) 为准。若虚拟环境早于 Fluent 组件库引入，重新执行一次安装命令即可。
 
-`requirements.txt` 只装 `PySide6-Fluent-Widgets` 基础包。窗口的云母/亚克力材质由 `NeoJiYuTrainerUI/Gui/WindowEffect.py` 直接调用 DWM 实现，界面没有使用组件库的 `AcrylicBrush`，因此不需要 `[full]` 附带的 `scipy`、`numpy`、`Pillow` 与 `colorthief`。缺这些包时组件库把 `isAcrylicAvailable` 置为假，只影响没有被使用的组件库亚克力控件。打包脚本在 `Pack/NeoJiYuTrainer.spec` 里排除 `qfluentwidgets.common.image_utils`，避免 PyInstaller 继续追踪这几个模块；Qt 的裁剪见下面的[体积控制](#体积控制)。
+`requirements.txt` 只装 `PySide6-Fluent-Widgets` 基础包。窗口的云母/亚克力由 `NeoJiYuTrainerUI/Gui/WindowEffect.py` 调用 Fluent Widgets 依赖的 `qframelesswindow` 的 windowEffect 实现（云母 `setMicaEffect`，亚克力 `setAcrylicEffect` 配合玻璃区域）；界面没有使用组件库的 `AcrylicBrush`，因此不需要 `[full]` 附带的 `scipy`、`numpy`、`Pillow` 与 `colorthief`。缺这些包时组件库把 `isAcrylicAvailable` 置为假，只影响没有被使用的组件库亚克力控件。打包脚本在 `Pack/NeoJiYuTrainer.spec` 里排除 `qfluentwidgets.common.image_utils`，避免 PyInstaller 继续追踪这几个模块；Qt 的裁剪见下面的[体积控制](#体积控制)。
 
 开发和编译一共两套环境，按要动的东西装：
 
@@ -112,24 +112,25 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 
 ### 课堂防护原生组件
 
-- 源码在 `NeoJiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `NeoJiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略、防护钩子、状态窗日志、失联处理与远程命令确认；策略优先读 `[JTSettings]`，读不到时才用命名共享内存，`Status.h` 定义钩子位图与策略来源的状态共享内存。`JiyuGuardInstall` 按宿主映像名自检，接受 `StudentMain.exe`/`StudentMain64.exe` 与可选的 `MasterHelper.exe`/`ProcHelper64.exe`，四者都要求同目录存在 `LibTDMaster.dll`；学生端还要求该模块已加载，否则返回 -2。远程启动钩子覆盖 `CreateProcessW/A`、`WinExec`、`CreateProcessAsUserW` 与 `CreateProcessWithTokenW`，后两项在 advapi32 已加载时安装。DLL 以 `LibTDAjust.dll` 命名加载时会转发 `LibTDAjust.dll.bak.dll` 的真实 `TDAjustCreateInstance`，配合 `Features/Classroom/StartupHook.py` 实现学生端启动期自动加载；该功能默认关闭，会写入极域安装目录并保留可恢复的备份。学生端装完整防护；助手模式只装上游 `VirusModeMaster` 对应的关机、进程启动与输入钩子子集，不启动状态窗、菜单、看门狗和伪桌面。状态窗支持最小化到任务栏、隐藏、备用杀死与 `ukt` 手动解锁键鼠；日志同时追加到数据目录的 `Log\Guard-<pid>.log`（4 MB 轮转为 `Guard-<pid>-old1.log`～`-old5.log`，数字越大越旧），学生端没有桌面时也能事后排查；`Menu.cpp` 负责广播窗口右键菜单、显示时窗口化、ESC 退出假全屏和 TDDesk/版本布局，窗口的枚举、修复与假全屏由主程序宿主 `TrainerWorker.cpp` 执行，控制指令走 `WM_COPYDATA` 的 `hk:`/`hkb:`/`hs:`/`hw:` 文本。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
+- 源码在 `NeoJiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `NeoJiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略、防护钩子、状态窗日志、失联处理与远程命令确认；策略优先读 `[JTSettings]`，读不到时才用命名共享内存，`Status.h` 定义钩子位图与策略来源的状态共享内存。安装与卸载在 DLL 内用生命周期锁串行；状态窗线程异步创建，安装不等待窗口就绪；模块身份共享内存记录活动副本的实际基址，桌面端只认该基址对应的模块，避免把极域原版 `LibTDAjust.dll` 当成启动桩。`JiyuGuardInstall` 按宿主映像名自检，接受 `StudentMain.exe`/`StudentMain64.exe` 与可选的 `MasterHelper.exe`/`ProcHelper64.exe`，四者都要求同目录存在 `LibTDMaster.dll`；学生端还要求该模块已加载，否则返回 -2。远程启动钩子覆盖 `CreateProcessW/A`、`WinExec`、`CreateProcessAsUserW` 与 `CreateProcessWithTokenW`，后两项在 advapi32 已加载时安装。DLL 以 `LibTDAjust.dll` 命名加载时会转发 `LibTDAjust.dll.bak.dll` 的真实 `TDAjustCreateInstance`，配合 `Features/Classroom/StartupHook.py` 实现学生端启动期自动加载；该功能默认关闭，会写入极域安装目录并保留可恢复的备份。学生端装完整防护；助手模式只装上游 `VirusModeMaster` 对应的关机、进程启动与输入钩子子集，不启动状态窗、菜单、看门狗和伪桌面。状态窗支持最小化到任务栏、隐藏、备用杀死与 `ukt` 手动解锁键鼠；日志同时追加到数据目录的 `Log\Guard-<pid>.log`（4 MB 轮转为 `Guard-<pid>-old1.log`～`-old5.log`，数字越大越旧），学生端没有桌面时也能事后排查；`Menu.cpp` 负责广播窗口右键菜单、显示时窗口化、ESC 退出假全屏和 TDDesk/版本布局，窗口的枚举、修复与假全屏由主程序宿主 `TrainerWorker.cpp` 执行，控制指令走 `WM_COPYDATA` 的 `hk:`/`hkb:`/`hs:`/`hw:` 文本。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
 - 仓库提交 `NeoJiYuTrainer/Resources/Native/GuardX86.dll`、`GuardX64.dll` 的预编译产物，普通 EXE 构建不需要编译器；PyInstaller 通过 `Pack/NeoJiYuTrainer.spec` 一并收集。
-- 只有修改 `Hooks.cpp`、`Menu.cpp` 或升级第三方源码时才需要重新编译课堂防护 DLL：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `NeoJiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，脚本会自动同步到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建全部原生项目时，依次执行 `NeoJiYuTrainerHost/Build.ps1`、`NeoJiYuTrainerHooks/Build.ps1`、`NeoJiYuTrainerNet/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
+- 只有修改 `NeoJiYuTrainerHooks/` 下参与编译的源码或头文件（`Hooks.cpp`、`Menu.cpp`、`Policy.h`、`Status.h`、`Remote.h` 等）或升级 Mhook/DisasmLib 时才需要重新编译课堂防护 DLL：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `NeoJiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，脚本会自动同步到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建全部原生项目时，依次执行 `NeoJiYuTrainerHost/Build.ps1`、`NeoJiYuTrainerHooks/Build.ps1`、`NeoJiYuTrainerNet/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
 
 ### 原生网络库
 
 - 源码在 `NeoJiYuTrainerNet/`（对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`JyUdpAttack.cpp` 是 UDP 批量发送、送达判定与 ARP 扫描的主体，`HttpServer.cpp` 是蓝屏/提权/反弹终端的脚本服务和文件传送的原生文件服务，`NetUtils.cpp` 保留扫描实际使用的 `GetMacByIP`，`JiYuNetApi.cpp` 只做 `extern "C"` 导出。
 - 导出接口：`JiyuNetVersion`、`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP`，以及 `JiyuScriptServer*`（脚本托管）、`JiyuFileServer*`（文件托管）与 `JiyuShellServer*`（反弹终端 TCP 会话）三组。`SendTracked` 在 C++ 内完成“多目标 × 多报文 × 轮次”的发送、ICMP 端口不可达收集、ICMP 回显与 ARP 缓存检查；扫描按每 2 个地址一组、最多 128 线程并发 `SendARP`。x86 的 `__stdcall` 导出名带 `_Name@N` 修饰，`Native.py` 会先按无修饰名查找，再回退到修饰名。
 - 重新编译：容器起来后执行 `NeoJiYuTrainerNet/Build.ps1`，用 `Build.bat` 分别编译 x86/x64（`/O2`），产物落在 `Build/Native/Net/`，脚本会自动同步到 `NeoJiYuTrainer/Resources/Native/`。运行 `NeoJiYuTrainerNetX64.dll` 的机器不需要额外运行库（`/MT` 静态链接）。
+- 缺少 `NeoJiYuTrainerNetX64.dll`/`NeoJiYuTrainerNetX86.dll` 时，局域网扫描与文本消息发送会提示缺少原生网络库，不会静默降级；改动原生网络代码后必须同步产物。
 
 ### 原生主程序层
 
 - 源码在 `NeoJiYuTrainerHost/`（对应上游 `JiYuTrainer/` 里的同名文件）：`TrainerWorker.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp` 从上游复制或按本项目接口收敛；上游的 `DriverLoader.cpp`、`KernelUtils.cpp`（旧设备名 `JKRK`、只支持 32 位）已删除，内核强杀统一由 `System/Windows/DriverLoader.py` 操作 JiyuGuard 设备。`App.cpp` 是去掉界面的宿主（建一个 0×0 的隐藏顶层窗口承载 `WM_COPYDATA`，另有一个 message-only 热键窗口），`JiYuApi.cpp` 只把课堂助手函数导出成 C 接口。
-- 导出的 C 接口：`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuTrainerSetHookerPath`，课堂助手的 `JiyuClassroomInit/Start/Watch/Stop/Running/StudentPid/Kill/Rerun/FakeFull/SetInterval/SetNotifyWindow/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`、`JiyuClassroomAttach/Detach/Announce/ReloadSettings`。不再导出任何 `JiyuDriver*` / `JiyuKernelKill`。
+- 导出的 C 接口：`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuTrainerSetHookerPath`，课堂助手的 `JiyuClassroomInit/Start/Watch/Stop/Running/StudentPid/Controlled/Kill/Rerun/FakeFull/SetInterval/SetNotifyCallback/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`、`JiyuClassroomAttach/Detach/Announce/ReloadSettings`，以及 `JiyuHotkeyToKeyCode`、`JiyuHotkeyRegister`、`JiyuHotkeyUnregister`、`JiyuHotkeyTake` 四个热键导出。不再导出任何 `JiyuDriver*` / `JiyuKernelKill`。
 - 32 位学生端由 `Inject32.cpp` 编出的 `NeoJiYuTrainerInject32.exe` 注入：宿主是 x64，不能直接把 32 位 `LoadLibraryW` 地址用于 32 位目标，因此宿主启动这个 32 位短进程加载 `GuardX86.dll`。正常停止防护只调用 DLL 的卸载导出撤掉钩子，不再 `FreeLibrary` 释放模块映射（避免卸载时仍在执行的钩子回调落到已释放代码）；只有被目标自检拒绝（返回 `-2`、从未安装钩子）的模块才由注入器按“目标 kernel32 基址 + 导出 RVA”解析 `FreeLibrary` 并卸载。它与两个 Host DLL 一起同步到 `Resources/Native/`。
-- 窗口修复与上游一致：`TrainerWorker.cpp` 的 `Start()` 按 `CKInterval` 建 `TIMER_CK` 定时器，`TimerProc` 到点调 `RunCk()`；程序启动时 Python 用 `JiyuClassroomWatch` 启动这套扫描，宿主同时按上游流程自动注入 x64 学生端，并通过 32 位注入器加载 `GuardX86.dll`，因此窗口修复不依赖课堂防护页是否启用。注入的 Hook DLL 继续负责防回弹与右键菜单。
+- 窗口修复与上游一致：`TrainerWorker.cpp` 的 `Start()` 按 `CKInterval` 建 `TIMER_CK` 定时器，`TimerProc` 到点调 `RunCk()`；程序启动时 Python 用 `JiyuClassroomWatch` 启动这套扫描，宿主同时按上游流程自动注入 x64 学生端，并通过 32 位注入器加载 `GuardX86.dll`，因此窗口修复不依赖课堂防护页是否启用。宿主通过进程定位到学生端时会把完整路径写回 `[JTSettings]` 的 `StudentMainPath`，供“结束再启动”直接复用。注入的 Hook DLL 继续负责防回弹与右键菜单。
 - 重新编译：执行 `NeoJiYuTrainerHost/Build.ps1`，脚本会把 `NeoJiYuTrainerHost/` 拷进容器，产物落在 `Build/Native/NeoJiYuTrainerHost/`，脚本会自动同步到 `NeoJiYuTrainer/Resources/Native/`。
-- 缺少这两个 DLL 或 32 位注入器时，发送与扫描都会给出中文提示而不是静默降级，界面上的“局域网扫描”与文本消息发送会明确报错，因此改动原生网络代码后必须同步产物。
+- 缺少 Host DLL 或 `NeoJiYuTrainerInject32.exe` 时，课堂助手与 32 位防护注入不可用，界面会提示用 `NeoJiYuTrainerHost/Build.ps1` 重新构建。
 - `Build/Native/Hooks/` 里只有 `GuardX64.dll` 与 `GuardX86.dll` 两个产物，构建脚本不再生成任何自测程序。
 
 ### 内核驱动（可选）
@@ -137,7 +138,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 - 源码在 `NeoJiYuTrainerDriver/`（对应上游 JiYuTrainer 的 `JiYuTrainerDriver`）：`Driver.c` 是旧式（legacy）内核驱动入口，`Protect.c` 用 `ObRegisterCallbacks` 阻止其它进程结束/挂起/改上下文受保护进程，`UnExp.c` 定位 `PspTerminateThreadByPointer`；强杀先走最小权限的进程句柄，被拒绝后再逐线程同步终止（不把指向驱动映像的 APC 排到目标线程）。`IoCtl.h` 定义设备名与请求结构（协议版本 2，强杀请求携带进程创建时间）；只保留本项目自己的 `0x800–0x804` 五个功能码，不再提供上游兼容 IOCTL。保护表按“PID + 创建时间”匹配，且只允许调用者登记/移除自己的进程；强杀会拒绝 PID 4 与 `ProcessBreakOnTermination` 关键系统进程。驱动 IOCTL 成功只代表强杀请求已发出，进程是否真的消失由 Python 侧复核。
 - 在同一个 `jiyu-native` 容器内执行 `NeoJiYuTrainerDriver/Build.ps1`，产物为 `Build/Native/Driver/JiYuGuardDriver.sys`，复制到 `NeoJiYuTrainer/Resources/Native/Driver/` 后由 PyInstaller 收集；签名成功后同一目录会写入 `JiYuGuardDriver.sys.sha256` 哈希清单。
 - 驱动是可选组件，GUI 启动时按高级配置自动安装并保护本进程（`disable_driver=false`、`self_protect=true`，默认如此），可在设置页关闭。安装时先把 SYS 复制到 EXE 同级 `Data\Driver\JiYuGuardDriver.sys`（源码运行时为仓库根目录下的 `Data\Driver`），再调用 `sc.exe` 创建服务，ImagePath 带引号指向这个固定文件；不要指向 PyInstaller 的临时解包目录，进程退出后会被清理，服务下次就起不来。卸载时同时清理 `Services\JiyuGuardDriver` 与 `Enum\Root\LEGACY_JIYUGUARDDRIVER` 残留。EXE 必须放在可写目录，否则 Data 下的驱动副本无法创建。测试时必须使用可丢弃的隔离虚拟机或启用了测试签名的环境，宿主机不要加载未通过微软正式签名的驱动。
-- 打包前校验：CI 与普通打包都不重编驱动，`Pack/Build.ps1` 会先调用 `Pack/VerifyDriver.ps1`，确认随包 SYS 是 x64、Authenticode 签名存在且签名者是测试证书（构建机未导入该证书时状态为 `UnknownError`，按测试签名放行；哈希不匹配等损坏仍会失败），并与 `JiYuGuardDriver.sys.sha256` 清单一致；任一项不通过就终止打包，避免发出旧产物或与源码漂移的驱动。
+- 打包前校验：CI 与普通打包都不重编驱动，`Pack/Build.ps1` 会先调用 `Pack/VerifyDriver.ps1`，确认随包 SYS 是 x64、Authenticode 签名状态为 Valid；构建机未导入测试证书时状态为 `UnknownError`，此时要求签名者为 `CN=JiYuGuard Test` 并按测试签名放行；哈希不匹配等损坏仍会失败，并与 `JiYuGuardDriver.sys.sha256` 清单一致；任一项不通过就终止打包，避免发出旧产物或与源码漂移的驱动。
 - 测试签名用 `Pack/SignDriver.ps1`：脚本优先复用当前用户证书库里已有的 `CN=JiYuGuard Test` 代码签名证书（没有时才新建），导出到 `Build/Signing/`，再调用容器内的 x86 `signtool.exe` 给 `NeoJiYuTrainer/Resources/Native/Driver/JiYuGuardDriver.sys` 签名并写入哈希清单；签名后重新执行 `Pack/Build.ps1` 打包。删除整个 `Build/` 只会删掉导出的 pfx/cer，证书仍在证书库，重新签名会复用同一张证书（指纹不变）；只有手动删除 `Cert:\CurrentUser\My` 里的该证书才会换新，这时目标机器才需要重新导入 cer。目标机器需要管理员导入 `Build/Signing/JiYuGuardTest.cer` 到 `LocalMachine\Root` 与 `LocalMachine\TrustedPublisher`，并以管理员执行 `bcdedit /set Testsigning on` 后重启，Secure Boot 必须关闭。
 - 驱动加载失败、系统未开启测试签名或权限不足时，课堂防护与其它纯用户态功能不受影响。
 
@@ -145,7 +146,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 
 | 路径 | 内容 | 是否保留 |
 | --- | --- | --- |
-| `Output/NeoJiYuTrainer-<显示版本>.exe` | 单文件程序，GUI 与 CLI 共用；只写 `WARNING` 及以上的日志 | 保留用于运行和分发，旧版本号的删除 |
+| `Output/NeoJiYuTrainer-<显示版本>.exe` | 单文件程序，GUI 与 CLI 共用；默认只写 `WARNING` 及以上，GUI 可在设置页切到 `INFO` 或 `ERROR` | 保留用于运行和分发，旧版本号的删除 |
 | `Output/NeoJiYuTrainer_Debug-<显示版本>.exe` | 同上，但日志从 `DEBUG` 起记录 | 保留，供排查问题使用，旧版本号的删除 |
 | `Build/` | 全部生成物：两个变体的 PyInstaller 中间文件（`Release/`、`Debug/`）、打包资源（`Assets/`）、测试与截图临时目录（`TestData/`、`VerifyGuiData/`），以及驱动签名临时材料（`Signing/`） | 下次构建前整目录删除 |
 
@@ -173,7 +174,7 @@ powershell -ExecutionPolicy Bypass -File ./Pack/CleanBuild.ps1 -WhatIf
 | `.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/` | 清除工具缓存与覆盖率结果 |
 | `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`Tests/` 下的 `__pycache__/` | 清除源码字节码缓存，不遍历 `.venv/` |
 
-**明确保留 `NeoJiYuTrainer.ini`、备注和其他运行数据**：脚本仅删除上表列出的 `Log` 目录，不删除 `Data/` 目录，也不会递归清理 `Output/`。由于脚本会删除旧 EXE，不要在构建完成后再次运行；验证产生的截图、脚本与数据目录按下一节处理。需要干净的验证环境时改用临时数据目录（截图验证用 `Build/VerifyGuiData`）。
+**明确保留 `NeoJiYuTrainer.ini`、备注和其他运行数据**：脚本只删除上表列出的 `Log` 目录；`Data/` 里只有日志时连空目录一起删，否则保留数据目录，也不会递归清理 `Output/`。由于脚本会删除旧 EXE，不要在构建完成后再次运行；验证产生的截图、脚本与数据目录按下一节处理。需要干净的验证环境时改用临时数据目录（截图验证用 `Build/VerifyGuiData`）。
 
 ### 残留清理
 
@@ -242,13 +243,13 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 ### Smart App Control 与 Administrator Protection
 
 - Smart App Control 会拦截未签名应用及 PyInstaller 释放的 DLL/PYD。开启 SAC 的系统上双击 EXE 可能没有反应，事件查看器里能看到应用控制拦截；解决方式是给 EXE 与随包 PE 全量签名，或在测试机确认 SAC 状态后再决定是否关闭（关闭后通常需要重置系统才能重新开启）。
-- Administrator Protection 用独立的管理员账户（SMAA）执行提权，标准用户与提权进程不再共享 `%TEMP%` 与用户目录。提权助手的结果文件现在放在 `%ProgramData%\NeoJiYuTrainer\Elevation`，目录 DACL 显式授权 SYSTEM、Administrators 与当前用户，SMAA 写回与主程序读取都不再依赖 `%TEMP%`；首次提权需要 Windows Hello/PIN。若 ProgramData 不可写，程序退回系统临时目录并写 WARNING 日志。
+- Administrator Protection 用独立的管理员账户（SMAA）执行提权，标准用户与提权进程不再共享 `%TEMP%` 与用户目录。当前产品流程不再自动拉起隐藏提权助手（`System/Windows/Elevation.py` 仅保留为兼容工具），需要管理员权限的操作应直接以管理员身份运行；首次提权可能需要 Windows Hello/PIN。
 - 单实例键按登录会话 ID（`ProcessIdToSessionId`）生成，同一交互会话里的 SMAA 提权实例与标准用户实例共用一个键；本地套接字使用 `OtherAccessOption`，让另一个账户也能唤醒已有窗口，跨会话仍按会话 ID 隔离。
 
 ### Qt 与界面
 
 - 项目使用 PySide6 6.x 与 PySide6-Fluent-Widgets 1.11.3；26H2 尚未进入 Qt 官方 CI 矩阵，发布前在 26H2 实机冒烟：启动、切换全部页面、三种窗口材质、深浅主题、最大化/还原、多显示器与 150% 缩放。
-- 亚克力优先使用 DWM 的 `DWMSBT_TRANSIENTWINDOW`，Win10 才回退到未文档化的 `SetWindowCompositionAttribute`；DWM 调用失败时自动回落纯色，并在运行日志里记录。
+- 亚克力由 `WindowEffect.py` 调用 qframelesswindow 的 `setAcrylicEffect`（`SetWindowCompositionAttribute` / `ACCENT_ENABLE_ACRYLICBLURBEHIND`）实现，配合玻璃区域；系统版本不满足时按设置回退纯色。运行期应用材质失败时函数返回 `False`，由调用方决定是否保持纯色，不额外写日志。
 
 ### 内核特征码
 
@@ -267,28 +268,30 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 | `NightlyBuild.yml` | `Nightly Build` | 推送到 `main` 且改动影响产物，或手动运行 | 构建 nightly 并滚动更新 `nightly` 预发布 |
 | `Release.yml` | `Release` | 仅在 Actions 页面手动运行 | 构建正式版并创建 `vX.Y.Z` 正式发布 |
 
-`Build.yml` 通过 `channel` 输入决定版本号：`stable` 使用源码版本，`nightly` 追加 `-nightly.YYYYMMDD`（UTC 日期）；版本号只来自 `NeoJiYuTrainer/Shared/Version.py`，没有覆盖输入。nightly 另有一个显示版本，由基础版本号加 7 位提交哈希拼成（例如 `0.1.0-1a8ede3`），产物文件名、EXE 版本资源与界面都用它，发布说明与标签只用带日期的版本号。`Pack/Build.ps1` 收到的 `-Commit` 由工作流传入；本地手工构建不传时脚本自己取当前提交的前 7 位，产物名因此也带哈希；正式版工作流传 `-Commit ""` 表示不要哈希。
+`Build.yml` 通过 `channel` 输入决定版本号：`stable` 使用源码版本，`nightly` 追加 `-nightly.YYYYMMDD`（UTC 日期）；版本号只来自 `NeoJiYuTrainer/Shared/Version.py`，没有覆盖输入。nightly 另有一个显示版本，由基础版本号加 7 位提交哈希拼成（例如 `0.1.0-1a8ede3`），产物文件名、EXE 版本资源与界面都用它；发布说明的标题与 `Version:` 行使用带日期的版本号，nightly 标签固定为 `nightly`，正式版标签为 `vX.Y.Z`。`Pack/Build.ps1` 收到的 `-Commit` 由工作流传入；本地手工构建不传时脚本自己取当前提交的前 7 位，产物名因此也带哈希；正式版工作流传 `-Commit ""` 表示不要哈希。
+
+nightly 会在本次推送范围内回查，取最新一条改动构建路径的提交并 `git checkout` 作为构建提交；产物、显示版本哈希、nightly 标签与 `Commits` 都指向它，推送 tip 上的纯文档提交不会进入本次构建。各通道的标签、资产命名与发布规则以[版本规范](Versioning.md#发布通道)为准，本节只说明构建与工作流机制。
 
 ### Nightly Build
 
-- 推送到 `main` 时按改动路径决定是否运行：只有 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件本身发生变化才会触发，纯文档与测试改动不会重新编译 EXE。
+- 推送到 `main` 时按改动路径决定是否运行：只有 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件本身发生变化才会触发，纯文档与测试改动不会重新编译 EXE。
 - 也可在 Actions 页面选择该工作流并点击 `Run workflow` 手动运行，手动运行需选择 `main` 分支才会发布；手动运行不受路径过滤限制。
 - 工作流文件首次进入默认分支后，Actions 页面才会显示手动运行入口。
 - 在 `windows-latest` 上使用 Python 3.14 安装依赖、执行离线检查（见[验证](Contributing.md#验证)）并运行 `Pack/Build.ps1 -Clean`；构建脚本直接产出 `Output/NeoJiYuTrainer-<显示版本>.exe` 与对应的调试版本，工作流再据此准备 `dist/` 下的资产。
 - 构建成功后更新标签为 `nightly`、标题为 `Nightly Build <版本>` 的预发布版本，资产只有两个：`NeoJiYuTrainer-<显示版本>.exe` 与 `NeoJiYuTrainer_Debug-<显示版本>.exe`，显示版本是基础版本号加提交哈希（如 `0.1.0-1a8ede3`）。不再发布固定名副本，避免每次推送都在发布页额外保留两个文件（GUI 与 CLI 共用同一个 EXE，调试版只差日志等级）。
-- 发布说明包含版本号、构建时间、工作流运行记录、两个资产的 SHA256，`Commits` 章节列出本次构建对应的那条提交。
-- 路径过滤按整个推送的 `before..head` 判定，因此把文档提交与代码提交一起推送时仍会构建；`Commits` 章节据此说明本次构建实际包含哪些改动。
-- 同一天内重复构建不新建发布：先比对现有 `nightly` 预发布的标题是否含本次的日期后缀，相同就原地更新资产与说明，标签 `nightly` 与下载地址 `https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly` 都保持不变。
+- 发布说明包含版本号、构建时间、工作流运行记录、两个资产的 SHA256，`Commits` 章节只列出本次构建对应的那条提交。
+- 路径过滤按整个推送的 `before..head` 判定，因此把文档提交与代码提交一起推送时仍会构建；实际构建内容以回查选出的构建提交为准。
+- 同一天内重复构建不新建发布：先比对现有 `nightly` 预发布的标题是否含本次的日期后缀，相同就原地更新资产与说明，标签名 `nightly` 与下载地址 `https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly` 保持不变；标签会移到本次构建提交，保证资产与标签一致。
 - 只有日期变了（例如旧的是 `-nightly.20261103`、新的是 `-nightly.20261104`）才删除旧预发布与 `nightly` 标签再重新创建，保证每天最多一次新的发布通知，不让关注者的动态被每次推送刷屏。
-- 日期取自构建版本号的 `-nightly.YYYYMMDD` 后缀，与产物里记录的日期同源；后缀按 UTC 计日，不受运行器时区与本地时区影响。
-- 资产名带提交哈希，每次构建都是新名字，`overwrite_files` 覆盖不到旧名字，因此复用当天的预发布前会先删掉全部已有资产；同一天内发布维护的历史说明由本次构建的说明整体覆盖，资产始终是两个文件。
+- 日期由 `Build.yml` 解析版本时按 UTC 生成，只用于发布标题、说明与同日判断；产物内版本只有基础版本号加提交哈希，构建时间另记在 `build_time.txt`（构建机本地时间）。
+- 资产名带提交哈希，每次构建都是新名字；复用当天的预发布时先以 `overwrite_files: true` 发布本次两个文件，再由 Prune 步骤删除不属于本次构建的旧资产；跨天则先删除旧预发布与 `nightly` 标签再重建。资产始终是两个文件。
 - 使用 `nightly-build` 并发组，新的运行会取消尚未完成的旧运行。
 
 ### Release
 
 - 只支持手动触发，不随推送自动运行；不会自动递增版本号，需先修改 `NeoJiYuTrainer/Shared/Version.py` 的 `__version__` 并提交。
 - 发布前校验版本号与源码一致、正式版不带预发布后缀、标签 `vX.Y.Z` 尚不存在，任一不满足即失败。
-- 资产为固定名 `NeoJiYuTrainer.exe` 与 `NeoJiYuTrainer_Debug.exe`，另附版本号副本`NeoJiYuTrainer-X.Y.Z.exe`；同一文件同时提供 GUI 与 CLI。固定名副本由工作流从构建脚本产出的 `Output/NeoJiYuTrainer-X.Y.Z.exe` 复制而来，本地 `Output/` 里只有带版本号的那一份。正式版的产物体内不带提交哈希，工作流以 `-Commit ""` 显式关闭，nightly 则传当前提交哈希。
+- 资产为固定名 `NeoJiYuTrainer.exe` 与 `NeoJiYuTrainer_Debug.exe`，另附版本号副本 `NeoJiYuTrainer-X.Y.Z.exe` 与 `NeoJiYuTrainer_Debug-X.Y.Z.exe`；同一文件同时提供 GUI 与 CLI。固定名与版本号副本由工作流从构建脚本产出的带版本号文件复制而来，本地 `Output/` 里只有带版本号的那一份。正式版的产物体内不带提交哈希，工作流以 `-Commit ""` 显式关闭，nightly 则传当前提交哈希。
 - 发布说明的 `Changes` 章节列出上一个 `v*` 标签以来的提交标题；`make_latest: true` 使正式版成为最新版本，nightly 不受影响。
 - 可选择以草稿（`draft`）创建，确认后再在 Releases 页面发布；`overwrite_files: false` 保证不会覆盖已发布资产。
 - 使用 `release` 并发组且不取消进行中的运行，避免两次发布互相干扰。
@@ -297,7 +300,7 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 
 ## 验证
 
-验证按改动范围选择，完整规则、命令与残留清理见[开发与提交规范](Contributing.md#验证)。与构建相关的只有一条硬要求：改动 `Pack/`、`Scripts/`、依赖清单或 `NeoJiYuTrainerHost/` 后必须实际构建，并用产出的 EXE 冒烟——`Output\NeoJiYuTrainer-<显示版本>.exe --version`、`-h`，再打开一次图形界面确认平台插件、图标与命令行都没坏。
+验证按改动范围选择，完整规则、命令与残留清理见[开发与提交规范](Contributing.md#验证)。与构建相关的硬要求：改动 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/`、`Pack/`、`Scripts/` 或依赖清单后必须实际构建，并用产出的 EXE 冒烟——`Output\NeoJiYuTrainer-<显示版本>.exe --version`、`-h`，再打开一次图形界面确认平台插件、图标与命令行都没坏。
 
 没有第二台测试设备时，可另外运行本机 IP 自测：
 
@@ -313,4 +316,4 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 
 脚本会安装驱动、验证自保护与内核强杀（含创建时间校验）后卸载；Secure Boot 开启或未开启测试签名时脚本直接拒绝运行，不会改系统设置。
 
-生成的 EXE 无参数时打开图形界面，带参数时运行命令行模式；两种模式都无需安装 Python。EXE 打包为窗口化子系统（`console=False`），双击启动不会出现控制台窗口；带参数运行时由 `NeoJiYuTrainer/Start/Service.py` 调用 `NeoJiYuTrainer/Start/Console.py` 的 `_show_cli_console()` 把标准流接回调用方的终端：优先沿用调用方传入的句柄（命令提示符的控制台句柄、Windows Terminal 的伪控制台管道、重定向到的文件），取不到时再挂到父进程的控制台，任何情况下都不新建控制台窗口；确实拿不到终端时丢弃输出，命令本身照常执行。因此从终端启动不会阻塞提示符，需要等待命令结束时用 `start /wait`。EXE 不强制请求管理员权限；启动/结束学生端等操作在需要时单独弹出 UAC，并由隐藏助手执行。
+生成的 EXE 无参数时打开图形界面，带参数时运行命令行模式；两种模式都无需安装 Python。EXE 打包为窗口化子系统（`console=False`），双击启动不会出现控制台窗口；带参数运行时由 `NeoJiYuTrainer/Start/Service.py` 调用 `NeoJiYuTrainer/Start/Console.py` 的 `_show_cli_console()` 把标准流接回调用方的终端：先尝试挂到父进程的控制台并重开 `CONOUT$`/`CONIN$`，仍拿不到标准流时再沿用调用方传入的句柄（命令提示符的控制台句柄、Windows Terminal 的伪控制台管道、重定向到的文件），任何情况下都不新建控制台窗口；确实拿不到终端时丢弃输出，命令本身照常执行。因此从终端启动不会阻塞提示符，需要等待命令结束时用 `start /wait`。EXE 不强制请求管理员权限；启动学生端交给 `ShellExecute`，是否弹 UAC 由学生端自身的程序清单决定；结束学生端等需要管理员权限的操作不再自动拉起隐藏助手，普通权限失败时提示以管理员身份重试。

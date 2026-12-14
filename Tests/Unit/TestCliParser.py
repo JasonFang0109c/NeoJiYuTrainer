@@ -154,6 +154,7 @@ class GroupParserTests(unittest.TestCase):
             "ss",
             "ckend",
             "uj",
+            "ukt",
             "sss",
             "ssr",
             "unloaddrv",

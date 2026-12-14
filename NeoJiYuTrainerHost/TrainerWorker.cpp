@@ -91,6 +91,14 @@ void TrainerWorkerInternal::InitSettings()
     setBandAllRunOp = settings->GetSettingBool(L"BandAllRunOp", true);
     setForceDisableWatchDog = settings->GetSettingBool(L"ForceDisableWatchDog", false);
     setAutoForceKill = settings->GetSettingBool(L"AutoForceKill", false);
+    const bool previousAutoGuard = setAutoGuard;
+    // 本项目扩展：关闭后宿主仍扫描窗口，但不再自动注入防护；与上游
+    // “停止控制器”不同，窗口修复不受影响。
+    setAutoGuard = settings->GetSettingBool(L"AutoGuard", true);
+    if (!previousAutoGuard && setAutoGuard && _StudentMainPid > 4)
+    {
+        _AutoInjectPending = true;
+    }
     // 与上游 InitSettings 一致：间隔只在 1–10 秒之间有效，默认 3.1 秒；
     // 0 表示用户关闭了自动修复，必须原样保留，宿主据此停掉扫描定时器。
     if (setCkInterval != 0 && (setCkInterval < 1000 || setCkInterval > 10000))
@@ -510,60 +518,79 @@ void TrainerWorkerInternal::RunResetPid()
     if (LocateStudentMain(&newPid))
     { // 找到极域
 
-        if (_StudentMainPid != newPid)
+        if (_StudentMainPid != newPid || _AutoInjectPending)
         {
+            const bool pid_changed = _StudentMainPid != newPid;
             _StudentMainPid = newPid;
-            // 旧进程的受控标记作废；新进程注入后由 hkb:succ 重新置真。
-            _StudentMainControlled = false;
-            _VirusInstalled = false;
-            InterlockedExchange(&_injecting, 1);
-
-            if (InstallVirus())
+            if (pid_changed)
             {
-                if (_StudentMainPid == newPid)
-                {
-                    _VirusInstalled = true;
-                    _NextLoopGetCkStat = true;
+                // 旧进程的受控标记作废；新进程注入后由 hkb:succ 重新置真。
+                _StudentMainControlled = false;
+                _VirusInstalled = false;
+            }
+            const bool inject = setAutoGuard;
+            _AutoInjectPending = false;
+            if (!inject)
+            {
+                // 自动注入关闭时仍记录 PID，窗口修复和状态显示继续工作，
+                // 但不向学生端加载防护 DLL。
+                currentLogger->Log(L"自动注入已关闭，跳过 StudentMain.exe [%d]",
+                                   newPid);
+            }
+            else
+            {
+                InterlockedExchange(&_injecting, 1);
 
-                    currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功", newPid);
-                    if (_Callback != nullptr)
+                if (InstallVirus())
+                {
+                    if (_StudentMainPid == newPid)
                     {
-                        wchar_t message[64] = {};
-                        swprintf_s(message, L"inject_ok:%lu",
-                                   static_cast<unsigned long>(newPid));
-                        _Callback->OnSimpleMessageCallback(message);
+                        _VirusInstalled = true;
+                        _NextLoopGetCkStat = true;
+
+                        currentLogger->Log(L"向 StudentMain.exe [%d] 注入DLL成功",
+                                           newPid);
+                        if (_Callback != nullptr)
+                        {
+                            wchar_t message[64] = {};
+                            swprintf_s(message, L"inject_ok:%lu",
+                                       static_cast<unsigned long>(newPid));
+                            _Callback->OnSimpleMessageCallback(message);
+                        }
+                    }
+                    else
+                    {
+                        // DllMain 的自检可能通过 hkb:wtf 把 PID/受控状态清掉；
+                        // 此时 LoadLibraryW 仍算成功，但不能把拒绝写成注入成功。
+                        currentLogger->LogWarn2(
+                            L"StudentMain.exe [%d] 的自检拒绝了防护注入", newPid);
                     }
                 }
                 else
                 {
-                    // DllMain 的自检可能通过 hkb:wtf 把 PID/受控状态清掉；
-                    // 此时 LoadLibraryW 仍算成功，但不能把拒绝写成注入成功。
-                    currentLogger->LogWarn2(
-                        L"StudentMain.exe [%d] 的自检拒绝了防护注入", newPid);
+                    currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败",
+                                            newPid);
+                    // 宿主自动注入失败过去只写 Host.log，界面看不到；这里补一条
+                    // 通知，与 Python 注入失败的提示走同一条界面通道。
+                    if (_Callback != nullptr)
+                    {
+                        wchar_t message[64] = {};
+                        swprintf_s(message, L"inject_failed:%lu",
+                                   static_cast<unsigned long>(newPid));
+                        _Callback->OnSimpleMessageCallback(message);
+                    }
                 }
-            }
-            else
-            {
-                currentLogger->LogError(L"向 StudentMain.exe [%d] 注入DLL失败", newPid);
-                // 宿主自动注入失败过去只写 Host.log，界面看不到；这里补一条
-                // 通知，与 Python 注入失败的提示走同一条界面通道。
-                if (_Callback != nullptr)
-                {
-                    wchar_t message[64] = {};
-                    swprintf_s(message, L"inject_failed:%lu",
-                               static_cast<unsigned long>(newPid));
-                    _Callback->OnSimpleMessageCallback(message);
-                }
-            }
 
-            if (_StudentMainPid == newPid)
-            {
-                currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
+                if (_StudentMainPid == newPid)
+                {
+                    currentLogger->Log(L"已锁定 StudentMain.exe [%d]", newPid);
+                }
+
+                InterlockedExchange(&_injecting, 0);
             }
 
             UpdateState();
             UpdateStudentMainInfo(false);
-            InterlockedExchange(&_injecting, 0);
         }
     }
     else
@@ -575,6 +602,7 @@ void TrainerWorkerInternal::RunResetPid()
             // 进程退出时 DLL 不会发 hkb:quit，旧受控标记必须主动作废。
             _StudentMainControlled = false;
             _VirusInstalled = false;
+            _AutoInjectPending = false;
 
             currentLogger->Log(L"极域主进程 StudentMain.exe 已退出", newPid);
 

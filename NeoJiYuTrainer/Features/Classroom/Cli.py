@@ -293,8 +293,12 @@ def register(commands, defaults):
     guard_command.set_defaults(**dict(defaults))
     guard_actions = guard_command.add_mutually_exclusive_group()
     guard_actions.add_argument("--start", action="store_true", help="启用课堂防护")
-    guard_actions.add_argument("--stop", action="store_true", help="停止并卸载防护")
-    guard_actions.add_argument("--status", action="store_true", help="查看防护状态")
+    guard_actions.add_argument(
+        "--stop", action="store_true", help="停止防护钩子（模块映射保留到学生端退出）"
+    )
+    guard_actions.add_argument(
+        "--status", action="store_true", help="查看模块、心跳与钩子安装状态"
+    )
     guard_actions.add_argument("--boom", action="store_true", help="通知注入端退出")
     guard_actions.add_argument(
         "--force-stop", action="store_true", help="强制卸载注入端"

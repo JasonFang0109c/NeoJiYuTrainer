@@ -126,6 +126,9 @@ private:
     DWORD _StudentMainPid = 0;
     DWORD _RejectedPid = 0;
     volatile LONG _injecting = 0;
+    // 自动注入关闭后，如果用户在运行期间重新打开开关，下个探测周期要
+    // 对已经在运行的学生端补一次注入，不能等 PID 再变化。
+    bool _AutoInjectPending = false;
     std::wstring _StudentMainPath;
     bool _StudentMainFileLocated = false;
     bool _StudentMainFileLocatedByProcess = false;
@@ -141,6 +144,7 @@ private:
     HWND hWndMain;
 
     bool setAllowGbTop = false;
+    bool setAutoGuard = true;
     bool setAutoIncludeFullWindow = false;
     bool setAllowMonitor = true;
     bool setAllowControl = false;

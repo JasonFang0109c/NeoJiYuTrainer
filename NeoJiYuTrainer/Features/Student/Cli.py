@@ -24,7 +24,7 @@ def register(commands, defaults):
         help="启停学生端：按当前状态启动或结束本机极域学生端",
         description="启停本机极域学生端。不带选项时按当前状态决定方向："
         "有学生端在运行就结束它、腾出被独占的 4705 端口；没有就启动它、"
-        "恢复课堂管理。非管理员时通过 UAC 提权执行。",
+        "恢复课堂管理。普通权限结束失败时会提示需要管理员权限或启用驱动。",
         epilog="示例：classroom student 按状态切换；"
         "classroom student --list 只查看；classroom student --path 查看安装位置；"
         "classroom student --start 强制启动。",
