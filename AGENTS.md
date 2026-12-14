@@ -1,6 +1,6 @@
 # 仓库协作规范
 
-适用于本仓库全部代码、测试、构建与文档修改。本文件只放阅读入口、硬性约束与文档索引，细则全部以 `Docs/` 下的文档为准；同一规则两处出现时，以 `Docs/` 的完整版为准。
+适用于本仓库全部代码、测试、构建与文档修改。本文件放阅读入口、硬性约束、协作流程与文档索引；与 `Docs/` 重叠的规则以 `Docs/` 的完整版为准，子智能体数量、沟通说明与完成汇报等只在本文件维护的规则以本文件为准。
 
 | 主题 | 完整版 |
 | --- | --- |
@@ -22,6 +22,7 @@
 | 改 `NeoJiYuTrainerUI/Gui/`、`NeoJiYuTrainer/Start/Gui.py` 或 `NeoJiYuTrainerUI/Features/*/Gui/` | [GUI 文档](Docs/Usage/Gui.md)、[项目结构](Docs/Dev/Structure.md)、[界面视觉规范](Docs/Dev/Style.md#界面视觉规范)、对应页面与服务、涉及的测试 |
 | 改功能业务、报文、系统适配或公共基础 | [项目结构](Docs/Dev/Structure.md)、对应 `NeoJiYuTrainer/Features/`、`NeoJiYuTrainer/Packets/`、`NeoJiYuTrainer/System/`、`NeoJiYuTrainer/Shared/` 模块与调用方 |
 | 改构建、打包或工作流 | [构建说明](Docs/Dev/Build.md)、[项目结构](Docs/Dev/Structure.md) |
+| 改 `NeoJiYuTrainerHooks/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/` 或 `NeoJiYuTrainer/Resources/Native/` 产物 | [构建说明](Docs/Dev/Build.md)、对应原生项目 README 与源码、涉及的测试 |
 | 改代码风格、注释或 Docstring | [代码风格规范](Docs/Dev/Style.md)、涉及的模块 |
 | 改提交或协作规范 | 本文件、[开发与提交规范](Docs/Dev/Contributing.md) |
 
@@ -35,15 +36,15 @@
 | 系统配置 | 不改网卡 IP、路由、DNS、防火墙全局策略、系统代理、环境变量与电源计划；验证网络行为优先在进程内构造数据或走回环地址，确需调整时先说明恢复办法 |
 | 依赖安装 | 一律装进仓库内 `.venv`，版本记入 `requirements.txt` 与 `requirements-dev.txt`，不装到全局环境 |
 | 忽略文件 | `.gitignore` 排除的内容不进 Git、不写进提交信息；`git add` 不用 `-f`、`-A` |
-| 用户数据 | `Output/Data/` 是用户的备注、设置与日志，任何时候都不删 |
+| 用户数据 | `Data/` 与 `Output/Data/`（分别为源码运行与 EXE 运行的数据目录）是用户的备注、设置与日志，任何时候都不删 |
 | 提交 | 一个任务一次提交，验证通过后立即提交，不集中到任务收尾时处理，见[提交粒度](Docs/Dev/Contributing.md#提交粒度) |
 | 构建时机 | 先提交再构建：EXE 文件名带的是构建那一刻 `HEAD` 的短哈希，提交前构建只会得到上一轮的版本号。顺序为改完 → 跑测试 → 提交 → 构建 → 冒烟；构建或冒烟发现问题就补一个提交再重新构建，见[EXE 构建](Docs/Dev/Build.md#构建-exe) |
-| 构建 | 改动 `NeoJiYuTrainerHost/`、`Pack/`、`Scripts/` 或依赖清单时必须构建并冒烟，命令见[EXE 构建](Docs/Dev/Build.md#构建-exe) |
+| 构建 | 改动 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/` 的逻辑、`Pack/`、`Scripts/` 或依赖清单时必须构建并冒烟，命令见[EXE 构建](Docs/Dev/Build.md#构建-exe)与[原生构建容器](Docs/Dev/Build.md#原生构建容器) |
 | 验证 | 只跑这次改动真正能打断的检查，见[验证](Docs/Dev/Contributing.md#验证) |
 | 联网查证 | 开发中遇到不确定或不清楚的内容（第三方库用法、Windows 接口行为、报错含义、版本兼容性等）随时自己联网搜索，不必等用户提醒或确认；优先使用会话已安装的检索工具：MCP（如 open-websearch 的 `search` / `fetchWebContent`）、agent 自带 `WebSearch` / `WebFetch` 或第三方插件，MCP 不可用时再退回 `WebSearch` / `WebFetch`。宁可多查几次，也不要凭印象写。结论以官方文档或源码为准，关键依据写进注释或文档，见[联网查证](Docs/Dev/Contributing.md#联网查证) |
 | 格式化 | 每改完一处 Python 立即执行 `ruff format` 与 `ruff check`；每改完一处 C/C++ 在 `jiyu-native` 容器内执行 `clang-format`。提交前必须再跑 `ruff format --check .`、`ruff check .` 与 `clang-format --dry-run --Werror`，未通过不得提交；纯排版改动按 `style` 单独提交，见[每次写完代码跑格式化](Docs/Dev/Style.md#每次写完代码跑格式化) |
 | 收尾清理 | 汇报前执行 `Pack/CleanBuild.ps1 -KeepExecutables`：`Build/` 整个删掉，空的 `Data/` 一起删，`Output/` 里最近一轮 EXE 保留，见[残留清理](Docs/Dev/Build.md#残留清理) |
-| 界面视觉 | 数值一律从 `NeoJiYuTrainerUI/Gui/Theme.py` 取，不写字面量，见[界面视觉规范](Docs/Dev/Style.md#界面视觉规范) |
+| 界面视觉 | 颜色、圆角与语义色从 `NeoJiYuTrainerUI/Gui/Theme.py` 取，侧边栏/标题栏布局常量从 `Gui/Window/Data.py` 取，不写字面量，见[界面视觉规范](Docs/Dev/Style.md#界面视觉规范) |
 | 组件库 | 以 PySide6 分支与本项目安装的 `PySide6-Fluent-Widgets` 为准，不套用 PyQt5/PyQt6 示例，见[组件库资料](Docs/Dev/Style.md#组件库资料) |
 
 ## 子智能体数量限制

@@ -35,7 +35,7 @@ python -m pip install -r requirements-dev.txt
 | `__init__.py`、`__main__.py` | 固定 | Python 包与入口的固定名字 |
 | `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`.gitignore`、`.gitattributes`、`.gitmessage`、`AGENTS.md`、`README.md`、`LICENSE` | 固定 | 工具与平台按名字识别 |
 | `NeoJiYuTrainerHooks/Mhook/`、`NeoJiYuTrainerHooks/DisasmLib/` 内部文件 | 原样 | 第三方裸源码,保持与本家一致,便于比对升级 |
-| 构建产物 | 由打包脚本决定 | `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Debug-<版本号>.exe` |
+| 构建产物 | 由打包脚本决定 | `NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe` |
 | 运行数据文件名 | 大驼峰 | `Log/Runtime.log`、`Log/Cli.log`、`Log/Fatal.log`、`Log/Pending.txt`、`CrashInfo-<时间>.txt`；配置文件是 `NeoJiYuTrainer.ini` |
 | `NeoJiYuTrainer.ini` 的键名 | `[JTSettings]` 用上游 PascalCase，扩展段同样 PascalCase | `DisableDriver`、`AutoIncludeFullWindow`、`[Gui] ThemeAccent`；代码里仍用 `core/student/exe_path`、`gui/window/material` 路径键，映射在 `Shared/Settings.py` 的 `KEY_SPECS` |
 
@@ -53,7 +53,7 @@ python -m pip install -r requirements-dev.txt
 
 采用 Google 风格：段落关键字用英文（`Args`、`Returns`、`Yields`、`Raises`、`Attributes`），说明文字用中文，首行是一句以句号结尾的摘要。
 
-当前代码没有类型注解，示例与正文也不要求补注解，参数说明只描述含义与约束。今后若引入注解，`Args` 段落仍按“参数名: 说明”书写，不在 Docstring 里重复类型。
+代码已在部分模块使用类型注解与 `from __future__ import annotations`，新增代码沿用所在模块的风格，不要求统一回填注解。`Args` 段落仍按“参数名: 说明”书写，不在 Docstring 里重复类型。
 
 只为模块、公共类、公共函数和逻辑复杂的函数写 Docstring；私有小函数不强制，名字能说清楚就不写。接口的参数、返回值与异常发生变化时必须同步更新 Docstring，不写与实现不符的历史描述。
 
@@ -173,7 +173,7 @@ std::vector<std::string> SplitMessage(const std::string& content);
 
 ## 界面视觉规范
 
-界面数值以 Windows 11 的 WinUI 3 主题资源为准，写在 `NeoJiYuTrainerUI/Gui/Theme.py`，改界面时先取这里的常量，不要就地写字面量。`qfluentwidgets` 的默认值只作参考：浅色下它的卡片描边比 WinUI 淡，窗口底色也偏蓝。
+界面数值以 Windows 11 的 WinUI 3 主题资源为准：颜色、圆角与语义色写在 `NeoJiYuTrainerUI/Gui/Theme.py`，侧边栏/标题栏布局常量在 `NeoJiYuTrainerUI/Gui/Window/Data.py`，导航字号等控件常量在 `NeoJiYuTrainerUI/Gui/Widgets/Page.py`；改界面时先取对应位置的常量，不要就地写字面量。`qfluentwidgets` 的默认值只作参考：浅色下它的卡片描边比 WinUI 淡，窗口底色也偏蓝。
 
 ### 三档圆角
 
@@ -254,7 +254,7 @@ WinUI 3 的全局资源只有两个：`ControlCornerRadius`（4）与 `OverlayCo
 - 状态文字的颜色一律走 `tone_color()`，不在页面里写 `#c42b1c` 这类字面量；滚动条滑块同理，用 `scroll_colors()` 取色。状态圆点与文字用同一个 `tone` 上色，不能只给文字上色。
 - 页面标题用 `page_heading()`，卡片标题用 `card_heading()`（标题加右侧 ⓘ 与伸缩位，整体作为一个 widget 加进卡片，不要用 `addLayout`）。需要解释的规则收进 `info_button()` 的悬停提示，不写成常驻的 `CaptionLabel` 段落。同一处只留一句必须常读的提示，其余交给 ⓘ 与运行日志。
 - 强调色走 `accent_color(accent)`，由 `WindowService.apply_theme_accent` 调组件库的 `setThemeColor` 下发；组件库 1.11 没有读取系统强调色的接口，`system_accent_color()` 自己读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（ABGR 排列），读不到再退 `DWM\AccentColor`，最后回落 `#0078d4`。选择存在 `NeoJiYuTrainer.ini` 的 `[Gui] ThemeAccent`，默认蓝色。
-- 云母与亚克力材质开启时窗口必须是全透明，只有实色材质才用窗口底色，主窗口的 `_normalBackgroundColor` 委托给 `NeoJiYuTrainerUI/Gui/Window/Service.py` 的 `WindowService`，窗口材质由该服务的 `apply_window_material` 统一应用。
+- 云母与亚克力材质开启时窗口必须是全透明，只有实色材质才用窗口底色；主窗口 `MainWindow._normalBackgroundColor` 按材质返回底色，`MainWindow.apply_window_material` 委托给 `NeoJiYuTrainerUI/Gui/Window/Service.py` 的 `WindowService` 统一应用窗口材质。
 
 ## 每次写完代码跑格式化
 

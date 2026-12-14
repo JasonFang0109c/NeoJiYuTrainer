@@ -10,7 +10,7 @@
 
 ---
 
-GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) 或 [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) 下载 **NeoJiYuTrainer.exe** 即可。无参数启动打开图形界面；带参数启动运行命令行模式，无需安装 Python 或 PySide6。正式版偏稳定，nightly 随 `main` 更新，两者版本号格式见[版本规范](../Dev/Versioning.md)。
+GUI 与 CLI 已合并到同一个单文件 EXE：正式版可从 [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) 下载固定名 **NeoJiYuTrainer.exe**；nightly 的资产名带显示版本（如 `NeoJiYuTrainer-0.1.0-1a8ede3.exe`），下载后按实际文件名替换下文示例。无参数启动打开图形界面；带参数启动运行命令行模式，无需安装 Python 或 PySide6。正式版偏稳定，nightly 随 `main` 更新，两者版本号格式见[版本规范](../Dev/Versioning.md)。
 
 > **提示**
 > 单文件即可运行，不需要克隆仓库，也不需要安装 Python。双击 EXE 打开 GUI，在终端带参数运行进入 CLI；相对文件路径按终端当前工作目录解析。
@@ -47,11 +47,6 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 | `logs tail/export/clear/delete` | 运行日志 | 查看 / 导出日志，清空日志或按等级、分类、关键词删除记录 |
 | `settings show/set/appearance/hotkey/log-level/driver/clear-data/uninstall` | 设置 | 查看与修改 `core`/`gui` 配置、外观、快捷键、日志等级，安装/停止驱动或内核强杀，清除本地数据或卸载软件 |
 | `debug ...` | 调试 | 复刻上游调试控制台：结束/启动学生端、爆破注入端、关机重启、驱动与极域驱动卸载、读密码等 |
-
-### 常见疑问
-
-**为什么显示“已送达”但对方没反应？**
-这条判断只看网络：端口有没有人接、主机在不在线。学生机收下了报文但没执行（比如它没开对应功能、版本不同或班级策略不允许），命令行是看不到的。要确认执行结果只能看目标屏幕。
 
 ### 命令从哪来
 
@@ -92,7 +87,7 @@ GUI 与 CLI 已合并到同一个单文件 EXE：从 [Nightly Build](https://git
 
 Windows 10/11。EXE 已包含 Python 运行时，命令行模式无需安装 Python 或 PySide6；只有从源码运行 CLI 时才需要 Python 3.14，在项目根目录执行 `python -m NeoJiYuTrainer ...` 即可。
 
-启动时与图形界面一样尝试启用 `SeDebugPrivilege`、`SeShutdownPrivilege` 与 `SeLoadDriverPrivilege`；普通权限下未全部启用属正常情况，只写一条 `INFO` 日志；需要管理员权限的命令会明确失败并提示提升权限。安装/启动 JiyuGuard 内核驱动仍需要管理员权限。
+启动时与图形界面一样尝试启用 `SeDebugPrivilege`、`SeShutdownPrivilege` 与 `SeLoadDriverPrivilege`；普通权限下未全部启用属正常情况，不阻止命令执行，调试版本会记录一条 `INFO` 日志；需要管理员权限的命令会明确失败并提示提升权限。安装/启动 JiyuGuard 内核驱动仍需要管理员权限。
 
 以下示例默认在保存 `NeoJiYuTrainer.exe` 的目录中执行 PowerShell。PowerShell 需要 `.\` 前缀；命令提示符（cmd）可直接写 `NeoJiYuTrainer.exe`。
 
@@ -224,7 +219,7 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--retry-command N` | 整数 | `1` | 连接命令最多下发几次，UDP 丢包时可重试 |
 | `--retry-interval SECONDS` | 秒 | `2` | 两次重发连接命令之间的等待时间 |
 
-子命令本身就会启动反弹终端：先在本机随机空闲端口启动 TCP 终端监听和仅提供启动脚本的临时 HTTP 服务，再通过远程命令让目标下载脚本并连回来，连上后逐条输入命令。本机回连地址按目标地址自动挑选出口网卡，监听端口由系统分配，两者都不再提供单独开关；连接命令要挤进单条远程命令的 163 个 UTF-16 单元里，因此地址与端口都由程序自己挑选。默认下发一次连接命令，目标断开后结束；加 `--keep-listening` 可在断开后继续监听，`--retry-command` 可在 UDP 丢包时重发连接命令。目标是窗口化的 EXE 时，程序会把标准输入重新绑定到控制台，交互与在源码里运行一致。
+子命令本身就会启动反弹终端：先在本机随机空闲端口启动 TCP 终端监听和仅提供启动脚本的临时 HTTP 服务，再通过远程命令让目标下载脚本并连回来，连上后逐条输入命令。本机回连地址按目标地址自动挑选出口网卡，监听端口由系统分配，两者都不再提供单独开关；连接命令要挤进单条远程命令的 163 个 UTF-16 单元里，因此地址与端口都由程序自己挑选。默认下发一次连接命令，目标断开后结束；加 `--keep-listening` 可在断开后继续监听，`--retry-command` 可在 UDP 丢包时重发连接命令。本程序以窗口化 EXE 运行时，会把标准输入重新绑定到调用方控制台，交互与在源码里运行一致。
 
 ### remote scan（局域网扫描）
 
@@ -254,13 +249,13 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 
 ### classroom guard（课堂防护）
 
-不带动作时显示当前策略位。四个防护位与图形界面的“课堂防护”页一致：位 1 反监视、位 2 防控制、位 4 阻止关闭窗口、位 8 阻止结束进程；`--allow-monitor` / `--allow-control` 是前两位的反向开关。注入端优先读取 `NeoJiYuTrainer.ini` 的 `[JTSettings]`，共享内存只作为注入参数与兜底；`--start` 成功后会打印实际注入路径、钩子失败位与策略来源。
+不带动作时显示当前策略位。四个防护位与图形界面的“课堂防护”页一致：位 1 反监视、位 2 防控制、位 4 阻止关闭窗口、位 8 阻止结束进程；`--allow-monitor` / `--allow-control` 是前两位的反向开关。注入端优先读取 `NeoJiYuTrainer.ini` 的 `[JTSettings]`，共享内存只作为注入参数与兜底；`--start` 成功后会打印实际注入方式或来源（如 `Inject32`、`RemoteThread`、`Attach:<模块名>`）、钩子失败位与策略来源。
 
 | 参数 | 类型 | 默认值 | 用途与说明 |
 | --- | --- | --- | --- |
 | `--start` | 开关 | — | 启动课堂防护；CLI 退出后防护继续运行，用 `--stop` 停止 |
-| `--stop` | 开关 | — | 停止并卸载防护 |
-| `--status` | 开关 | — | 查看学生端 PID、DLL/心跳、钩子安装数、失败位与策略来源 |
+| `--stop` | 开关 | — | 停止防护钩子；DLL 映射保留到学生端退出，再次启用会复用同一模块 |
+| `--status` | 开关 | — | 查看学生端 PID、模块是否加载、心跳、钩子安装数、失败位与策略来源；`status` 为空表示钩子已停止 |
 | `--boom` | 开关 | — | 通知注入端走失联退出路径 |
 | `--force-stop` | 开关 | — | 强制卸载注入端 |
 | `--unlock-keyboard` | 开关 | — | 让注入端调用 LibTDMaster 解锁被极域锁定的键盘与鼠标 |
@@ -317,22 +312,22 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | --- | --- | --- | --- |
 | `--json` | 开关 | 关 | `settings show` 以 JSON 输出 |
 | `键 值` | 字符串 | 无 | 直接设置 `core/app/` 或 `core/classroom/` 下的键 |
-| `--kill-mode terminate/nt/kernel` | 选项 | 不改 | 结束进程方式 |
-| `--inject-mode auto/remote/nt/apc` | 选项 | 不改 | 课堂防护注入方式 |
-| `--auto-guard on/off` | 选项 | 不改 | 启动时自动启用课堂防护 |
-| `--disable-watchdog on/off` | 选项 | 不改 | 禁用防护心跳与失联检测 |
-| `--auto-force-kill on/off` | 选项 | 不改 | 与主程序失联时自动重启并退出注入端 |
-| `--disable-driver on/off` | 选项 | 不改 | 启动时跳过自动安装与自动保护；已安装的服务仍可用于内核强杀 |
-| `--self-protect on/off` | 选项 | 不改 | 启动时自动安装驱动并保护本进程；关闭后不再自动安装 |
-| `--accent system/blue/orange` | 选项 | 不改 | 主题色，GUI 下次启动生效 |
-| `--material mica/acrylic/solid` | 选项 | 不改 | 窗口材质，GUI 下次启动生效 |
-| `--close-behavior tray/quit` | 选项 | 不改 | 关闭窗口时托盘还是退出 |
-| `--top-most on/off` | 选项 | 不改 | 主窗口是否始终置顶 |
-| `--show-hide TEXT` | 字符串 | 不改 | 快速显示/隐藏全局热键，留空表示禁用 |
-| `--fake-full TEXT` | 字符串 | 不改 | 紧急全屏全局热键，留空表示禁用 |
-| `LEVEL` | 选项 | 不改 | `settings log-level`，GUI 运行日志等级 |
-| `--start/--stop/--kill PID` | 选项 | 无 | `settings driver` 安装启用、停止卸载或内核强杀 |
-| `--yes` | 开关 | 关 | `settings clear-data` / `settings uninstall` 的确认开关 |
+| `settings set --kill-mode terminate/nt/kernel` | 选项 | 不改 | 结束进程方式 |
+| `settings set --inject-mode auto/remote/nt/apc` | 选项 | 不改 | 课堂防护注入方式 |
+| `settings set --auto-guard on/off` | 选项 | 不改 | 启动时自动启用课堂防护 |
+| `settings set --disable-watchdog on/off` | 选项 | 不改 | 禁用防护心跳与失联检测 |
+| `settings set --auto-force-kill on/off` | 选项 | 不改 | 与主程序失联时自动重启并退出注入端 |
+| `settings set --disable-driver on/off` | 选项 | 不改 | 启动时跳过自动安装与自动保护；已安装的服务仍可用于内核强杀 |
+| `settings set --self-protect on/off` | 选项 | 不改 | 启动时自动安装驱动并保护本进程；关闭后不再自动安装 |
+| `settings appearance --accent system/blue/orange` | 选项 | 不改 | 主题色，GUI 下次启动生效 |
+| `settings appearance --material mica/acrylic/solid` | 选项 | 不改 | 窗口材质，GUI 下次启动生效 |
+| `settings appearance --close-behavior tray/quit` | 选项 | 不改 | 关闭窗口时托盘还是退出 |
+| `settings appearance --top-most on/off` | 选项 | 不改 | 主窗口是否始终置顶 |
+| `settings hotkey --show-hide TEXT` | 字符串 | 不改 | 快速显示/隐藏全局热键，留空表示禁用 |
+| `settings hotkey --fake-full TEXT` | 字符串 | 不改 | 紧急全屏全局热键，留空表示禁用 |
+| `settings log-level LEVEL` | 选项 | 不改 | GUI 运行日志等级 |
+| `settings driver --start/--stop/--kill PID` | 选项 | 无 | 安装启用、停止卸载或内核强杀 |
+| `settings clear-data/uninstall --yes` | 开关 | 关 | 清除本地数据或卸载软件的确认开关 |
 
 设置写入与 GUI 共用同一份 `Data/NeoJiYuTrainer.ini`。命令行里的 `core/...`、`gui/...` 是代码内的键路径，落盘时换成上游键名（例如 `core/app/disable_driver` 写成 `[JTSettings] DisableDriver`），映射表在 `Shared/Settings.py`。GUI 正在运行时执行 `settings` 命令是安全的：保存时会在锁内重读磁盘、只合并本次改动过的键，不会把 GUI 刚改的其他设置覆盖；锁被占用时会等待另一个实例完成写入。外观、快捷键与日志等级在命令行
 写入后由 GUI 下次启动生效；驱动操作与清除数据会立即执行，需要管理员权限或
@@ -352,20 +347,17 @@ Data 目录保留。主题深浅模式（浅色/深色/跟随系统）本身不�
 | `debug killst` / `rerunst` | 结束 / 重新运行极域学生端 |
 | `debug kill <pid> [--force\|--kernel]` | 结束指定进程；`--force` 失败后走内核强杀，`--kernel` 直接走内核驱动 |
 | `debug findps <进程名>` | 按进程名查找 PID |
-| `debug ss` / `debug ckend` / `debug uj` | 通知注入端爆破 / 卸载注入端 / 爆破并强制卸载 |
+| `debug ss` / `debug ckend` / `debug uj` | 通知注入端爆破 / 分离本程序与极域（撤掉钩子，DLL 映射保留）/ 爆破并强制卸载 |
 | `debug ukt` | 让注入端调用 LibTDMaster 解锁被极域锁定的键盘与鼠标 |
-| `debug sss` / `ssr` | 立即关机 / 重启（先尝试卸载注入端） |
+| `debug sss` / `ssr` | 立即关机 / 重启（先尝试停止防护） |
 | `debug sst <秒>`、`debug sst --cancel` | 定时关机 / 取消 |
 | `debug unloaddrv` / `floaddrv` | 停止并卸载 / 安装并加载本软件驱动 |
 | `debug fuljydrv` | 停止并删除极域保护驱动 `TDFileFilter` |
 | `debug unload-netfilter` | 停止并删除极域网络驱动 `TDNetFilter` |
 | `debug jypasswd [--force-knock]` | 读取极域解锁密码 |
-| `debug attack` / `config` / `hide` / `exit` | 打开重放攻击页 / 设置页 / 隐藏主界面 / 退出（需要图形界面） |
-| `debug version` / `whereisi` / `testupdate` / `crash` | 版本、程序目录、Releases 页面、写入调试崩溃报告 |
-
-### 从旧命令迁移
-
-旧的扁平命令不再支持；请使用对应的分组子命令。例如，原 `-e r` 改为 `remote device --reboot`，`--start-student` 改为 `classroom student --start`。原来一次组合的多项操作需要分别执行多个子命令。分组名也统一成界面称呼：原 `restriction student` 改为 `classroom student`。
+| `debug attack` / `config` / `hide` | 打开重放攻击页 / 设置页 / 隐藏主界面（需要图形界面） |
+| `debug exit` | 结束本次命令行进程 |
+| `debug version` / `whereisi` / `testupdate` / `crash` | 版本、程序目录、打印 Releases 页面地址、写入调试崩溃报告 |
 
 ## 目标地址格式
 
@@ -478,7 +470,7 @@ CLI 模式按目标逐个启动本机 HTTP 文件服务，向目标发送随机�
 # 只列进程与占用端口，不动进程
 .\NeoJiYuTrainer.exe classroom student --list
 
-# 只查程序位置：按记住的路径、运行中的进程、卸载信息与常见目录查找
+# 只查程序位置：按卸载信息、记住的路径、运行中的进程、常见目录与 Mythware 版本目录查找
 .\NeoJiYuTrainer.exe classroom student --path
 
 # 按当前状态切换：存在进程时结束，否则启动，与界面的单按钮一致
@@ -497,11 +489,11 @@ CLI 模式按目标逐个启动本机 HTTP 文件服务，向目标发送随机�
 .\NeoJiYuTrainer.exe classroom student --start --exe "C:\Program Files\TopDomain\e-Learning Class Standard\1.00\StudentMain.exe"
 ```
 
-结束时先给有窗口的同名进程发关闭消息请它自己退出，等不到进程消失再强制结束，仍被拒绝才走管理员授权；极域学生端不响应正常退出，所以判定以进程是否真的消失为准。结束前会校验进程创建时间，进程号恰好被别的程序复用时不会误杀。默认结束后停留 2 秒复查，学生端又被拉起来时提示是守护服务重启了它，`--no-guardian` 可以跳过这段等待。
+结束时先给有窗口的同名进程发关闭消息请它自己退出，等不到进程消失再强制结束，仍被拒绝时提示需要管理员权限或启用驱动，由用户自行以管理员身份重试；极域学生端不响应正常退出，所以判定以进程是否真的消失为准。结束前会校验进程创建时间，进程号恰好被别的程序复用时不会误杀。默认结束后停留 2 秒复查，学生端又被拉起来时提示是守护服务重启了它，`--no-guardian` 可以跳过这段等待。
 
 识别只认映像名里带 `student` 的进程，同目录有 `LibTDMaster.dll` 才算极域真身；极域安装目录里的 `DispcapHelper.exe`、`GATESRV.exe` 不会被误当成学生端。进程、端口与程序路径来自系统进程表、`GetExtendedUdpTable` / `GetExtendedTcpTable` 与 `QueryFullProcessImageName`，路径读不到时（例如学生端以 SYSTEM 运行）显示“不可读”，这不影响结束。列表会标注同目录是否带 `LibTDMaster.dll`，没有这个库的同名进程通常是冒牌货。
 
-不带选项时按状态决定方向，与界面上的单按钮行为一致：存在进程时结束并显示该进程，否则启动学生端。`--start` 是强制启动（用于确认方向），`--pid` 只结束指定进程，`--list` 只查看，`--path` 只查找位置。
+不带选项时按状态决定方向，与界面上的单按钮行为一致：存在可操作的学生端进程（同目录有 `LibTDMaster.dll`，或占用 `4705`）时结束并显示该进程，否则启动学生端。`--start` 是强制启动（用于确认方向），`--pid` 只结束指定进程，`--list` 只查看，`--path` 只查找位置。
 
 启动时依次找：`--exe` 指定的路径 → 卸载信息里的 `DisplayIcon` → 界面里记住的路径（`NeoJiYuTrainer.ini` 的 `[JTSettings] StudentMainPath`，命令行键为 `core/student/exe_path`）→ 运行中的真身进程 → 固定常见目录 → 各固定磁盘 `Mythware` 下的版本子目录（含 `极域课堂管理系统软件V6.0 2016 豪华版` 这类中文目录名）→ 卸载信息里的 `InstallLocation` → 极域服务所在目录。结束学生端前会把运行中真身的完整路径写回 `StudentMainPath`，所以“结束再启动”不再依赖注册表或目录猜测。拉起后会在 8 秒内轮询确认进程真的起来了，只有新出现且带 `LibTDMaster.dll` 或占用 `4705` 的进程才算成功；没确认到会提示可能被安全软件拦下，本机已经在运行学生端时不会重复启动。
 
@@ -522,17 +514,6 @@ CLI 模式按目标逐个启动本机 HTTP 文件服务，向目标发送随机�
 ```powershell
 .\NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Test message" -l 3 -t 10
 ```
-
-### 组合发送消息与命令
-
-子命令一次只做一件事，所以要同时发消息和命令，就写两条命令：
-
-```powershell
-.\NeoJiYuTrainer.exe remote message -ip 10.49.151.29 -msg "Test"
-.\NeoJiYuTrainer.exe remote command -ip 10.49.151.29 -c "cmd.exe /c ipconfig"
-```
-
-分组命令一次只做一项操作。需要顺序执行时，应等待前一个命令结束再运行下一个。
 
 ### 发送重启、关机、注销或蓝屏指令
 
@@ -569,7 +550,7 @@ CLI 模式按目标逐个启动本机 HTTP 文件服务，向目标发送随机�
 - **发送结果**：“已送达”只看网络：端口有没有人接、主机在不在线。学生机收下报文但没执行（没开对应功能、版本不同或班级策略不允许），命令行是看不到的，要确认结果只能看目标屏幕。
 - **循环参数**：`-l` 填几轮、`-t` 填每轮之间等几秒。等待发生在两轮之间，不在每台设备之间。
 - **功能组合**：每个分组子命令一次只执行一种操作。需要多项操作时，分别执行对应命令并等待前一项完成。
-- **文本编码**：消息与命令按 `utf-16le` 编码，中文正常，`\n` 也算容量。消息超长自动分条，命令受单条报文容量限制，超了会直接报错。
+- **文本编码**：消息与命令按 `utf-16le` 编码，中文正常，`\n` 也算容量。消息超长自动分条；命令正文由本机托管脚本执行，不受单条报文容量限制（下发的下载命令由程序生成并已控制在单条报文容量内）。
 - **输出范围**：`remote command` 不会把目标命令的输出传回当前终端，要实时回显请用 `remote shell`。
 
 ## 运行日志
@@ -592,7 +573,6 @@ CLI 模式也会写运行日志，文件是数据目录下 `Log/Cli.log`，与 G
 | 提示“发送成功”，目标无响应 | 地址或端口不匹配、报文被拦截、学生端未监听、目标未执行指令 | 核对目标地址、UDP 端口、学生端状态及目标端执行结果 |
 | 包含空格的路径处理失败 | 路径未完整加引号，或引号在终端传参时发生变化 | 参考包含空格路径的示例，并核对目标端路径 |
 | 只有 IP、没有功能参数时无法发送 | 没有生成任何待发送报文 | 补上子命令与动作，例如 `remote message -msg ...`、`remote command -c ...` |
-| 长命令报错 | 命令超过固定报文缓冲区容量 | 缩短命令，检查终端输出的异常信息 |
 | 长消息只显示部分内容或顺序不一致 | 消息被拆成独立报文，未提供接收端重组与可靠交付机制 | 核对目标端实际显示结果；分条发送不能保证合并为单条消息 |
 | `--msg-file` 无法读取 | 文件不存在或文件编码不是 UTF-8 | 核对路径，将文件保存为 UTF-8 编码 |
 | 驱动安装/启动失败 | Windows 11 26H2 起系统内置 Windows Driver Policy，强制模式下只放行 WHCP 签名驱动；普通权限也无法启动内核服务 | 用管理员身份运行并重试；查看 `CiTool.exe -lp -json` 或事件日志 3076/3077，详见 [构建说明](../Dev/Build.md#windows-11-26h2-兼容性) |

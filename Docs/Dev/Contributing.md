@@ -13,7 +13,7 @@
 
 Python 3.14，虚拟环境目录为 `.venv`。命令行模式只依赖标准库；GUI 使用 PySide6，EXE 构建使用 PyInstaller。
 
-编译课堂防护 DLL 与内核驱动另需 Docker Desktop（Windows 容器模式），容器名固定为 `jiyu-native`，用 `docker compose up -d` 启动；镜像构建与验证步骤见[原生构建容器](Build.md#原生构建容器)。不改 C/C++ 源码时不需要 Docker，仓库里已有预编译产物。
+编译四个原生项目（`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/`）另需 Docker Desktop（Windows 容器模式），容器名固定为 `jiyu-native`，用 `docker compose up -d` 启动；镜像构建与验证步骤见[原生构建容器](Build.md#原生构建容器)。不改 C/C++ 源码时不需要 Docker，仓库里已有预编译产物。
 
 ```powershell
 py -3.14 -m venv .venv
@@ -86,7 +86,8 @@ Python 排版交给 `ruff format`，静态检查交给 `ruff check`；C/C++ 排�
 | 改 `NeoJiYuTrainerUI/Gui/`、`NeoJiYuTrainer/Start/Gui.py` 或 `NeoJiYuTrainerUI/Features/*/Gui/` 的逻辑（线程、任务分发、信号） | 跑 `Tests.Gui.TestWindow` 加对应界面或业务测试 | 截图（除非外观也变了） |
 | 改 GUI 外观、布局、文案或交互（含功能目录中的 GUI） | 跑 `Tests.Gui.TestWindow` 与对应界面测试，并按需截图确认 | 全量测试 |
 | 改 `Pack/`、`Scripts/`、依赖清单、构建配置 | 实际执行一次[构建](Build.md#构建-exe)，并用构建出的 EXE 冒烟 | 全量测试（除非同时改了 `NeoJiYuTrainer/`、`NeoJiYuTrainerUI/` 或原生项目） |
-| 只改 C/C++ 排版或 Doxygen 注释，不改逻辑 | 在 `jiyu-native` 容器内对改动文件跑 `clang-format --dry-run --Werror`；涉及原生目录时按需重新构建 | 全量测试、截图 |
+| 改 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/` 或 `NeoJiYuTrainerDriver/` 的逻辑 | 在 `jiyu-native` 容器内按对应 `Build.ps1` 重建并同步 `Resources/Native/`，再构建 EXE 并冒烟 | 全量测试（除非同时改了 Python 或界面） |
+| 只改 C/C++ 排版或 Doxygen 注释，不改逻辑 | 在 `jiyu-native` 容器内对改动文件跑 `clang-format --dry-run --Werror`；纯排版不要求重建产物 | 全量测试、截图 |
 | 同时涉及多类 | 取并集，但每一项只做一次 | — |
 
 ```powershell
@@ -190,6 +191,12 @@ Python 排版交给 `ruff format`，静态检查交给 `ruff check`；C/C++ 排�
 | `packets` | 报文 |
 | `system` | 系统适配 |
 | `driver` | 内核驱动、安装与内核强杀 |
+| `host` | 原生宿主 `NeoJiYuTrainerHost/` |
+| `hooks` | 原生课堂防护 `NeoJiYuTrainerHooks/` |
+| `net` | 原生网络库 `NeoJiYuTrainerNet/` |
+| `native` | 多个原生项目或原生构建的共同改动 |
+| `guard` | 课堂防护注入与防护业务（不涉及整个课堂助手时） |
+| `exit` | 退出与托盘状态机 |
 | `shared` | 公共基础 |
 | `resources` | 图标资源 |
 | `pack` | 打包 |

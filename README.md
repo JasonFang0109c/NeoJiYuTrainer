@@ -23,7 +23,7 @@
 > - 严禁将本工具用于恶意用途；恶意使用与本项目无关，作者不承担任何责任。
 > - 因使用本工具产生的一切后果由使用者自行承担。
 >
-> 图形界面启动时会弹出同一份声明，点击“同意并继续”后才会进入主界面。
+> 首次启动图形界面时会弹出同一份声明，逐字输入确认语句后“同意并继续”才可用；确认过一次后不再弹出。
 
 ## 功能
 
@@ -70,7 +70,7 @@
       </ul>
     </td>
     <td width="33%" valign="top" style="padding: 16px 16px 32px;">
-      <h3 style="margin: 0 0 10px 0;">🛡️ 课堂助手与终端</h3>
+      <h3 style="margin: 0 0 10px 0;">🛡️ 课堂助手与目标地址</h3>
       <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
         <li><b>课堂助手</b>：广播窗口化、假全屏、右键菜单与破解密码</li>
         <li><b>课堂防护</b>：允许或禁止教师监视、控制，禁止极域关闭窗口与结束进程，监控极域运行进程，可按 BandAllRunOp 静默拒绝教师程序；注入端带日志、备用杀死与失联三选一，可爆破或强制卸载已经注入的防护 DLL，并可在用户态失败后调用可选内核驱动强杀学生端</li>
@@ -114,7 +114,7 @@
 
 命令行按图形界面的分组组织，一个页面一条子命令：`classroom`（课堂助手）、`remote`（重放攻击）、`names`（设备备注）、`logs`（运行日志）、`settings`（设置）、`debug`（调试），例如 `classroom student --start`、`remote message`、`classroom guard --status`、`debug fuljydrv`。`-ip` 也可以直接写设备备注名。旧的扁平写法已移除，请迁移到分组子命令。
 
-EXE 无需安装 Python；从源码运行 CLI 需要按 `requirements.txt` 安装依赖。两者共用同一套报文实现，默认通信为 UDP，目标端口 `4705`。EXE 为窗口化程序，双击不会创建控制台窗口，带参数运行时把输出写回启动它的终端、不会另开窗口；由于它不占用控制台，提示符会立即返回——需要等命令执行完再继续时用 `start /wait NeoJiYuTrainer.exe ...`。PowerShell 中若 EXE 不在 `PATH`，需写成 `.\NeoJiYuTrainer.exe ...`；cmd 可直接运行。
+EXE 无需安装 Python；从源码运行 GUI 需按 `requirements.txt` 安装依赖，CLI 只依赖标准库。两者共用同一套报文实现，默认通信为 UDP，目标端口 `4705`。EXE 为窗口化程序，双击不会创建控制台窗口，带参数运行时把输出写回启动它的终端、不会另开窗口；由于它不占用控制台，提示符会立即返回——需要等命令执行完再继续时用 `start /wait NeoJiYuTrainer.exe ...`。PowerShell 中若 EXE 不在 `PATH`，需写成 `.\NeoJiYuTrainer.exe ...`；cmd 可直接运行。
 
 ## 下载
 
@@ -122,10 +122,10 @@ EXE 无需安装 Python；从源码运行 CLI 需要按 `requirements.txt` 安�
 
 | 通道 | 说明 | 下载 |
 | --- | --- | --- |
-| nightly | 版本号形如 `0.1.0-1a8ede3`（末尾是提交哈希），随 `main` 更新 | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
+| nightly | 发布版本形如 `0.1.0-nightly.YYYYMMDD`，EXE 文件名与界面显示版本为 `0.1.0-<7 位提交哈希>`，随 `main` 上影响产物的改动更新 | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
 | 正式版 | 版本号形如 `v0.1.0`，标记为 Latest；暂无发布 | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) |
 
-- EXE：`NeoJiYuTrainer.exe`，同一个文件支持 GUI 与 CLI，无需安装 Python
+- EXE：nightly 资产为 `NeoJiYuTrainer-<显示版本>.exe` 与 `NeoJiYuTrainer_Debug-<显示版本>.exe`，同一个文件支持 GUI 与 CLI，无需安装 Python；正式版发布后另提供固定名 `NeoJiYuTrainer.exe` / `NeoJiYuTrainer_Debug.exe`
 - CLI 不再单独发布脚本；需要从源码调试时使用 `python -m NeoJiYuTrainer ...`
 
 推送 `main` 且改动涉及 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件时，会自动构建并滚动更新 `nightly` 预发布版本；纯文档改动不触发构建。正式版需在 Actions 页面手动运行 `Release`，版本号规则见[版本规范](Docs/Dev/Versioning.md)。
@@ -154,7 +154,7 @@ EXE 无需安装 Python；从源码运行 CLI 需要按 `requirements.txt` 安�
 开发和编译一共两套环境：
 
 - Python 3.14，界面使用 PySide6，EXE 构建使用 PyInstaller
-- Docker Desktop（Windows 容器模式），只用于编译课堂防护 DLL 与内核驱动；不改 C/C++ 源码时不装也能开发和打包
+- Docker Desktop（Windows 容器模式），只用于编译四个原生项目（宿主、课堂防护、网络库与可选内核驱动）；不改 C/C++ 源码时不装也能开发和打包
 
 ```powershell
 py -3.14 -m venv .venv
@@ -175,7 +175,7 @@ docker compose up -d
 
 容器名固定为 `jiyu-native`，构建脚本按这个名字找它。镜像里没有 Python，Python 侧始终在宿主机跑；完整步骤、验证命令与改 Dockerfile 的注意事项见[EXE 构建](Docs/Dev/Build.md#原生构建容器)。
 
-原生项目一共四个，都只在这台容器里编译，产物进 `NeoJiYuTrainer/Resources/Native/`：`NeoJiYuTrainerHost/Build.ps1` 出无界面原生宿主 `NeoJiYuTrainerHostX64.dll`（课堂窗口修复、假全屏与密码），`NeoJiYuTrainerHooks/Build.ps1` 出课堂防护与广播窗口菜单 DLL，`NeoJiYuTrainerNet/Build.ps1` 出 UDP 发送与 ARP 扫描用的 `NeoJiYuTrainerNetX64.dll`，`NeoJiYuTrainerDriver/Build.ps1` 出可选的内核驱动。仓库里已经带了编译好的文件，只改 Python 与界面时不用跑它们。
+原生项目一共四个，都只在这台容器里编译，产物进 `NeoJiYuTrainer/Resources/Native/`：`NeoJiYuTrainerHost/Build.ps1` 出无界面原生宿主 `NeoJiYuTrainerHostX64.dll`/`NeoJiYuTrainerHostX86.dll`（课堂窗口修复、假全屏与密码）和 32 位注入器 `NeoJiYuTrainerInject32.exe`，`NeoJiYuTrainerHooks/Build.ps1` 出课堂防护与广播窗口菜单 DLL `GuardX64.dll`/`GuardX86.dll`，`NeoJiYuTrainerNet/Build.ps1` 出 UDP 发送与 ARP 扫描用的 `NeoJiYuTrainerNetX64.dll`/`NeoJiYuTrainerNetX86.dll`，`NeoJiYuTrainerDriver/Build.ps1` 出可选的内核驱动。仓库里已经带了编译好的文件，只改 Python 与界面时不用跑它们。
 
 构建 EXE：
 
@@ -202,7 +202,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
 - [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)（GPL-3.0）<br>界面使用的 Fluent 风格窗口与控件库，提供侧边栏、卡片、对话框、主题切换等组件。
 - [Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)（由 ht0Ruial 大佬提供 UDP 攻击的原理代码）
 - [curl](https://github.com/curl/curl)（文件传送的下载脚本调用系统自带的 `curl.exe`）
-- [mhook](https://github.com/martona/mhook)（用于 JiYu HOOKER 模块）
+- [mhook](https://github.com/martona/mhook)（用于课堂防护 DLL，源码在 `NeoJiYuTrainerHooks/`）
 
 当前仓库的具体行为以本项目代码和文档为准。
 

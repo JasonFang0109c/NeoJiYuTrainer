@@ -2,7 +2,7 @@
 
 本目录对应 JiYuTrainer 上游的 `NeoJiYuTrainerHooks` 工程,是独立的原生项目边界:只放课堂防护 DLL、广播窗口菜单的 C++ 源码,不依赖 Python 代码即可编译。
 
-`Hooks.dll` 是课堂助手的可选进程内防护模块，提供五类窄接口拦截与一个广播窗口菜单：
+`GuardX64.dll` / `GuardX86.dll`（构建时先产出 `Hooks.dll` 再按位数改名）是课堂助手的可选进程内防护模块，提供五类窄接口拦截与一个广播窗口菜单（完整模式共 39 个钩子）：
 
 - 阻止屏幕监视：伪造桌面窗口、桌面 DC 与显示 DC，拒绝 JPEG 编码、桌面切换与关闭桌面合成。
 - 阻止远程控制：拦截低级鼠标、键盘、CBT 钩子与 `SendInput`/`mouse_event`，拒绝极域键鼠与网络过滤驱动句柄。
@@ -20,7 +20,7 @@
 
 ## 启动期自加载（LibTDAjust 替换桩）
 
-`Features/Classroom/StartupHook.py` 可以把 `GuardX86.dll` 安装为极域目录下的 `LibTDAjust.dll`，原组件改名为 `LibTDAjust.dll.bak.dll`，并写入侧车 `NeoJiYuTrainerGuard.ini`（主程序与 INI 路径）。学生端下次启动加载该文件时，DLL 会：
+`Features/Classroom/StartupHook.py` 可以把 `GuardX86.dll` 安装为极域目录下的 `LibTDAjust.dll`，原组件改名为 `LibTDAjust.dll.bak.dll`，并写入侧车 `NeoJiYuTrainerGuard.ini`（`IniPath`、`MainExe` 与安装时的 `InstalledHash`）。桌面端按 `InstalledHash` 识别本项目旧桩：程序升级后自动把旧桩替换为新随包 DLL，关闭自加载时只删除哈希匹配的桩并恢复备份。学生端下次启动加载该文件时，DLL 会：
 
 - 用 `LoadLibraryW` 加载备份的真实组件，导出同名 `TDAjustCreateInstance` 转发给它，保证极域自己的“调整”功能不受影响；
 - 从侧车读取 INI 路径，按最后一次保存的策略安装防护，不依赖桌面端先运行；
@@ -52,8 +52,8 @@ docker compose up -d
 镜像里没有 Python，构建脚本仍由宿主机的 PowerShell 执行，进容器只为调用 `Build.bat`。
 
 脚本在容器 `jiyu-native` 内分别执行 `Build.bat x64` 与 `Build.bat x86`，产物
-写入 `Build/Native/Hooks/`。把 `GuardX64.dll` 与 `GuardX86.dll` 复制到
-`NeoJiYuTrainer/Resources/Native/` 后重新打包 EXE。
+写入 `Build/Native/Hooks/`，并由 `Build.ps1` 自动同步到
+`NeoJiYuTrainer/Resources/Native/`；随后重新打包 EXE。
 
 构建脚本只产出两个 DLL，不再编译自测程序。
 
