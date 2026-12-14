@@ -5,16 +5,16 @@
 不再经过注入端 DLL，也不依赖课堂防护是否启用。
 """
 
+import sys
 from contextlib import suppress
 
-from NeoJiYuTrainer.Features.Classroom import Native
+from NeoJiYuTrainer.Features.Classroom import Native, StartupHook
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_ALLOW_RUN,
     DEFAULT_ALLOW_TOP,
     DEFAULT_AUTO_REPAIR,
     DEFAULT_BAND_ALL_RUN,
     DEFAULT_GUARD_FLAGS,
-    DEFAULT_HIDE_BLACK_SCREEN,
     DEFAULT_HIDE_CONTROL_WINDOW,
     DEFAULT_INCLUDE_FULLSCREEN,
     DEFAULT_INTERVAL,
@@ -24,7 +24,6 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_AUTO_REPAIR,
     SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
-    SETTINGS_HIDE_BLACK_SCREEN,
     SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_HOST_INTERVAL,
     SETTINGS_INCLUDE_FULLSCREEN,
@@ -89,10 +88,6 @@ def _options_from_store(store):
             store.value(SETTINGS_INCLUDE_FULLSCREEN, DEFAULT_INCLUDE_FULLSCREEN),
             DEFAULT_INCLUDE_FULLSCREEN,
         ),
-        "hide_black_screen": _as_bool(
-            store.value(SETTINGS_HIDE_BLACK_SCREEN, DEFAULT_HIDE_BLACK_SCREEN),
-            DEFAULT_HIDE_BLACK_SCREEN,
-        ),
         "guard_flags": _as_flags(
             store.value(SETTINGS_GUARD_FLAGS, DEFAULT_GUARD_FLAGS)
         ),
@@ -118,9 +113,11 @@ def load_options(data_dir=None):
 
     Returns:
         dict: ``auto_repair``、``interval``、``allow_top``、
-        ``include_fullscreen`` 与 ``hide_black_screen``。
+        ``include_fullscreen`` 与 ``guard_flags`` 等课堂助手设置。
     """
-    return _options_from_store(portable_settings(data_dir))
+    options = _options_from_store(portable_settings(data_dir))
+    options["startup_hook"] = bool(advanced_options(data_dir).get("startup_hook"))
+    return options
 
 
 def save_option(key, value, data_dir=None):
@@ -143,7 +140,10 @@ def save_option(key, value, data_dir=None):
     ok = _write_host_values(store, options)
     Native.reload_settings()
     if key in (SETTINGS_INTERVAL, SETTINGS_AUTO_REPAIR):
-        Native.set_interval(int(options["interval"]) * 1000)
+        # 自动修复关闭时把 CKInterval 写 0，宿主据此停掉窗口扫描定时器；
+        # 只改间隔而不管开关会把“关闭”又变成默认的 3 秒。
+        milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
+        Native.set_interval(milliseconds)
     return {
         "ok": ok,
         "message": store.message,
@@ -157,7 +157,7 @@ def _write_host_values(store, options):
     ``[JTSettings]``；本项目的主配置文件已经改成同名的 INI，这里只负责
     在保存课堂设置时把上游键补齐，并换算宿主要用的 ``CKInterval``。
     """
-    interval = int(options["interval"]) * 1000
+    interval = int(options["interval"]) * 1000 if options["auto_repair"] else 0
     values = (
         (SETTINGS_INCLUDE_FULLSCREEN, options["include_fullscreen"]),
         (SETTINGS_ALLOW_TOP, options["allow_top"]),
@@ -187,6 +187,20 @@ def write_host_ini(data_dir=None):
     return _write_host_values(store, _options_from_store(store))
 
 
+def set_startup_hook(enabled, data_dir=None):
+    """启用或关闭学生端启动时自动加载防护。
+
+    Returns:
+        dict: ``ok``、``message`` 与保存后的 ``enabled``。
+    """
+    return StartupHook.set_enabled(bool(enabled), data_dir)
+
+
+def ensure_startup_hook(data_dir=None):
+    """程序启动时按设置修复或恢复自加载通道。"""
+    return StartupHook.ensure(data_dir)
+
+
 def sync_repair_interval(data_dir=None):
     """把「自动看护间隔」下推给宿主的 CKInterval 定时器。
 
@@ -195,7 +209,7 @@ def sync_repair_interval(data_dir=None):
     """
     write_host_ini(data_dir)
     options = load_options(data_dir)
-    milliseconds = int(options["interval"]) * 1000
+    milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
     Native.reload_settings()
     return Native.set_interval(
         milliseconds
@@ -326,8 +340,8 @@ def guard_extend(data_dir=None):
     # 上游 AutoForceKill：失联自动 -r2 并自杀，默认关闭。
     if advanced.get("auto_force_kill"):
         extend |= guard.GUARD_EXT_FORCE_KILL
-    # 显式爆破（guard --boom、强制卸载）不依赖用户开关，始终允许注入端自杀。
-    extend |= guard.GUARD_EXT_AUTO_FORCE_KILL
+    # 显式爆破/强制卸载由 JiyuGuardBoom 导出直接触发，不再依赖策略位；
+    # GUARD_EXT_AUTO_FORCE_KILL 保留给旧调用方，DLL 不再读取。
     if advanced.get("disable_watchdog"):
         extend |= guard.GUARD_EXT_DISABLE_WATCHDOG
     options = load_options(data_dir)
@@ -384,8 +398,12 @@ def start_guard(flags, data_dir=None):
     # 出现“界面报失败、学生端里却已经装了防护”的泄漏状态。
     targets = _inject_targets(data_dir, student=pid)
     session = guard.GuardSession(pid, str(_guard_dll(pid)), mode)
+    # 注入后把主程序与 INI 路径送进目标进程，DLL 才能按 INI 读策略并把
+    # 钩子失败日志落到数据目录；源码运行时 sys.executable 是 python.exe，
+    # DLL 会改用 INI 所在目录作为白名单目录。
+    ini_path = portable_settings(data_dir).file_name()
     try:
-        session.start(masked, extend)
+        session.start(masked, extend, main_exe=sys.executable, ini_path=ini_path)
     except guard.InvalidGuardTarget as error:
         _invalid_targets.add(pid)
         raise RuntimeError(
@@ -420,6 +438,8 @@ def start_guard(flags, data_dir=None):
         "sessions": sessions,
         "skipped": skipped,
         "inject_mode": session.inject_mode,
+        "inject_path": session.inject_path,
+        "status": session.status(),
     }
 
 
@@ -432,35 +452,17 @@ def _session_list(session):
 
 
 def stop_guard(session):
-    """卸载课堂防护并释放目标进程中的 DLL。
+    """卸载课堂防护钩子并释放本地会话。
 
     ``session`` 可以是单个会话，也可以是 ``start_guard`` 返回的会话列表。
+    DLL 映射保留在目标进程中到学生端退出，避免卸载时仍有回调在飞。
     """
     for item in _session_list(session):
         item.stop()
 
 
-def boom_guard(session):
-    """通知注入的 DLL 走失联自杀路径。
-
-    对应来源项目调试台的“病毒端强制爆破”：DLL 收到通知后按同样的失联流程
-    退出，用于验证防护在没有桌面端时会不会自己收尾。这里只发通知，不卸载。
-
-    Args:
-        session: ``start_guard`` 返回的会话或会话列表。
-
-    Returns:
-        int: 成功通知到的会话数。
-    """
-    count = 0
-    for item in _session_list(session):
-        if item.boom():
-            count += 1
-    return count
-
-
 def force_stop_guard(session):
-    """强制卸载注入端：先爆破，再逐条卸载并释放 DLL。
+    """强制卸载注入端：先爆破，再逐条卸载并释放本地会话。
 
     与 :func:`stop_guard` 的区别是不抛异常：目标进程卡死或 DLL 拒绝卸载时
     继续处理其余会话，最后仍然把本地句柄清干净，对应来源项目调试台的
@@ -515,15 +517,35 @@ def stop_guard_pid(pid=None, data_dir=None):
 
 
 def guard_status(pid=None):
-    """返回已注入 Guard DLL 的状态，供 CLI 输出。"""
+    """返回已注入 Guard DLL 的状态，供 CLI 与界面输出。"""
+    empty = {
+        "pid": 0,
+        "loaded": False,
+        "heartbeat": None,
+        "status": None,
+        "hooked": 0,
+        "failed": 0,
+        "flags": 0,
+        "reserved": 0,
+        "policy_source": "",
+    }
     target = int(pid or student_pid())
     if not target:
-        return {"pid": 0, "loaded": False, "heartbeat": None}
-    name = "GuardX86.dll" if guard.is_32bit(target) else "GuardX64.dll"
+        return empty
     try:
-        loaded = bool(guard._module_base(target, name))
+        own_name = "GuardX86.dll" if guard.is_32bit(target) else "GuardX64.dll"
     except OSError, RuntimeError:
-        loaded = False
+        # 进程刚退出或无法查询位数：按未加载处理，不能把 CLI 打崩。
+        return empty
+    loaded = False
+    owned_base = guard.guard_module_base(target)
+    if owned_base and guard._module_at(target, owned_base):
+        loaded = True
+    if not loaded:
+        try:
+            loaded = bool(guard._module_base(target, own_name))
+        except OSError, RuntimeError:
+            loaded = False
     heartbeat = None
     if loaded:
         try:
@@ -534,4 +556,25 @@ def guard_status(pid=None):
                 channel.close()
         except OSError, RuntimeError:
             heartbeat = None
-    return {"pid": target, "loaded": loaded, "heartbeat": heartbeat}
+    status = None
+    if loaded:
+        try:
+            channel = guard.StatusChannel(target)
+            try:
+                status = channel.read()
+            finally:
+                channel.close()
+        except OSError, RuntimeError:
+            status = None
+    result = {"pid": target, "loaded": loaded, "heartbeat": heartbeat, "status": status}
+    if status is not None:
+        result.update(
+            {
+                "hooked": status["hooked"],
+                "failed": status["failed"],
+                "flags": status["flags"],
+                "reserved": status["reserved"],
+                "policy_source": status["source_label"],
+            }
+        )
+    return result

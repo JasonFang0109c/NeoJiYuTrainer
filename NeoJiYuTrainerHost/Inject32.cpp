@@ -56,13 +56,16 @@ namespace
             return static_cast<int>(300 + (error & 0x7F));
         }
         DWORD exit_code = 0;
-        const DWORD waited = WaitForSingleObject(thread, 15000);
+        const DWORD waited = WaitForSingleObject(thread, 30000);
         if (waited == WAIT_OBJECT_0)
         {
             GetExitCodeThread(thread, &exit_code);
+            // 只有线程确认结束才释放路径缓冲区；超时说明 LoadLibraryW
+            // 可能仍在读它，释放会变成 use-after-free。这块内存随目标
+            // 进程退出回收。
+            VirtualFreeEx(process, remote, 0, MEM_RELEASE);
         }
         CloseHandle(thread);
-        VirtualFreeEx(process, remote, 0, MEM_RELEASE);
         CloseHandle(process);
         if (waited != WAIT_OBJECT_0)
         {
@@ -362,7 +365,7 @@ namespace
             return static_cast<int>(400 + (error & 0x7F));
         }
         DWORD exit_code = 0;
-        const DWORD waited = WaitForSingleObject(thread, 15000);
+        const DWORD waited = WaitForSingleObject(thread, 30000);
         if (waited == WAIT_OBJECT_0)
         {
             GetExitCodeThread(thread, &exit_code);

@@ -254,16 +254,18 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 
 ### classroom guard（课堂防护）
 
-不带动作时显示当前策略位。四个防护位与图形界面的“课堂防护”页一致：位 1 反监视、位 2 防控制、位 4 阻止关闭窗口、位 8 阻止结束进程；`--allow-monitor` / `--allow-control` 是前两位的反向开关。
+不带动作时显示当前策略位。四个防护位与图形界面的“课堂防护”页一致：位 1 反监视、位 2 防控制、位 4 阻止关闭窗口、位 8 阻止结束进程；`--allow-monitor` / `--allow-control` 是前两位的反向开关。注入端优先读取 `NeoJiYuTrainer.ini` 的 `[JTSettings]`，共享内存只作为注入参数与兜底；`--start` 成功后会打印实际注入路径、钩子失败位与策略来源。
 
 | 参数 | 类型 | 默认值 | 用途与说明 |
 | --- | --- | --- | --- |
 | `--start` | 开关 | — | 启动课堂防护；CLI 退出后防护继续运行，用 `--stop` 停止 |
 | `--stop` | 开关 | — | 停止并卸载防护 |
-| `--status` | 开关 | — | 查看学生端 PID、DLL 是否加载与心跳 |
+| `--status` | 开关 | — | 查看学生端 PID、DLL/心跳、钩子安装数、失败位与策略来源 |
 | `--boom` | 开关 | — | 通知注入端走失联退出路径 |
 | `--force-stop` | 开关 | — | 强制卸载注入端 |
+| `--unlock-keyboard` | 开关 | — | 让注入端调用 LibTDMaster 解锁被极域锁定的键盘与鼠标 |
 | `--unload-netfilter` | 开关 | — | 停止并删除极域网络过滤驱动 `TDNetFilter` |
+| `--startup-hook on/off` | 选项 | 不改 | 学生端启动时自动加载防护：安装/恢复极域目录下的 `LibTDAjust.dll` 替换桩；启用前需结束学生端 |
 | `--flags MASK` | 整数 | 已保存值 | 直接指定防护位掩码 |
 | `--allow-monitor on/off` | 选项 | 不改 | 允许屏幕监视（位 1 取反） |
 | `--allow-control on/off` | 选项 | 不改 | 允许输入控制（位 2 取反） |
@@ -271,8 +273,11 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--block-terminate on/off` | 选项 | 不改 | 阻止结束学生端进程（位 8） |
 | `--monitor-run on/off` | 选项 | 不改 | 是否监控极域运行进程；`off` 即 AllowAllRunOp |
 | `--band-all on/off` | 选项 | 不改 | 是否全局静默拒绝运行操作（BandAllRunOp） |
+| `--auto-repair on/off` | 选项 | 不改 | 是否自动修复课堂窗口；`off` 时宿主把 `CKInterval` 置 0 并停掉扫描定时器 |
 | `--hide-window on/off` | 选项 | 不改 | 是否隐藏注入端状态窗口 |
 | `--json` | 开关 | 关 | 以 JSON 输出结果 |
+
+`--startup-hook on` 会把 `GuardX86.dll` 复制成极域安装目录下的 `LibTDAjust.dll`，原组件备份为 `LibTDAjust.dll.bak.dll`，并在同目录写入 `NeoJiYuTrainerGuard.ini`；`off` 会校验文件哈希后恢复原组件。目前只支持 32 位学生端。该操作会改动极域安装目录，需要相应写权限，关闭前应先结束学生端。
 
 ### classroom password（破解密码）
 
@@ -313,7 +318,7 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--json` | 开关 | 关 | `settings show` 以 JSON 输出 |
 | `键 值` | 字符串 | 无 | 直接设置 `core/app/` 或 `core/classroom/` 下的键 |
 | `--kill-mode terminate/nt/kernel` | 选项 | 不改 | 结束进程方式 |
-| `--inject-mode remote/nt/apc` | 选项 | 不改 | 课堂防护注入方式 |
+| `--inject-mode auto/remote/nt/apc` | 选项 | 不改 | 课堂防护注入方式 |
 | `--auto-guard on/off` | 选项 | 不改 | 启动时自动启用课堂防护 |
 | `--disable-watchdog on/off` | 选项 | 不改 | 禁用防护心跳与失联检测 |
 | `--auto-force-kill on/off` | 选项 | 不改 | 与主程序失联时自动重启并退出注入端 |
@@ -348,6 +353,7 @@ Data 目录保留。主题深浅模式（浅色/深色/跟随系统）本身不�
 | `debug kill <pid> [--force\|--kernel]` | 结束指定进程；`--force` 失败后走内核强杀，`--kernel` 直接走内核驱动 |
 | `debug findps <进程名>` | 按进程名查找 PID |
 | `debug ss` / `debug ckend` / `debug uj` | 通知注入端爆破 / 卸载注入端 / 爆破并强制卸载 |
+| `debug ukt` | 让注入端调用 LibTDMaster 解锁被极域锁定的键盘与鼠标 |
 | `debug sss` / `ssr` | 立即关机 / 重启（先尝试卸载注入端） |
 | `debug sst <秒>`、`debug sst --cancel` | 定时关机 / 取消 |
 | `debug unloaddrv` / `floaddrv` | 停止并卸载 / 安装并加载本软件驱动 |
@@ -497,7 +503,7 @@ CLI 模式按目标逐个启动本机 HTTP 文件服务，向目标发送随机�
 
 不带选项时按状态决定方向，与界面上的单按钮行为一致：存在进程时结束并显示该进程，否则启动学生端。`--start` 是强制启动（用于确认方向），`--pid` 只结束指定进程，`--list` 只查看，`--path` 只查找位置。
 
-启动时依次找：`--exe` 指定的路径 → 界面里记住的路径（`NeoJiYuTrainer.ini` 的 `[JTSettings] StudentMainPath`，命令行键为 `core/student/exe_path`）→ 运行中的真身进程 → 卸载信息里的 `DisplayIcon` → 卸载信息里的 `InstallLocation` → 极域服务所在目录 → 常见安装目录（含 `Mythware\e-Learning Class` 与中文目录）。拉起后会在 8 秒内轮询确认进程真的起来了，只有新出现且带 `LibTDMaster.dll` 或占用 `4705` 的进程才算成功；没确认到会提示可能被安全软件拦下，本机已经在运行学生端时不会重复启动。
+启动时依次找：`--exe` 指定的路径 → 卸载信息里的 `DisplayIcon` → 界面里记住的路径（`NeoJiYuTrainer.ini` 的 `[JTSettings] StudentMainPath`，命令行键为 `core/student/exe_path`）→ 运行中的真身进程 → 固定常见目录 → 各固定磁盘 `Mythware` 下的版本子目录（含 `极域课堂管理系统软件V6.0 2016 豪华版` 这类中文目录名）→ 卸载信息里的 `InstallLocation` → 极域服务所在目录。结束学生端前会把运行中真身的完整路径写回 `StudentMainPath`，所以“结束再启动”不再依赖注册表或目录猜测。拉起后会在 8 秒内轮询确认进程真的起来了，只有新出现且带 `LibTDMaster.dll` 或占用 `4705` 的进程才算成功；没确认到会提示可能被安全软件拦下，本机已经在运行学生端时不会重复启动。
 
 ### 用本机 IP 测试
 

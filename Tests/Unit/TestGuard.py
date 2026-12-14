@@ -69,6 +69,53 @@ class GuardProtocolTests(unittest.TestCase):
     def test_policy_name_and_supported(self):
         self.assertEqual(guard.policy_name(17600), "Local\\JiyuGuardPolicy_17600")
         self.assertEqual(guard.supported(), sys.platform == "win32")
+        self.assertEqual(guard.GUARD_HOOK_TOTAL, 39)
+
+    def test_unlock_keyboard_sends_ukt(self):
+        session = guard.GuardSession(17600, "GuardX86.dll")
+        with (
+            patch.object(guard, "_find_guard_window", return_value=1234),
+            patch.object(guard, "_send_guard_message", return_value=True) as send,
+        ):
+            self.assertTrue(session.unlock_keyboard())
+        send.assert_called_once_with(1234, "ukt")
+
+    def test_export_rva_mapped_matches_file_layout(self):
+        """内存映像按 RVA 展开后查导出，应与按文件布局查到的结果一致。"""
+
+        def u16(data, offset):
+            return struct.unpack_from("<H", data, offset)[0]
+
+        def u32(data, offset):
+            return struct.unpack_from("<I", data, offset)[0]
+
+        path = Path(__file__).resolve().parents[2] / (
+            "NeoJiYuTrainer/Resources/Native/GuardX64.dll"
+        )
+        data = path.read_bytes()
+        pe = u32(data, 0x3C)
+        coff = pe + 4
+        optional = coff + 20
+        size = u32(data, optional + 56)
+        image = bytearray(size)
+        header_size = u32(data, optional + 60)
+        image[:header_size] = data[:header_size]
+        sections = u16(data, coff + 2)
+        table = optional + u16(data, coff + 16)
+        for index in range(sections):
+            entry = table + index * 40
+            virtual_size = u32(data, entry + 8)
+            virtual_address = u32(data, entry + 12)
+            raw_size = u32(data, entry + 16)
+            raw_offset = u32(data, entry + 20)
+            span = min(max(virtual_size, raw_size), raw_size)
+            image[virtual_address : virtual_address + span] = data[
+                raw_offset : raw_offset + span
+            ]
+        expected = guard.export_rva(data, "JiyuGuardInstall")
+        self.assertEqual(
+            guard.export_rva_mapped(bytes(image), "JiyuGuardInstall"), expected
+        )
 
 
 class RemoteChannelTests(unittest.TestCase):
@@ -142,7 +189,9 @@ class GuardSessionTests(unittest.TestCase):
             session.stop()
         self.assertTrue(channel.closed)
         self.assertTrue(process.closed)
-        self.assertEqual(process.freed, [0x1000])
+        # 卸载只撤钩子，不调用 FreeLibrary：回调可能仍在别的线程栈上，
+        # 模块映射留到目标进程退出。
+        self.assertEqual(process.freed, [])
 
     def test_helper_force_stop_never_booms(self):
         session = guard.GuardSession(
@@ -181,8 +230,46 @@ class GuardSessionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             session.update(1)
 
+    def test_loaded_module_prefers_recorded_base(self):
+        """有身份标记时只认标记里的基址，不能按文件名找 LibTDAjust。"""
+        session = object.__new__(guard.GuardSession)
+        session.pid = 123
+        session.dll_path = "C:/x/GuardX86.dll"
+        with (
+            patch.object(guard, "guard_module_base", return_value=0x1000),
+            patch.object(guard, "_module_at", return_value="LibTDAjust.dll"),
+            patch.object(guard, "_module_base") as by_name,
+        ):
+            self.assertEqual(
+                session._loaded_module(),
+                ("LibTDAjust.dll", 0x1000),
+            )
+        by_name.assert_not_called()
+
+    def test_loaded_module_without_marker_falls_back_to_own_name(self):
+        session = object.__new__(guard.GuardSession)
+        session.pid = 123
+        session.dll_path = "C:/x/GuardX86.dll"
+        with (
+            patch.object(guard, "guard_module_base", return_value=0),
+            patch.object(guard, "_module_base", return_value=0x2000) as by_name,
+        ):
+            self.assertEqual(session._loaded_module(), ("GuardX86.dll", 0x2000))
+        by_name.assert_called_once_with(123, "GuardX86.dll")
+
+    def test_loaded_module_ignores_foreign_stub_when_unmarked(self):
+        """没有本项目标记时，绝不能调用进程里极域原版 LibTDAjust.dll。"""
+        session = object.__new__(guard.GuardSession)
+        session.pid = 123
+        session.dll_path = "C:/x/GuardX86.dll"
+        with (
+            patch.object(guard, "guard_module_base", return_value=0),
+            patch.object(guard, "_module_base", side_effect=RuntimeError("missing")),
+        ):
+            self.assertIsNone(session._loaded_module())
+
     def test_force_stop_booms_then_releases(self):
-        # 强制卸载：先发爆破，再卸钩子，最后照常释放模块与句柄。
+        # 强制卸载：先发爆破，再卸钩子并关闭本地句柄；模块映射保留。
         session, channel, process = self._session()
         with (
             patch.object(guard, "PolicyChannel", return_value=channel),
@@ -194,7 +281,9 @@ class GuardSessionTests(unittest.TestCase):
         self.assertLess(names.index("JiyuGuardBoom"), names.index("JiyuGuardUninstall"))
         self.assertTrue(channel.closed)
         self.assertTrue(process.closed)
-        self.assertEqual(process.freed, [0x1000])
+        # 卸载只撤钩子，不调用 FreeLibrary：回调可能仍在别的线程栈上，
+        # 模块映射留到目标进程退出。
+        self.assertEqual(process.freed, [])
 
     def test_force_stop_reports_unconfirmed_boom(self):
         # 真实 DLL 的爆破通过 ExitProcess(0) 结束，远程线程退出码是 0；
@@ -249,6 +338,25 @@ class GuardSessionTests(unittest.TestCase):
         ):
             session.start(1)
         self.assertEqual(seen, [guard.INJECT_NT_CREATE_THREAD])
+
+    def test_auto_mode_uses_inject32_for_guardx86(self):
+        # 32 位目标默认交给同位数注入器，不再从 64 位进程跨位数开远程线程。
+        session = guard.GuardSession(
+            17600, "C:/NeoJiYuTrainer/Resources/Native/GuardX86.dll"
+        )
+        channel = FakeChannel(17600)
+        process = FakeProcess(17600)
+        with (
+            patch.object(guard, "PolicyChannel", return_value=channel),
+            patch.object(guard, "RemoteProcess", return_value=process),
+            patch.object(session, "_load_with_inject32", return_value=0x3000),
+            patch.object(session, "status", return_value=None),
+        ):
+            session.start(7)
+        self.assertEqual(session.inject_path, "Inject32")
+        self.assertEqual(session.module, 0x3000)
+        self.assertNotIn(("load", session.dll_path), process.calls)
+        self.assertIn(("call", "JiyuGuardInstall"), process.calls)
 
 
 def _alloc(*args):
@@ -388,13 +496,35 @@ class InjectModeTests(unittest.TestCase):
 
 
 class GuardArtifactTests(unittest.TestCase):
-    """打包进 Resources 的 Guard DLL 必须包含助手模式的目标名。"""
+    """打包进 Resources 的 Guard DLL 必须包含新增协议与自加载通道。"""
 
     def test_bundled_dlls_recognize_helper_processes(self):
         root = Path(__file__).resolve().parents[2] / "NeoJiYuTrainer" / "Resources"
         for name in ("GuardX64.dll", "GuardX86.dll"):
             data = (root / "Native" / name).read_bytes()
             for text in ("MasterHelper.exe", "ProcHelper64.exe", "LibTDMaster.dll"):
+                with self.subTest(dll=name, text=text):
+                    self.assertIn(text.encode("utf-16-le"), data)
+
+    def test_bundled_dlls_include_status_and_stub_channel(self):
+        root = Path(__file__).resolve().parents[2] / "NeoJiYuTrainer" / "Resources"
+        for name in ("GuardX64.dll", "GuardX86.dll"):
+            data = (root / "Native" / name).read_bytes()
+            for text in (
+                b"TDAjustCreateInstance",
+                b"CreateProcessAsUserW",
+                b"CreateProcessWithTokenW",
+            ):
+                with self.subTest(dll=name, text=text):
+                    self.assertIn(text, data)
+            for text in (
+                "JiyuGuardStatus_",
+                "LibTDAjust.dll.bak.dll",
+                "NeoJiYuTrainerGuard.ini",
+                "策略已更新",
+                "远程命令（",
+                "最小化",
+            ):
                 with self.subTest(dll=name, text=text):
                     self.assertIn(text.encode("utf-16-le"), data)
 

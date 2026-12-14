@@ -15,6 +15,7 @@ bool GuardSendHostMessage(const wchar_t* text);
 bool GuardIsLocked();
 void GuardSwitchLockState(HWND window, bool locked);
 void GuardAddCanSizeWindow(HWND window);
+void GuardRemoveTrackedWindow(HWND window);
 BOOL GuardTrueSetWindowPos(HWND hwnd, HWND insert_after, int x, int y, int cx, int cy,
                            UINT flags);
 BOOL GuardTrueMoveWindow(HWND hwnd, int x, int y, int cx, int cy, BOOL repaint);

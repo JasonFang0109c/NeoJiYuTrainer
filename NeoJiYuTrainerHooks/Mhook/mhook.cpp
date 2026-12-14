@@ -198,7 +198,9 @@ static VOID ListRemove(MHOOKS_TRAMPOLINE** pListHead, MHOOKS_TRAMPOLINE* pNode)
     if ((*pListHead) == pNode)
     {
         (*pListHead) = pNode->pNextTrampoline;
-        assert((*pListHead)->pPrevTrampoline == NULL);
+        // 摘掉唯一的节点后表头就是 NULL；旧断言直接对空指针取成员，
+        // 在未定义 NDEBUG 的构建里卸载最后一个钩子会崩溃。
+        assert((*pListHead) == NULL || (*pListHead)->pPrevTrampoline == NULL);
     }
 
     pNode->pPrevTrampoline = NULL;
@@ -504,7 +506,10 @@ static MHOOKS_TRAMPOLINE* TrampolineGet(PBYTE pHookedFunction)
 
     while (pCurrent)
     {
-        if (pCurrent->pHookFunction == pHookedFunction)
+        // Mhook_SetHook 写回调用方变量的是 codeTrampoline（:1051），卸载时
+        // 调用方传回来的也是它；官方 mhook 2.3 同样按 codeTrampoline 匹配。
+        // 旧代码比较 pHookFunction，导致 Mhook_Unhook 永远找不到记录。
+        if (pCurrent->codeTrampoline == pHookedFunction)
         {
             return pCurrent;
         }

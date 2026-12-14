@@ -21,6 +21,7 @@ enum JiyuGuardReservedFlags
     JIYU_GUARD_RESERVED_FORCE_KILL = 1u << 0,
     JIYU_GUARD_RESERVED_NO_VIRUS_WINDOW = 1u << 1,
     JIYU_GUARD_RESERVED_DISABLE_WATCHDOG = 1u << 2,
+    // 保留位：显式爆破由 JiyuGuardBoom 导出直接触发，DLL 不再读取该位。
     JIYU_GUARD_RESERVED_AUTO_FORCE_KILL = 1u << 3,
     // 对应上游 AllowAllRunOp：置位后教师发起的进程与命令不再逐条询问。
     JIYU_GUARD_RESERVED_ALLOW_RUN = 1u << 4,

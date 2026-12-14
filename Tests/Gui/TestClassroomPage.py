@@ -16,9 +16,11 @@ from PySide6.QtWidgets import QApplication
 
 from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_ALLOW_RUN,
+    SETTINGS_AUTO_REPAIR,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
 )
+from NeoJiYuTrainer.Features.Settings.Data import STARTUP_HOOK_SETTINGS_KEY
 from NeoJiYuTrainerUI.Features.Classroom.Gui import Service as classroom_ui_service
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
     ClassroomGuardPage,
@@ -76,14 +78,19 @@ class ClassroomPageTests(unittest.TestCase):
             "include_fullscreen": True,
             "interval": 7,
             "allow_top": True,
+            "auto_repair": False,
         }
         self.views.set_options(options)
         self.assertEqual(self.emitted, [])
         self.assertTrue(self.window_page.auto_include_switch.isChecked())
         self.assertEqual(self.window_page.interval_box.value(), 7)
         self.assertTrue(self.window_page.allow_top_switch.isChecked())
+        self.assertFalse(self.window_page.auto_repair_switch.isChecked())
         self.window_page.allow_top_switch.setChecked(False)
         self.assertIn(("core/classroom/allow_top", False), self.emitted)
+        self.emitted.clear()
+        self.window_page.auto_repair_switch.setChecked(True)
+        self.assertIn((SETTINGS_AUTO_REPAIR, True), self.emitted)
 
     def test_set_options_fills_guard_controls_without_saving(self):
         self.views.set_options({"guard_flags": 5})
@@ -126,13 +133,23 @@ class ClassroomPageTests(unittest.TestCase):
         self.emitted.clear()
         self.guard_page._guard_switches[1][1].setChecked(False)
         self.assertIn((SETTINGS_GUARD_FLAGS, 7), self.emitted)
-        self.guard_page.set_guard_state(True, 5, 17600)
+        self.guard_page.set_guard_state(True, 5, 17600, "钩子 35/39 · 策略 INI")
         self.assertIn("已启用 2 项", self.guard_page.guard_status.text())
         self.assertIn("17600", self.guard_page.guard_status.text())
+        self.assertIn("钩子 35/39", self.guard_page.guard_status.text())
         self.assertFalse(self.guard_page.guard_start_button.isEnabled())
         self.assertTrue(self.guard_page.guard_stop_button.isEnabled())
         self.guard_page.set_guard_state(False)
         self.assertIn("未启用", self.guard_page.guard_status.text())
+
+    def test_startup_hook_switch_round_trips(self):
+        self.guard_page.set_options({"startup_hook": True})
+        self.assertTrue(self.guard_page.startup_hook_switch.isChecked())
+        self.emitted.clear()
+        self.guard_page.startup_hook_switch.setChecked(False)
+        self.assertIn((STARTUP_HOOK_SETTINGS_KEY, False), self.emitted)
+        self.guard_page.set_options({"startup_hook": False})
+        self.assertFalse(self.guard_page.startup_hook_switch.isChecked())
 
     def test_hide_control_window_switch_round_trips(self):
         self.guard_page.set_options({"hide_control_window": True})
@@ -223,6 +240,44 @@ class GuardTaskTests(unittest.TestCase):
         self.assertTrue(result["cancelled"])
         self.assertEqual(result["done"], 0)
         self.assertEqual([item.stopped for item in sessions], [0, 0])
+
+    def test_pid_probe_finished_accepts_zero_argument_signal(self):
+        """QThread.finished 不带参数；槽必须通过默认参数捕获 worker。
+
+        旧实现直接 connect 了一个需要 worker 参数的绑定方法，Qt 发射
+        finished 时以 0 个参数调用，抛 TypeError 并让整个界面进程退出。
+        """
+
+        class _Signal:
+            def __init__(self):
+                self.slots = []
+
+            def connect(self, slot):
+                self.slots.append(slot)
+
+        class _Probe:
+            def __init__(self, *args, **kwargs):
+                self.completed = _Signal()
+                self.finished = _Signal()
+
+            def setObjectName(self, _name):
+                pass
+
+            def start(self):
+                pass
+
+        service = object.__new__(classroom_ui_service.ClassroomService)
+        service._quit = False
+        service._guard = type("_Guard", (), {"pid": 1})()
+        service._action = None
+        service._guard_pid_probe = None
+        service.window = type("_Window", (), {"logs": None})()
+        with patch.object(classroom_ui_service, "ProbeWorker", _Probe):
+            service._check_guard_pid()
+        worker = service._guard_pid_probe
+        self.assertIsNotNone(worker)
+        worker.finished.slots[0]()
+        self.assertIsNone(service._guard_pid_probe)
 
 
 if __name__ == "__main__":

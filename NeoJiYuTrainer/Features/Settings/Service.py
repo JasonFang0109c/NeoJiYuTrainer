@@ -15,6 +15,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     DEFAULT_KILL_MODE,
     DEFAULT_SELF_PROTECT,
     DEFAULT_SHOW_TRAY_ICON,
+    DEFAULT_STARTUP_HOOK,
     DEFAULT_TOP_MOST,
     DISABLE_DRIVER_SETTINGS_KEY,
     DISABLE_WATCHDOG_SETTINGS_KEY,
@@ -25,6 +26,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     SELF_PROTECT_SETTINGS_KEY,
     SETTINGS_FILE_NAME,
     SHOW_TRAY_ICON_SETTINGS_KEY,
+    STARTUP_HOOK_SETTINGS_KEY,
     TOP_MOST_SETTINGS_KEY,
     normalize_inject_mode,
     normalize_kill_mode,
@@ -58,7 +60,7 @@ def advanced_options(data_dir=None):
         dict: ``disable_driver``、``self_protect``、``auto_force_kill``、
         ``show_tray_icon``、``disable_watchdog``、``inject_master_helper``、
         ``inject_proc_helper``、``kill_mode``、``inject_mode``、``top_most``
-        与 ``auto_guard``。
+        ``auto_guard`` 与 ``startup_hook``。
     """
     store = portable_settings(data_dir)
     return {
@@ -89,6 +91,7 @@ def advanced_options(data_dir=None):
         ),
         "top_most": _flag(store, TOP_MOST_SETTINGS_KEY, DEFAULT_TOP_MOST),
         "auto_guard": _flag(store, AUTO_GUARD_SETTINGS_KEY, DEFAULT_AUTO_GUARD),
+        "startup_hook": _flag(store, STARTUP_HOOK_SETTINGS_KEY, DEFAULT_STARTUP_HOOK),
     }
 
 

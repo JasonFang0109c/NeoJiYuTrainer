@@ -21,6 +21,7 @@
 """
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -223,17 +224,17 @@ def student_status(exe_path=None):
         if STUDENT_PORT in item["ports"]:
             owner = item["pid"]
             break
+    running_path = next(
+        (
+            item["path"]
+            for item in processes
+            if item["path"] and is_operable_student(item)
+        ),
+        "",
+    )
     return {
         "processes": processes,
-        "exe_path": saved
-        or next(
-            (
-                item["path"]
-                for item in processes
-                if item["path"] and is_operable_student(item)
-            ),
-            "",
-        ),
+        "exe_path": saved or running_path,
         "saved_path": saved,
         "port": STUDENT_PORT,
         "port_owner": owner,
@@ -535,6 +536,12 @@ def stop_student_processes(
         raise RuntimeError("本机没有正在运行的学生端进程")
     if targets and report:
         report("正在结束 %d 个学生端进程…" % len(targets))
+    # 结束前把真身进程的完整路径写进设置：进程消失后卸载信息/固定目录
+    # 未必找得到（例如中文版本目录），下次“启动学生端”直接复用这个路径。
+    for entry in targets:
+        if entry.get("path") and entry.get("genuine"):
+            with suppress(OSError, ValueError):
+                save_executable(entry["path"])
     results = list(missing_results)
     for entry in targets:
         outcome = _terminate(entry, report, allow_blast, allow_driver)
@@ -609,6 +616,47 @@ def _registered_directories():
         "ForEach-Object { $_.InstallLocation } | Where-Object { $_ }" % quoted
     )
     return _registry_list(command)
+
+
+def _mythware_directories():
+    """枚举各固定磁盘上 Mythware 安装根目录下的版本目录。
+
+    极域不同年份/发行版会把 StudentMain.exe 放在
+    ``Program Files (x86)\\Mythware\\<中文版本名>`` 里，版本名无法穷举；
+    直接扫描一层子目录比继续往固定列表里堆中文名可靠。也覆盖装在非
+    系统盘（例如 ``E:\\Mythware``）的情况。
+    """
+    roots = []
+    for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(variable)
+        if base:
+            roots.append(Path(base) / "Mythware")
+    if sys.platform == "win32":
+        import ctypes
+
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        for index, letter in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZ"):
+            if not mask & (1 << index):
+                continue
+            drive = Path(letter + ":\\")
+            if ctypes.windll.kernel32.GetDriveTypeW(str(drive)) != 3:
+                continue
+            roots.extend(
+                (
+                    drive / "Mythware",
+                    drive / "Program Files" / "Mythware",
+                    drive / "Program Files (x86)" / "Mythware",
+                )
+            )
+    directories = []
+    seen = set()
+    for root in roots:
+        with suppress(OSError):
+            for child in root.iterdir():
+                if child.is_dir() and str(child).casefold() not in seen:
+                    seen.add(str(child).casefold())
+                    directories.append(str(child))
+    return directories
 
 
 def _service_directories():
@@ -702,6 +750,10 @@ def find_student_executable(explicit=None):
             return path
     # 上游固定的 6 个常见目录；``STUDENT_DIRECTORIES`` 还包含本项目补充项。
     for directory in STUDENT_DIRECTORIES:
+        found = _executable_in(directory)
+        if found:
+            return found
+    for directory in _mythware_directories():
         found = _executable_in(directory)
         if found:
             return found

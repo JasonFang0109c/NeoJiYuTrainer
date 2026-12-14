@@ -271,6 +271,23 @@ def _ckend(_arguments, context):
     return _result(True, "已卸载注入端，极域进程继续运行")
 
 
+def _ukt(_arguments, context):
+    """对应上游调试命令 ukt：让注入端调用 LibTDMaster 解锁键鼠。"""
+    sessions, attached, error = _guard_sessions(context)
+    if not sessions:
+        return _result(False, "没有可操作的注入端：%s" % (error or "未启用课堂防护"))
+    sent = 0
+    for session in sessions:
+        with suppress(Exception):
+            sent += 1 if session.unlock_keyboard() else 0
+        if attached:
+            with suppress(Exception):
+                session.detach()
+    if sent:
+        return _result(True, "已请求 %d 个注入端解锁键盘" % sent)
+    return _result(False, "注入端未响应解锁请求")
+
+
 def _uj(_arguments, context):
     sessions, _attached, error = _guard_sessions(context)
     if not sessions:
@@ -433,6 +450,7 @@ _HANDLERS = {
     "findps": _findps,
     "ss": _boom_guard,
     "ckend": _ckend,
+    "ukt": _ukt,
     "uj": _uj,
     "sss": _sss,
     "ssr": _ssr,

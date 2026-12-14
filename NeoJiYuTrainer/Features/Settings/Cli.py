@@ -22,7 +22,6 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_AUTO_REPAIR,
     SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
-    SETTINGS_HIDE_BLACK_SCREEN,
     SETTINGS_HIDE_CONTROL_WINDOW,
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
@@ -47,6 +46,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     HOTKEY_FAKE_FULL_SETTINGS_KEY,
     HOTKEY_SHOW_HIDE_SETTINGS_KEY,
     INJECT_MASTER_HELPER_SETTINGS_KEY,
+    INJECT_MODE_AUTO,
     INJECT_MODE_NT_CREATE_THREAD,
     INJECT_MODE_QUEUE_APC,
     INJECT_MODE_REMOTE_THREAD,
@@ -59,6 +59,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     LOG_LEVEL_SETTINGS_KEY,
     SELF_PROTECT_SETTINGS_KEY,
     SHOW_TRAY_ICON_SETTINGS_KEY,
+    STARTUP_HOOK_SETTINGS_KEY,
     THEME_ACCENT_SETTINGS_KEY,
     THEME_ACCENTS,
     TOP_MOST_SETTINGS_KEY,
@@ -98,10 +99,10 @@ BOOL_KEYS = frozenset(
         INJECT_MASTER_HELPER_SETTINGS_KEY,
         INJECT_PROC_HELPER_SETTINGS_KEY,
         AUTO_GUARD_SETTINGS_KEY,
+        STARTUP_HOOK_SETTINGS_KEY,
         SETTINGS_AUTO_REPAIR,
         SETTINGS_ALLOW_TOP,
         SETTINGS_INCLUDE_FULLSCREEN,
-        SETTINGS_HIDE_BLACK_SCREEN,
         SETTINGS_HIDE_CONTROL_WINDOW,
         SETTINGS_ALLOW_RUN,
         SETTINGS_BAND_ALL_RUN,
@@ -123,6 +124,7 @@ KILL_MODE_ALIASES = {
     "kernel": KILL_MODE_KERNEL,
 }
 INJECT_MODE_ALIASES = {
+    "auto": INJECT_MODE_AUTO,
     "remote": INJECT_MODE_REMOTE_THREAD,
     "nt": INJECT_MODE_NT_CREATE_THREAD,
     "apc": INJECT_MODE_QUEUE_APC,
@@ -157,7 +159,7 @@ def register(commands, defaults):
     setter.add_argument("key", nargs="?", help="设置键，例如 core/app/kill_mode")
     setter.add_argument("value", nargs="?", help="设置值")
     setter.add_argument("--kill-mode", choices=("terminate", "nt", "kernel"))
-    setter.add_argument("--inject-mode", choices=("remote", "nt", "apc"))
+    setter.add_argument("--inject-mode", choices=("auto", "remote", "nt", "apc"))
     for name, text in (
         ("auto-guard", "启动时自动启用课堂防护"),
         ("disable-watchdog", "禁用防护心跳"),

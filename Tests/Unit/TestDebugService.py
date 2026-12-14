@@ -91,6 +91,11 @@ class _FakeSession:
         self.stopped = 0
         self.forced = 0
         self.detached = 0
+        self.unlocked = 0
+
+    def unlock_keyboard(self):
+        self.unlocked += 1
+        return True
 
     def boom(self, cancel_event=None):
         self.boomed += 1
@@ -127,6 +132,11 @@ class DebugGuardTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(self.session.stopped, 1)
         self.assertEqual(self.cleared, 1)
+
+    def test_ukt_requests_keyboard_unlock(self):
+        result = debug.run_command("ukt", self.context)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.session.unlocked, 1)
 
     def test_uj_force_stops_and_clears(self):
         with patch.object(
