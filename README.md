@@ -128,7 +128,7 @@ EXE 无需安装 Python；从源码运行 GUI 需按 `requirements.txt` 安装�
 - EXE：nightly 资产为 `NeoJiYuTrainer-<显示版本>.exe` 与 `NeoJiYuTrainer_Debug-<显示版本>.exe`，同一个文件支持 GUI 与 CLI，无需安装 Python；正式版发布后另提供固定名 `NeoJiYuTrainer.exe` / `NeoJiYuTrainer_Debug.exe`
 - CLI 不再单独发布脚本；需要从源码调试时使用 `python -m NeoJiYuTrainer ...`
 
-推送 `main` 且改动涉及 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件时，会自动构建并滚动更新 `nightly` 预发布版本；纯文档改动不触发构建。正式版需在 Actions 页面手动运行 `Release`，版本号规则见[版本规范](Docs/Dev/Versioning.md)。
+推送 `main` 且改动涉及 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件时，会自动构建并滚动更新 `nightly` 预发布版本；纯文档改动不触发构建。正式版需在 Actions 页面手动运行 `Release`，版本号规则见[版本规范](Docs/Dev/Versioning.md)。
 
 ## 文档
 

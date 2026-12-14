@@ -28,6 +28,9 @@ class NightlyWorkflowTests(unittest.TestCase):
         for pattern in (
             '"NeoJiYuTrainer/**"',
             '"NeoJiYuTrainerHost/**"',
+            '"NeoJiYuTrainerHooks/**"',
+            '"NeoJiYuTrainerNet/**"',
+            '"NeoJiYuTrainerDriver/**"',
             '"Pack/**"',
             '"Scripts/**"',
             '"requirements.txt"',
@@ -160,6 +163,10 @@ class NightlyWorkflowTests(unittest.TestCase):
         for path in (
             "NeoJiYuTrainer/Start/Service.py",
             "NeoJiYuTrainer/Resources/Icons/App.svg",
+            "NeoJiYuTrainerHost/Build.ps1",
+            "NeoJiYuTrainerHooks/Build.ps1",
+            "NeoJiYuTrainerNet/Build.ps1",
+            "NeoJiYuTrainerDriver/Build.ps1",
             "Pack/Build.ps1",
             "Scripts/RunGui.ps1",
             "requirements.txt",
@@ -170,7 +177,6 @@ class NightlyWorkflowTests(unittest.TestCase):
         for path in (
             "Docs/Dev/Build.md",
             "Tests/Integration/TestEntry.py",
-            "NeoJiYuTrainerHooks/Build.ps1",
         ):
             with self.subTest(path=path):
                 self.assertIsNone(pattern.match(path))

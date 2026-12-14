@@ -664,6 +664,9 @@ class MainWindow(FluentWindow):
         if key in ("disable_watchdog", "auto_force_kill"):
             self._classroom_service.refresh_guard_policy()
         if key == "auto_guard":
+            # 让常驻宿主也读取新的 AutoGuard：关闭后只跳过后续自动注入，
+            # 已注入的防护与窗口修复保持不动；重新打开时对当前学生端补注入。
+            classroom_native.reload_settings()
             if value:
                 self._start_auto_guard()
             else:

@@ -314,7 +314,7 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `键 值` | 字符串 | 无 | 直接设置 `core/app/` 或 `core/classroom/` 下的键 |
 | `settings set --kill-mode terminate/nt/kernel` | 选项 | 不改 | 结束进程方式 |
 | `settings set --inject-mode auto/remote/nt/apc` | 选项 | 不改 | 课堂防护注入方式 |
-| `settings set --auto-guard on/off` | 选项 | 不改 | 启动时自动启用课堂防护 |
+| `settings set --auto-guard on/off` | 选项 | 不改 | 启动时自动建立防护；关闭后宿主仍修窗口，只跳过自动注入 |
 | `settings set --disable-watchdog on/off` | 选项 | 不改 | 禁用防护心跳与失联检测 |
 | `settings set --auto-force-kill on/off` | 选项 | 不改 | 与主程序失联时自动重启并退出注入端 |
 | `settings set --disable-driver on/off` | 选项 | 不改 | 启动时跳过自动安装与自动保护；已安装的服务仍可用于内核强杀 |

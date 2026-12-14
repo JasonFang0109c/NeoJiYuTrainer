@@ -9,6 +9,9 @@ on:
     paths:
       - "NeoJiYuTrainer/**"
       - "NeoJiYuTrainerHost/**"
+      - "NeoJiYuTrainerHooks/**"
+      - "NeoJiYuTrainerNet/**"
+      - "NeoJiYuTrainerDriver/**"
       - "NeoJiYuTrainerUI/**"
       - "Pack/**"
       - "Scripts/**"

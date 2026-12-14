@@ -3171,10 +3171,16 @@ class GuiTests(unittest.TestCase):
         self.window._student_service._student_probe_finished()
 
     def test_auto_guard_switch_off_stops_the_timer(self):
+        from NeoJiYuTrainer.Features.Classroom import Native as classroom_native
+
         settings_page = self.window.pages["settings"]
         self.window._start_auto_guard()
         self.assertTrue(self.window._auto_guard_timer.isActive())
-        settings_page.advancedRequested.emit("auto_guard", False)
+        with patch.object(
+            classroom_native, "reload_settings", return_value=True
+        ) as reload_settings:
+            settings_page.advancedRequested.emit("auto_guard", False)
+        reload_settings.assert_called_once_with()
         self.assertFalse(self.window.advanced["auto_guard"])
         self.assertFalse(self.window._auto_guard_timer.isActive())
         store = settings_service.portable_settings(self.data_dir)

@@ -146,7 +146,9 @@ SETTINGS_COMMENTS = {
     "core/app/disable_watchdog": (
         "高级配置：true 时关掉课堂防护心跳，注入端不再定时与主程序对表",
     ),
-    "core/app/auto_guard": ("启动后是否每 2 秒检查一次学生端并自动启用课堂防护",),
+    "core/app/auto_guard": (
+        "启动后是否自动建立防护；关闭后宿主仍修窗口，只跳过自动注入",
+    ),
     "core/app/inject_mode": (
         "病毒注入方式：RemoteThread、NtCreateThread 或 QueueUserAPC",
     ),
