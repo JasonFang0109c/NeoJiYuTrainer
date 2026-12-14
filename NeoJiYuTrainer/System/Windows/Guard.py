@@ -61,16 +61,16 @@ INJECT_MODE_LABELS = {
 }
 DEFAULT_INJECT_MODE = INJECT_AUTO
 INJECT32_HELPER_NAME = "NeoJiYuTrainerInject32.exe"
-INJECT32_TIMEOUT_MS = 20000
+INJECT32_TIMEOUT_MS = 30000
 CREATE_NO_WINDOW = 0x08000000
 # 宿主协议：注入端状态窗口的类名与标题，Python 用它把主程序与 INI 路径
 # 送进目标进程，DLL 才能读 INI 并把日志落到数据目录。
 GUARD_WINDOW_CLASS = "JiyuGuardStatusWindow"
 GUARD_WINDOW_TITLE = "NeoJiYuTrainer Guard Window"
-# 启动期自加载把 GuardX86.dll 装成极域的 LibTDAjust.dll；挂接时优先
-# 复用这个已加载实例，避免再加载 GuardX86.dll 形成第二套钩子。
-STARTUP_STUB_MODULE = "LibTDAjust.dll"
 REMOTE_TIMEOUT_MS = 15000
+# 安装/卸载会串行等待对方线程、撤 39 个钩子，还可能同步通知宿主窗口；
+# 15 秒在并发场景下不够，单独给生命周期调用更长的上限。
+LIFECYCLE_TIMEOUT_MS = 30000
 # APC 只能在目标线程进入可警告等待时执行，给它一段时间等目标自己进等待。
 APC_POLL_MS = 150
 APC_WAIT_MS = 5000
@@ -136,7 +136,7 @@ STATUS_SIZE = 36
 # 用它确认 LibTDAjust.dll 确实是本项目副本而不是极域原组件。
 MODULE_MAGIC = 0x314D474A
 MODULE_VERSION = 1
-MODULE_SIZE = 16
+MODULE_SIZE = 24
 POLICY_SOURCE_NONE = 0
 POLICY_SOURCE_SHARED = 1
 POLICY_SOURCE_INI = 2
@@ -275,15 +275,16 @@ def module_name(pid):
     return "Local\\JiyuGuardModule_%d" % int(pid)
 
 
-def guard_module_present(pid):
-    """目标进程里是否加载着本项目任一版本的防护 DLL。
+def guard_module_base(pid):
+    """返回目标进程里本项目 DLL 的实际加载基址，没有时返回 0。
 
     标记由 DLL 在自己的 DllMain 里创建，先于目标自检；因此即使安装被
     拒绝，只要模块还在，也能安全地调用它的导出。极域原版 LibTDAjust.dll
-    不会创建这个标记，桌面端据此避免把原组件误当成启动桩。
+    不会创建这个标记，桌面端只认标记里记录的基址，避免把原组件当成
+    启动桩并按 Guard 导出地址调用它。
     """
     if not supported():
-        return False
+        return 0
     kernel32 = _kernel32()
     kernel32.OpenFileMappingW.restype = wintypes.HANDLE
     kernel32.OpenFileMappingW.argtypes = (
@@ -301,21 +302,21 @@ def guard_module_present(pid):
     )
     handle = kernel32.OpenFileMappingW(FILE_MAP_READ, False, module_name(pid))
     if not handle:
-        return False
+        return 0
     view = kernel32.MapViewOfFile(handle, FILE_MAP_READ, 0, 0, MODULE_SIZE)
     if not view:
         kernel32.CloseHandle(handle)
-        return False
+        return 0
     try:
-        magic, version, owner, _ = struct.unpack(
-            "<IIII", ctypes.string_at(view, MODULE_SIZE)
+        magic, version, owner, _, low, high = struct.unpack(
+            "<IIIIII", ctypes.string_at(view, MODULE_SIZE)
         )
     finally:
         kernel32.UnmapViewOfFile(view)
         kernel32.CloseHandle(handle)
-    return (
-        magic == MODULE_MAGIC and version == MODULE_VERSION and int(owner) == int(pid)
-    )
+    if magic != MODULE_MAGIC or version != MODULE_VERSION or int(owner) != int(pid):
+        return 0
+    return int(low) | (int(high) << 32)
 
 
 def pack_policy(flags, extend=0):
@@ -633,6 +634,36 @@ def _module_base(pid, name):
         kernel32.CloseHandle(snapshot)
 
 
+def _module_at(pid, base):
+    """返回目标进程里基址等于 ``base`` 的模块名，找不到时返回空串。"""
+    if not base:
+        return ""
+    kernel32 = _kernel32()
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snapshot = kernel32.CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, int(pid)
+    )
+    if snapshot == INVALID_HANDLE_VALUE:
+        return ""
+    try:
+        entry = _ModuleEntry32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        kernel32.Module32FirstW.argtypes = (
+            wintypes.HANDLE,
+            ctypes.POINTER(_ModuleEntry32W),
+        )
+        if not kernel32.Module32FirstW(snapshot, ctypes.byref(entry)):
+            return ""
+        while True:
+            if int(entry.modBaseAddr or 0) == int(base):
+                return str(entry.szModule)
+            if not kernel32.Module32NextW(snapshot, ctypes.byref(entry)):
+                break
+        return ""
+    finally:
+        kernel32.CloseHandle(snapshot)
+
+
 def is_32bit(pid):
     """返回目标进程是否为 32 位（WOW64）进程。"""
     return _is_wow64(pid)
@@ -751,6 +782,43 @@ def export_rva(data, name):
     raise ValueError("PE 中找不到导出函数 %s" % name)
 
 
+def export_rva_mapped(data, name):
+    """从“已映射到内存”的 PE 映像里查导出 RVA。
+
+    与 :func:`export_rva` 的区别是节内偏移直接用 RVA；目标进程里已经
+    加载的模块按内存布局展开，不能再用文件里的 ``PointerToRawData``。
+    这样即使磁盘上的 DLL 已被升级/删除，也能按目标里真实模块的导出表
+    调用，避免用新文件的 RVA 跳到旧模块的错误地址。
+    """
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise ValueError("不是有效的 PE 映像")
+    pe_offset = _u32(data, 0x3C)
+    if data[pe_offset : pe_offset + 4] != b"PE\0\0":
+        raise ValueError("PE 签名无效")
+    coff = pe_offset + 4
+    optional = coff + 20
+    magic = _u16(data, optional)
+    directory = optional + (96 if magic == 0x10B else 112)
+    export_address = _u32(data, directory)
+    if not export_address:
+        raise ValueError("PE 没有导出表")
+    if export_address + 40 > len(data):
+        raise ValueError("导出表超出映像范围")
+    name_count = _u32(data, export_address + 24)
+    names = _u32(data, export_address + 32)
+    ordinals = _u32(data, export_address + 36)
+    functions = _u32(data, export_address + 28)
+    for index in range(name_count):
+        name_rva = _u32(data, names + index * 4)
+        end = data.find(b"\0", name_rva)
+        if end < 0 or end > len(data):
+            continue
+        if data[name_rva:end].decode("ascii", "replace") == name:
+            ordinal = _u16(data, ordinals + index * 2)
+            return _u32(data, functions + ordinal * 4)
+    raise ValueError("PE 中找不到导出函数 %s" % name)
+
+
 def _kernel32_export_address(pid, name):
     """取目标进程中 kernel32 指定导出的绝对地址，兼容 32/64 位。"""
     base = _module_base(pid, "kernel32.dll")
@@ -768,6 +836,8 @@ class RemoteProcess:
         self.pid = int(pid)
         self.inject_mode = normalize_inject_mode(inject_mode)
         self.cancel_event = None
+        # 生命周期调用（Install/Uninstall）临时调大，其余导出调用保持 15 秒。
+        self.timeout_ms = REMOTE_TIMEOUT_MS
         self.handle = _kernel32().OpenProcess(
             PROCESS_CREATE_THREAD
             | PROCESS_VM_OPERATION
@@ -792,13 +862,47 @@ class RemoteProcess:
     def __exit__(self, *exc_info):
         self.close()
 
+    def read_memory(self, address, size):
+        """读取目标进程内存，失败时抛 ``OSError``。"""
+        kernel32 = _kernel32()
+        kernel32.ReadProcessMemory.argtypes = (
+            wintypes.HANDLE,
+            wintypes.LPCVOID,
+            wintypes.LPVOID,
+            ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_size_t),
+        )
+        kernel32.ReadProcessMemory.restype = wintypes.BOOL
+        buffer = ctypes.create_string_buffer(max(1, int(size)))
+        read = ctypes.c_size_t()
+        if not kernel32.ReadProcessMemory(
+            self.handle,
+            ctypes.c_void_p(int(address)),
+            buffer,
+            len(buffer),
+            ctypes.byref(read),
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return buffer.raw[: read.value]
+
+    def export_rva(self, module, name):
+        """按目标进程里的真实模块取导出 RVA（不依赖磁盘文件版本）。"""
+        header = self.read_memory(module, 0x1000)
+        pe_offset = _u32(header, 0x3C)
+        optional = pe_offset + 24
+        size_of_image = _u32(header, optional + 56)
+        if size_of_image < 0x1000 or size_of_image > 256 * 1024 * 1024:
+            raise ValueError("模块映像大小异常：0x%X" % size_of_image)
+        return export_rva_mapped(self.read_memory(module, size_of_image), name)
+
     def _wait_thread(self, thread):
         """等远程线程结束并取退出码。
 
         退出码只有 32 位，不能承载 x64 模块基址，只能在判断成败时用。
         """
         kernel32 = _kernel32()
-        deadline = time.monotonic() + REMOTE_TIMEOUT_MS / 1000.0
+        timeout_ms = getattr(self, "timeout_ms", REMOTE_TIMEOUT_MS)
+        deadline = time.monotonic() + timeout_ms / 1000.0
         while True:
             result = kernel32.WaitForSingleObject(thread, 100)
             if result != WAIT_TIMEOUT:
@@ -928,8 +1032,16 @@ class RemoteProcess:
                 kernel32.VirtualFreeEx(self.handle, address, 0, MEM_RELEASE)
 
     def call_export(self, module, dll_path, name):
-        """按模块基址 + 导出 RVA 调用 DLL 导出函数。"""
-        rva = export_rva(Path(dll_path).read_bytes(), name)
+        """按模块基址 + 导出 RVA 调用 DLL 导出函数。
+
+        优先读目标进程里已加载模块自己的导出表：停止防护后模块会保留到
+        学生端退出，程序升级或临时解包目录被删时，磁盘文件可能与内存中
+        的旧模块不是同一版本，沿用文件 RVA 会跳到错误地址。
+        """
+        try:
+            rva = self.export_rva(module, name)
+        except OSError, ValueError, struct.error:
+            rva = export_rva(Path(dll_path).read_bytes(), name)
         return self._thread(module + rva, None)
 
 
@@ -1090,26 +1202,41 @@ class GuardSession:
         self.inject_path = ""
 
     def _loaded_module(self):
-        """按优先级找进程里已有的防护模块，避免重复加载第二个副本。
+        """找进程里已有的本项目防护模块，避免重复加载第二个副本。
 
-        启动桩会把同一份代码装成 ``LibTDAjust.dll``；桌面端再注入
-        ``GuardX86.dll`` 会得到两个独立模块、两套钩子。优先复用启动桩，
-        其次才是上次注入后保留映射的同名模块。
+        只认 DLL 身份标记里记录的基址：极域自己的 ``LibTDAjust.dll`` 也
+        常驻学生端，按文件名优先会把它误当成启动桩并按我们的导出地址
+        调用，直接让学生端访问违例退出。没有标记的旧版本才退回按
+        GuardX86/GuardX64 文件名查找。
         """
-        names = [STARTUP_STUB_MODULE]
+        owned_base = guard_module_base(self.pid)
+        if owned_base:
+            name = _module_at(self.pid, owned_base)
+            if name:
+                return name, owned_base
         own = Path(self.dll_path).name
-        if own.casefold() != STARTUP_STUB_MODULE.casefold():
-            names.append(own)
-        for name in names:
-            if name == STARTUP_STUB_MODULE and not guard_module_present(self.pid):
-                # 极域原版 LibTDAjust.dll 也在学生端目录里；没有本项目
-                # 身份标记时绝不能按 Guard 导出地址去调用它。
-                continue
-            with contextlib.suppress(OSError, RuntimeError):
-                base = _module_base(self.pid, name)
-                if base:
-                    return name, base
+        with contextlib.suppress(OSError, RuntimeError):
+            base = _module_base(self.pid, own)
+            if base:
+                return own, base
         return None
+
+    def _call_lifecycle(self, name):
+        """调用安装/卸载导出，并临时放宽远程线程超时。
+
+        两个导出会串行等待另一方的安装/卸载，还要撤 39 个钩子并同步通知
+        宿主；普通策略调用的 15 秒上限不够，超时后 Python 会误判失败并
+        在 DLL 仍工作时再次调用，进一步放大竞争。
+        """
+        process = self.process
+        previous = getattr(process, "timeout_ms", REMOTE_TIMEOUT_MS)
+        if process is not None:
+            process.timeout_ms = LIFECYCLE_TIMEOUT_MS
+        try:
+            return process.call_export(self.module, self.dll_path, name)
+        finally:
+            if process is not None:
+                process.timeout_ms = previous
 
     def attach(self, role="student"):
         """连接到已经注入的 Guard DLL，不重新加载模块。
@@ -1250,9 +1377,7 @@ class GuardSession:
                     self.module = self.process.load_library(self.dll_path)
                     if self.inject_mode == INJECT_AUTO:
                         self.inject_path = "RemoteThread"
-            result = self.process.call_export(
-                self.module, self.dll_path, "JiyuGuardInstall"
-            )
+            result = self._call_lifecycle("JiyuGuardInstall")
             # 线程出口码是 32 位无符号数；DLL 用 -2 表示宿主不是
             # StudentMain.exe 或同目录缺少 LibTDMaster.dll。
             if result != 1:
@@ -1413,11 +1538,7 @@ class GuardSession:
         if not cancelled and self.process is not None and self.module:
             uninstalled = False
             with contextlib.suppress(Exception):
-                uninstalled = bool(
-                    self.process.call_export(
-                        self.module, self.dll_path, "JiyuGuardUninstall"
-                    )
-                )
+                uninstalled = bool(self._call_lifecycle("JiyuGuardUninstall"))
             if not uninstalled:
                 runtime.warning(
                     "课堂防护",

@@ -164,10 +164,22 @@ namespace
             g_module_mapping = nullptr;
             return;
         }
-        g_module_identity->magic = JIYU_GUARD_MODULE_MAGIC;
-        g_module_identity->version = JIYU_GUARD_MODULE_VERSION;
-        g_module_identity->pid = GetCurrentProcessId();
+        // 第一个加载的副本写入自己的基址；同一进程里后来注入的副本保持
+        // 原记录不变，桌面端据此只认真正属于本项目的那个模块。
+        if (g_module_identity->magic == JIYU_GUARD_MODULE_MAGIC &&
+            g_module_identity->version == JIYU_GUARD_MODULE_VERSION &&
+            g_module_identity->pid == GetCurrentProcessId())
+        {
+            return;
+        }
+        const auto base = reinterpret_cast<unsigned long long>(g_module);
         g_module_identity->reserved = 0;
+        g_module_identity->module_base_low = static_cast<unsigned int>(base);
+        g_module_identity->module_base_high = static_cast<unsigned int>(base >> 32);
+        MemoryBarrier();
+        g_module_identity->pid = GetCurrentProcessId();
+        g_module_identity->version = JIYU_GUARD_MODULE_VERSION;
+        g_module_identity->magic = JIYU_GUARD_MODULE_MAGIC;
         MemoryBarrier();
     }
     void CloseGuardStatusChannel();
@@ -198,8 +210,9 @@ namespace
         data.cbData = static_cast<DWORD>(sizeof(wchar_t) * (wcslen(text) + 1));
         data.lpData = const_cast<wchar_t*>(text);
         // 宿主正在同步等待注入结果时，界面线程可能暂时不处理消息；确认
-        // 受控的 hkb:succ 多等一会儿，注入返回后宿主即可收到，不能丢。
-        const DWORD timeout = wcscmp(text, L"hkb:succ") == 0 ? 5000 : 500;
+        // 受控的 hkb:succ 多等一会儿。安装持有生命周期锁，这里不能等满
+        // 5 秒：宿主若同时在等 guard 窗口卸载，会形成短暂的循环等待。
+        const DWORD timeout = wcscmp(text, L"hkb:succ") == 0 ? 1500 : 500;
         SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(g_guard_hwnd),
                             reinterpret_cast<LPARAM>(&data),
                             SMTO_ABORTIFHUNG | SMTO_NORMAL, timeout, nullptr);
@@ -291,6 +304,10 @@ namespace
     bool g_window_lock_ready = false;
     std::list<HWND> g_windows;
     std::list<HWND> g_can_size_windows;
+    // 安装与卸载互斥：远端可能同时调用 Install（桌面端）与 Uninstall
+    // （宿主 hk:ckend），并发改同一批 mhook 记录会把函数头改坏。
+    CRITICAL_SECTION g_lifecycle_lock;
+    bool g_lifecycle_lock_ready = false;
 
     CRITICAL_SECTION g_whitelist_lock;
     bool g_whitelist_lock_ready = false;
@@ -1578,7 +1595,6 @@ namespace
 
     HWND g_guard_hwnd = nullptr;
     HANDLE g_guard_thread = nullptr;
-    HANDLE g_guard_ready_event = nullptr;
     DWORD g_guard_thread_id = 0;
     volatile LONG g_guard_stop = 0;
     volatile LONG g_guard_wd_count = 0;
@@ -2688,10 +2704,7 @@ namespace
         EnableThreadDpiAwareness();
         if (!RegisterGuardClass())
         {
-            if (g_guard_ready_event != nullptr)
-            {
-                SetEvent(g_guard_ready_event);
-            }
+            GuardLog(L"状态窗窗口类注册失败，防护以降级模式运行");
             return 0;
         }
         // 伪桌面必须由常驻的消息线程创建：窗口属于创建线程，注入线程在
@@ -2705,17 +2718,10 @@ namespace
                 DestroyWindow(g_fake_desktop);
                 g_fake_desktop = nullptr;
             }
-            if (g_guard_ready_event != nullptr)
-            {
-                SetEvent(g_guard_ready_event);
-            }
+            GuardLog(L"状态窗创建失败，防护以降级模式运行");
             return 0;
         }
         ShowWindow(window, SW_SHOWNOACTIVATE);
-        if (g_guard_ready_event != nullptr)
-        {
-            SetEvent(g_guard_ready_event);
-        }
 
         MSG message = {};
         while (InterlockedCompareExchange(&g_guard_stop, 0, 0) == 0 &&
@@ -2747,27 +2753,17 @@ namespace
             g_guard_thread_id = 0;
         }
         InterlockedExchange(&g_guard_stop, 0);
-        g_guard_ready_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g_guard_thread =
             CreateThread(nullptr, 0, GuardWindowThread, nullptr, 0, &g_guard_thread_id);
         if (g_guard_thread == nullptr)
         {
             g_guard_thread_id = 0;
-            if (g_guard_ready_event != nullptr)
-            {
-                CloseHandle(g_guard_ready_event);
-                g_guard_ready_event = nullptr;
-            }
             return false;
         }
-        // 等窗口与伪桌面就绪，保证第一批窗口/桌面钩子看到的是可用的句柄。
-        if (g_guard_ready_event != nullptr)
-        {
-            WaitForSingleObject(g_guard_ready_event, 3000);
-            CloseHandle(g_guard_ready_event);
-            g_guard_ready_event = nullptr;
-        }
-        return g_guard_hwnd != nullptr && g_fake_desktop != nullptr;
+        // 不在这里等窗口就绪：注入路径的安装通常发生在 DllMain/加载器锁
+        // 内，窗口线程要等 DllMain 返回才能建窗口；等待只会白耗 3 秒并把
+        // “稍后创建成功”误报成失败。钩子不依赖伪桌面，晚几百毫秒无影响。
+        return true;
     }
 
     bool StopGuardWindow()
@@ -5057,6 +5053,11 @@ namespace
             InitializeCriticalSection(&g_confirm_lock);
             g_confirm_lock_ready = true;
         }
+        if (!g_lifecycle_lock_ready)
+        {
+            InitializeCriticalSection(&g_lifecycle_lock);
+            g_lifecycle_lock_ready = true;
+        }
     }
 
 } // namespace
@@ -5133,25 +5134,21 @@ bool IsExpectedStudentTarget()
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
-volatile LONG g_install_busy = 0;
-
 extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
 {
-    if (InterlockedCompareExchange(&g_install_busy, 1, 0) != 0)
+    // 安装与卸载必须串行：宿主和桌面端会各自从不同线程调用导出，并发
+    // 修改同一批 mhook 补丁会让学生端执行到半截跳转并崩溃（日志里的
+    // 0xC000001D / 远程线程超时都由此而来）。
+    if (!g_lifecycle_lock_ready)
     {
-        // 宿主注入后的 DllMain 线程与 Python 的 Install 可能同时到达；
-        // 等对方装完即可，重复安装没有必要。
-        for (int wait = 0; wait < 500 && g_install_busy != 0; ++wait)
-        {
-            Sleep(10);
-        }
-        return g_installed;
+        EnsureLocks();
     }
-    struct InstallRelease
+    EnterCriticalSection(&g_lifecycle_lock);
+    struct LifecycleRelease
     {
-        ~InstallRelease()
+        ~LifecycleRelease()
         {
-            InterlockedExchange(&g_install_busy, 0);
+            LeaveCriticalSection(&g_lifecycle_lock);
         }
     } release;
     // 以 LibTDAjust.dll 随学生端启动时，先恢复真实组件与侧车配置；
@@ -5220,17 +5217,12 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     {
         GuardLog(L"确认框线程启动失败，远程命令改走共享内存确认");
     }
-    bool window_ready = true;
-    if (!g_helper_mode)
+    if (!g_helper_mode && !StartGuardWindow())
     {
-        window_ready = StartGuardWindow();
-        if (!window_ready)
-        {
-            // 无交互桌面（Session 0/容器）时窗口与伪桌面起不来；钩子仍可
-            // 工作，只是反监视拿不到伪桌面、界面没有状态窗。上游同样不把
-            // 这种环境当成安装失败。
-            GuardLog(L"状态窗或伪桌面创建失败，防护以降级模式运行");
-        }
+        // 无交互桌面（Session 0/容器）时窗口线程可能起不来；钩子仍可
+        // 工作，只是反监视拿不到伪桌面、界面没有状态窗。上游同样不把
+        // 这种环境当成安装失败。
+        GuardLog(L"状态窗线程启动失败，防护以降级模式运行");
     }
     g_installed = HookAll();
     WriteGuardStatus();
@@ -5275,17 +5267,20 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
 
 extern "C" __declspec(dllexport) int JiyuGuardUninstall()
 {
-    // 安装可能还在 DllMain 线程里进行；等它有界结束，避免 HookAll 与
-    // UnhookAll 并发改同一批钩子状态。等不到就保留现场交给宿主重试。
-    for (int wait = 0; wait < 500 && g_install_busy != 0; ++wait)
+    // 与 Install 共用一把生命周期锁：宿主的 hk:ckend 与桌面端的停止
+    // 可能同时到达，两边各自 UnhookAll 会把 mhook 记录和函数头改坏。
+    if (!g_lifecycle_lock_ready)
     {
-        Sleep(10);
+        EnsureLocks();
     }
-    if (g_install_busy != 0)
+    EnterCriticalSection(&g_lifecycle_lock);
+    struct LifecycleRelease
     {
-        GuardLog(L"防护安装尚未结束，放弃本次卸载");
-        return 0;
-    }
+        ~LifecycleRelease()
+        {
+            LeaveCriticalSection(&g_lifecycle_lock);
+        }
+    } release;
     if (g_duplicate_instance)
     {
         // 本模块没装过任何钩子、没建过任何通道，不能去动真正实例的现场。

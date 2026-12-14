@@ -503,7 +503,7 @@ CLI 模式按目标逐个启动本机 HTTP 文件服务，向目标发送随机�
 
 不带选项时按状态决定方向，与界面上的单按钮行为一致：存在进程时结束并显示该进程，否则启动学生端。`--start` 是强制启动（用于确认方向），`--pid` 只结束指定进程，`--list` 只查看，`--path` 只查找位置。
 
-启动时依次找：`--exe` 指定的路径 → 界面里记住的路径（`NeoJiYuTrainer.ini` 的 `[JTSettings] StudentMainPath`，命令行键为 `core/student/exe_path`）→ 运行中的真身进程 → 卸载信息里的 `DisplayIcon` → 卸载信息里的 `InstallLocation` → 极域服务所在目录 → 常见安装目录（含 `Mythware\e-Learning Class` 与中文目录）。拉起后会在 8 秒内轮询确认进程真的起来了，只有新出现且带 `LibTDMaster.dll` 或占用 `4705` 的进程才算成功；没确认到会提示可能被安全软件拦下，本机已经在运行学生端时不会重复启动。
+启动时依次找：`--exe` 指定的路径 → 卸载信息里的 `DisplayIcon` → 界面里记住的路径（`NeoJiYuTrainer.ini` 的 `[JTSettings] StudentMainPath`，命令行键为 `core/student/exe_path`）→ 运行中的真身进程 → 固定常见目录 → 各固定磁盘 `Mythware` 下的版本子目录（含 `极域课堂管理系统软件V6.0 2016 豪华版` 这类中文目录名）→ 卸载信息里的 `InstallLocation` → 极域服务所在目录。结束学生端前会把运行中真身的完整路径写回 `StudentMainPath`，所以“结束再启动”不再依赖注册表或目录猜测。拉起后会在 8 秒内轮询确认进程真的起来了，只有新出现且带 `LibTDMaster.dll` 或占用 `4705` 的进程才算成功；没确认到会提示可能被安全软件拦下，本机已经在运行学生端时不会重复启动。
 
 ### 用本机 IP 测试
 

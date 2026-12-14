@@ -673,7 +673,10 @@ class ClassroomService:
         )
         worker.setObjectName("classroom-guard-pid")
         worker.completed.connect(self._guard_pid_checked)
-        worker.finished.connect(self._guard_pid_probe_finished)
+        # QThread.finished 不带参数，槽函数要 worker 引用时必须在连接处
+        # 用默认参数捕获；直接连需要参数的槽会被 Qt 以 0 个参数调用，
+        # 触发 TypeError 并让整个界面崩溃。
+        worker.finished.connect(lambda w=worker: self._guard_pid_probe_finished(w))
         self._guard_pid_probe = worker
         worker.start()
 

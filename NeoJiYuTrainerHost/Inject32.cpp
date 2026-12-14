@@ -56,7 +56,7 @@ namespace
             return static_cast<int>(300 + (error & 0x7F));
         }
         DWORD exit_code = 0;
-        const DWORD waited = WaitForSingleObject(thread, 15000);
+        const DWORD waited = WaitForSingleObject(thread, 30000);
         if (waited == WAIT_OBJECT_0)
         {
             GetExitCodeThread(thread, &exit_code);
@@ -365,7 +365,7 @@ namespace
             return static_cast<int>(400 + (error & 0x7F));
         }
         DWORD exit_code = 0;
-        const DWORD waited = WaitForSingleObject(thread, 15000);
+        const DWORD waited = WaitForSingleObject(thread, 30000);
         if (waited == WAIT_OBJECT_0)
         {
             GetExitCodeThread(thread, &exit_code);

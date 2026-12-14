@@ -858,6 +858,11 @@ bool TrainerWorkerInternal::LocateStudentMain(DWORD* outFirstPid)
                             _StudentMainPath = exePath;
                             _StudentMainFileLocated = true;
                             _StudentMainFileLocatedByProcess = true;
+                            // 把运行中进程的路径写回 INI：学生端被结束后
+                            // 进程消失，桌面端“启动学生端”仍能直接用这个
+                            // 路径，不必依赖注册表/固定目录猜安装位置。
+                            currentApp->GetSettings()->SetSettingStr(L"StudentMainPath",
+                                                                     exePath);
                         }
                     }
                     CloseHandle(hProcess);
@@ -1158,7 +1163,9 @@ static bool RunInject32(DWORD pid, LPCWSTR hookerPath)
         currentLogger->LogError2(L"32 位注入失败：启动注入器错误 %d", GetLastError());
         return false;
     }
-    const DWORD waited = WaitWithSentMessages(process.hProcess, 15000);
+    // 安装会与桌面端/Python 的调用串行，并可能同步通知宿主窗口；
+    // 15 秒在并发注入场景下会过早判定失败，留给 DLL 完成安装。
+    const DWORD waited = WaitWithSentMessages(process.hProcess, 30000);
     DWORD exit_code = 1;
     if (waited == WAIT_OBJECT_0)
     {
@@ -1427,10 +1434,10 @@ bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid, LPCWSTR moduleName,
     HWND window = FindGuardWindowForProcess(pid);
     if (window == nullptr)
     {
-        // 状态窗可能被用户关闭，但钩子仍在；只有状态区也消失（DLL 卸载
-        // 末尾才关闭）才能按“无需卸载”直接放行。模块本身可能按新策略
-        // 保留映射，不能再拿模块是否存在当判断依据。
-        if (FindRemoteModuleBase(pid, moduleName) != 0 && IsGuardStatusPresent(pid))
+        // 状态窗可能被用户关闭，但钩子仍在；只要 DLL 的状态区还在，就
+        // 不能按“无需卸载”放行。这里不再拿模块名判断：32 位目标实际
+        // 注入的是 GuardX86.dll，而宿主配置里的 PART_HOOKER 是 GuardX64。
+        if (IsGuardStatusPresent(pid))
         {
             currentLogger->LogError(L"注入端状态窗缺失但防护状态区仍在，保留 DLL");
             return false;
@@ -1482,7 +1489,9 @@ bool TrainerWorkerInternal::RequestVirusUninstall(DWORD pid, LPCWSTR moduleName,
         currentLogger->LogError(L"注入端状态窗已消失且线程未退出，保留 DLL");
         return false;
     }
-    const DWORD waited = WaitForSingleObject(done, 12000);
+    // 注入端可能与桌面端正在进行的安装/卸载串行等待，12 秒在并发时
+    // 会过早返回“未确认卸载”，留给生命周期锁更多余量。
+    const DWORD waited = WaitForSingleObject(done, 20000);
     CloseHandle(done);
     if (waited != WAIT_OBJECT_0)
     {

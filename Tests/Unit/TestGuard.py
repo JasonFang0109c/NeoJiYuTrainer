@@ -80,6 +80,43 @@ class GuardProtocolTests(unittest.TestCase):
             self.assertTrue(session.unlock_keyboard())
         send.assert_called_once_with(1234, "ukt")
 
+    def test_export_rva_mapped_matches_file_layout(self):
+        """内存映像按 RVA 展开后查导出，应与按文件布局查到的结果一致。"""
+
+        def u16(data, offset):
+            return struct.unpack_from("<H", data, offset)[0]
+
+        def u32(data, offset):
+            return struct.unpack_from("<I", data, offset)[0]
+
+        path = Path(__file__).resolve().parents[2] / (
+            "NeoJiYuTrainer/Resources/Native/GuardX64.dll"
+        )
+        data = path.read_bytes()
+        pe = u32(data, 0x3C)
+        coff = pe + 4
+        optional = coff + 20
+        size = u32(data, optional + 56)
+        image = bytearray(size)
+        header_size = u32(data, optional + 60)
+        image[:header_size] = data[:header_size]
+        sections = u16(data, coff + 2)
+        table = optional + u16(data, coff + 16)
+        for index in range(sections):
+            entry = table + index * 40
+            virtual_size = u32(data, entry + 8)
+            virtual_address = u32(data, entry + 12)
+            raw_size = u32(data, entry + 16)
+            raw_offset = u32(data, entry + 20)
+            span = min(max(virtual_size, raw_size), raw_size)
+            image[virtual_address : virtual_address + span] = data[
+                raw_offset : raw_offset + span
+            ]
+        expected = guard.export_rva(data, "JiyuGuardInstall")
+        self.assertEqual(
+            guard.export_rva_mapped(bytes(image), "JiyuGuardInstall"), expected
+        )
+
 
 class RemoteChannelTests(unittest.TestCase):
     """共享内存槽位协议的纯内存测试，不创建真实映射。"""
@@ -192,6 +229,44 @@ class GuardSessionTests(unittest.TestCase):
         session = guard.GuardSession(1, "x.dll")
         with self.assertRaises(RuntimeError):
             session.update(1)
+
+    def test_loaded_module_prefers_recorded_base(self):
+        """有身份标记时只认标记里的基址，不能按文件名找 LibTDAjust。"""
+        session = object.__new__(guard.GuardSession)
+        session.pid = 123
+        session.dll_path = "C:/x/GuardX86.dll"
+        with (
+            patch.object(guard, "guard_module_base", return_value=0x1000),
+            patch.object(guard, "_module_at", return_value="LibTDAjust.dll"),
+            patch.object(guard, "_module_base") as by_name,
+        ):
+            self.assertEqual(
+                session._loaded_module(),
+                ("LibTDAjust.dll", 0x1000),
+            )
+        by_name.assert_not_called()
+
+    def test_loaded_module_without_marker_falls_back_to_own_name(self):
+        session = object.__new__(guard.GuardSession)
+        session.pid = 123
+        session.dll_path = "C:/x/GuardX86.dll"
+        with (
+            patch.object(guard, "guard_module_base", return_value=0),
+            patch.object(guard, "_module_base", return_value=0x2000) as by_name,
+        ):
+            self.assertEqual(session._loaded_module(), ("GuardX86.dll", 0x2000))
+        by_name.assert_called_once_with(123, "GuardX86.dll")
+
+    def test_loaded_module_ignores_foreign_stub_when_unmarked(self):
+        """没有本项目标记时，绝不能调用进程里极域原版 LibTDAjust.dll。"""
+        session = object.__new__(guard.GuardSession)
+        session.pid = 123
+        session.dll_path = "C:/x/GuardX86.dll"
+        with (
+            patch.object(guard, "guard_module_base", return_value=0),
+            patch.object(guard, "_module_base", side_effect=RuntimeError("missing")),
+        ):
+            self.assertIsNone(session._loaded_module())
 
     def test_force_stop_booms_then_releases(self):
         # 强制卸载：先发爆破，再卸钩子并关闭本地句柄；模块映射保留。

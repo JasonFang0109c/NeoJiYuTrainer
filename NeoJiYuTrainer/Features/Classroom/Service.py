@@ -538,16 +538,14 @@ def guard_status(pid=None):
         # 进程刚退出或无法查询位数：按未加载处理，不能把 CLI 打崩。
         return empty
     loaded = False
-    for name in (guard.STARTUP_STUB_MODULE, own_name):
-        if name == guard.STARTUP_STUB_MODULE and not guard.guard_module_present(target):
-            # 极域原版 LibTDAjust.dll 不是本项目的启动桩。
-            continue
+    owned_base = guard.guard_module_base(target)
+    if owned_base and guard._module_at(target, owned_base):
+        loaded = True
+    if not loaded:
         try:
-            if guard._module_base(target, name):
-                loaded = True
-                break
+            loaded = bool(guard._module_base(target, own_name))
         except OSError, RuntimeError:
-            continue
+            loaded = False
     heartbeat = None
     if loaded:
         try:

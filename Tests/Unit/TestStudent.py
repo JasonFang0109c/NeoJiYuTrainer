@@ -403,6 +403,7 @@ class StudentTests(OfflineCase):
             patch.object(student_service, "_registered_directories", return_value=[]),
             patch.object(student_service, "_saved_executable", return_value=""),
             patch.object(student_service, "STUDENT_DIRECTORIES", ()),
+            patch.object(student_service, "_mythware_directories", return_value=[]),
             patch.object(student_service, "run_windows_command", return_value=services),
         ):
             found = student_service.find_student_executable()
@@ -447,6 +448,7 @@ class StudentTests(OfflineCase):
             patch.object(student_service, "_saved_executable", return_value=str(saved)),
             patch.object(student_service, "find_student_processes", return_value=[]),
             patch.object(student_service, "STUDENT_DIRECTORIES", (str(fixed),)),
+            patch.object(student_service, "_mythware_directories", return_value=[]),
         ):
             found = student_service.find_student_executable()
         self.assertEqual(found, str(exe.resolve()))
@@ -471,6 +473,51 @@ class StudentTests(OfflineCase):
         ):
             located = student_service.find_student_executable()
         self.assertEqual(located, str(genuine))
+
+    def test_find_student_executable_scans_mythware_version_directories(self):
+        """Mythware 下的版本目录名不固定，要扫子目录而不是只查固定中文名。"""
+        version_dir = Path(self.test_root) / "Mythware" / "极域课堂管理系统软件V6.0"
+        version_dir.mkdir(parents=True, exist_ok=True)
+        exe = version_dir / "StudentMain.exe"
+        exe.write_bytes(b"MZ")
+        with (
+            patch.object(student_service, "find_student_processes", return_value=[]),
+            patch.object(student_service, "_uninstall_icon", return_value=[]),
+            patch.object(student_service, "_saved_executable", return_value=""),
+            patch.object(student_service, "STUDENT_DIRECTORIES", ()),
+            patch.object(
+                student_service,
+                "_mythware_directories",
+                return_value=[str(version_dir)],
+            ),
+            patch.object(student_service, "_registered_directories", return_value=[]),
+            patch.object(student_service, "_service_directories", return_value=[]),
+        ):
+            found = student_service.find_student_executable()
+        self.assertEqual(found, str(exe.resolve()))
+
+    def test_stop_student_processes_remembers_running_path(self):
+        exe = self._install_dir()
+        done = {
+            "pid": 17600,
+            "code": 0,
+            "output": "已结束",
+            "success": True,
+            "forced": False,
+            "gone": True,
+        }
+        with (
+            patch.object(
+                student_service,
+                "find_student_processes",
+                side_effect=[[_record(path=str(exe))], []],
+            ),
+            patch.object(student_service, "_terminate", return_value=dict(done)),
+            patch.object(student_service.time, "sleep"),
+            patch.object(student_service, "save_executable") as save,
+        ):
+            student_service.stop_student_processes([17600], guardian=False)
+        save.assert_called_once_with(str(exe))
 
     def test_student_status_reports_port_owner_and_saved_path(self):
         exe = self._install_dir()

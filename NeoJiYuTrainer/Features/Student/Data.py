@@ -63,6 +63,14 @@ STUDENT_DIRECTORIES = (
                 "Mythware",
                 "多媒体教学管理系统V6.0 2016 豪华版",
             ],
+            # 2016 豪华版的另一种发行名；测试虚拟机就装在这个目录下。
+            ["C:", "Program Files", "Mythware", "极域课堂管理系统软件V6.0 2016 豪华版"],
+            [
+                "C:",
+                "Program Files (x86)",
+                "Mythware",
+                "极域课堂管理系统软件V6.0 2016 豪华版",
+            ],
             ["C:", "e-Learning Class"],
             ["C:", "多媒体教学管理系统V6.0 2016 豪华版"],
         )

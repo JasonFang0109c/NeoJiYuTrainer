@@ -241,6 +241,44 @@ class GuardTaskTests(unittest.TestCase):
         self.assertEqual(result["done"], 0)
         self.assertEqual([item.stopped for item in sessions], [0, 0])
 
+    def test_pid_probe_finished_accepts_zero_argument_signal(self):
+        """QThread.finished 不带参数；槽必须通过默认参数捕获 worker。
+
+        旧实现直接 connect 了一个需要 worker 参数的绑定方法，Qt 发射
+        finished 时以 0 个参数调用，抛 TypeError 并让整个界面进程退出。
+        """
+
+        class _Signal:
+            def __init__(self):
+                self.slots = []
+
+            def connect(self, slot):
+                self.slots.append(slot)
+
+        class _Probe:
+            def __init__(self, *args, **kwargs):
+                self.completed = _Signal()
+                self.finished = _Signal()
+
+            def setObjectName(self, _name):
+                pass
+
+            def start(self):
+                pass
+
+        service = object.__new__(classroom_ui_service.ClassroomService)
+        service._quit = False
+        service._guard = type("_Guard", (), {"pid": 1})()
+        service._action = None
+        service._guard_pid_probe = None
+        service.window = type("_Window", (), {"logs": None})()
+        with patch.object(classroom_ui_service, "ProbeWorker", _Probe):
+            service._check_guard_pid()
+        worker = service._guard_pid_probe
+        self.assertIsNotNone(worker)
+        worker.finished.slots[0]()
+        self.assertIsNone(service._guard_pid_probe)
+
 
 if __name__ == "__main__":
     unittest.main()

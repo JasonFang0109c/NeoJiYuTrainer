@@ -20,6 +20,10 @@ struct JiyuGuardModule
     unsigned int version;
     unsigned int pid;
     unsigned int reserved;
+    // 我们 DLL 的实际加载基址。极域自己也有 LibTDAjust.dll，桌面端必须
+    // 按基址确认“这个模块”是本项目副本，不能只看进程里有没有标记。
+    unsigned int module_base_low;
+    unsigned int module_base_high;
 };
 
 struct JiyuGuardStatus
