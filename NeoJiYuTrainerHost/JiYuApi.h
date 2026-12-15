@@ -49,8 +49,8 @@ __declspec(dllexport) int __stdcall JiyuHotkeyRegister(int id, unsigned int modi
                                                        unsigned int key);
 __declspec(dllexport) int __stdcall JiyuHotkeyUnregister(int id);
 __declspec(dllexport) int __stdcall JiyuHotkeyTake(void);
-// 只启动上游那套窗口扫描/修复，不自动注入 Hook DLL；Python 仍用自己的
-// 注入方式管理课堂防护。窗口修复因此不再依赖课堂防护是否开启。
+// 启动上游窗口扫描/修复，并按 AutoGuard 自动注入学生端；AutoGuard 关闭时
+// 仅保留窗口扫描与修复。窗口修复因此不依赖课堂防护是否开启。
 __declspec(dllexport) int __stdcall JiyuClassroomWatch(void);
 // 把 Python 的通知回调交给宿主；黑屏提示与右键菜单置顶通知直接在当前
 // 进程内调用，对应上游宿主直接回调主窗口。

@@ -43,8 +43,8 @@ class DebugGuiService(QObject):
         self.uiCall.emit(callback)
 
     def busy(self):
-        """是否有调试命令仍在后台执行。"""
-        return self._worker is not None and self._worker.isRunning()
+        """是否有调试命令仍在后台执行或等待结束槽处理。"""
+        return self._worker is not None
 
     def execute(self, line, quick=False):
         """执行一条命令；快捷按钮触发的危险命令先二次确认。"""

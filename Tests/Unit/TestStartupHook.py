@@ -6,6 +6,7 @@ from unittest.mock import patch
 from NeoJiYuTrainer.Features.Classroom import StartupHook
 from NeoJiYuTrainer.Features.Settings import Service as settings_service
 from NeoJiYuTrainer.Features.Settings.Data import STARTUP_HOOK_SETTINGS_KEY
+from NeoJiYuTrainer.Features.Student.Data import STUDENT_EXE_SETTINGS_KEY
 from Tests.Fixtures.Offline import OfflineCase
 
 
@@ -137,3 +138,76 @@ class StartupHookTests(OfflineCase):
         self.assertTrue(result["ok"], result["message"])
         self.assertEqual(self.stub.read_bytes(), b"original-td-adjust")
         self.assertFalse(self.backup.exists())
+
+    def test_failed_upgrade_restores_original_stub_on_verify_failure(self):
+        """升级时写入损坏的新 DLL 不能把原组件留在备份里让学生端缺文件。"""
+        self.assertTrue(self._install()["ok"])
+        new_source = self._new_source("GuardX86-broken.dll", b"new-guard-binary")
+
+        def write_broken(reader, writer, _length=0):
+            writer.write(b"broken")
+
+        with (
+            patch.object(StartupHook, "_guard_dll", return_value=new_source),
+            patch.object(StartupHook.shutil, "copyfileobj", side_effect=write_broken),
+        ):
+            result = self._install()
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.stub.read_bytes(), b"original-td-adjust")
+
+    def test_failed_upgrade_restores_original_stub_on_sidecar_failure(self):
+        """侧车写不进去时旧桩已被覆盖，同样要恢复原组件而不是留下空缺。"""
+        self.assertTrue(self._install()["ok"])
+        new_source = self._new_source("GuardX86-new.dll", b"new-guard-binary")
+        with (
+            patch.object(StartupHook, "_guard_dll", return_value=new_source),
+            patch.object(
+                StartupHook, "_write_sidecar", side_effect=OSError("磁盘已满")
+            ),
+        ):
+            result = self._install()
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.stub.read_bytes(), b"original-td-adjust")
+
+    def test_set_enabled_rolls_back_install_when_setting_save_fails(self):
+        """设置写入失败时撤销刚安装的桩并返回失败，界面开关与文件状态一致。"""
+        with patch.object(
+            StartupHook,
+            "save_advanced_option",
+            return_value={"ok": False, "message": "写入失败"},
+        ):
+            result = StartupHook.set_enabled(
+                True, self.data_dir, student_exe=self.exe, check_running=False
+            )
+        self.assertFalse(result["ok"])
+        self.assertIn("写入失败", result["message"])
+        self.assertEqual(self.stub.read_bytes(), b"original-td-adjust")
+
+    def test_set_enabled_rolls_back_disable_when_setting_save_fails(self):
+        """关闭时设置写入失败要把防护桩重新装回，保持与旧设置一致。"""
+        self.assertTrue(self._install()["ok"])
+        with patch.object(
+            StartupHook,
+            "save_advanced_option",
+            return_value={"ok": False, "message": "写入失败"},
+        ):
+            result = StartupHook.set_enabled(
+                False, self.data_dir, student_exe=self.exe, check_running=False
+            )
+        self.assertFalse(result["ok"])
+        self.assertEqual(
+            StartupHook._sha256(self.stub),
+            StartupHook._sha256(StartupHook._guard_dll()),
+        )
+
+    def test_student_executable_reads_custom_data_dir(self):
+        """自定义数据目录里保存的学生端路径也要能用于定位安装目录。"""
+        settings = settings_service.portable_settings(self.data_dir)
+        settings.set_value(STUDENT_EXE_SETTINGS_KEY, str(self.exe))
+        settings.sync()
+        with patch(
+            "NeoJiYuTrainer.Features.Student.Service.find_student_processes",
+            return_value=[],
+        ):
+            exe = StartupHook._student_executable(self.data_dir)
+        self.assertEqual(exe, self.exe)

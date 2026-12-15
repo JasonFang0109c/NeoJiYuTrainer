@@ -147,6 +147,7 @@ class StudentService:
         self._snapshot_signature = signature
         if purpose == "toggle":
             if window.thread is not None:
+                page.set_busy(False)
                 window.logs.info(
                     "课堂助手",
                     "已有任务在运行，本次启停未执行",
@@ -369,9 +370,9 @@ class StudentService:
         return success
 
     def copy_student_port(self):
-        """把当前学生端 UDP 端口复制到剪贴板。"""
+        """把学生端固定的 UDP 端口复制到剪贴板。"""
         window = self.window
-        port = str(window.connection_state.values.get("port", STUDENT_PORT))
+        port = str(STUDENT_PORT)
         page = window.pages["studentproc"]
         if page.copy_text(port):
             window.logs.info("课堂助手", "已复制学生端端口", port)

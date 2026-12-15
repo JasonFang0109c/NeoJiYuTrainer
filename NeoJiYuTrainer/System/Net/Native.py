@@ -1,4 +1,4 @@
-"""原生网络库：UDP 批量发送与ARP 主动扫描。
+"""原生网络库：UDP 批量发送与 ARP 主动扫描。
 
 对应上游 JiYuTrainer 的 ``JyUdpAttack.cpp`` 与 ``NetUtils.cpp``，编译成
 ``NeoJiYuTrainerNetX64.dll`` / ``NeoJiYuTrainerNetX86.dll`` 放进 ``NeoJiYuTrainer/Resources/Native``。

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared.NativeLoader import LibraryProxy
@@ -24,7 +25,6 @@ __all__ = [
     "close",
     "controlled",
     "detach",
-    "host_init",
     "kill",
     "locate",
     "missing_message",
@@ -49,7 +49,7 @@ PASSWORD_LENGTH = 256
 
 _LIBRARY = None
 _LOAD_FAILED = ""
-_LOCK = None
+_LOCK = threading.Lock()
 
 
 def _dll_name() -> str:
@@ -112,11 +112,7 @@ def _declare(library) -> None:
 
 def _load():
     """懒加载 DLL；失败时记住原因并返回 None。"""
-    global _LIBRARY, _LOAD_FAILED, _LOCK
-    if _LOCK is None:
-        import threading
-
-        _LOCK = threading.Lock()
+    global _LIBRARY, _LOAD_FAILED
     with _LOCK:
         if _LIBRARY is not None:
             return _LIBRARY
@@ -128,10 +124,10 @@ def _load():
         name = _dll_name()
         try:
             library = LibraryProxy(ctypes.WinDLL(str(resource_path("Native", name))))
-        except OSError as error:
+            _declare(library)
+        except (OSError, AttributeError) as error:
             _LOAD_FAILED = "缺少原生课堂助手 %s：%s" % (name, error)
             return None
-        _declare(library)
         _LIBRARY = library
         return _LIBRARY
 
@@ -181,23 +177,6 @@ def start(data_dir=None, hooker=None) -> bool:
     if hooker:
         library.JiyuTrainerSetHookerPath(str(Path(hooker)))
     return bool(library.JiyuClassroomStart())
-
-
-def host_init(data_dir=None, hooker=None) -> bool:
-    """只建宿主并初始化，不启动两秒探测。
-
-    Python 用自己的注入方式装好 Hook DLL 后，再调用 :func:`attach` 与
-    :func:`start`；这样宿主不会在注入完成前抢先注入一次。
-    """
-    library = _load()
-    if library is None:
-        return False
-    return bool(
-        library.JiyuClassroomInit(
-            str(Path(data_dir)) if data_dir else None,
-            str(Path(hooker)) if hooker else None,
-        )
-    )
 
 
 def controlled() -> bool:

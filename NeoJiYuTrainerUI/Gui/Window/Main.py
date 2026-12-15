@@ -150,6 +150,25 @@ def _self_protect_task(driver_path, pid, report=None):
     return session
 
 
+def _driver_stop_task(session, pid, report=None):
+    """后台任务：停止并卸载驱动服务；有会话时先解除自保护。"""
+    if session is not None:
+        with contextlib.suppress(OSError):
+            session.unprotect(int(pid))
+        session.close()
+        session.uninstall()
+    else:
+        DriverSession().uninstall()
+    return None
+
+
+def _driver_kill_task(pid, report=None):
+    """后台任务：通过内核驱动强杀指定进程。"""
+    if not kernel_kill(int(pid)):
+        raise OSError("驱动未加载或进程仍在运行")
+    return int(pid)
+
+
 class MainWindow(FluentWindow):
     """主窗口：持有连接状态、日志与全部页面，并串行调度后台任务。
 
@@ -208,6 +227,7 @@ class MainWindow(FluentWindow):
         self._relaunching = False
         # 已确认卸载：删除 EXE 的批处理已排定，退出过程不再提供取消入口。
         self._uninstalling = False
+        self._uninstall_pending = False
         self._navigation_closed = False
         self._navigation_refresh_timer = QTimer(self)
         self._navigation_refresh_timer.setSingleShot(True)
@@ -310,8 +330,9 @@ class MainWindow(FluentWindow):
             ),
             "about": AboutPage(self),
         }
+        tray_supported = QSystemTrayIcon.isSystemTrayAvailable()
         self.pages["settings"].set_tray_available(
-            self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable()
+            self.enable_tray and tray_supported, tray_supported
         )
         # 组内页面收进导航容器，侧边栏只保留一级入口。
         for host_key, _icon, title, children in TAB_GROUPS:
@@ -478,11 +499,20 @@ class MainWindow(FluentWindow):
         else:
             return
         self.settings.sync()
+        if self.settings.status() != 0:
+            self.logs.warning(
+                "设置",
+                "快捷键保存失败",
+                "设置文件：%s；状态：%s"
+                % (self.settings.file_name(), self.settings.status()),
+            )
+            self._notify("设置保存失败", "无法写入设置文件", "错误")
         self._register_hotkeys()
         self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
 
     def _apply_tray_setting(self, enabled):
         """运行中切换系统托盘图标，并同步关闭行为与开关可用性。"""
+        tray_supported = QSystemTrayIcon.isSystemTrayAvailable()
         self.enable_tray = bool(enabled)
         if self.enable_tray:
             if self.tray_icon is None:
@@ -490,65 +520,108 @@ class MainWindow(FluentWindow):
             # _setup_tray 在系统托盘不可用时会自行把 enable_tray 改回 False，
             # 这里按最终状态同步，避免开关又能保存一个不生效的托盘模式。
             self.pages["settings"].set_tray_available(
-                self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable()
+                self.enable_tray and tray_supported, tray_supported
             )
             return
         self._remove_tray()
         self.close_behavior = CLOSE_BEHAVIOR_QUIT
         self.pages["settings"].set_close_behavior(CLOSE_BEHAVIOR_QUIT)
-        self.pages["settings"].set_tray_available(False)
+        self.pages["settings"].set_tray_available(False, tray_supported)
 
     def _driver_action(self, action, pid=0):
-        """处理设置页的内核驱动操作。"""
-        try:
-            if action == "start":
-                if not os.path.exists(str(self._driver_path())):
-                    raise OSError("驱动文件不存在，请先构建原生组件")
-                session = DriverSession()
-                try:
-                    session.install()
-                    session.open()
-                    session.protect(os.getpid())
-                except OSError, ValueError:
-                    # 安装到一半失败时不要留下半初始化会话，否则后续自保护
-                    # 会误以为驱动已经启用。
-                    with contextlib.suppress(OSError):
-                        session.close()
-                        session.uninstall()
-                    raise
-                self._driver_session = session
-                status = session.status()
+        """处理设置页的内核驱动操作；sc.exe 与 IOCTL 放到后台线程执行。"""
+        if self._driver_worker is not None:
+            self._notify("驱动操作进行中", "请等待当前驱动操作结束", "警告")
+            return
+        if action == "start":
+            if self._driver_session is not None:
                 self.pages["settings"].set_driver_status(
-                    "已启用，保护 %d 个进程，回调=%s，清理=%s"
-                    % (
-                        status.protected_count,
-                        status.callback_active,
-                        status.monitor_active,
-                    ),
-                    True,
+                    "驱动已启用，无需重复安装", True
                 )
-            elif action == "stop":
-                if self._driver_session is not None:
-                    with contextlib.suppress(OSError):
-                        self._driver_session.unprotect(os.getpid())
-                    self._driver_session.close()
-                    self._driver_session.uninstall()
-                    self._driver_session = None
-                else:
-                    # 本次没有创建会话时也要按服务真实状态尝试清理上次残留。
-                    DriverSession().uninstall()
-                self.pages["settings"].set_driver_status(
-                    "已停止并卸载驱动服务。", False
-                )
-            elif action == "kill" and pid > 0:
-                if not kernel_kill(int(pid)):
-                    raise OSError("驱动未加载或进程仍在运行")
-                self.logs.info("驱动", "已确认结束进程", "PID：%d" % int(pid))
-        except (OSError, ValueError) as error:
-            note = driver_policy_note()
-            detail = "%s（%s）" % (error, note) if note else str(error)
-            self.logs.error("驱动", "操作失败", detail)
-            self._notify("驱动操作失败", detail)
+                return
+            if not os.path.exists(str(self._driver_path())):
+                message = "驱动文件不存在，请先构建原生组件"
+                self.logs.error("驱动", "操作失败", message)
+                self._notify("驱动操作失败", message, "错误")
+                return
+            worker = TaskWorker(
+                _self_protect_task,
+                str(self._driver_path()),
+                os.getpid(),
+                logs=self.logs,
+                category="驱动",
+            )
+            worker.completed.connect(
+                lambda result: self._driver_action_done("start", result)
+            )
+        elif action == "stop":
+            session = self._driver_session
+            self._driver_session = None
+            worker = TaskWorker(
+                _driver_stop_task,
+                session,
+                os.getpid(),
+                logs=self.logs,
+                category="驱动",
+            )
+            worker.completed.connect(
+                lambda _result: self._driver_action_done("stop", None)
+            )
+        elif action == "kill" and pid > 0:
+            worker = TaskWorker(
+                _driver_kill_task, int(pid), logs=self.logs, category="驱动"
+            )
+            worker.completed.connect(
+                lambda result: self._driver_action_done("kill", result)
+            )
+        else:
+            return
+        worker.setObjectName("driver-action")
+        worker.failed.connect(self._driver_action_failed)
+        worker.finished.connect(lambda item=worker: self._self_protect_finished(item))
+        worker.finished.connect(worker.deleteLater)
+        self._driver_worker = worker
+        worker.start()
+
+    def _driver_action_done(self, action, result):
+        """后台驱动操作成功：更新会话引用与设置页状态。"""
+        if self._quit_requested:
+            if action == "start" and result is not None:
+                with contextlib.suppress(OSError):
+                    result.close()
+                    result.uninstall()
+            return
+        if action == "start":
+            if (
+                self._driver_session is not None
+                or self.advanced.get("disable_driver")
+                or not self.advanced.get("self_protect")
+            ):
+                with contextlib.suppress(OSError):
+                    result.close()
+                return
+            self._driver_session = result
+            status = result.status()
+            self.pages["settings"].set_driver_status(
+                "已启用，保护 %d 个进程，回调=%s，清理=%s"
+                % (
+                    status.protected_count,
+                    status.callback_active,
+                    status.monitor_active,
+                ),
+                True,
+            )
+        elif action == "stop":
+            self.pages["settings"].set_driver_status("已停止并卸载驱动服务。", False)
+        elif action == "kill":
+            self.logs.info("驱动", "已确认结束进程", "PID：%d" % int(result))
+
+    def _driver_action_failed(self, message, _details):
+        """后台驱动操作失败：记录原因并提示。"""
+        note = driver_policy_note()
+        detail = "%s（%s）" % (message, note) if note else str(message)
+        self.logs.error("驱动", "操作失败", detail)
+        self._notify("驱动操作失败", detail, "错误")
 
     def _start_self_protect(self):
         """按高级配置在后台安装驱动并保护本进程。
@@ -602,6 +675,20 @@ class MainWindow(FluentWindow):
             with contextlib.suppress(OSError):
                 session.close()
                 session.uninstall()
+            return
+        disabled = self.advanced.get("disable_driver") or not self.advanced.get(
+            "self_protect"
+        )
+        if disabled:
+            # 安装期间用户关闭了自保护：刚装好的服务也要立即卸掉。
+            with contextlib.suppress(OSError):
+                session.close()
+                session.uninstall()
+            return
+        if self._driver_session is not None:
+            # 安装期间已手动启用驱动，保留手动会话，只关闭多出来的句柄。
+            with contextlib.suppress(OSError):
+                session.close()
             return
         self._driver_session = session
         self.logs.info("驱动", "启动自保护已启用", "PID：%d" % os.getpid())
@@ -1218,8 +1305,10 @@ class MainWindow(FluentWindow):
         self.logs.clear(persist=False)
         self.settings = portable_settings(self.data_dir)
         self.advanced = advanced_options(self.data_dir)
+        classroom_options = load_options(self.data_dir)
+        self._classroom_service.options = classroom_options
         if self._classroom_service.page is not None:
-            self._classroom_service.page.window.set_options(load_options(self.data_dir))
+            self._classroom_service.page.set_options(classroom_options)
         self.close_behavior = DEFAULT_CLOSE_BEHAVIOR
         self.first_close_prompt_shown = False
         self.show_hide_hotkey = DEFAULT_HOTKEY_SHOW_HIDE
@@ -1281,33 +1370,44 @@ class MainWindow(FluentWindow):
                 self._driver_session.close()
                 self._driver_session.uninstall()
             self._driver_session = None
-        exe = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else None
-        if exe is not None and exe.exists():
-            script = Path(tempfile.gettempdir()) / "NeoJiYuTrainer-uninstall.bat"
-            lines = [
-                "@echo off",
-                "ping -n 3 127.0.0.1 >nul",
-                'del /f /q "%s"' % exe,
-                'del /f /q "%%~f0"',
-            ]
-            try:
-                script.write_text("\r\n".join(lines) + "\r\n", encoding="mbcs")
-                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
-                    subprocess, "DETACHED_PROCESS", 0x8
-                )
-                subprocess.Popen(
-                    ["cmd.exe", "/c", str(script)],
-                    creationflags=flags,
-                    close_fds=True,
-                )
-                self.logs.info("设置", "已安排退出后删除 EXE", str(exe))
-            except OSError as error:
-                self.logs.warning("设置", "安排删除 EXE 失败", str(error))
         else:
-            self.logs.info("设置", "源码运行，不删除解释器")
+            # 本次没有持有会话时也要清理上次安装残留的 JiyuGuard 服务。
+            with contextlib.suppress(Exception):
+                DriverSession().uninstall()
         self._uninstalling = True
+        self._uninstall_pending = True
         self._quit_requested = True
         self.close()
+
+    def _schedule_uninstall_delete(self):
+        """在所有后台工作收尾、窗口真正退出时安排删除 EXE 的批处理。"""
+        if not self._uninstall_pending:
+            return
+        self._uninstall_pending = False
+        exe = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else None
+        if exe is None or not exe.exists():
+            self.logs.info("设置", "源码运行，不删除解释器")
+            return
+        script = Path(tempfile.gettempdir()) / "NeoJiYuTrainer-uninstall.bat"
+        lines = [
+            "@echo off",
+            "ping -n 3 127.0.0.1 >nul",
+            'del /f /q "%s"' % exe,
+            'del /f /q "%%~f0"',
+        ]
+        try:
+            script.write_text("\r\n".join(lines) + "\r\n", encoding="mbcs")
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+                subprocess, "DETACHED_PROCESS", 0x8
+            )
+            subprocess.Popen(
+                ["cmd.exe", "/c", str(script)],
+                creationflags=flags,
+                close_fds=True,
+            )
+            self.logs.info("设置", "已安排退出后删除 EXE", str(exe))
+        except OSError as error:
+            self.logs.warning("设置", "安排删除 EXE 失败", str(error))
 
     def _aliases_changed(self):
         """设备备注变化后记录数量，页面通过信号自行刷新。"""
@@ -1474,6 +1574,7 @@ class MainWindow(FluentWindow):
         super().closeEvent(event)
         if not event.isAccepted():
             return
+        self._schedule_uninstall_delete()
         self._quit_finished = True
         # 窗口从托盘隐藏状态下关闭时 Qt 不认为“最后一个窗口已关闭”，
         # 事件循环会继续空转、进程留在后台，这里显式通知 main() 退出。

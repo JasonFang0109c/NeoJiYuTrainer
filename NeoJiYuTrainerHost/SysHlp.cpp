@@ -83,6 +83,13 @@ LPCWSTR SysHlp::ConvertErrorCodeToString(DWORD ErrorCode)
     FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS |
                       FORMAT_MESSAGE_FROM_SYSTEM,
                   NULL, ErrorCode, 0, (LPWSTR)&LocalAddress, 0, NULL);
+    if (LocalAddress == NULL)
+    {
+        // FormatMessage 失败时 LocalAddress 为空，不能直接把空指针赋给
+        // std::wstring，否则错误日志路径本身会崩溃。
+        szErrorCodeBuffer = L"错误码 " + std::to_wstring(ErrorCode);
+        return szErrorCodeBuffer.c_str();
+    }
     szErrorCodeBuffer = (LPCWSTR)LocalAddress;
     if (szErrorCodeBuffer.size() >= 2 &&
         szErrorCodeBuffer.substr(szErrorCodeBuffer.size() - 2, 2) == L"\r\n")

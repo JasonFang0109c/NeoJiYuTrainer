@@ -92,8 +92,8 @@ def _dacl_sids(path):
             if not advapi32.GetAce(dacl, index, ctypes.byref(ace)):
                 continue
             entry = ctypes.cast(ace, ctypes.POINTER(AccessAllowedAce)).contents
-            # 0/1 是允许与拒绝 ACE，两者都带 SidStart；这里只收集允许项。
-            if entry.Header.AceType not in (0, 1):
+            # 只收集允许 ACE（AceType 0），拒绝 ACE 不能算作授权项。
+            if entry.Header.AceType != 0:
                 continue
             sid = ctypes.c_void_p(ace.value + AccessAllowedAce.SidStart.offset)
             text = wintypes.LPWSTR()

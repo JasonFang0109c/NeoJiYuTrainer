@@ -112,7 +112,7 @@ class ClassroomPane(Page):
 
     @staticmethod
     def _option_row(card, text, control):
-        """在卡片里加一行“说明 + 控件”。”"""
+        """在卡片里加一行“说明 + 控件”。"""
         row = QHBoxLayout()
         row.setSpacing(12)
         label = BodyLabel(text, card)
@@ -246,7 +246,7 @@ class ClassroomGuardPage(ClassroomPane):
         """把四个开关合成一个防护位掩码。
 
         上游“允许教师监视/控制”两个开关是允许语义，勾选表示去掉防护位；
-        其余三个是禁止语义，勾选表示加上防护位。
+        其余两个是禁止语义，勾选表示加上防护位。
         """
         flags = 0
         for flag, switch in self._guard_switches:

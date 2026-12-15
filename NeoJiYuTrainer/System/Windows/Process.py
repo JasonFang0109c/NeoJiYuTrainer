@@ -19,9 +19,6 @@ from NeoJiYuTrainer.System.Windows.Command import run_windows_command
 PROCESS_TERMINATE = 0x0001
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SYNCHRONIZE = 0x00100000
-TOKEN_ADJUST_PRIVILEGES = 0x0020
-TOKEN_QUERY = 0x0008
-SE_PRIVILEGE_ENABLED = 0x0002
 WAIT_TIMEOUT = 0x00000102
 ERROR_INVALID_PARAMETER = 87
 ERROR_ACCESS_DENIED = 5
@@ -30,7 +27,6 @@ WM_CLOSE = 0x0010
 
 _KERNEL32 = None
 _USER32 = None
-_ADVAPI32 = None
 _DEBUG_PRIVILEGE = None
 
 
@@ -114,52 +110,6 @@ def _kernel32():
     return library
 
 
-class _Luid(ctypes.Structure):
-    _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
-
-
-class _LuidAndAttributes(ctypes.Structure):
-    _fields_ = [("Luid", _Luid), ("Attributes", wintypes.DWORD)]
-
-
-class _TokenPrivileges(ctypes.Structure):
-    _fields_ = [
-        ("PrivilegeCount", wintypes.DWORD),
-        ("Privileges", _LuidAndAttributes * 1),
-    ]
-
-
-def _advapi32():
-    """加载并缓存 advapi32，用于打开自己的进程令牌。"""
-    global _ADVAPI32
-    if _ADVAPI32 is not None:
-        return _ADVAPI32
-    library = ctypes.WinDLL("advapi32", use_last_error=True)
-    library.OpenProcessToken.argtypes = [
-        wintypes.HANDLE,
-        wintypes.DWORD,
-        ctypes.POINTER(wintypes.HANDLE),
-    ]
-    library.OpenProcessToken.restype = wintypes.BOOL
-    library.LookupPrivilegeValueW.argtypes = [
-        wintypes.LPCWSTR,
-        wintypes.LPCWSTR,
-        ctypes.POINTER(_Luid),
-    ]
-    library.LookupPrivilegeValueW.restype = wintypes.BOOL
-    library.AdjustTokenPrivileges.argtypes = [
-        wintypes.HANDLE,
-        wintypes.BOOL,
-        ctypes.POINTER(_TokenPrivileges),
-        wintypes.DWORD,
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-    ]
-    library.AdjustTokenPrivileges.restype = wintypes.BOOL
-    _ADVAPI32 = library
-    return library
-
-
 def enable_debug_privilege():
     """尽力打开当前进程的 ``SeDebugPrivilege``，失败时静默返回 False。
 
@@ -175,32 +125,12 @@ def enable_debug_privilege():
     _DEBUG_PRIVILEGE = False
     if sys.platform != "win32":
         return False
-    kernel32 = _kernel32()
-    advapi32 = _advapi32()
-    token = wintypes.HANDLE()
-    if not advapi32.OpenProcessToken(
-        kernel32.GetCurrentProcess(),
-        TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
-        ctypes.byref(token),
-    ):
-        return False
-    try:
-        privileges = _TokenPrivileges()
-        privileges.PrivilegeCount = 1
-        if not advapi32.LookupPrivilegeValueW(
-            None, "SeDebugPrivilege", ctypes.byref(privileges.Privileges[0].Luid)
-        ):
-            return False
-        privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED
-        if not advapi32.AdjustTokenPrivileges(
-            token, False, ctypes.byref(privileges), 0, None, None
-        ):
-            return False
-        # 调用成功时也可能一个特权都没改，必须看错误码才算真的打开。
-        _DEBUG_PRIVILEGE = ctypes.get_last_error() == 0
-        return _DEBUG_PRIVILEGE
-    finally:
-        kernel32.CloseHandle(token)
+    # 复用启动特权模块的令牌逻辑，避免在两处重复维护同一套结构体。
+    from NeoJiYuTrainer.System.Windows import Privileges
+
+    result = Privileges.enable_startup_privileges(("SeDebugPrivilege",))
+    _DEBUG_PRIVILEGE = bool(result.get("SeDebugPrivilege"))
+    return _DEBUG_PRIVILEGE
 
 
 def _open_process(pid, access):

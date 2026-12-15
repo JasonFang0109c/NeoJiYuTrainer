@@ -47,6 +47,11 @@ INJECT_AUTO = "Auto"
 INJECT_REMOTE_THREAD = "RemoteThread"
 INJECT_NT_CREATE_THREAD = "NtCreateThread"
 INJECT_QUEUE_APC = "QueueUserAPC"
+# 设置层沿用的 INJECT_MODE_* 命名，与上面四个值共用同一份定义。
+INJECT_MODE_AUTO = INJECT_AUTO
+INJECT_MODE_REMOTE_THREAD = INJECT_REMOTE_THREAD
+INJECT_MODE_NT_CREATE_THREAD = INJECT_NT_CREATE_THREAD
+INJECT_MODE_QUEUE_APC = INJECT_QUEUE_APC
 INJECT_MODES = (
     INJECT_AUTO,
     INJECT_REMOTE_THREAD,
@@ -77,10 +82,10 @@ APC_WAIT_MS = 5000
 
 
 def normalize_inject_mode(value):
-    """把设置里的注入方式规范成 ``INJECT_MODES`` 之一。"""
-    text = str(value or "").strip()
+    """把设置里的注入方式规范成 ``INJECT_MODES`` 之一（也接受显示名）。"""
+    text = str(value or "").strip().casefold()
     for mode in INJECT_MODES:
-        if text.lower() == mode.lower():
+        if text in (mode.casefold(), INJECT_MODE_LABELS[mode].casefold()):
             return mode
     return DEFAULT_INJECT_MODE
 
@@ -370,7 +375,9 @@ def _send_guard_message(hwnd, text):
         return False
     payload = str(text).encode("utf-16-le") + b"\0\0"
     buffer = ctypes.create_string_buffer(payload)
-    data = _CopyDataStruct(0, len(payload), ctypes.cast(buffer, ctypes.c_void_p))
+    data = _CopyDataStruct(
+        0x4A475544, len(payload), ctypes.cast(buffer, ctypes.c_void_p)
+    )
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.SendMessageTimeoutW.restype = ctypes.c_size_t
     user32.SendMessageTimeoutW.argtypes = (
@@ -1471,7 +1478,7 @@ class GuardSession:
         )
 
     def force_stop(self, cancel_event=None):
-        """强制卸载：先让 DLL 自杀退出，再卸钩子并释放模块。
+        """强制卸载：先让 DLL 自杀退出，再卸钩子并释放本地会话。
 
         与 :meth:`stop` 的差别是每一步都单独吞掉异常。目标进程卡死、DLL
         已经自行退出、或钩子拒绝卸载时，仍然把本地视图、句柄与共享内存

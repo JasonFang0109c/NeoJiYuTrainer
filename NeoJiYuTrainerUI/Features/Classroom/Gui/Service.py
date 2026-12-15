@@ -80,15 +80,16 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
     """后台任务包装：先让宿主卸载，再逐条停止 Python 会话。
 
     顺序不能反：宿主卸载协议靠状态窗找到注入端，Python 的会话先停会把
-    窗口销毁，宿主随后永远确认不了卸载。取消检查只放在宿主卸载之前，
-    一旦开始卸载就完整做完，避免“取消后界面显示防护中、钩子却已撤掉”。
+    窗口销毁，宿主随后永远确认不了卸载。取消在每条会话停止前检查：宿主
+    已开始卸载时至少完成当前会话，再跳过剩余会话并把它们交回界面。
     """
+    sessions = list(sessions)
     if cancel_event is not None and cancel_event.is_set():
         return {
             "guard_stopped": False,
             "cancelled": True,
             "done": 0,
-            "remaining": list(sessions),
+            "remaining": sessions,
         }
     host_running = classroom.Native.running()
     host_unloaded = True
@@ -99,9 +100,21 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
     total = len(sessions)
     started = time.monotonic()
     for index, item in enumerate(sessions, 1):
+        if (
+            cancel_event is not None
+            and cancel_event.is_set()
+            and (not host_running or index > 1)
+        ):
+            return {
+                "guard_stopped": False,
+                "cancelled": True,
+                "done": index - 1,
+                "remaining": sessions[index - 1 :],
+                "host_unloaded": host_unloaded,
+            }
         if report:
             report(_guard_progress("正在停止防护会话", index, total, started))
-        item.stop(None)
+        item.stop(cancel_event)
     return {
         "guard_stopped": True,
         "cancelled": False,
@@ -119,8 +132,12 @@ class ClassroomService:
         return self._guard is not None
 
     def busy(self):
-        """是否还有课堂动作或密码查询线程在跑，退出前需要等它们收尾。"""
-        return self._action is not None or self._password_probe is not None
+        """是否还有课堂动作、密码查询或 PID 探测线程在跑，退出前需要等它们收尾。"""
+        return (
+            self._action is not None
+            or self._password_probe is not None
+            or self._guard_pid_probe is not None
+        )
 
     def __init__(self, window):
         self.window = window
@@ -206,7 +223,7 @@ class ClassroomService:
         self._guard_pid_timer.stop()
         # 先等查询/动作线程结束，再拆防护会话；否则 stop_guard/unload 会和
         # 正在更新同一批 GuardSession 的动作线程并发操作。
-        for name in ("_password_probe", "_action"):
+        for name in ("_password_probe", "_action", "_guard_pid_probe"):
             worker = getattr(self, name)
             if worker is None:
                 continue
@@ -677,13 +694,23 @@ class ClassroomService:
         # 用默认参数捕获；直接连需要参数的槽会被 Qt 以 0 个参数调用，
         # 触发 TypeError 并让整个界面崩溃。
         worker.finished.connect(lambda w=worker: self._guard_pid_probe_finished(w))
+        if hasattr(worker, "deleteLater"):
+            worker.finished.connect(worker.deleteLater)
         self._guard_pid_probe = worker
         worker.start()
+        if hasattr(worker, "isRunning") and not (
+            worker.isRunning() or worker.isFinished()
+        ):
+            self._guard_pid_probe = None
+            if hasattr(worker, "deleteLater"):
+                worker.deleteLater()
 
     def _guard_pid_probe_finished(self, worker):
         """PID 探测线程结束：释放引用，允许下一轮。"""
         if self._guard_pid_probe is worker:
             self._guard_pid_probe = None
+        if getattr(self.window, "_quit_requested", False):
+            QTimer.singleShot(0, self.window.close)
 
     def _guard_pid_checked(self, pid):
         """PID 探测结果：重启则准备重建，退出则等待学生端回来。"""
@@ -793,7 +820,13 @@ class ClassroomService:
                 continue
             for request in requests:
                 if self._remote_allow_all:
-                    session.resolve_remote(request.index, True, request.generation)
+                    try:
+                        session.resolve_remote(request.index, True, request.generation)
+                    except Exception as error:
+                        self.window.logs.warning(
+                            CATEGORY, "自动放行远程命令失败", str(error)
+                        )
+                        continue
                     self.window.logs.info(
                         CATEGORY,
                         "远程命令已按“全部允许”自动放行",
@@ -830,7 +863,8 @@ class ClassroomService:
         except Exception as error:
             self.window.logs.error(CATEGORY, "处理远程命令请求失败", str(error))
             if session is not None:
-                session.resolve_remote(request.index, False, request.generation)
+                with suppress(Exception):
+                    session.resolve_remote(request.index, False, request.generation)
         finally:
             self._remote_dialog_open = False
 
@@ -994,6 +1028,8 @@ class ClassroomService:
                 CATEGORY, "课堂助手设置保存失败", result["message"]
             )
             self.window._notify("课堂助手", result["message"], "警告")
+            if self.page is not None:
+                self.page.set_options(self.options)
             return
         name = OPTION_NAMES.get(key)
         if name:

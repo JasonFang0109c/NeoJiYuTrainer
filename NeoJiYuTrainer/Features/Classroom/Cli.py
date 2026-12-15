@@ -64,7 +64,7 @@ def _flags_from_args(arguments, data_dir):
         if invert:
             parsed = not parsed
         flags = flags | bit if parsed else flags & ~bit
-    return flags
+    return flags & guard.GUARD_ALL
 
 
 def _apply_policy_settings(arguments, data_dir):
@@ -234,7 +234,7 @@ def _guard_command(arguments, data_dir):
             )
         else:
             print("已爆破注入端" if boomed else "注入端未响应")
-        return 0
+        return 0 if boomed else 1
     if arguments.start:
         result = classroom.start_guard(flags, data_dir)
         if arguments.json:

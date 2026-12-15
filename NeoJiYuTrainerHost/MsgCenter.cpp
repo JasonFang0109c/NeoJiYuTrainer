@@ -12,6 +12,8 @@ bool MsgCenterSendToVirus(LPCWSTR buff, HWND form)
     if (receiveWindow)
     {
         COPYDATASTRUCT copyData = {0};
+        // 与 Guard DLL 约定的 WM_COPYDATA 魔数，防止无关进程伪造控制文本。
+        copyData.dwData = (ULONG_PTR)0x4A475544;
         copyData.lpData = (PVOID)buff;
         copyData.cbData = sizeof(WCHAR) * (wcslen(buff) + 1);
         SendMessageTimeout(receiveWindow, WM_COPYDATA, (WPARAM)form, (LPARAM)&copyData,
@@ -39,7 +41,6 @@ void MsgCenteAppendHWND(HWND hWnd)
 }
 void MsgCenterSendHWNDS(HWND fromHWnd)
 {
-    int iwndCount = jiyuWnds.size();
     std::list<HWND>::iterator testiterator;
     for (testiterator = jiyuWnds.begin(); testiterator != jiyuWnds.end();
          ++testiterator)
@@ -51,5 +52,4 @@ void MsgCenterSendHWNDS(HWND fromHWnd)
         MsgCenterSendToVirus(str, fromHWnd);
     }
     jiyuWnds.clear();
-    // ResetGBStatus(iwndCount, lastHasGb, lastHasHp);
 }

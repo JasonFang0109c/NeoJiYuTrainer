@@ -14,6 +14,7 @@
 // 注入端也要能反过来找到宿主，message-only 窗口不参与 FindWindow 查找。
 static const wchar_t kHostWindowTitle[] = L"NeoJiYuTrainer Main Window";
 static const wchar_t kGuardWindowTitle[] = L"NeoJiYuTrainer Guard Window";
+static const ULONG_PTR kGuardCopyDataMagic = 0x4A475544;
 static HWND g_hostWindow = nullptr;
 static HANDLE g_hostReady = nullptr;
 static HANDLE g_hostThread = nullptr;
@@ -266,8 +267,9 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
         // 上游注入端用 WM_COPYDATA 发 hkb:succ、hkb:jyk、hkb:gbmfull 等文本，
         // 这里恢复这条通道；共享内存仍然保留给策略与窗口快照。
         PCOPYDATASTRUCT data = (PCOPYDATASTRUCT)lParam;
-        if (data != nullptr && data->lpData != nullptr &&
-            data->cbData >= sizeof(WCHAR) && g_hostWorker != nullptr)
+        if (data != nullptr && data->dwData == kGuardCopyDataMagic &&
+            data->lpData != nullptr && data->cbData >= sizeof(WCHAR) &&
+            data->cbData <= 4096 * sizeof(WCHAR) && g_hostWorker != nullptr)
         {
             std::wstring text((LPCWSTR)data->lpData, data->cbData / sizeof(WCHAR));
             const size_t end = text.find(L'\0');
@@ -319,6 +321,12 @@ void JTAppInternal::StartHostWorker()
     {
         return;
     }
+    if (g_hostThread != nullptr &&
+        WaitForSingleObject(g_hostThread, 0) == WAIT_OBJECT_0)
+    {
+        CloseHandle(g_hostThread);
+        g_hostThread = nullptr;
+    }
     if (g_hostWindow != nullptr && !IsWindow(g_hostWindow))
     {
         g_hostWindow = nullptr;
@@ -365,7 +373,7 @@ bool JiyuTrainerHostControlled()
     return g_hostWorker != nullptr && g_hostWorker->Controlled();
 }
 
-void JiyuTrainerStopHostWorker()
+bool JiyuTrainerStopHostWorker()
 {
     // 宿主可能也向学生端注入过 Hook DLL；退出前卸载，避免应用关闭后
     // 学生端里留下仍在运行的防护模块。
@@ -375,17 +383,19 @@ void JiyuTrainerStopHostWorker()
         SendMessageW(g_hostWindow, WM_APP + 13, 0, 0);
     }
     // 宿主线程退出时会关闭日志与 INI；清除数据前必须等它确实结束，
-    // 否则 Windows 上目录句柄未释放，rmtree 会失败或文件立刻被写回。
+    // 否则 Windows 上目录句柄未释放，删除目录会失败或文件立刻被写回。
     if (g_hostThread != nullptr)
     {
-        // 注入器最长 15 秒，卸载确认/FreeLibrary 还要更久；等太短会在
+        // 注入器最长 30 秒，卸载确认/FreeLibrary 还要更久；等太短会在
         // 宿主线程仍工作时销毁对象。正常路径远快于这个上限。
-        if (WaitForSingleObject(g_hostThread, 60000) == WAIT_OBJECT_0)
+        if (WaitForSingleObject(g_hostThread, 60000) != WAIT_OBJECT_0)
         {
-            CloseHandle(g_hostThread);
-            g_hostThread = nullptr;
+            return false;
         }
+        CloseHandle(g_hostThread);
+        g_hostThread = nullptr;
     }
+    return true;
 }
 
 JTApp* currentApp = nullptr;
@@ -483,8 +493,7 @@ LPCWSTR JTAppInternal::GetPartFullPath(int partId)
 LRESULT JiyuTrainerHostCall(UINT msg, WPARAM wParam, LPARAM lParam);
 LPCWSTR JiyuTrainerHostPassword();
 long JiyuTrainerHostStudentPid();
-void JiyuTrainerStopHostWorker();
-
+bool JiyuTrainerStopHostWorker();
 // 由 JiYuApi.cpp 在初始化时调用一次。
 void JiyuTrainerCreateHost()
 {

@@ -139,18 +139,14 @@ class CliDispatchTests(unittest.TestCase):
 
     def test_each_command_dispatches_to_its_feature(self):
         cases = (
-            (["remote", "message", "-msg", "hello"], "run_send", "options"),
-            (["remote", "command", "-c", "echo test"], "run_send", "options"),
-            (["remote", "device", "--reboot"], "run_send", "options"),
-            (
-                ["remote", "file", "--file", "fixture.txt"],
-                "run_file_transfer",
-                "options",
-            ),
-            (["remote", "shell"], "run_shell", "options"),
-            (["classroom", "student", "--list"], "run_student_command", "options"),
+            (["remote", "message", "-msg", "hello"], "run_send"),
+            (["remote", "command", "-c", "echo test"], "run_send"),
+            (["remote", "device", "--reboot"], "run_send"),
+            (["remote", "file", "--file", "fixture.txt"], "run_file_transfer"),
+            (["remote", "shell"], "run_shell"),
+            (["classroom", "student", "--list"], "run_student_command"),
         )
-        for arguments, name, argument in cases:
+        for arguments, name in cases:
             if arguments[0] == "remote":
                 arguments = [*arguments[:2], "-ip", "127.0.0.1", *arguments[2:]]
             with self.subTest(arguments=arguments):
@@ -158,10 +154,7 @@ class CliDispatchTests(unittest.TestCase):
                     handler.reset_mock()
                 options = cli.build_group_parser().parse_args(arguments)
                 self.assertEqual(cli.run_from_cmd(options), 17)
-                expected = (options,) if argument == "options" else (argument,)
-                if argument is None:
-                    expected = ()
-                self.handlers[name].assert_called_once_with(*expected)
+                self.handlers[name].assert_called_once_with(options)
                 for other, handler in self.handlers.items():
                     if other != name:
                         handler.assert_not_called()

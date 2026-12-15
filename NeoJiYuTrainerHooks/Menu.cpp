@@ -39,7 +39,6 @@ namespace
     };
 
     MenuWindow g_menu_windows[kMaxMenuWindows] = {};
-    int g_menu_count = 0;
     CRITICAL_SECTION g_menu_lock;
     bool g_menu_lock_ready = false;
 
@@ -187,7 +186,7 @@ namespace
             if (original != TdDeskWndProc)
             {
                 g_tddesk_original = original;
-                SetWindowLongPtrW(g_tddesk_wnd, GWLP_WNDPROC,
+                GuardTrueSetWindowLongPtr(g_tddesk_wnd, GWLP_WNDPROC,
                                   reinterpret_cast<LONG_PTR>(TdDeskWndProc));
             }
         }
@@ -369,7 +368,7 @@ namespace
 
     MenuWindow* FindMenuWindow(HWND hwnd)
     {
-        for (int index = 0; index < g_menu_count; ++index)
+        for (int index = 0; index < kMaxMenuWindows; ++index)
         {
             if (g_menu_windows[index].hwnd == hwnd)
             {
@@ -383,8 +382,8 @@ namespace
     {
         if (item->original != nullptr && IsWindow(item->hwnd))
         {
-            SetWindowLongPtrW(item->hwnd, GWLP_WNDPROC,
-                              reinterpret_cast<LONG_PTR>(item->original));
+            GuardTrueSetWindowLongPtr(item->hwnd, GWLP_WNDPROC,
+                                      reinterpret_cast<LONG_PTR>(item->original));
         }
         item->original = nullptr;
     }
@@ -392,18 +391,18 @@ namespace
     void RemoveWindowAt(int index)
     {
         RestoreWindow(&g_menu_windows[index]);
-        g_menu_windows[index] = g_menu_windows[g_menu_count - 1];
-        --g_menu_count;
+        // 只清空槽位，不搬动其它元素：窗口过程可能拿着指向槽位的指针，
+        // 交换槽位会让它读到另一个窗口的原窗口过程。
+        g_menu_windows[index] = {};
     }
 
     void RemoveWindowNoRestore(HWND hwnd)
     {
-        for (int index = 0; index < g_menu_count; ++index)
+        for (int index = 0; index < kMaxMenuWindows; ++index)
         {
             if (g_menu_windows[index].hwnd == hwnd)
             {
-                g_menu_windows[index] = g_menu_windows[g_menu_count - 1];
-                --g_menu_count;
+                g_menu_windows[index] = {};
                 return;
             }
         }
@@ -422,23 +421,36 @@ namespace
         }
         bool added = false;
         EnterCriticalSection(&g_menu_lock);
-        if (FindMenuWindow(hwnd) == nullptr && g_menu_count < kMaxMenuWindows)
+        if (FindMenuWindow(hwnd) == nullptr)
         {
-            if (g_student_version == kStudentVersionAuto)
+            MenuWindow* slot = nullptr;
+            for (int index = 0; index < kMaxMenuWindows; ++index)
             {
-                DetectStudentVersion();
+                if (g_menu_windows[index].hwnd == nullptr)
+                {
+                    slot = &g_menu_windows[index];
+                    break;
+                }
             }
-            MenuWindow* item = &g_menu_windows[g_menu_count];
-            ZeroMemory(item, sizeof(*item));
-            item->hwnd = hwnd;
-            item->original =
-                reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC));
-            item->topmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-            SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
-                              reinterpret_cast<LONG_PTR>(MenuWndProc));
-            AddSystemMenu(item);
-            ++g_menu_count;
-            added = true;
+            if (slot != nullptr)
+            {
+                if (g_student_version == kStudentVersionAuto)
+                {
+                    DetectStudentVersion();
+                }
+                ZeroMemory(slot, sizeof(*slot));
+                slot->hwnd = hwnd;
+                slot->original = reinterpret_cast<WNDPROC>(
+                    GetWindowLongPtrW(hwnd, GWLP_WNDPROC));
+                slot->topmost =
+                    (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+                // 不能直接 SetWindowLongPtrW：x86 下它会被本模块自己的
+                // SetWindowLongW 钩子拦截，导致子类化静默失败。
+                GuardTrueSetWindowLongPtr(hwnd, GWLP_WNDPROC,
+                                          reinterpret_cast<LONG_PTR>(MenuWndProc));
+                AddSystemMenu(slot);
+                added = true;
+            }
         }
         LeaveCriticalSection(&g_menu_lock);
         if (added)
@@ -617,9 +629,12 @@ void StopGuardMenu()
     if (g_menu_lock_ready)
     {
         EnterCriticalSection(&g_menu_lock);
-        while (g_menu_count > 0)
+        for (int index = 0; index < kMaxMenuWindows; ++index)
         {
-            RemoveWindowAt(g_menu_count - 1);
+            if (g_menu_windows[index].hwnd != nullptr)
+            {
+                RemoveWindowAt(index);
+            }
         }
         LeaveCriticalSection(&g_menu_lock);
     }
@@ -631,7 +646,7 @@ void StopGuardMenu()
             reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_tddesk_wnd, GWLP_WNDPROC));
         if (current == TdDeskWndProc && g_tddesk_original != nullptr)
         {
-            SetWindowLongPtrW(g_tddesk_wnd, GWLP_WNDPROC,
+            GuardTrueSetWindowLongPtr(g_tddesk_wnd, GWLP_WNDPROC,
                               reinterpret_cast<LONG_PTR>(g_tddesk_original));
         }
     }

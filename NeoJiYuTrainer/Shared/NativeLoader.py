@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
-
 
 class LibraryProxy:
     """按名字取 DLL 导出的包装。
@@ -35,8 +33,3 @@ class LibraryProxy:
                 except AttributeError:
                     continue
         raise AttributeError(name)
-
-
-def load_library(path):
-    """加载 Windows DLL 并返回带修饰名回退的代理。"""
-    return LibraryProxy(ctypes.WinDLL(str(path)))

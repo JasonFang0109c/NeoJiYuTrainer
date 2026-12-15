@@ -367,13 +367,14 @@ class FileTransferServer(HostedHttpServer):
                 1: "目标下载中断：响应头写入失败",
                 2: "目标下载中断：连接被目标关闭",
                 3: "文件源在传送期间被截短，目标只收到部分内容",
+                4: "文件源不可用：文件不存在、被占用或无权限读取",
             }
             message = messages.get(
                 status["error"],
                 "目标下载中断：原生文件服务错误码 %d" % status["error"],
             )
-            if status["error"] == 3:
-                # 源文件被截短属于确定性错误，重试也拿不到完整内容。
+            if status["error"] in (3, 4):
+                # 源文件被截短或无法打开属于确定性错误，重试也拿不到内容。
                 self.fail(message)
                 return False
             # 其它错误码只写不清零，而 curl --retry 要过约一秒才会重新请求；

@@ -1,5 +1,7 @@
 """反弹终端页：本机监听，让目标主动连回来形成一条可交互的命令行。"""
 
+from contextlib import suppress
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QSizePolicy
@@ -133,10 +135,13 @@ class ShellPage(Page):
         try:
             server.start()
         except OSError as error:
+            with suppress(Exception):
+                server.close()
             self.logs.error("反弹终端", "监听失败", "异常：%s" % error)
             self.status.setText("监听失败：%s" % error)
             return
         self.server = server
+        self._cached_target = None
         self.listen_button.setText("停止监听")
         self._refresh_status()
         self._append(
@@ -158,6 +163,7 @@ class ShellPage(Page):
         port = self.server.port
         self.server.close()
         self.server = None
+        self._cached_target = None
         self._connected = False
         self._address = ""
         self.timer.stop()
@@ -219,10 +225,12 @@ class ShellPage(Page):
 
     def _callback_host(self):
         """缓存目标对应的本机回连地址，避免 120ms 轮询反复探测网卡。"""
-        target = self.state.values.get("target", "").strip()
-        if target != self._cached_target:
-            self._cached_target = target
-            self._cached_callback = self.server.callback_host(target or None)
+        raw = self.state.values.get("target", "").strip()
+        host = self._single_target()[0] if raw else ""
+        key = (raw, host)
+        if key != self._cached_target:
+            self._cached_target = key
+            self._cached_callback = self.server.callback_host(host or None)
         return self._cached_callback
 
     def _refresh_status(self):

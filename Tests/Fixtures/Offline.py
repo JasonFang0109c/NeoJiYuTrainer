@@ -3,6 +3,7 @@
 import shutil
 import socket
 import unittest
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,6 +25,16 @@ class OfflineCase(unittest.TestCase):
     def tearDownClass(cls):
         cls.network_guard.stop()
         shutil.rmtree(cls.test_root, ignore_errors=True)
+
+    def tearDown(self):
+        from NeoJiYuTrainer.Packets import BlueScreen as blue_screen
+        from NeoJiYuTrainer.Packets import Elevated as elevated
+
+        for registry in (blue_screen._servers, elevated._SERVERS):
+            while registry:
+                server = registry.pop()
+                with suppress(Exception):
+                    server.close()
 
     def message_text(self, packet):
         body = bytes(packet[constants.MESSAGE_OFFSET :]).decode("utf-16le")

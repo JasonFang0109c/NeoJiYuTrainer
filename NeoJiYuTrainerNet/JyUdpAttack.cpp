@@ -4,7 +4,6 @@
 #include <icmpapi.h>
 
 #include <cstdio>
-#include <process.h>
 #include <set>
 #include <ws2tcpip.h>
 
@@ -268,7 +267,7 @@ int JyUdpAttack::SendBatch(const JiyuNetPayload* payloads, int payloadCount,
             sockaddr_in dest = {};
             dest.sin_family = AF_INET;
             dest.sin_port = htons(port);
-            if (InetPtonA(AF_INET, hosts[i], &dest.sin_addr) != 1)
+            if (hosts[i] == nullptr || InetPtonA(AF_INET, hosts[i], &dest.sin_addr) != 1)
                 continue;
 
             for (int p = 0; p < payloadCount; p++)
@@ -284,7 +283,18 @@ int JyUdpAttack::SendBatch(const JiyuNetPayload* payloads, int payloadCount,
         }
 
         if (intervalMs > 0 && round + 1 < loops)
-            Sleep((DWORD)intervalMs);
+        {
+            for (int waited = 0; waited < intervalMs; waited += 50)
+            {
+                if (cancel != nullptr && *cancel)
+                {
+                    closesocket(sock);
+                    WSACleanup();
+                    return sent;
+                }
+                Sleep((DWORD)((intervalMs - waited) < 50 ? (intervalMs - waited) : 50));
+            }
+        }
     }
 
     closesocket(sock);
@@ -417,6 +427,11 @@ int JyUdpAttack::SendTracked(const JiyuNetPayload* payloads, int payloadCount,
         const ULONGLONG deadline = GetTickCount64() + kIcmpWaitMs;
         while (!pending.empty() && GetTickCount64() < deadline)
         {
+            if (cancel != nullptr && *cancel)
+            {
+                canceled = true;
+                break;
+            }
             std::vector<int> remaining;
             for (size_t start = 0; start < pending.size(); start += kSelectBatch)
             {
@@ -535,7 +550,10 @@ int JyUdpAttack::ScanNetworkIP(const wchar_t* localIp, const wchar_t* const* hos
     {
         auto task = new ScanIPSubTask();
         for (int j = 0; j < chunk && current < hostCount; j++, current++)
-            task->address.push_back(hosts[current]);
+        {
+            if (hosts[current] != nullptr)
+                task->address.push_back(hosts[current]);
+        }
         if (task->address.empty())
         {
             delete task;

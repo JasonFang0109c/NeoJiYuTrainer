@@ -138,6 +138,10 @@ def _run_export(path, arguments):
         _matching_blocks(path, arguments.level, arguments.category, arguments.grep)
     )
     target = Path(arguments.file).expanduser()
+    protected = {path.resolve(), *(item.resolve() for item in backup_paths(path))}
+    if target.resolve() in protected:
+        print("[-] 导出目标不能是源日志或它的备份文件：%s" % target)
+        return 1
     target.parent.mkdir(parents=True, exist_ok=True)
     _write_blocks(target, blocks)
     print("已导出 %d 条到 %s" % (len(blocks), target))

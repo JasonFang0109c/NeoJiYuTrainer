@@ -41,6 +41,7 @@ from NeoJiYuTrainer.System.Windows import Guard as guard
 from NeoJiYuTrainer.System.Windows import Process as process
 
 _TRUE_VALUES = {"1", "true", "yes", "on"}
+_FALSE_VALUES = {"0", "false", "no", "off"}
 
 
 def _as_bool(value, default):
@@ -50,7 +51,11 @@ def _as_bool(value, default):
     if isinstance(value, (int, float)):
         return bool(value)
     if isinstance(value, str):
-        return value.strip().lower() in _TRUE_VALUES
+        text = value.strip().lower()
+        if text in _TRUE_VALUES:
+            return True
+        if text in _FALSE_VALUES:
+            return False
     return default
 
 
@@ -211,9 +216,7 @@ def sync_repair_interval(data_dir=None):
     options = load_options(data_dir)
     milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
     Native.reload_settings()
-    return Native.set_interval(
-        milliseconds
-    )  # DLL 自检拒绝过的 PID：不是 StudentMain.exe 或同目录没有 LibTDMaster.dll。
+    return Native.set_interval(milliseconds)
 
 
 # 记住后不再作为学生端目标，对应上游 hkb:wtf 的 PID 拉黑。

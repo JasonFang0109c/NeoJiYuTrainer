@@ -6,7 +6,7 @@
 
 from pathlib import Path
 
-# 5 MB 足够放几十万行普通记录；保留 5 份备份，约 25 MB 上限。
+# 5 MB 足够放几十万行普通记录；保留 5 份备份，连同当前文件约 30 MB 上限。
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 5
 

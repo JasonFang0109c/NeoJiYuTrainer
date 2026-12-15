@@ -61,6 +61,11 @@ namespace
     // 标题是 "NeoJiYuTrainer Guard Window"，双方用 FindWindow + WM_COPYDATA 互发
     // hk:/hkb:/hs:/hw: 文本。共享内存继续承担策略与窗口快照，消息通道只补回
     // 上游那几条控制指令，避免两条链路各说各话。
+    // WM_COPYDATA 固定魔数：宿主、Python 与注入端只接受带这个标记的文本。
+    constexpr ULONG_PTR kGuardCopyDataMagic = 0x4A475544;
+    // hk:ckend 触发的卸载不能再同步回发 hkb:quit，否则双方互相阻塞等超时。
+    thread_local bool t_uninstall_from_host = false;
+
     HWND g_host_hwnd = nullptr;
     std::wstring g_main_exe_path;
     std::wstring g_ini_path;
@@ -206,7 +211,7 @@ namespace
             return false;
         }
         COPYDATASTRUCT data = {};
-        data.dwData = 0;
+        data.dwData = kGuardCopyDataMagic;
         data.cbData = static_cast<DWORD>(sizeof(wchar_t) * (wcslen(text) + 1));
         data.lpData = const_cast<wchar_t*>(text);
         // 宿主正在同步等待注入结果时，界面线程可能暂时不处理消息；确认
@@ -290,7 +295,9 @@ namespace
         }
         if (command == L"ckend")
         {
+            t_uninstall_from_host = true;
             JiyuGuardUninstall();
+            t_uninstall_from_host = false;
             return;
         }
         if (command.rfind(L"fkfull:", 0) == 0)
@@ -355,6 +362,9 @@ namespace
     using ShowWindowFn = BOOL(WINAPI*)(HWND, int);
     using SetWindowLongWFn = LONG(WINAPI*)(HWND, int, LONG);
     using SetWindowLongAFn = LONG(WINAPI*)(HWND, int, LONG);
+#ifdef _WIN64
+    using SetWindowLongPtrWFn = LONG_PTR(WINAPI*)(HWND, int, LONG_PTR);
+#endif
     using SetClassLongWFn = DWORD(WINAPI*)(HWND, int, LONG);
     using SetClassLongAFn = DWORD(WINAPI*)(HWND, int, LONG);
     using BringWindowToTopFn = BOOL(WINAPI*)(HWND);
@@ -402,6 +412,9 @@ namespace
     ShowWindowFn TrueShowWindow = nullptr;
     SetWindowLongWFn TrueSetWindowLongW = nullptr;
     SetWindowLongAFn TrueSetWindowLongA = nullptr;
+#ifdef _WIN64
+    SetWindowLongPtrWFn TrueSetWindowLongPtrW = nullptr;
+#endif
     SetClassLongWFn TrueSetClassLongW = nullptr;
     SetClassLongAFn TrueSetClassLongA = nullptr;
     BringWindowToTopFn TrueBringWindowToTop = nullptr;
@@ -1508,8 +1521,8 @@ namespace
             return kConfirmUnavailable;
         }
 
-        // 与上游一致：没有超时，没人处理就一直等。注入线程退出时
-        // StopConfirmThread 会把队列里的请求按拒绝收尾。
+        // 等待结果事件不设额外超时；确认窗自身有 30 秒倒计时，归零按拒绝
+        // 收尾，注入线程退出时 StopConfirmThread 也会把队列请求按拒绝收尾。
         WaitForSingleObject(result->done, INFINITE);
         const ConfirmDecision decision = static_cast<ConfirmDecision>(result->decision);
         CloseHandle(result->done);
@@ -2544,8 +2557,9 @@ namespace
         case WM_COPYDATA:
         {
             PCOPYDATASTRUCT data = reinterpret_cast<PCOPYDATASTRUCT>(lparam);
-            if (data != nullptr && data->lpData != nullptr &&
-                data->cbData >= sizeof(wchar_t))
+            if (data != nullptr && data->dwData == kGuardCopyDataMagic &&
+                data->lpData != nullptr && data->cbData >= sizeof(wchar_t) &&
+                data->cbData <= 4096 * sizeof(wchar_t))
             {
                 std::wstring text(reinterpret_cast<const wchar_t*>(data->lpData),
                                   data->cbData / sizeof(wchar_t));
@@ -3246,13 +3260,21 @@ namespace
         return token;
     }
 
+    std::wstring ExecutableBaseName(const std::wstring& lower_path)
+    {
+        const size_t slash = lower_path.find_last_of(L"\\/");
+        return slash == std::wstring::npos ? lower_path : lower_path.substr(slash + 1);
+    }
+
     bool IsBenignProcess(const std::wstring& lower_path)
     {
-        return ContainsText(lower_path, L"jiyutrainer.exe") ||
-               ContainsText(lower_path, L"explorer") ||
-               ContainsText(lower_path, L"sogouinput") ||
-               ContainsText(lower_path, L"ime") ||
-               ContainsText(lower_path, L"baidupinyin");
+        const std::wstring name = ExecutableBaseName(lower_path);
+        return name == L"jiyutrainer.exe" || name == L"explorer.exe" ||
+               name == L"sogouinput.exe" || name == L"sogoucloud.exe" ||
+               name == L"sogoutsf.exe" || name == L"sgtool.exe" ||
+               name == L"sogou.exe" || name == L"baidupinyin.exe" ||
+               name == L"baiduime.exe" || name == L"imebroker.exe" ||
+               name == L"chsime.exe";
     }
 
     std::wstring TruncateForLog(const std::wstring& text, size_t limit)
@@ -3285,6 +3307,7 @@ namespace
     {
         const std::wstring exe = ResolveExecutablePath(application, command_line);
         const std::wstring lower = ToLowerString(exe);
+        const std::wstring base_name = ExecutableBaseName(lower);
         const std::wstring params = command_line != nullptr ? command_line : L"";
 
         // 上游顺序：AllowAllRunOp 直接放行，shutdown.exe 单独询问，常见输入法/
@@ -3301,7 +3324,7 @@ namespace
             LogProcessDecision(exe, params, api_name, L"允许（本次运行期间全部允许）");
             return true;
         }
-        if (ContainsText(lower, L"shutdown.exe"))
+        if (base_name == L"shutdown.exe")
         {
             const bool allowed = ConfirmOrRemote(L"shutdown.exe", params);
             LogProcessDecision(L"shutdown.exe", params, api_name,
@@ -3314,7 +3337,7 @@ namespace
             LogProcessDecision(exe, params, api_name, L"允许（常见程序或白名单）");
             return true;
         }
-        if (ContainsText(lower, L"tdchalk.exe"))
+        if (base_name == L"tdchalk.exe")
         {
             LogProcessDecision(exe, params, api_name, L"拒绝（tdchalk.exe）");
             return false;
@@ -3753,6 +3776,32 @@ namespace
         }
         return TrueSetWindowLongA ? TrueSetWindowLongA(window, index, new_value) : 0;
     }
+
+#ifdef _WIN64
+    LONG_PTR WINAPI HookSetWindowLongPtrW(HWND window, int index, LONG_PTR new_value)
+    {
+        if (g_installed)
+        {
+            if (window == g_guard_hwnd)
+            {
+                return 0;
+            }
+            if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window))
+            {
+                return TrueSetWindowLongPtrW
+                           ? TrueSetWindowLongPtrW(window, index, new_value)
+                           : 0;
+            }
+            if (IsIllegalWindow(window))
+            {
+                return GetWindowLongPtrW(window, index);
+            }
+        }
+        return TrueSetWindowLongPtrW
+                   ? TrueSetWindowLongPtrW(window, index, new_value)
+                   : 0;
+    }
+#endif
 
     DWORD WINAPI HookSetClassLongW(HWND window, int index, LONG new_value)
     {
@@ -4433,6 +4482,10 @@ namespace
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowLongW"));
         TrueSetWindowLongA = reinterpret_cast<SetWindowLongAFn>(
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowLongA"));
+#ifdef _WIN64
+        TrueSetWindowLongPtrW = reinterpret_cast<SetWindowLongPtrWFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowLongPtrW"));
+#endif
         TrueSetClassLongW = reinterpret_cast<SetClassLongWFn>(
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetClassLongW"));
         TrueSetClassLongA = reinterpret_cast<SetClassLongAFn>(
@@ -4547,8 +4600,32 @@ namespace
                 reinterpret_cast<PVOID>(HookMoveWindow), 1ull << 17);
         HookOne(reinterpret_cast<PVOID*>(&TrueShowWindow),
                 reinterpret_cast<PVOID>(HookShowWindow), 1ull << 18);
+#ifdef _WIN64
+        // x64 的 SetWindowLongW 与 SetWindowLongPtrW 是两个独立导出，
+        // 共用 bit19：任一挂钩失败都回滚，避免只拦一半形成绕过。
+        bool long_w_ok = TrueSetWindowLongW != nullptr &&
+                         Mhook_SetHook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW),
+                                       reinterpret_cast<PVOID>(HookSetWindowLongW));
+        bool long_ptr_ok =
+            TrueSetWindowLongPtrW != nullptr &&
+            Mhook_SetHook(reinterpret_cast<PVOID*>(&TrueSetWindowLongPtrW),
+                          reinterpret_cast<PVOID>(HookSetWindowLongPtrW));
+        if (long_w_ok && long_ptr_ok)
+        {
+            g_hooked |= 1ull << 19;
+        }
+        else
+        {
+            if (long_w_ok)
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW));
+            if (long_ptr_ok)
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongPtrW));
+            g_hook_failed |= 1ull << 19;
+        }
+#else
         HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowLongW),
                 reinterpret_cast<PVOID>(HookSetWindowLongW), 1ull << 19);
+#endif
         HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowLongA),
                 reinterpret_cast<PVOID>(HookSetWindowLongA), 1ull << 20);
         HookOne(reinterpret_cast<PVOID*>(&TrueSetClassLongW),
@@ -4767,13 +4844,22 @@ namespace
                 }
                 break;
             case 19:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW)))
-
-                {
-
+            {
+#ifdef _WIN64
+                const bool long_w =
+                    TrueSetWindowLongW == nullptr ||
+                    Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW));
+                const bool long_ptr =
+                    TrueSetWindowLongPtrW == nullptr ||
+                    Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongPtrW));
+                if (long_w && long_ptr)
                     remaining &= ~mask;
-                }
+#else
+                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW)))
+                    remaining &= ~mask;
+#endif
                 break;
+            }
             case 20:
                 if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongA)))
 
@@ -5156,11 +5242,16 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     LoadStubEnvironment();
     if (g_instance_mutex == nullptr)
     {
+        g_duplicate_instance = false;
         wchar_t name[80] = {};
         swprintf_s(name, L"Local\\JiyuGuardInstance_%lu", GetCurrentProcessId());
         g_instance_mutex = CreateMutexW(nullptr, FALSE, name);
         if (g_instance_mutex != nullptr && GetLastError() == ERROR_ALREADY_EXISTS)
         {
+            // 重复实例不持有命名互斥量，否则真正例卸载后它仍让后来者
+            // 命中 ERROR_ALREADY_EXISTS，误以为自己也是重复实例。
+            CloseHandle(g_instance_mutex);
+            g_instance_mutex = nullptr;
             g_duplicate_instance = true;
             GuardLog(L"同一进程已有防护实例，本模块保持惰性");
             return TRUE;
@@ -5183,6 +5274,13 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     }
     if (!IsExpectedStudentTarget())
     {
+        // 自检失败不安装任何钩子；关掉这次打开的实例互斥量，
+        // 否则宿主拒绝卸载后同一进程下次加载会一直误判为重复实例。
+        if (g_instance_mutex != nullptr)
+        {
+            CloseHandle(g_instance_mutex);
+            g_instance_mutex = nullptr;
+        }
         if (!g_helper_mode)
         {
             const std::wstring reject =
@@ -5284,6 +5382,12 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     if (g_duplicate_instance)
     {
         // 本模块没装过任何钩子、没建过任何通道，不能去动真正实例的现场。
+        if (g_instance_mutex != nullptr)
+        {
+            CloseHandle(g_instance_mutex);
+            g_instance_mutex = nullptr;
+        }
+        g_duplicate_instance = false;
         return 1;
     }
     const bool was_installed = g_installed;
@@ -5297,7 +5401,7 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     const bool unhooked = UnhookAll();
     // 钩子已经撤掉后再通知宿主；这条消息只是 Python 直接调用导出时的
     // best-effort 通知，宿主卸载状态以命名事件为准。
-    if (was_installed && !g_helper_mode)
+    if (was_installed && !g_helper_mode && !t_uninstall_from_host)
     {
         SendHostMessage(L"hkb:quit");
     }
@@ -5446,6 +5550,20 @@ BOOL GuardTrueMoveWindow(HWND hwnd, int x, int y, int cx, int cy, BOOL repaint)
 {
     return TrueMoveWindow ? TrueMoveWindow(hwnd, x, y, cx, cy, repaint)
                           : MoveWindow(hwnd, x, y, cx, cy, repaint);
+}
+
+LONG_PTR GuardTrueSetWindowLongPtr(HWND hwnd, int index, LONG_PTR new_value)
+{
+#ifdef _WIN64
+    return TrueSetWindowLongPtrW ? TrueSetWindowLongPtrW(hwnd, index, new_value)
+                                 : SetWindowLongPtrW(hwnd, index, new_value);
+#else
+    if (TrueSetWindowLongW != nullptr)
+    {
+        return TrueSetWindowLongW(hwnd, index, static_cast<LONG>(new_value));
+    }
+    return SetWindowLongW(hwnd, index, static_cast<LONG>(new_value));
+#endif
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)

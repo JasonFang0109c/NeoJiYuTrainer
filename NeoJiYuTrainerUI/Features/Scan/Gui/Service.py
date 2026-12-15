@@ -142,13 +142,19 @@ class ScanService(QObject):
 
     @Slot(object)
     def shutdown(self):
-        """取消并等待扫描线程结束；返回是否已经安全退出。"""
+        """取消并等待扫描线程结束；返回是否已经安全退出。
+
+        线程刚返回时 finished 槽可能仍在队列里，必须由它清掉引用并重新
+        触发关闭，因此只要 ``_worker`` 仍非空就返回 False。
+        """
         if self._cancel is not None:
             self._cancel.set()
         worker = self._worker
-        if worker is None or not worker.isRunning():
+        if worker is None:
             return True
-        return bool(worker.wait(5000))
+        if worker.isRunning():
+            worker.wait(5000)
+        return False
 
     def _scan_done(self, result):
         """扫描结束：回填列表，并在日志里记下范围与在线数。"""

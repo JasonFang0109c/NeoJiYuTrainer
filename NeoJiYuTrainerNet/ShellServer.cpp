@@ -63,7 +63,9 @@ namespace
                 if (server->client == client)
                 {
                     server->incoming.append(buffer, (size_t)read);
-                    if (server->incoming.size() > kIncomingLimit)
+                    // 超过上限一倍时才裁回上限，避免高速输出时每次 recv
+                    // 都平移约 1MB 内存。
+                    if (server->incoming.size() > kIncomingLimit * 2)
                         server->incoming.erase(0, server->incoming.size() -
                                                       kIncomingLimit);
                 }
@@ -141,7 +143,10 @@ namespace
                 delete argument;
                 EnterCriticalSection(&server->lock);
                 if (server->client == client)
+                {
                     server->client = INVALID_SOCKET;
+                    server->address.clear();
+                }
                 LeaveCriticalSection(&server->lock);
                 shutdown(client, SD_BOTH);
                 closesocket(client);
@@ -193,8 +198,16 @@ void* __stdcall JiyuShellServerStart(const char* bindHost, unsigned short port,
     sockaddr_in address = {};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
-    if (bindHost == nullptr || InetPtonA(AF_INET, bindHost, &address.sin_addr) != 1)
+    if (bindHost == nullptr)
         address.sin_addr.s_addr = INADDR_ANY;
+    else if (InetPtonA(AF_INET, bindHost, &address.sin_addr) != 1)
+    {
+        closesocket(server->listener);
+        DeleteCriticalSection(&server->lock);
+        delete server;
+        WSACleanup();
+        return nullptr;
+    }
     if (bind(server->listener, (sockaddr*)&address, sizeof(address)) == SOCKET_ERROR ||
         listen(server->listener, 8) == SOCKET_ERROR)
     {

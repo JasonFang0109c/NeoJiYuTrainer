@@ -15,7 +15,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QColor, QFont, QFontDatabase
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import (
@@ -29,6 +29,7 @@ from qfluentwidgets import (
 )
 
 from NeoJiYuTrainer.Features.Settings.Data import (
+    ACCENT_BLUE,
     USAGE_NOTICE_ACCEPTED_SETTINGS_KEY,
     normalize_switch,
 )
@@ -38,6 +39,7 @@ from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_data_dir
 from NeoJiYuTrainer.System.Windows import Privileges
 from NeoJiYuTrainerUI.Gui.Resources import app_icon
 from NeoJiYuTrainerUI.Gui.Splash import create_splash
+from NeoJiYuTrainerUI.Gui.Theme import accent_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentDialog, center_dialog
 from NeoJiYuTrainerUI.Gui.Window.Data import (
     APP_NAME,
@@ -263,7 +265,7 @@ def configure_application(application):
     application.fluent_translator = FluentTranslator(locale)
     application.installTranslator(application.fluent_translator)
     setTheme(Theme.LIGHT, save=False)
-    setThemeColor(QColor("#0067c0"), save=False)
+    setThemeColor(accent_color(ACCENT_BLUE), save=False)
 
 
 def startup_notice(kind):
@@ -465,7 +467,7 @@ def main(notice=None, skip_single_instance=False):
         "主窗口已显示，进入事件循环",
         "单实例标识：%s；Python：%s"
         % (
-            instance.key if instance is not None else "未启用（-r1）",
+            instance.key if instance is not None else "未启用",
             sys.version.split()[0],
         ),
     )

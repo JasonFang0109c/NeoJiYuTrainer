@@ -147,12 +147,14 @@ def install(directory):
 
 def close():
     """关闭 faulthandler 与 Fatal.log 句柄，供删除数据目录前调用。"""
-    global _fatal_stream, _fatal_dir
+    global _fatal_stream, _fatal_dir, _install_dir
     with contextlib.suppress(Exception):
         faulthandler.disable()
     stream = _fatal_stream
     _fatal_stream = None
     _fatal_dir = None
+    # 清掉安装目录，后续未捕获异常不再往已删除的 Data/Log 里重建报告。
+    _install_dir = None
     if stream is not None:
         with contextlib.suppress(OSError):
             stream.close()
@@ -164,8 +166,11 @@ def _patch_excepthook():
 
     def handle(exception_type, exception, tb):
         try:
-            details = "".join(traceback.format_exception(exception_type, exception, tb))
-            write_report(Path(_install_dir), "未捕获异常", details + _thread_dump())
+            if _install_dir is not None:
+                details = "".join(
+                    traceback.format_exception(exception_type, exception, tb)
+                )
+                write_report(Path(_install_dir), "未捕获异常", details + _thread_dump())
         finally:
             previous(exception_type, exception, tb)
 
@@ -177,8 +182,12 @@ def _patch_excepthook():
 
 def _patch_thread_hook():
     """接管线程内的未捕获异常。"""
+    previous = threading.excepthook
 
     def handle(args):
+        if _install_dir is None:
+            previous(args)
+            return
         details = "".join(
             traceback.format_exception(
                 args.exc_type, args.exc_value, args.exc_traceback
@@ -187,13 +196,20 @@ def _patch_thread_hook():
         thread_name = getattr(args.thread, "name", "?")
         write_report(Path(_install_dir), "线程未捕获异常（%s）" % thread_name, details)
 
+    if getattr(previous, "_jiyu_crash_hook", False):
+        return
+    handle._jiyu_crash_hook = True
     threading.excepthook = handle
 
 
 def _patch_unraisable_hook():
     """接管 ``__del__`` 等无法抛出位置的异常。"""
+    previous = sys.unraisablehook
 
     def handle(args):
+        if _install_dir is None:
+            previous(args)
+            return
         details = "".join(
             traceback.format_exception(
                 args.exc_type, args.exc_value, args.exc_traceback
@@ -205,6 +221,9 @@ def _patch_unraisable_hook():
             details,
         )
 
+    if getattr(previous, "_jiyu_crash_hook", False):
+        return
+    handle._jiyu_crash_hook = True
     sys.unraisablehook = handle
 
 

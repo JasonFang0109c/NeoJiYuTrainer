@@ -55,8 +55,9 @@ class DevicePage(NetworkPage):
         state.changed.connect(self._on_target_changed)
         # 备注地址被原地修改时 target 文本不变，state.changed 不会触发；
         # 预览表必须跟着备注数据一起刷新，否则地址栏与下表会不一致。
-        state.aliases.changed.connect(self.update_preview)
+        state.aliases.changed.connect(self._schedule_preview)
         self.action_box.currentIndexChanged.connect(self._update_action)
+        self._preview_dirty = False
         self.update_preview()
 
     def action(self):
@@ -83,9 +84,27 @@ class DevicePage(NetworkPage):
     @Slot(str, object)
     def _on_target_changed(self, name, value):
         if name == "target":
-            self.update_preview()
+            self._schedule_preview()
         elif name == "port":
+            if not self.isVisible():
+                self._preview_dirty = True
+                return
             self._update_preview_ports()
+
+    def _schedule_preview(self, *_args):
+        """页面隐藏时只记脏标记，等显示出来再重建预览表。"""
+        if not self.isVisible():
+            self._preview_dirty = True
+            return
+        self._preview_dirty = False
+        self.update_preview()
+
+    def showEvent(self, event):
+        """显示页面时补上隐藏期间积累的目标预览变更。"""
+        super().showEvent(event)
+        if self._preview_dirty:
+            self._preview_dirty = False
+            self.update_preview()
 
     def _update_preview_ports(self):
         """端口变化时只改端口列，避免重建整张预览表。"""

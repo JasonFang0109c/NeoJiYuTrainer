@@ -691,8 +691,9 @@ class GuiTests(unittest.TestCase):
         self.application.processEvents()
         self.assertEqual(self.window.current_page(), "studentproc")
         self.assertTrue(self.window._studentproc_timer.isActive())
-        self.assertIsNotNone(
-            self.window._student_probe_thread or self.window.pages["studentproc"].loaded
+        self.assertTrue(
+            self.window._student_probe_thread is not None
+            or self.window.pages["studentproc"].loaded
         )
         self.window.show_page("remote")
         self.application.processEvents()
@@ -1785,6 +1786,9 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.device.footer.send_button.text(), "执行重启")
 
     def test_target_preview_is_local_parsing_only(self):
+        self.window.show()
+        self.window.show_page("device")
+        self.application.processEvents()
         with patch.object(
             system_net_targets, "get_ip", return_value=["模拟目标甲", "模拟目标乙"]
         ):
@@ -1943,18 +1947,28 @@ class GuiTests(unittest.TestCase):
         dialogs = []
 
         def click_dialog(button_name):
-            modal = QApplication.activeModalWidget()
-            dialog = modal or next(
-                (
-                    widget
-                    for widget in self.window.findChildren(QDialog)
-                    if widget.isVisible()
-                ),
-                None,
-            )
-            dialogs.append((dialog, modal is dialog))
-            if dialog is not None:
+            timer = QTimer(self.window)
+            timer.setInterval(20)
+
+            def attempt():
+                modal = QApplication.activeModalWidget()
+                dialog = modal or next(
+                    (
+                        widget
+                        for widget in self.window.findChildren(QDialog)
+                        if widget.isVisible()
+                    ),
+                    None,
+                )
+                if dialog is None:
+                    return
+                timer.stop()
+                timer.deleteLater()
+                dialogs.append((dialog, modal is dialog))
                 QTest.mouseClick(getattr(dialog, button_name), Qt.LeftButton)
+
+            timer.timeout.connect(attempt)
+            timer.start()
 
         self.window.show()
         self.window.activateWindow()

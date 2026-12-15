@@ -116,7 +116,7 @@ class HostedHttpServer:
 
 
 class ScriptHttpServer(HostedHttpServer):
-    """任何路径都回同一份脚本文本，目标取走后置位 ``served``。
+    """只在构造时指定的路径上回同一份脚本文本，目标取走后置位 ``served``。
 
     优先使用 ``NeoJiYuTrainerNet`` 的原生脚本服务；旧版 DLL 没有该导出时
     退回 Python 的 ``HostedHttpServer``。

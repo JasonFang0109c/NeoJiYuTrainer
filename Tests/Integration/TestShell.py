@@ -113,10 +113,6 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.server.callback_host("10.1.1.1"), "127.0.0.1")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class StreamDecoderTests(unittest.TestCase):
     """分块解码：块尾截断的多字节字符要留到下一块，不能整块换编码。"""
 
@@ -155,3 +151,7 @@ class StreamDecoderTests(unittest.TestCase):
         first = decoder.feed(data[:1])
         second = decoder.feed(data[1:])
         self.assertEqual(first + second, "你好")
+
+
+if __name__ == "__main__":
+    unittest.main()

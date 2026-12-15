@@ -80,9 +80,15 @@ def _student_executable(data_dir=None, student_exe=None):
         return Path(student_exe)
     from NeoJiYuTrainer.Features.Student.Service import student_status
 
-    status = student_status()
-    path = status.get("exe_path") or status.get("saved_path") or ""
-    return Path(path) if path else None
+    status = student_status(data_dir=data_dir)
+    candidate = status.get("exe_path") or status.get("saved_path") or ""
+    if candidate and Path(candidate).is_file():
+        return Path(candidate)
+    for item in _running_students():
+        path = item.get("path") or ""
+        if path and Path(path).is_file():
+            return Path(path)
+    return None
 
 
 def _read_sidecar(path):
@@ -185,6 +191,13 @@ def status(data_dir=None, student_exe=None):
     }
 
 
+def _restore_original(backup, stub):
+    """安装失败且桩位置为空时把备份的原组件放回，避免学生端缺少 DLL。"""
+    if not stub.exists() and backup.exists():
+        with suppress(OSError):
+            backup.rename(stub)
+
+
 def install(data_dir=None, student_exe=None, check_running=True):
     """把 GuardX86.dll 安装成学生端的 LibTDAjust.dll。
 
@@ -213,7 +226,6 @@ def install(data_dir=None, student_exe=None, check_running=True):
     stub = state["stub"]
     backup = state["backup"]
     sidecar = state["sidecar"]
-    renamed_original = False
     if stub.exists() and not state["owned"]:
         # 桩不是本项目写的：只有它能和备份对上时才允许覆盖；备份不存在
         # 说明它就是极域原组件，先改名保存。若桩是本项目旧版本（owned），
@@ -226,7 +238,6 @@ def install(data_dir=None, student_exe=None, check_running=True):
         if not backup.exists():
             try:
                 stub.rename(backup)
-                renamed_original = True
             except OSError as error:
                 return {"ok": False, "message": "备份原组件失败：%s" % error}
     temp = directory / (STUB_NAME + ".new")
@@ -239,17 +250,13 @@ def install(data_dir=None, student_exe=None, check_running=True):
     except OSError as error:
         with suppress(OSError):
             temp.unlink()
-        if renamed_original and backup.exists() and not stub.exists():
-            with suppress(OSError):
-                backup.rename(stub)
+        _restore_original(backup, stub)
         return {"ok": False, "message": "写入极域目录失败：%s" % error}
     if _sha256(stub) != state["source_hash"]:
         # 校验失败：恢复原组件，避免极域下次启动加载到损坏文件。
         with suppress(OSError):
             stub.unlink()
-        if renamed_original and backup.exists():
-            with suppress(OSError):
-                backup.rename(stub)
+        _restore_original(backup, stub)
         return {"ok": False, "message": "写入后的 DLL 校验失败，请重试"}
     ini_path = portable_settings(data_dir).file_name()
     try:
@@ -258,9 +265,7 @@ def install(data_dir=None, student_exe=None, check_running=True):
         # 侧车写不进去时恢复到安装前状态，不能留下无法识别归属的桩。
         with suppress(OSError):
             stub.unlink()
-        if renamed_original and backup.exists():
-            with suppress(OSError):
-                backup.rename(stub)
+        _restore_original(backup, stub)
         return {"ok": False, "message": "写入侧车配置失败：%s" % error}
     runtime.info(
         "课堂助手",
@@ -327,12 +332,24 @@ def set_enabled(enabled, data_dir=None, student_exe=None, check_running=True):
         result = install(data_dir, student_exe, check_running)
         if not result["ok"]:
             return result
-        save_advanced_option(STARTUP_HOOK_SETTINGS_KEY, True, data_dir)
+        saved = save_advanced_option(STARTUP_HOOK_SETTINGS_KEY, True, data_dir)
+        if not saved["ok"]:
+            rollback = restore(data_dir, student_exe)
+            message = saved["message"] or "保存设置失败"
+            if not rollback["ok"]:
+                message += "；回滚安装失败：%s" % rollback["message"]
+            return {"ok": False, "message": message, "enabled": False}
         return {"ok": True, "message": result["message"], "enabled": True}
     result = restore(data_dir, student_exe)
     if not result["ok"]:
         return result
-    save_advanced_option(STARTUP_HOOK_SETTINGS_KEY, False, data_dir)
+    saved = save_advanced_option(STARTUP_HOOK_SETTINGS_KEY, False, data_dir)
+    if not saved["ok"]:
+        rollback = install(data_dir, student_exe, check_running)
+        message = saved["message"] or "保存设置失败"
+        if not rollback["ok"]:
+            message += "；回滚关闭失败：%s" % rollback["message"]
+        return {"ok": False, "message": message, "enabled": True}
     return {"ok": True, "message": result["message"], "enabled": False}
 
 

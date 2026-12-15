@@ -99,7 +99,10 @@ namespace
         if (strncmp(rest, "b/", 2) == 0)
         {
             rest += 2;
-            return strncmp(rest, token.c_str(), token.size()) == 0 ? 1 : 0;
+            if (strncmp(rest, token.c_str(), token.size()) != 0)
+                return 0;
+            rest += token.size();
+            return (*rest == '\0' || *rest == '?') ? 1 : 0;
         }
         if (strncmp(rest, "f/", 2) != 0)
             return 0;
@@ -108,18 +111,23 @@ namespace
             return 0;
         rest += token.size();
         *index = 0;
+        if (*rest == '\0' || *rest == '?')
+            return 2;
         if (*rest == '/')
         {
             rest++;
-            if (*rest == '\0')
+            if (*rest == '\0' || *rest == '?')
                 return 0;
             char* end = nullptr;
             const long value = strtol(rest, &end, 10);
-            if (end == rest || value < 0)
+            if (end == rest || value < 0 || value > 1000000)
+                return 0;
+            if (*end != '\0' && *end != '?')
                 return 0;
             *index = (int)value;
+            return 2;
         }
-        return 2;
+        return 0;
     }
 
     bool ServeScript(ScriptServer* server, SOCKET client)
@@ -288,8 +296,6 @@ namespace
                 server->workers.push_back(worker);
             LeaveCriticalSection(&server->lock);
         }
-        closesocket(server->listener);
-        server->listener = INVALID_SOCKET;
         return 0;
     }
 
@@ -297,6 +303,7 @@ namespace
     {
         if (index < 0 || index >= (int)server->paths.size())
         {
+            InterlockedExchange(&server->errorCode, 4);
             SendFileNotFound(client);
             return;
         }
@@ -304,13 +311,13 @@ namespace
         if (_wfopen_s(&file, server->paths[index].c_str(), L"rb") != 0 ||
             file == nullptr)
         {
+            InterlockedExchange(&server->errorCode, 4);
             SendFileNotFound(client);
             return;
         }
         // 以启动文件服务时记录的大小为准：传送期间源文件被追加/截断时，
         // Content-Length 仍然对得上；截短会在发送循环里按不完整处理。
         const long long size = server->sizes[index];
-        _fseeki64(file, 0, SEEK_SET);
         char header[320] = {};
         const int headerLength =
             sprintf_s(header,
@@ -368,7 +375,6 @@ namespace
             SOCKET client = accept(server->listener, nullptr, nullptr);
             if (client == INVALID_SOCKET)
                 continue;
-            InterlockedExchangePointer(&server->activeClient, (PVOID)(ULONG_PTR)client);
             DWORD recvTimeout = 1000;
             setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&recvTimeout,
                        sizeof(recvTimeout));
@@ -382,7 +388,8 @@ namespace
             int index = 0;
             const int matched =
                 sscanf_s(request, "%7s %1023s", method, (unsigned)sizeof(method), path,
-                         (unsigned)sizeof(path)) == 2
+                         (unsigned)sizeof(path)) == 2 &&
+                        strcmp(method, "GET") == 0
                     ? MatchRequest(path, server->token, &index)
                     : 0;
             if (matched == 1)
@@ -401,6 +408,9 @@ namespace
             }
             else if (matched == 2)
             {
+                // 目标直接请求 /f/ 时也要先标成文件阶段，避免源文件打开
+                // 失败后被误判为仍在发现脚本阶段而空等超时。
+                InterlockedExchange(&server->requestedStage, 2);
                 ServeFile(server, client, index);
             }
             else
@@ -409,10 +419,7 @@ namespace
             }
             shutdown(client, SD_BOTH);
             closesocket(client);
-            InterlockedExchangePointer(&server->activeClient, nullptr);
         }
-        closesocket(server->listener);
-        server->listener = INVALID_SOCKET;
         return 0;
     }
 } // namespace
@@ -448,8 +455,16 @@ void* __stdcall JiyuScriptServerStartEx(const char* bindHost, unsigned short por
     sockaddr_in address = {};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
-    if (bindHost == nullptr || InetPtonA(AF_INET, bindHost, &address.sin_addr) != 1)
+    if (bindHost == nullptr)
         address.sin_addr.s_addr = INADDR_ANY;
+    else if (InetPtonA(AF_INET, bindHost, &address.sin_addr) != 1)
+    {
+        closesocket(server->listener);
+        DeleteCriticalSection(&server->lock);
+        delete server;
+        WSACleanup();
+        return nullptr;
+    }
     if (bind(server->listener, (sockaddr*)&address, sizeof(address)) == SOCKET_ERROR ||
         listen(server->listener, 8) == SOCKET_ERROR)
     {
@@ -511,11 +526,6 @@ void __stdcall JiyuScriptServerStop(void* handle)
         return;
     InterlockedExchange(&server->stop, 1);
     shutdown(server->listener, SD_BOTH);
-    EnterCriticalSection(&server->lock);
-    std::vector<SOCKET> sockets = server->sockets;
-    LeaveCriticalSection(&server->lock);
-    for (SOCKET client : sockets)
-        shutdown(client, SD_BOTH);
     bool safeToDelete = true;
     if (server->thread != nullptr)
     {
@@ -579,8 +589,15 @@ void* __stdcall JiyuFileServerCreate(const char* bindHost, unsigned short port,
     sockaddr_in address = {};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
-    if (bindHost == nullptr || InetPtonA(AF_INET, bindHost, &address.sin_addr) != 1)
+    if (bindHost == nullptr)
         address.sin_addr.s_addr = INADDR_ANY;
+    else if (InetPtonA(AF_INET, bindHost, &address.sin_addr) != 1)
+    {
+        closesocket(server->listener);
+        delete server;
+        WSACleanup();
+        return nullptr;
+    }
     if (bind(server->listener, (sockaddr*)&address, sizeof(address)) == SOCKET_ERROR ||
         listen(server->listener, 8) == SOCKET_ERROR)
     {
@@ -637,10 +654,6 @@ void __stdcall JiyuFileServerStop(void* handle)
         return;
     InterlockedExchange(&server->stop, 1);
     shutdown(server->listener, SD_BOTH);
-    const SOCKET client = (SOCKET)(ULONG_PTR)InterlockedCompareExchangePointer(
-        &server->activeClient, nullptr, nullptr);
-    if (client != 0 && client != INVALID_SOCKET)
-        shutdown(client, SD_BOTH);
     if (server->thread != nullptr)
     {
         if (WaitForSingleObject(server->thread, 5000) != WAIT_OBJECT_0)

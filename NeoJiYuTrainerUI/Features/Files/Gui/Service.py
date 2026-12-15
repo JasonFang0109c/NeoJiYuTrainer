@@ -76,13 +76,16 @@ class FileService:
             QTimer.singleShot(0, self.window.close)
 
     def shutdown(self, timeout_ms=5000):
-        """等待目录展开线程结束；返回是否已经安全退出。"""
+        """等待目录展开线程结束；返回是否已经安全退出。
+
+        线程刚返回时 finished 槽可能仍在队列里，必须由它清掉引用并重新
+        触发关闭，因此只要 ``_add_worker`` 仍非空就返回 False。
+        """
         worker = self._add_worker
-        if worker is None or not worker.isRunning():
+        if worker is None:
             return True
-        if worker.wait(timeout_ms):
-            self._add_worker = None
-            return True
+        if worker.isRunning():
+            worker.wait(timeout_ms)
         return False
 
     def _add_paths_failed(self, message, details):

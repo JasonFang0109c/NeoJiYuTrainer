@@ -19,6 +19,14 @@ from Tests.Fixtures.Offline import OfflineCase
 
 
 class CliCommandsTests(OfflineCase):
+    def setUp(self):
+        # 日志初始化不能迁移或创建仓库里的真实 Data/Log，启动特权也不能
+        # 真的去打开本进程令牌。
+        self.enterContext(patch.object(cli, "migrate_legacy_logs", return_value=None))
+        self.enterContext(
+            patch.object(cli.Privileges, "enable_startup_privileges", return_value={})
+        )
+
     def test_cli_dispatches_new_groups(self):
         cases = (
             ("names", "list", "names_cli"),

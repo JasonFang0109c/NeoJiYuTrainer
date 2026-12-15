@@ -72,4 +72,4 @@ $actual = (Get-FileHash -LiteralPath $Driver -Algorithm SHA256).Hash.ToLowerInva
 if ($actual -ne $expected) {
     throw "驱动哈希与清单不一致：期望 $expected，实际 $actual"
 }
-Write-Host "驱动校验通过：x64 / 签名 Valid / SHA256 $actual"
+Write-Host "驱动校验通过：x64 / 签名 $($signature.Status) / SHA256 $actual"

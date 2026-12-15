@@ -23,9 +23,12 @@ class WindowsTests(OfflineCase):
             seen["action"] = action
             return 1
 
+        result_dir = self.test_root / "elevation"
+        result_dir.mkdir(exist_ok=True)
         with (
             patch.object(elevation, "_run_elevated_process", side_effect=fake),
             patch.object(elevation, "sys") as fake_sys,
+            patch.object(elevation, "elevation_result_dir", return_value=result_dir),
         ):
             fake_sys.platform = "win32"
             fake_sys.executable = "python.exe"

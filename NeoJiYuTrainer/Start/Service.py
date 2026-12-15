@@ -5,7 +5,7 @@ import sys
 from NeoJiYuTrainer.Start.Console import _show_cli_console
 
 # 上游用 -r1/-r2/-r3 区分“是怎么重新起来的”，界面据此弹一次说明。
-# 这三个参数只给图形界面用：出现时始终走 GUI，不进命令行解析。
+# 单独出现时只带启动提示走 GUI；仍带其它参数时会先剥离该标志，再按命令行解析。
 STARTUP_NOTICE_ARGUMENTS = {
     "-r1": "crash",
     "-r2": "lost",

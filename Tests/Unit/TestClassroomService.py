@@ -147,6 +147,7 @@ class ClassroomServiceTests(OfflineCase):
         self.assertTrue(classroom._as_bool("1", False))
         self.assertFalse(classroom._as_bool("off", True))
         self.assertTrue(classroom._as_bool(None, True))
+        self.assertTrue(classroom._as_bool("无法识别", True))
 
     def test_student_pid_prefers_genuine_process(self):
         self.assertEqual(

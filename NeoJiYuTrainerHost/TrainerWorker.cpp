@@ -63,7 +63,10 @@ TrainerWorkerInternal::~TrainerWorkerInternal()
 
 void TrainerWorkerInternal::Init()
 {
-    hDesktop = OpenDesktop(L"Default", 0, FALSE, DESKTOP_ENUMERATE);
+    if (hDesktop == nullptr)
+    {
+        hDesktop = OpenDesktop(L"Default", 0, FALSE, DESKTOP_ENUMERATE);
+    }
     UpdateScreenSize();
 
     if (LocateStudentMainLocation())
@@ -100,7 +103,8 @@ void TrainerWorkerInternal::InitSettings()
         _AutoInjectPending = true;
     }
     // 与上游 InitSettings 一致：间隔只在 1–10 秒之间有效，默认 3.1 秒；
-    // 0 表示用户关闭了自动修复，必须原样保留，宿主据此停掉扫描定时器。
+    // 0 表示用户关闭了自动修复，必须原样保留，由 Python 的 SetInterval
+    // 负责停掉运行中的扫描定时器。
     if (setCkInterval != 0 && (setCkInterval < 1000 || setCkInterval > 10000))
         setCkInterval = 3000;
 
@@ -486,6 +490,9 @@ void TrainerWorkerInternal::AttachInjectedStudent(DWORD pid)
     _StudentMainPid = pid;
     _StudentMainControlled = true;
     _VirusInstalled = true;
+    // Python 已经完成注入，清掉重新打开开关留下的补注入标记，
+    // 避免下一个探测周期对同一个 PID 再注入一次。
+    _AutoInjectPending = false;
     // 下一次两秒探测让注入端重新上报锁定状态，和上游注入成功后的节奏一致。
     _NextLoopGetCkStat = true;
     UpdateState();
@@ -496,6 +503,7 @@ void TrainerWorkerInternal::DetachInjectedStudent()
     _StudentMainControlled = false;
     _VirusInstalled = false;
     _NextLoopGetCkStat = false;
+    _AutoInjectPending = false;
     UpdateState();
 }
 void TrainerWorkerInternal::RunResetPid()
@@ -1366,8 +1374,9 @@ bool TrainerWorkerInternal::InjectDll(DWORD pid, LPCWSTR dllPath)
         return FALSE;
     }
 
-    // 等远程 LoadLibrary 结束再看退出码，避免把“线程创建成功”当成注入成功。
-    const DWORD waitResult = WaitWithSentMessages(hRemoteThread, 5000);
+    // 与 32 位注入器一样等足 30 秒：远程 LoadLibraryW 会在 DllMain 里执行
+    // 整套钩子安装，慢机器上可能超过 5 秒；超时会误报失败且同一 PID 不再重试。
+    const DWORD waitResult = WaitWithSentMessages(hRemoteThread, 30000);
     DWORD exitCode = 0;
     if (waitResult == WAIT_OBJECT_0)
         GetExitCodeThread(hRemoteThread, &exitCode);
@@ -1845,8 +1854,6 @@ void TrainerWorkerInternal::FakeFull(bool fk)
                          screenHeight, SWP_SHOWWINDOW);
             SendMessage(_CurrentBlackScreenWnd, WM_SIZE, 0,
                         MAKEWPARAM(screenWidth, screenHeight));
-            SendMessage(_CurrentBlackScreenWnd, WM_SIZE, 0,
-                        MAKEWPARAM(screenWidth, screenHeight));
             _FakeBlackScreenFull = true;
             currentLogger->Log(L"调整黑屏窗口假装全屏状态");
         }
@@ -2023,7 +2030,7 @@ BOOL CALLBACK TrainerWorkerInternal::EnumWindowsProc(HWND hWnd, LPARAM lParam)
     {
         WCHAR text[50];
         GetWindowText(hWnd, text, 50);
-        if (StrEqual(text, L"JiYu Trainer Virus Window"))
+        if (StrEqual(text, L"NeoJiYuTrainer Guard Window"))
             return TRUE;
 
         RECT rc;

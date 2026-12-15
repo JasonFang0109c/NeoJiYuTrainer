@@ -130,20 +130,42 @@ class SettingsCliTests(unittest.TestCase):
         self.assertEqual(saved.calls, [(LOG_LEVEL_SETTINGS_KEY, "WARNING")])
 
     def test_driver_start_install_and_protect(self):
-        path = Path(tempfile.gettempdir()) / "fake-driver.sys"
-        path.write_bytes(b"MZ")
-        with (
-            patch.object(settings_cli, "DriverSession", _FakeDriver),
-            patch.object(settings_cli, "default_driver_path", return_value=path),
-            patch.object(settings_cli, "driver_policy_note", return_value=""),
-        ):
-            code, output = self._run(
-                command="driver", start=True, stop=False, kill=None
-            )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fake-driver.sys"
+            path.write_bytes(b"MZ")
+            with (
+                patch.object(settings_cli, "DriverSession", _FakeDriver),
+                patch.object(settings_cli, "default_driver_path", return_value=path),
+                patch.object(settings_cli, "driver_policy_note", return_value=""),
+            ):
+                code, output = self._run(
+                    command="driver", start=True, stop=False, kill=None
+                )
         self.assertEqual(code, 0)
         self.assertIn("已启用驱动", output)
         self.assertEqual(_DRIVER_INSTANCES[0].protected, [settings_cli.os.getpid()])
         self.assertTrue(_DRIVER_INSTANCES[0].closed)
+
+    def test_show_lists_startup_hook_under_advanced_not_classroom(self):
+        store = SimpleNamespace(
+            value=lambda _key, default=None: default,
+        )
+        with (
+            patch.object(settings_cli, "portable_settings", return_value=store),
+            patch.object(
+                settings_cli, "advanced_options", return_value={"startup_hook": True}
+            ),
+            patch.object(
+                settings_cli.classroom,
+                "load_options",
+                return_value={"startup_hook": True, "interval": 3},
+            ),
+            patch.object(settings_cli, "FORCED_LEVEL", None),
+        ):
+            code, output = self._run(command="show", json=False)
+        self.assertEqual(code, 0)
+        self.assertIn("core/app/startup_hook", output)
+        self.assertNotIn("core/classroom/startup_hook", output)
 
     def test_set_rejects_unknown_key(self):
         with self.assertRaises(RuntimeError):

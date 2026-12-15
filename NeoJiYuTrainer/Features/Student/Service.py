@@ -94,7 +94,10 @@ def _rows():
         return list_processes(include_path=False)
     except OSError, RuntimeError:
         pass
-    process = run_windows_command(["tasklist", "/FO", "CSV", "/NH"])
+    try:
+        process = run_windows_command(["tasklist", "/FO", "CSV", "/NH"])
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("进程列表查询失败：%s" % error) from error
     if process.returncode:
         raise RuntimeError(process.stderr.strip() or "进程列表查询失败")
     return [
@@ -119,9 +122,10 @@ def _is_genuine(path):
 
 def _describe(row, ports):
     """把一条进程记录补成界面与命令行共用的结构。"""
-    # 名字枚举不读路径，只对已筛出的候选补一次路径查询。
+    # 名字枚举不读路径，只对已筛出的候选补一次路径查询；tasklist 回退
+    # 记录里的 path 是空串，也要在这里补上。
     path = row.get("path")
-    if path is None:
+    if not path:
         path = process_path(row["pid"])
     return {
         "pid": row["pid"],
@@ -184,11 +188,11 @@ def operable_student_processes(processes=None):
     return [item for item in rows if is_operable_student(item)]
 
 
-def _saved_executable():
+def _saved_executable(data_dir=None):
     """读取设置里记住的学生端路径，读取失败时返回空字符串。"""
     with suppress(OSError, ValueError):
         return normalize_executable_path(
-            portable_settings().value(STUDENT_EXE_SETTINGS_KEY, "")
+            portable_settings(data_dir).value(STUDENT_EXE_SETTINGS_KEY, "")
         )
     return ""
 
@@ -201,13 +205,14 @@ def save_executable(path):
     return settings.status() == 0
 
 
-def student_status(exe_path=None):
+def student_status(exe_path=None, data_dir=None):
     """一次调用拿到页面需要的全部状态，避免界面分多次查询。
 
     进程快照、端口与记住的路径都在这里读，后台线程只需调一次。
 
     Args:
         exe_path: 手工路径；None 表示读设置里记住的路径。
+        data_dir: 数据目录；None 表示默认数据目录。
 
     Returns:
         dict: ``processes`` 为进程列表；``exe_path`` 为记住的或从运行中
@@ -217,7 +222,7 @@ def student_status(exe_path=None):
     """
     processes = find_student_processes()
     saved = normalize_executable_path(
-        exe_path if exe_path is not None else _saved_executable()
+        exe_path if exe_path is not None else _saved_executable(data_dir)
     )
     owner = 0
     for item in processes:
@@ -581,7 +586,7 @@ def _registry_list(command):
     """执行一段 PowerShell 并返回非空输出行，失败时返回空列表。"""
     try:
         process = run_windows_command(["powershell", "-NoProfile", "-Command", command])
-    except OSError, RuntimeError:
+    except OSError, RuntimeError, subprocess.SubprocessError:
         return []
     if process.returncode:
         return []

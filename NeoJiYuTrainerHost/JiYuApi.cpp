@@ -19,7 +19,7 @@ int JiyuHotkeyTakeMask(void);
 LPCWSTR JiyuTrainerHostPassword();
 long JiyuTrainerHostStudentPid();
 bool JiyuTrainerHostControlled();
-void JiyuTrainerStopHostWorker();
+bool JiyuTrainerStopHostWorker();
 void JiyuTrainerDestroyHost();
 typedef void(__stdcall* HostNotifyCallback)(const wchar_t* text);
 void JiyuTrainerSetNotifyCallback(HostNotifyCallback callback);
@@ -227,7 +227,12 @@ int __stdcall JiyuClassroomPassword(int force, wchar_t* buffer, int capacity)
 
 void __stdcall JiyuClassroomClose(void)
 {
-    JiyuTrainerStopHostWorker();
+    // 宿主线程 60 秒内没有退出时不要销毁 currentApp/currentLogger，
+    // 否则仍在运行的宿主线程会访问已释放对象；保留对象等待进程回收。
+    if (!JiyuTrainerStopHostWorker())
+    {
+        return;
+    }
     // 关闭 currentApp 与日志文件；否则 Host.log 句柄会挡住清除数据时的
     // 目录删除。下次 watch/start 会重新 CreateHost。
     JiyuTrainerDestroyHost();

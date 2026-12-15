@@ -77,6 +77,7 @@ class AdvancedOptionsTests(unittest.TestCase):
         self.assertTrue(options["top_most"])
         self.assertEqual(options["kill_mode"], settings_data.KILL_MODE_KERNEL)
         self.assertEqual(options["inject_mode"], settings_data.INJECT_MODE_QUEUE_APC)
+        self.assertFalse(options["auto_guard"])
         self.assertTrue(options["startup_hook"])
 
     def test_unknown_kill_mode_falls_back_to_default(self):

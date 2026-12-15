@@ -35,7 +35,8 @@ class SendWorker(_LoggingWorker):
 
     Attributes:
         options: 发送参数，取消时由主窗口置位其中的 cancel_event。
-        runner: 实际执行发送的函数，默认是 ``core.execute_send_report``。
+        runner: 实际执行发送的函数，由调用方传入，通常是
+            ``send_service.execute_send_report``。
     """
 
     def __init__(self, options, runner, logs=None, category="应用"):
