@@ -1401,19 +1401,22 @@ class MainWindow(FluentWindow):
             event.ignore()
             return
         self._student_probe_queued = None
-        if self.thread is not None and self.thread.isRunning():
-            # 任务可能在设置开始时间之前就被关闭，取不到时按 0 秒记录。
-            elapsed = (
-                time.monotonic() - self.active_started_at
-                if self.active_started_at is not None
-                else 0.0
-            )
-            self.logs.warning(
-                "应用",
-                "任务运行中，已取消任务并延后退出",
-                "任务：%s；已运行：%.3f 秒" % (self.active_kind or "无", elapsed),
-            )
-            self.cancel_task()
+        if self.thread is not None:
+            if self.thread.isRunning():
+                # 任务可能在设置开始时间之前就被关闭，取不到时按 0 秒记录。
+                elapsed = (
+                    time.monotonic() - self.active_started_at
+                    if self.active_started_at is not None
+                    else 0.0
+                )
+                self.logs.warning(
+                    "应用",
+                    "任务运行中，已取消任务并延后退出",
+                    "任务：%s；已运行：%.3f 秒" % (self.active_kind or "无", elapsed),
+                )
+                self.cancel_task()
+            # 线程已返回但结束槽还没跑完时同样不能继续关闭，否则排队中的
+            # 任务结果会写到“应用退出”之后；等 _thread_finished 再次触发。
             event.ignore()
             return
         # 查询线程也会回调页面；等 finished 被处理后再释放窗口与日志。
