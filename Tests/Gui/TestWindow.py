@@ -141,6 +141,12 @@ class GuiTests(unittest.TestCase):
         self.alias_store = gui.DeviceAliasStore(
             settings=settings_service.portable_settings(self.data_dir)
         )
+        # 自动看护会在窗口构造后枚举真实学生端；测试统一按“没有学生端”
+        # 处理，避免向本机正在运行的 StudentMain 注入防护或在退出流程中
+        # 走“杀死极域退出”分支误结束它。需要验证自动启用的用例自行覆盖。
+        student_pid = patch.object(gui, "student_pid", return_value=0)
+        student_pid.start()
+        self.addCleanup(student_pid.stop)
         self.window = gui.MainWindow(
             alias_store=self.alias_store, data_dir=self.data_dir, enable_tray=False
         )

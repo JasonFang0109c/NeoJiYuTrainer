@@ -4,6 +4,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -68,6 +69,9 @@ def main():
     settings = portable_settings(data_dir)
     settings.set_value(FIRST_CLOSE_PROMPT_SETTINGS_KEY, True)
     settings.sync()
+    # 截图验证不应触碰本机真实学生端：关掉自动看护的进程枚举入口。
+    pid_patch = patch.object(gui, "student_pid", return_value=0)
+    pid_patch.start()
     alias_store = gui.DeviceAliasStore(settings=settings)
     window = gui.MainWindow(alias_store=alias_store, data_dir=data_dir)
     # 主窗口构造时会按设置重设主题，暗色要在窗口建好之后再切，截图才是暗色。
@@ -129,6 +133,7 @@ def main():
     window.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     app.processEvents()
+    pid_patch.stop()
     return result
 
 
