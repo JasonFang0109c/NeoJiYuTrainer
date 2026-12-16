@@ -178,7 +178,7 @@ namespace
     void PingPending(std::vector<TrackedHost>& hosts, std::vector<int>& pending,
                      volatile LONG* cancel)
     {
-        if (pending.empty())
+        if (pending.empty() || (cancel != nullptr && *cancel))
             return;
         // 先看 ARP 缓存：屏蔽 ICMP 的在线主机通常已经留下 ARP 记录。
         const std::set<ULONG> resolved = ReadArpCache();
@@ -267,11 +267,18 @@ int JyUdpAttack::SendBatch(const JiyuNetPayload* payloads, int payloadCount,
             sockaddr_in dest = {};
             dest.sin_family = AF_INET;
             dest.sin_port = htons(port);
-            if (hosts[i] == nullptr || InetPtonA(AF_INET, hosts[i], &dest.sin_addr) != 1)
+            if (hosts[i] == nullptr ||
+                InetPtonA(AF_INET, hosts[i], &dest.sin_addr) != 1)
                 continue;
 
             for (int p = 0; p < payloadCount; p++)
             {
+                if (cancel != nullptr && *cancel)
+                {
+                    closesocket(sock);
+                    WSACleanup();
+                    return sent;
+                }
                 if (payloads[p].data == nullptr || payloads[p].length <= 0)
                     continue;
                 const int sendBytes =
@@ -425,16 +432,32 @@ int JyUdpAttack::SendTracked(const JiyuNetPayload* payloads, int payloadCount,
     if (!canceled && !pending.empty())
     {
         const ULONGLONG deadline = GetTickCount64() + kIcmpWaitMs;
-        while (!pending.empty() && GetTickCount64() < deadline)
+        while (!pending.empty())
         {
+            const ULONGLONG now = GetTickCount64();
+            if (now >= deadline)
+                break;
             if (cancel != nullptr && *cancel)
             {
                 canceled = true;
                 break;
             }
             std::vector<int> remaining;
+            bool stopWait = false;
             for (size_t start = 0; start < pending.size(); start += kSelectBatch)
             {
+                if (cancel != nullptr && *cancel)
+                {
+                    canceled = true;
+                    stopWait = true;
+                    break;
+                }
+                const ULONGLONG batchNow = GetTickCount64();
+                if (batchNow >= deadline)
+                {
+                    stopWait = true;
+                    break;
+                }
                 std::vector<int> batch;
                 const size_t end = (start + kSelectBatch < pending.size())
                                        ? start + kSelectBatch
@@ -446,11 +469,13 @@ int JyUdpAttack::SendTracked(const JiyuNetPayload* payloads, int payloadCount,
                 FD_ZERO(&readSet);
                 for (int index : batch)
                     FD_SET(state[index].sock, &readSet);
-                timeval timeout = {0, 50 * 1000};
+                const DWORD remainingMs = (DWORD)(deadline - batchNow);
+                const DWORD waitMs = remainingMs < 50 ? remainingMs : 50;
+                timeval timeout = {0, (long)(waitMs * 1000)};
                 const int ready = select(0, &readSet, nullptr, nullptr, &timeout);
                 if (ready == SOCKET_ERROR)
                 {
-                    pending.clear();
+                    stopWait = true;
                     break;
                 }
                 for (int index : batch)
@@ -479,6 +504,8 @@ int JyUdpAttack::SendTracked(const JiyuNetPayload* payloads, int payloadCount,
                     }
                 }
             }
+            if (stopWait)
+                break;
             pending.swap(remaining);
         }
     }

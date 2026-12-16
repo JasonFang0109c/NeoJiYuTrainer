@@ -67,10 +67,10 @@ from NeoJiYuTrainer.Shared.Paths import (
 from NeoJiYuTrainer.System.Windows import Relaunch
 from NeoJiYuTrainer.System.Windows.DriverLoader import (
     DriverSession,
-    _is_admin,
     driver_policy_note,
     kernel_kill,
 )
+from NeoJiYuTrainer.System.Windows.Privileges import is_admin
 from NeoJiYuTrainerUI.Features.About.Gui.Page import AboutPage
 from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
     ClassroomGuardPage,
@@ -488,16 +488,19 @@ class MainWindow(FluentWindow):
         self._classroom_service.toggle_fake_full()
 
     def _set_hotkey(self, kind, text):
-        """保存并立即应用热键设置。"""
+        """保存并立即应用热键设置；写入失败时回滚界面与内存热键。"""
         text = str(text or "").strip()
         if kind == "show_hide":
+            previous = self.show_hide_hotkey
+            setting_key = HOTKEY_SHOW_HIDE_SETTINGS_KEY
             self.show_hide_hotkey = text
-            self.settings.set_value(HOTKEY_SHOW_HIDE_SETTINGS_KEY, text)
         elif kind == "fake_full":
+            previous = self.fake_full_hotkey
+            setting_key = HOTKEY_FAKE_FULL_SETTINGS_KEY
             self.fake_full_hotkey = text
-            self.settings.set_value(HOTKEY_FAKE_FULL_SETTINGS_KEY, text)
         else:
             return
+        self.settings.set_value(setting_key, text)
         self.settings.sync()
         if self.settings.status() != 0:
             self.logs.warning(
@@ -507,6 +510,11 @@ class MainWindow(FluentWindow):
                 % (self.settings.file_name(), self.settings.status()),
             )
             self._notify("设置保存失败", "无法写入设置文件", "错误")
+            if kind == "show_hide":
+                self.show_hide_hotkey = previous
+            else:
+                self.fake_full_hotkey = previous
+            self.settings.set_value(setting_key, previous)
         self._register_hotkeys()
         self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
 
@@ -632,7 +640,7 @@ class MainWindow(FluentWindow):
         if self.advanced["disable_driver"] or not self.advanced["self_protect"]:
             self.logs.info("驱动", "高级配置已关闭驱动或自保护，跳过启动自保护")
             return
-        if not _is_admin():
+        if not is_admin():
             # 普通权限无法创建内核服务；不要每次启动都尝试 sc create 并留下
             # “拒绝访问”的失败日志。用户仍可在设置页手动操作或提权后重启。
             self.logs.info(

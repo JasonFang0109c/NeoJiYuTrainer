@@ -18,6 +18,7 @@ from pathlib import Path
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir
 from NeoJiYuTrainer.Shared.Resources import resource_path
+from NeoJiYuTrainer.System.Windows.Privileges import is_admin
 from NeoJiYuTrainer.System.Windows.Process import (
     is_process_alive,
     process_creation_time,
@@ -124,14 +125,6 @@ class DriverStatus:
     protected_count: int
     callback_active: bool
     monitor_active: bool = False
-
-
-def _is_admin():
-    """判断当前进程是否具备管理员权限。"""
-    try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except AttributeError, OSError:
-        return False
 
 
 def default_driver_path() -> Path:
@@ -408,7 +401,7 @@ class DriverSession:
         重建：ImagePath 变化、或服务正在运行但 SYS 内容变化时，先停服务再
         复制并重建，避免覆盖升级后内存里仍是旧驱动。
         """
-        if not _is_admin():
+        if not is_admin():
             message = "需要管理员权限才能安装驱动，请右键以管理员身份运行本程序后重试"
             runtime.warning("驱动", "驱动服务未安装", message)
             raise OSError(message)
@@ -436,7 +429,7 @@ class DriverSession:
         if code != 0 and str(ERROR_SERVICE_ALREADY_RUNNING) not in output:
             note = driver_policy_note()
             message = "启动驱动服务失败：%s" % output.strip()
-            if not _is_admin():
+            if not is_admin():
                 message += "；需要管理员权限，请右键以管理员身份运行本程序后重试"
             if note:
                 message += "（%s）" % note

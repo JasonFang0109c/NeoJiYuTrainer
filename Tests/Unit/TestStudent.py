@@ -1,6 +1,5 @@
 """按模块组织的离线回归测试。"""
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -387,16 +386,24 @@ class StudentTests(OfflineCase):
             results = student_service.stop_student_processes([17600], guardian=False)
         self.assertEqual(len(results), 1)
 
+    def test_service_directory_parses_quoted_and_unquoted_paths(self):
+        self.assertEqual(
+            student_service._service_directory(
+                '"C:\\Program Files\\Mythware\\GATESRV.exe" -run'
+            ),
+            "C:\\Program Files\\Mythware",
+        )
+        self.assertEqual(
+            student_service._service_directory("C:\\Mythware\\GATESRV.exe -run"),
+            "C:\\Mythware",
+        )
+        self.assertEqual(student_service._service_directory(""), "")
+
     def test_find_student_executable_uses_service_directory(self):
         service_dir = Path(self.test_root) / "MythwareServices"
         service_dir.mkdir(exist_ok=True)
         exe = service_dir / "StudentMain.exe"
         exe.write_text("", encoding="utf-8")
-        services = SimpleNamespace(
-            returncode=0,
-            stderr="",
-            stdout=str(service_dir / "GATESRV.exe") + chr(10),
-        )
         with (
             patch.object(student_service, "find_student_processes", return_value=[]),
             patch.object(student_service, "_uninstall_icon", return_value=[]),
@@ -404,7 +411,11 @@ class StudentTests(OfflineCase):
             patch.object(student_service, "_saved_executable", return_value=""),
             patch.object(student_service, "STUDENT_DIRECTORIES", ()),
             patch.object(student_service, "_mythware_directories", return_value=[]),
-            patch.object(student_service, "run_windows_command", return_value=services),
+            patch.object(
+                student_service,
+                "_service_directories",
+                return_value=[str(service_dir)],
+            ),
         ):
             found = student_service.find_student_executable()
         self.assertEqual(found, str(exe.resolve()))
@@ -557,13 +568,6 @@ class StudentTests(OfflineCase):
         ):
             student_service.stop_student_processes(["not-a-pid"])
 
-    def test_student_helper_rejects_bad_arguments(self):
-        self.assertEqual(student_service.run_student_helper([]), 2)
-        self.assertEqual(
-            student_service.run_student_helper(["17600", "--student-result"]), 2
-        )
-        self.assertEqual(student_service.run_student_helper(["", "out.json"]), 2)
-
     def test_start_student_process_needs_existing_executable(self):
         missing = Path(self.test_root) / "missing-StudentMain.exe"
         with (
@@ -675,49 +679,6 @@ class StudentTests(OfflineCase):
         ):
             student_service.start_student_process(str(exe))
         spawn.assert_called_once_with(str(exe.resolve()))
-
-    def test_student_helper_starts_the_executable_and_reports_it(self):
-        exe = Path(self.test_root) / "StudentMain.exe"
-        exe.write_bytes(b"MZ")
-        result_file = Path(self.test_root) / "student-start.json"
-        result_file.unlink(missing_ok=True)
-        spawned = {
-            "path": str(exe),
-            "pid": 4242,
-            "code": 0,
-            "output": "已启动",
-            "success": True,
-            "forced": False,
-        }
-        with patch.object(student_service, "_spawn", return_value=spawned) as spawn:
-            code = student_service.run_student_helper(
-                ["start=" + str(exe), "--student-result", str(result_file)]
-            )
-        self.assertEqual(code, 0)
-        self.assertEqual(spawn.call_args.args, (str(exe),))
-        payload = json.loads(result_file.read_text(encoding="utf-8"))
-        self.assertEqual(payload["results"][0]["pid"], 4242)
-        self.assertTrue(payload["results"][0]["success"])
-
-    def test_student_helper_terminates_each_pid(self):
-        result_file = Path(self.test_root) / "student-stop.json"
-        done = {
-            "pid": 1,
-            "code": 0,
-            "output": "已强制结束",
-            "success": True,
-            "forced": True,
-            "gone": True,
-        }
-        with (
-            patch.object(student_service, "process_creation_time", return_value=11),
-            patch.object(
-                student_service, "_terminate", return_value=dict(done)
-            ) as terminate,
-        ):
-            code = student_service.run_student_helper(["17600,17601", str(result_file)])
-        self.assertEqual(code, 0)
-        self.assertEqual(terminate.call_count, 2)
 
 
 class WindowsProcessTests(OfflineCase):

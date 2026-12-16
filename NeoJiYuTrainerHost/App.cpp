@@ -3,6 +3,7 @@
 
 #include <shellapi.h>
 
+#include "MsgCenter.h"
 #include "NtHlp.h"
 #include "TrainerWorker.h"
 
@@ -14,6 +15,8 @@
 // 注入端也要能反过来找到宿主，message-only 窗口不参与 FindWindow 查找。
 static const wchar_t kHostWindowTitle[] = L"NeoJiYuTrainer Main Window";
 static const wchar_t kGuardWindowTitle[] = L"NeoJiYuTrainer Guard Window";
+static const wchar_t kGuardSenderClass[] = L"JiyuGuardSenderWindow";
+static const wchar_t kGuardSenderTitle[] = L"NeoJiYuTrainer Guard Sender";
 static const ULONG_PTR kGuardCopyDataMagic = 0x4A475544;
 static HWND g_hostWindow = nullptr;
 static HANDLE g_hostReady = nullptr;
@@ -165,6 +168,44 @@ int JiyuHotkeyTakeMask(void)
     return (int)InterlockedExchange(&g_hotkeyMask, 0);
 }
 
+static bool IsGuardSenderWindow(DWORD expectedPid, HWND sender)
+{
+    if (sender == nullptr || !IsWindow(sender))
+        return false;
+    DWORD owner = 0;
+    GetWindowThreadProcessId(sender, &owner);
+    if (owner != expectedPid || owner == GetCurrentProcessId())
+        return false;
+    WCHAR className[128] = {};
+    if (GetClassNameW(sender, className, 128) == 0)
+        return false;
+    WCHAR title[128] = {};
+    if (GetWindowTextW(sender, title, 128) == 0)
+        return false;
+    const bool statusWindow = wcscmp(className, L"JiyuGuardStatusWindow") == 0 &&
+                              wcscmp(title, L"NeoJiYuTrainer Guard Window") == 0;
+    const bool senderWindow = wcscmp(className, kGuardSenderClass) == 0 &&
+                              wcscmp(title, kGuardSenderTitle) == 0;
+    return statusWindow || senderWindow;
+}
+
+static bool IsKnownGuardMessage(const std::wstring& payload, DWORD expectedPid)
+{
+    if (payload.rfind(L"hkb:", 0) == 0)
+    {
+        if (payload.rfind(L"hkb:wtf:", 0) == 0)
+        {
+            const wchar_t* value = payload.c_str() + 8;
+            wchar_t* end = nullptr;
+            const unsigned long pid = wcstoul(value, &end, 10);
+            return end != value && *end == L'\0' && pid == expectedPid;
+        }
+        return true;
+    }
+    return payload == L"ukt" || payload.rfind(L"ukt:", 0) == 0 ||
+           payload.rfind(L"wcd:", 0) == 0 || payload.rfind(L"vback:", 0) == 0;
+}
+
 static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     // 注入等待期间宿主会泵消息以接收 hkb:succ；此时卸载/结束/改配置等
@@ -267,15 +308,27 @@ static LRESULT CALLBACK JiyuHostProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
         // 上游注入端用 WM_COPYDATA 发 hkb:succ、hkb:jyk、hkb:gbmfull 等文本，
         // 这里恢复这条通道；共享内存仍然保留给策略与窗口快照。
         PCOPYDATASTRUCT data = (PCOPYDATASTRUCT)lParam;
+        const DWORD expectedPid =
+            g_hostWorker != nullptr ? g_hostWorker->StudentMainPid() : 0;
         if (data != nullptr && data->dwData == kGuardCopyDataMagic &&
             data->lpData != nullptr && data->cbData >= sizeof(WCHAR) &&
-            data->cbData <= 4096 * sizeof(WCHAR) && g_hostWorker != nullptr)
+            data->cbData <= 4096 * sizeof(WCHAR) && g_hostWorker != nullptr &&
+            expectedPid > 4)
         {
-            std::wstring text((LPCWSTR)data->lpData, data->cbData / sizeof(WCHAR));
-            const size_t end = text.find(L'\0');
+            std::wstring raw((LPCWSTR)data->lpData, data->cbData / sizeof(WCHAR));
+            const size_t end = raw.find(L'\0');
             if (end != std::wstring::npos)
-                text.resize(end);
-            g_hostWorker->HandleMessageFromVirus(text.c_str());
+                raw.resize(end);
+            std::wstring payload;
+            if (ValidateGuardAuthMessage(expectedPid, raw.c_str(), payload))
+            {
+                HWND sender = reinterpret_cast<HWND>(wParam);
+                if (IsKnownGuardMessage(payload, expectedPid) &&
+                    IsGuardSenderWindow(expectedPid, sender))
+                {
+                    g_hostWorker->HandleMessageFromVirus(payload.c_str());
+                }
+            }
         }
         return TRUE;
     }

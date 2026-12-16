@@ -23,7 +23,6 @@ SECTION_SETTINGS = "JTSettings"
 SECTION_AGREEMENT = "JTArgeement"
 SECTION_GUI = "Gui"
 SECTION_ALIASES = "DeviceAliases"
-SECTION_FALLBACK = "NeoJiYuTrainer"
 SECTION_ORDER = (
     SECTION_SETTINGS,
     SECTION_AGREEMENT,
@@ -304,15 +303,6 @@ def _encode_value(kind, value):
     return str(value).replace("\r", " ").replace("\n", " ")
 
 
-def _encode_unknown(value):
-    """未登记键按布尔/整数/字符串的原始类型写入扩展段。"""
-    if isinstance(value, bool):
-        return "TRUE" if value else "FALSE"
-    if isinstance(value, int):
-        return str(value)
-    return _encode_value("str", value)
-
-
 def _read_text(path):
     """按 BOM 或常见编码读取 INI；都无法解码时抛出 ValueError。"""
     raw = path.read_bytes()
@@ -487,6 +477,8 @@ class SettingsStore:
         """写入一个配置值；布尔、整数、字符串与备注字典都按原类型保存。"""
         with self._lock:
             key = str(key)
+            if key not in KEY_SPECS and key not in (ALIASES_PATH, GUARD_FLAGS_PATH):
+                raise ValueError("未知的设置键：%s" % key)
             if key == ALIASES_PATH:
                 previous = set(self._data.get(key) or {})
                 aliases = dict(value or {})
@@ -663,9 +655,7 @@ class SettingsStore:
                 continue
             spec = KEY_SPECS.get(key)
             if spec is None:
-                section = sections.setdefault(SECTION_FALLBACK, {})
-                section[key.replace("/", ".")] = _encode_unknown(value)
-                continue
+                raise ValueError("未知的设置键：%s" % key)
             sections.setdefault(spec.section, {})[spec.name] = _encode_value(
                 spec.kind, value
             )

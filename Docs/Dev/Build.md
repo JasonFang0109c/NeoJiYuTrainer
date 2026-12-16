@@ -82,7 +82,7 @@ docker exec jiyu-native clang-format --version
 | 命令行帮助 | `python -m NeoJiYuTrainer -h` |
 | 虚拟环境启动脚本 | `powershell -ExecutionPolicy Bypass -File .\Scripts\RunGui.ps1` |
 
-`NeoJiYuTrainer/__main__.py` 保留统一入口，并交给 `NeoJiYuTrainer/Start/Service.py` 分流：无参数时调用 `NeoJiYuTrainer/Start/Gui.py`，带参数时调用 `NeoJiYuTrainer/Start/Cli.py`。运行时代码集中在 `NeoJiYuTrainer/`：`Features/` 按功能组织业务与 CLI/GUI 适配，`Packets/` 负责报文编解码，`System/` 负责网络和 Windows 适配，`Shared/` 保存配置、日志与版本等公共基础。界面代码在 `NeoJiYuTrainerUI/`，`Gui/` 提供通用界面组件与装配，`Features/` 放各页面。EXE 以普通用户权限启动，避免在终端运行 CLI 时另开提升窗口；只有启动/结束学生端等操作在未提升时按需通过 UAC 启动隐藏助手。
+`NeoJiYuTrainer/__main__.py` 保留统一入口，并交给 `NeoJiYuTrainer/Start/Service.py` 分流：无参数时调用 `NeoJiYuTrainer/Start/Gui.py`，带参数时调用 `NeoJiYuTrainer/Start/Cli.py`。运行时代码集中在 `NeoJiYuTrainer/`：`Features/` 按功能组织业务与 CLI/GUI 适配，`Packets/` 负责报文编解码，`System/` 负责网络和 Windows 适配，`Shared/` 保存配置、日志与版本等公共基础。界面代码在 `NeoJiYuTrainerUI/`，`Gui/` 提供通用界面组件与装配，`Features/` 放各页面。EXE 以普通用户权限启动，避免在终端运行 CLI 时另开提升窗口；需要管理员权限的操作由用户以管理员身份运行本程序。
 
 ## 构建 EXE
 
@@ -243,7 +243,7 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 ### Smart App Control 与 Administrator Protection
 
 - Smart App Control 会拦截未签名应用及 PyInstaller 释放的 DLL/PYD。开启 SAC 的系统上双击 EXE 可能没有反应，事件查看器里能看到应用控制拦截；解决方式是给 EXE 与随包 PE 全量签名，或在测试机确认 SAC 状态后再决定是否关闭（关闭后通常需要重置系统才能重新开启）。
-- Administrator Protection 用独立的管理员账户（SMAA）执行提权，标准用户与提权进程不再共享 `%TEMP%` 与用户目录。当前产品流程不再自动拉起隐藏提权助手（`System/Windows/Elevation.py` 仅保留为兼容工具），需要管理员权限的操作应直接以管理员身份运行；首次提权可能需要 Windows Hello/PIN。
+- Administrator Protection 用独立的管理员账户（SMAA）执行提权，标准用户与提权进程不再共享 `%TEMP%` 与用户目录。当前产品流程不包含隐藏提权助手，需要管理员权限的操作应直接以管理员身份运行；首次提权可能需要 Windows Hello/PIN。
 - 单实例键按登录会话 ID（`ProcessIdToSessionId`）生成，同一交互会话里的 SMAA 提权实例与标准用户实例共用一个键；本地套接字使用 `OtherAccessOption`，让另一个账户也能唤醒已有窗口，跨会话仍按会话 ID 隔离。
 
 ### Qt 与界面

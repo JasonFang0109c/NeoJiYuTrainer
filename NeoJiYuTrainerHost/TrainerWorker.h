@@ -85,6 +85,11 @@ public:
     {
         return InterlockedCompareExchange(&_injecting, 0, 0) != 0;
     }
+    // 当前受控目标进程号，宿主用来校验注入端消息来源。
+    DWORD StudentMainPid() const
+    {
+        return _StudentMainPid;
+    }
     void* RunOperation(TrainerWorkerOp op);
     // 被拒绝的目标（DLL 返回 -2）没有状态窗和线程，定时器到点后用
     // 直接 FreeLibrary 路径卸载，避免宿主注入路径留下已加载模块。

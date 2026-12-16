@@ -65,22 +65,6 @@ class CliLifecycleTests(unittest.TestCase):
         self.dispatch.assert_not_called()
         self.assertFalse(self.log_path.parent.exists())
 
-    def test_hidden_helpers_skip_parser_and_log_lifecycle(self):
-        for flag, handler in (("--student-helper", "run_student_helper"),):
-            with (
-                self.subTest(flag=flag),
-                patch.object(cli, handler, return_value=9) as helper,
-                patch.object(cli, "build_group_parser") as select,
-                patch.object(cli.cli_log, "close") as close,
-            ):
-                self.assertEqual(cli.main([flag, "result.json"]), 9)
-                helper.assert_called_once_with(["result.json"])
-                select.assert_not_called()
-                close.assert_not_called()
-            self.path_lookup.assert_not_called()
-            self.dispatch.assert_not_called()
-            self.assertFalse(self.log_path.parent.exists())
-
     def test_help_text_used_as_value_still_dispatches_and_logs(self):
         self.assertEqual(
             cli.main(["remote", "message", "-ip", "127.0.0.1", "-msg=--help"]), 0

@@ -52,6 +52,18 @@ class StartupHookTests(OfflineCase):
         self.assertTrue(sidecar["IniPath"].endswith("NeoJiYuTrainer.ini"))
         self.assertTrue(StartupHook.status(self.data_dir, self.exe)["installed"])
 
+    def test_install_replaces_original_while_student_is_running(self):
+        """原组件运行时可以先改名备份，启用无需强制先结束学生端。"""
+        running = [{"pid": 17600, "name": "StudentMain.exe", "path": str(self.exe)}]
+        with patch.object(StartupHook, "_running_students", return_value=running):
+            result = StartupHook.install(self.data_dir, student_exe=self.exe)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(self.backup.read_bytes(), b"original-td-adjust")
+        self.assertEqual(
+            StartupHook._sha256(self.stub),
+            StartupHook._sha256(StartupHook._guard_dll()),
+        )
+
     def test_install_is_idempotent(self):
         self.assertTrue(self._install()["ok"])
         self.assertTrue(self._install()["ok"])

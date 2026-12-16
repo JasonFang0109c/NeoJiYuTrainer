@@ -3,7 +3,10 @@
 from functools import partial
 
 import NeoJiYuTrainer.Features.Student.Service as student_service
-from NeoJiYuTrainer.Features.Student.Data import STUDENT_PORT
+from NeoJiYuTrainer.Features.Student.Data import (
+    STUDENT_PORT,
+    process_snapshot_signature,
+)
 from NeoJiYuTrainer.System.Windows.DriverLoader import driver_ready
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 
@@ -96,28 +99,7 @@ class StudentService:
     @staticmethod
     def _signature(snapshot):
         """比较页面实际展示的进程字段与快照状态。"""
-        if isinstance(snapshot, dict):
-            processes = snapshot.get("processes") or []
-            port_owner = snapshot.get("port_owner", 0)
-            exe_path = snapshot.get("exe_path") or ""
-        else:
-            processes = snapshot or []
-            port_owner = 0
-            exe_path = ""
-        return (
-            port_owner,
-            exe_path,
-            tuple(
-                (
-                    item.get("pid"),
-                    item.get("name", ""),
-                    tuple(item.get("ports") or ()),
-                    item.get("path") or "",
-                    bool(item.get("genuine")),
-                )
-                for item in processes
-            ),
-        )
+        return process_snapshot_signature(snapshot)
 
     def _student_processes_ready(self, purpose, snapshot):
         """拿到状态：轮询只在集合变化时重绘，动作前先核对再执行。"""

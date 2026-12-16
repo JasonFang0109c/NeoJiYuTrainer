@@ -1,50 +1,32 @@
 #include "stdafx.h"
 #include "nthlp.h"
-#include "StringHlp.h"
-#include "NeoJiYuTrainer.h"
 #include "Logger.h"
-#include <ShellAPI.h>
+
+#include <cstdlib>
 
 extern LoggerInternal* currentLogger;
 
-NtSuspendThreadFun NtSuspendThread;
-NtResumeThreadFun NtResumeThread;
-NtTerminateThreadFun NtTerminateThread;
-NtTerminateProcessFun NtTerminateProcess;
-NtOpenThreadFun NtOpenThread;
-NtSuspendProcessFun NtSuspendProcess;
-NtResumeProcessFun NtResumeProcess;
-NtOpenProcessFun NtOpenProcess;
+typedef NTSTATUS(NTAPI* NtCloseFun)(HANDLE);
 
-NtQueryInformationThreadFun NtQueryInformationThread;
+static NtTerminateProcessFun NtTerminateProcess;
+static NtOpenProcessFun NtOpenProcess;
+static NtQueryInformationProcessFun NtQueryInformationProcess;
+static NtCloseFun NtClose;
+
 NtQuerySystemInformationFun NtQuerySystemInformation;
-NtQueryInformationProcessFun NtQueryInformationProcess;
-NtCloseFun NtClose;
-
-HMODULE hNtdll = NULL;
-HICON HIconDef = NULL;
 
 void MLoadNt()
 {
-    hNtdll = GetModuleHandle(L"ntdll.dll");
-    if (hNtdll == NULL)
+    HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll");
+    if (hNtdll == nullptr)
     {
         if (currentLogger != nullptr)
             currentLogger->LogError(L"无法获取 ntdll.dll 模块句柄");
         return;
     }
-    NtSuspendThread = (NtSuspendThreadFun)GetProcAddress(hNtdll, "NtSuspendThread");
-    NtResumeThread = (NtResumeThreadFun)GetProcAddress(hNtdll, "NtResumeThread");
-    NtTerminateThread =
-        (NtTerminateThreadFun)GetProcAddress(hNtdll, "NtTerminateThread");
     NtTerminateProcess =
         (NtTerminateProcessFun)GetProcAddress(hNtdll, "NtTerminateProcess");
-    NtOpenThread = (NtOpenThreadFun)GetProcAddress(hNtdll, "NtOpenThread");
-    NtSuspendProcess = (NtSuspendProcessFun)GetProcAddress(hNtdll, "NtSuspendProcess");
-    NtResumeProcess = (NtResumeProcessFun)GetProcAddress(hNtdll, "NtResumeProcess");
     NtOpenProcess = (NtOpenProcessFun)GetProcAddress(hNtdll, "NtOpenProcess");
-    NtQueryInformationThread =
-        (NtQueryInformationThreadFun)GetProcAddress(hNtdll, "NtQueryInformationThread");
     NtQuerySystemInformation =
         (NtQuerySystemInformationFun)GetProcAddress(hNtdll, "NtQuerySystemInformation");
     NtQueryInformationProcess = (NtQueryInformationProcessFun)GetProcAddress(
@@ -52,61 +34,48 @@ void MLoadNt()
     NtClose = (NtCloseFun)GetProcAddress(hNtdll, "NtClose");
 }
 
-NTSTATUS MQueryProcessVariableSize(_In_ HANDLE ProcessHandle,
-                                   _In_ PROCESSINFOCLASS ProcessInformationClass,
-                                   _Out_ PVOID* Buffer)
+static NTSTATUS MQueryProcessVariableSize(_In_ HANDLE ProcessHandle,
+                                          _In_ PROCESSINFOCLASS ProcessInformationClass,
+                                          _Out_ PVOID* Buffer)
 {
-    NTSTATUS status;
-    PVOID buffer;
-    ULONG returnLength = 0;
-
+    if (Buffer == nullptr)
+        return STATUS_INVALID_PARAMETER;
+    *Buffer = nullptr;
     if (NtQueryInformationProcess == nullptr)
         return STATUS_UNSUCCESSFUL;
 
-    status = NtQueryInformationProcess(ProcessHandle, ProcessInformationClass, NULL, 0,
-                                       &returnLength);
-
+    ULONG returnLength = 0;
+    NTSTATUS status = NtQueryInformationProcess(ProcessHandle, ProcessInformationClass,
+                                                nullptr, 0, &returnLength);
     if (status != STATUS_BUFFER_OVERFLOW && status != STATUS_BUFFER_TOO_SMALL &&
         status != STATUS_INFO_LENGTH_MISMATCH)
         return status;
+    if (returnLength == 0)
+        return STATUS_UNSUCCESSFUL;
 
-    buffer = malloc(returnLength);
+    PVOID buffer = malloc(returnLength);
+    if (buffer == nullptr)
+        return STATUS_UNSUCCESSFUL;
+    ULONG length = returnLength;
     status = NtQueryInformationProcess(ProcessHandle, ProcessInformationClass, buffer,
-                                       returnLength, &returnLength);
-
+                                       length, &returnLength);
     if (NT_SUCCESS(status))
-    {
         *Buffer = buffer;
-    }
     else
-    {
         free(buffer);
-    }
-
     return status;
 }
-BOOL MGetProcessFullPathEx(HANDLE hProcess, LPWSTR outPath)
-{
-    TCHAR szImagePath[MAX_PATH];
-    if (!hProcess)
-        return FALSE;
-    if (!NT_SUCCESS(MGetProcessImageFileNameWin32(hProcess, szImagePath, MAX_PATH)))
-        return FALSE;
-    wcscpy_s(outPath, 260, szImagePath);
-    return TRUE;
-}
-NTSTATUS MGetProcessImageFileNameWin32(HANDLE ProcessHandle, LPWSTR FileNameBuffer,
-                                       ULONG FileNameBufferSize)
-{
-    NTSTATUS status;
-    PUNICODE_STRING fileName;
 
+static NTSTATUS MGetProcessImageFileNameWin32(HANDLE ProcessHandle,
+                                              LPWSTR FileNameBuffer,
+                                              ULONG FileNameBufferSize)
+{
     if (FileNameBuffer == nullptr || FileNameBufferSize == 0)
         return STATUS_INVALID_PARAMETER;
 
-    status = MQueryProcessVariableSize(ProcessHandle, ProcessImageFileNameWin32,
-                                       (PVOID*)&fileName);
-
+    PUNICODE_STRING fileName = nullptr;
+    NTSTATUS status = MQueryProcessVariableSize(
+        ProcessHandle, ProcessImageFileNameWin32, reinterpret_cast<PVOID*>(&fileName));
     if (!NT_SUCCESS(status))
         return status;
 
@@ -122,219 +91,72 @@ NTSTATUS MGetProcessImageFileNameWin32(HANDLE ProcessHandle, LPWSTR FileNameBuff
     FileNameBuffer[chars] = L'\0';
 
     free(fileName);
+    return STATUS_SUCCESS;
+}
 
-    return status;
-}
-NTSTATUS MSuspendProcessNt(DWORD dwPId, HANDLE handle)
+BOOL MGetProcessFullPathEx(HANDLE hProcess, LPWSTR outPath)
 {
-    if (NtSuspendProcess == nullptr)
-        return STATUS_UNSUCCESSFUL;
-    if (dwPId != 0 && dwPId != 4 && dwPId > 0)
-    {
-        HANDLE hProcess;
-        NTSTATUS rs = MOpenProcessNt(dwPId, &hProcess);
-        if (rs == STATUS_SUCCESS)
-        {
-            if (hProcess)
-            {
-                rs = NtSuspendProcess(hProcess);
-                NtClose(hProcess);
-                if (rs == STATUS_SUCCESS)
-                    return STATUS_SUCCESS;
-                else
-                {
-                    currentLogger->LogError(
-                        L"SuspendProcess failed (PID : %d) NTSTATUS : 0x%08X", dwPId,
-                        rs);
-                    return rs;
-                }
-            }
-        }
-        else
-            currentLogger->LogError(
-                L"SuspendProcess failed in OpenProcess : (PID : %d) NTSTATUS : 0x%08X",
-                dwPId, rs);
-        return rs;
-    }
-    else if (handle)
-    {
-        NTSTATUS rs = NtSuspendProcess(handle);
-        if (rs == 0)
-            return STATUS_SUCCESS;
-        else
-        {
-            currentLogger->LogError(L"SuspendProcess failed NTSTATUS : 0x%08X", rs);
-            return rs;
-        }
-    }
-    return STATUS_UNSUCCESSFUL;
+    if (hProcess == nullptr || outPath == nullptr)
+        return FALSE;
+    WCHAR szImagePath[MAX_PATH] = {};
+    if (!NT_SUCCESS(MGetProcessImageFileNameWin32(hProcess, szImagePath, MAX_PATH)))
+        return FALSE;
+    wcscpy_s(outPath, MAX_PATH, szImagePath);
+    return TRUE;
 }
-NTSTATUS MResumeProcessNt(DWORD dwPId, HANDLE handle)
-{
-    if (dwPId != 0 && dwPId != 4 && dwPId > 0)
-    {
-        HANDLE hProcess;
-        NTSTATUS rs = MOpenProcessNt(dwPId, &hProcess);
-        if (rs == STATUS_SUCCESS)
-        {
-            if (hProcess)
-            {
-                rs = NtResumeProcess(hProcess);
-                NtClose(hProcess);
-                if (rs == STATUS_SUCCESS)
-                    return STATUS_SUCCESS;
-                else
-                {
-                    currentLogger->LogError(
-                        L"RusemeProcess failed (PID : %d) NTSTATUS : 0x%08X", dwPId,
-                        rs);
-                    return rs;
-                }
-            }
-        }
-        else
-            currentLogger->LogError(
-                L"RusemeProcess failed in OpenProcess : (PID : %d) NTSTATUS : 0x%08X",
-                dwPId, rs);
-        return rs;
-    }
-    else if (handle)
-    {
-        NTSTATUS rs = NtResumeProcess(handle);
-        if (rs == 0)
-            return STATUS_SUCCESS;
-        else
-        {
-            currentLogger->LogError(L"RusemeProcess failed NTSTATUS : 0x%08X", rs);
-            return rs;
-        }
-    }
-    return STATUS_UNSUCCESSFUL;
-}
-NTSTATUS MOpenProcessNt(DWORD dwId, PHANDLE pLandle)
-{
-    HANDLE hProcess;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    _CLIENT_ID ClientId;
 
-    if (NtOpenProcess == nullptr || pLandle == nullptr)
+NTSTATUS MOpenProcessNt(DWORD dwId, PHANDLE pHandle)
+{
+    if (pHandle == nullptr)
+        return STATUS_INVALID_PARAMETER;
+    *pHandle = nullptr;
+    if (NtOpenProcess == nullptr)
         return STATUS_UNSUCCESSFUL;
     if (dwId == 0 || dwId == 4)
         return STATUS_ACCESS_DENIED;
 
+    OBJECT_ATTRIBUTES ObjectAttributes = {};
     ObjectAttributes.Length = sizeof(OBJECT_ATTRIBUTES);
-    ObjectAttributes.RootDirectory = NULL;
-    ObjectAttributes.ObjectName = NULL;
-    ObjectAttributes.Attributes = NULL;
-    ObjectAttributes.SecurityDescriptor = NULL;
-    ObjectAttributes.SecurityQualityOfService = NULL;
+    CLIENT_ID ClientId = {};
+    ClientId.UniqueProcess = (HANDLE)(ULONG_PTR)dwId;
 
-    ClientId.UniqueThread = 0;
-    ClientId.UniqueProcess = (HANDLE)(long long)dwId;
-
-    NTSTATUS NtStatus =
+    HANDLE hProcess = nullptr;
+    NTSTATUS status =
         NtOpenProcess(&hProcess, PROCESS_ALL_ACCESS, &ObjectAttributes, &ClientId);
-
-    if (NtStatus == STATUS_SUCCESS)
-    {
-        *pLandle = hProcess;
-        return STATUS_SUCCESS;
-    }
-    else
-        return NtStatus;
+    if (!NT_SUCCESS(status))
+        return status;
+    *pHandle = hProcess;
+    return status;
 }
+
 NTSTATUS MTerminateProcessNt(DWORD dwId, HANDLE handle)
 {
     if (NtTerminateProcess == nullptr)
         return STATUS_UNSUCCESSFUL;
-    if (handle)
+    if (handle != nullptr)
     {
-        NTSTATUS rs = NtTerminateProcess(handle, 0);
-        if (rs == 0)
-            return STATUS_SUCCESS;
+        NTSTATUS status = NtTerminateProcess(handle, 0);
+        if (!NT_SUCCESS(status) && currentLogger != nullptr)
+            currentLogger->LogError(L"TerminateProcess failed NTSTATUS : 0x%08X",
+                                    status);
+        return status;
+    }
+    if (dwId == 0 || dwId == 4)
+        return STATUS_ACCESS_DENIED;
+    HANDLE hProcess = nullptr;
+    NTSTATUS status = MOpenProcessNt(dwId, &hProcess);
+    if (!NT_SUCCESS(status))
+        return status;
+    status = NtTerminateProcess(hProcess, 0);
+    if (hProcess != nullptr)
+    {
+        if (NtClose != nullptr)
+            NtClose(hProcess);
         else
-        {
-            currentLogger->LogError(L"TerminateProcess failed NTSTATUS : 0x%08X", rs);
-            return rs;
-        }
+            CloseHandle(hProcess);
     }
-    else
-    {
-        if (dwId != 0 && dwId != 4 && dwId > 0)
-        {
-            HANDLE hProcess;
-            NTSTATUS rs = MOpenProcessNt(dwId, &hProcess);
-            if (hProcess)
-            {
-                rs = NtTerminateProcess(hProcess, 0);
-                NtClose(hProcess);
-                if (rs == 0)
-                    return STATUS_SUCCESS;
-                else
-                {
-                    currentLogger->LogError(
-                        L"TerminateProcess failed : (PID : %d) NTSTATUS : 0x%08X", dwId,
-                        rs);
-                    return rs;
-                }
-            }
-            return rs;
-        }
-        else
-            return STATUS_ACCESS_DENIED;
-    }
-}
-NTSTATUS MOpenThreadNt(DWORD dwId, PHANDLE pLandle, DWORD dwPId)
-{
-    HANDLE hThread;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    CLIENT_ID ClientId;
-
-    ObjectAttributes.Length = sizeof(OBJECT_ATTRIBUTES);
-    ObjectAttributes.RootDirectory = NULL;
-    ObjectAttributes.ObjectName = NULL;
-    ObjectAttributes.Attributes = OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE;
-    ObjectAttributes.SecurityDescriptor = NULL;
-    ObjectAttributes.SecurityQualityOfService = NULL;
-
-    ClientId.UniqueThread = ((PVOID)(ULONG_PTR)dwId);
-    ClientId.UniqueProcess = ((PVOID)(ULONG_PTR)dwPId);
-
-    DWORD NtStatus =
-        NtOpenThread(&hThread, THREAD_ALL_ACCESS, &ObjectAttributes, &ClientId);
-
-    if (NtStatus == 0)
-    {
-        *pLandle = hThread;
-        return 0;
-    }
-    else
-    {
-        return 0;
-    }
-}
-NTSTATUS MTerminateThreadNt(DWORD dwTid, HANDLE handle, DWORD dwPid)
-{
-    if (handle)
-        return NtTerminateThread(handle, 0);
-    else if (dwTid)
-    {
-        HANDLE hThread = NULL;
-        NTSTATUS ntStatus = 0;
-        ntStatus = MOpenThreadNt(dwTid, &hThread, dwPid);
-        if (NT_SUCCESS(ntStatus))
-            return NtTerminateThread(handle, 0);
-        return ntStatus;
-    }
-    return 0;
-}
-NTSTATUS MResumeThreadNt(HANDLE handle)
-{
-    ULONG count = 0;
-    return NtResumeThread(handle, &count);
-}
-NTSTATUS MSuspendThreadNt(HANDLE handle)
-{
-    ULONG count = 0;
-    return NtSuspendThread(handle, &count);
+    if (!NT_SUCCESS(status) && currentLogger != nullptr)
+        currentLogger->LogError(
+            L"TerminateProcess failed : (PID : %d) NTSTATUS : 0x%08X", dwId, status);
+    return status;
 }

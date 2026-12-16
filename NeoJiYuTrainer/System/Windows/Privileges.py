@@ -9,8 +9,9 @@
 import ctypes
 import sys
 from ctypes import wintypes
+from functools import lru_cache
 
-__all__ = ["enable_startup_privileges"]
+__all__ = ["enable_startup_privileges", "is_admin"]
 
 TOKEN_ADJUST_PRIVILEGES = 0x0020
 TOKEN_QUERY = 0x0008
@@ -37,6 +38,17 @@ class _TokenPrivileges(ctypes.Structure):
         ("PrivilegeCount", wintypes.DWORD),
         ("Privileges", _LuidAndAttributes * 1),
     ]
+
+
+@lru_cache(maxsize=1)
+def is_admin():
+    """判断当前进程是否具备管理员权限，结果在同一次启动内缓存。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except AttributeError, OSError:
+        return False
 
 
 def _enable_one(advapi32, token, name):

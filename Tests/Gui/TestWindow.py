@@ -1,10 +1,12 @@
 """图形界面的离线测试：窗口装配、页面交互、日志与单实例行为。"""
 
+import base64
 import io
 import json
 import os
 import shutil
 import socket
+import struct
 import sys
 import time
 import unittest
@@ -3019,6 +3021,36 @@ class GuiTests(unittest.TestCase):
             settings_data.WINDOW_GEOMETRY_SETTINGS_KEY
         )
         self.assertIsNotNone(stored)
+        window = gui.MainWindow(
+            alias_store=gui.DeviceAliasStore(
+                settings=settings_service.portable_settings(self.data_dir)
+            ),
+            data_dir=self.data_dir,
+            enable_tray=False,
+        )
+        try:
+            self.assertEqual(window.size(), QSize(1000, 700))
+            self.assertEqual(window.pos(), QPoint(120, 90))
+        finally:
+            window._quit_requested = True
+            window.close()
+            window.deleteLater()
+
+    def test_window_geometry_restores_when_screen_width_differs(self):
+        self.window.resize(1000, 700)
+        self.window.move(120, 90)
+        self.window._quit_requested = True
+        self.window.close()
+        saved = settings_service.portable_settings(self.data_dir)
+        raw = saved.value(settings_data.WINDOW_GEOMETRY_SETTINGS_KEY)
+        data = bytearray(base64.b64decode(raw.encode("ascii"), validate=True))
+        screen = self.window.screen() or QApplication.primaryScreen()
+        data[46:50] = struct.pack(">i", max(1, screen.geometry().width() // 2))
+        saved.set_value(
+            settings_data.WINDOW_GEOMETRY_SETTINGS_KEY,
+            base64.b64encode(bytes(data)).decode("ascii"),
+        )
+        saved.sync()
         window = gui.MainWindow(
             alias_store=gui.DeviceAliasStore(
                 settings=settings_service.portable_settings(self.data_dir)

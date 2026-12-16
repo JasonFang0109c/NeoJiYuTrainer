@@ -35,6 +35,8 @@ class ClassroomServiceTests(OfflineCase):
     def setUp(self):
         self.data_dir = self.test_root / ("service-" + self._testMethodName)
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        classroom._invalid_targets.clear()
+        self.addCleanup(classroom._invalid_targets.clear)
 
     def test_inject_targets_include_enabled_helper_processes(self):
         with (
@@ -155,6 +157,42 @@ class ClassroomServiceTests(OfflineCase):
         )
         self.assertEqual(classroom.student_pid([_record(9, False)]), 9)
         self.assertEqual(classroom.student_pid([]), 0)
+
+    def test_invalid_target_blacklist_is_cleared_for_new_process_with_same_pid(self):
+        classroom._invalid_targets[17600] = 1
+        self.assertEqual(classroom.student_pid([_record(17600, True)]), 0)
+        row = _record(17600, True)
+        row["creation"] = 2
+        self.assertEqual(classroom.student_pid([row]), 17600)
+        self.assertNotIn(17600, classroom._invalid_targets)
+        classroom._invalid_targets[17600] = 0
+        self.assertEqual(classroom.student_pid([row]), 17600)
+        self.assertNotIn(17600, classroom._invalid_targets)
+        classroom._invalid_targets[17600] = 1
+        classroom._invalid_targets[17601] = 1
+        self.assertEqual(classroom.student_pid([]), 0)
+        self.assertFalse(classroom._invalid_targets)
+
+    def test_start_guard_records_creation_time_for_rejected_target(self):
+        class RejectingSession:
+            def __init__(self, pid, dll_path, inject_mode=None):
+                self.pid = pid
+
+            def start(self, flags, extend=0, main_exe=None, ini_path=None):
+                raise classroom.guard.InvalidGuardTarget("不是学生端")
+
+        with (
+            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(classroom, "_guard_dll", return_value="GuardX64.dll"),
+            patch.object(classroom.guard, "GuardSession", side_effect=RejectingSession),
+            patch.object(classroom.guard, "supported", return_value=True),
+            patch.object(
+                classroom.process, "process_creation_time", return_value=98765
+            ),
+            self.assertRaisesRegex(RuntimeError, "已拉黑"),
+        ):
+            classroom.start_guard(1, self.data_dir)
+        self.assertEqual(classroom._invalid_targets, {17600: 98765})
 
     def test_fake_full_returns_the_host_toggle_state(self):
         with (

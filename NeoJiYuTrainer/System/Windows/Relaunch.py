@@ -1,9 +1,9 @@
-"""按上游方式重新拉起主程序（对应 ``-r1`` / ``-r2`` / ``-r3`` 启动标志）。
+"""崩溃后按上游方式重新拉起主程序（``-r1`` 启动标志）。
 
-上游在主进程意外退出或与学生端失联后，会用 ``ShellExecute`` 再启动一份自己，
-并在命令行带上 ``-r1`` / ``-r2`` 让新进程知道“是怎么重新起来的”。这里主要
-供崩溃恢复的 ``-r1`` 使用：用 ``subprocess`` 做同一件事，冻结后直接再跑本
-EXE，源码运行时用 ``-m NeoJiYuTrainer`` 走统一入口。
+上游在主进程意外退出后会用 ``ShellExecute`` 再启动一份自己并带 ``-r1``；
+本模块用 ``subprocess`` 做同一件事，冻结后直接再跑本 EXE，源码运行时用
+``-m NeoJiYuTrainer`` 走统一入口。``-r2``（失联）与 ``-r3``（重启）由注入端
+通过 ``ShellExecute`` 启动，不经过这里；对应常量仅保留与启动参数表一致的名称。
 """
 
 import contextlib
@@ -65,7 +65,7 @@ def schedule_relaunch(notice=None, directory=None):
     """启动一份新的主程序，调用方随后应当退出自己。
 
     Args:
-        notice: 启动提示标志，例如 :data:`NOTICE_LOST`。
+        notice: 启动提示标志，通常是 :data:`NOTICE_CRASH`。
         directory: 新进程的工作目录；None 表示源码运行时用仓库根目录。
 
     Returns:

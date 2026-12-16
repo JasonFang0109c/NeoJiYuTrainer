@@ -30,3 +30,65 @@ bool NetUtils::GetMacByIP(LPCWSTR ipAddr, ULONG srcIp, unsigned char* mac)
     // 某些 Windows 版本在目标不可达时仍回 6 字节全零 MAC，不能当成在线。
     return !all_zero;
 }
+
+bool NetUtils::SendAll(SOCKET sock, const char* data, int length)
+{
+    if (sock == INVALID_SOCKET || length < 0 || (data == nullptr && length > 0))
+        return false;
+    if (length == 0)
+        return true;
+    int sent = 0;
+    while (sent < length)
+    {
+        const int result = send(sock, data + sent, length - sent, 0);
+        if (result <= 0)
+            return false;
+        sent += result;
+    }
+    return true;
+}
+
+SOCKET NetUtils::CreateTcpListener(const char* bindHost, unsigned short port,
+                                   int* outPort)
+{
+    if (outPort == nullptr)
+        return INVALID_SOCKET;
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
+        return INVALID_SOCKET;
+    SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (listener == INVALID_SOCKET)
+    {
+        WSACleanup();
+        return INVALID_SOCKET;
+    }
+    int reuse = 1;
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse, sizeof(reuse));
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    if (bindHost == nullptr)
+        address.sin_addr.s_addr = INADDR_ANY;
+    else if (InetPtonA(AF_INET, bindHost, &address.sin_addr) != 1)
+    {
+        closesocket(listener);
+        WSACleanup();
+        return INVALID_SOCKET;
+    }
+    if (bind(listener, (sockaddr*)&address, sizeof(address)) == SOCKET_ERROR ||
+        listen(listener, 8) == SOCKET_ERROR)
+    {
+        closesocket(listener);
+        WSACleanup();
+        return INVALID_SOCKET;
+    }
+    int addressLength = sizeof(address);
+    if (getsockname(listener, (sockaddr*)&address, &addressLength) == SOCKET_ERROR)
+    {
+        closesocket(listener);
+        WSACleanup();
+        return INVALID_SOCKET;
+    }
+    *outPort = ntohs(address.sin_port);
+    return listener;
+}

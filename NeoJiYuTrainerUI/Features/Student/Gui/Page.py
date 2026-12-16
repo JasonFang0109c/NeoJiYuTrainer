@@ -6,7 +6,10 @@ from PySide6.QtWidgets import QHBoxLayout, QTableWidgetItem
 from qfluentwidgets import BodyLabel, CaptionLabel, PushButton, setFont
 from qfluentwidgets import FluentIcon as FIF
 
-from NeoJiYuTrainer.Features.Student.Data import STUDENT_PORT
+from NeoJiYuTrainer.Features.Student.Data import (
+    STUDENT_PORT,
+    process_snapshot_signature,
+)
 from NeoJiYuTrainerUI.Gui.Theme import tone_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import SectionCard, page_heading, tool_button
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page, table_widget
@@ -128,10 +131,6 @@ class StudentProcessPage(Page):
         """本机是否有学生端在运行，决定按钮当前表示启动还是结束。"""
         return bool(self.processes)
 
-    def has_port_owner(self):
-        """是否有学生端正占着 4705。"""
-        return bool(self.port_owner)
-
     # ---- 状态刷新 ---------------------------------------------------------
 
     def _update_toggle(self, busy=None):
@@ -206,19 +205,12 @@ class StudentProcessPage(Page):
         self.port_owner = int(port_owner or 0)
         # 轮询每 2 秒来一次，数据没变时不要整表重建；重建会丢掉滚动位置
         # 并触发一次全表重绘。
-        signature = (
-            tuple(
-                (
-                    int(item.get("pid", 0)),
-                    str(item.get("name", "")),
-                    tuple(item.get("ports") or ()),
-                    str(item.get("path") or ""),
-                    bool(item.get("genuine")),
-                )
-                for item in self.processes
-            ),
-            self.port_owner,
-            self.exe_path,
+        signature = process_snapshot_signature(
+            {
+                "processes": self.processes,
+                "port_owner": self.port_owner,
+                "exe_path": self.exe_path,
+            }
         )
         if getattr(self, "_process_signature", None) == signature:
             return

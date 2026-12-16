@@ -73,6 +73,22 @@ class BlueScreenTests(OfflineCase):
             server.close()
         self.assertTrue(server.closed)
 
+    def test_script_server_marks_empty_body_served(self):
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        from NeoJiYuTrainer.Shared.HttpServer import ScriptHttpServer
+
+        server = ScriptHttpServer("127.0.0.1", "", "/empty.ps1")
+        server.start()
+        try:
+            with urllib.request.urlopen(
+                server.url_for("127.0.0.1"), timeout=5
+            ) as response:
+                self.assertEqual(response.read(), b"")
+            self.assertTrue(server.wait(5))
+        finally:
+            server.close()
+
     def test_wait_times_out_without_a_fetch(self):
         self.network_guard.stop()
         self.addCleanup(self.network_guard.start)

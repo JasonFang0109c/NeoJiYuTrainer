@@ -4,6 +4,8 @@
 // 原生线程，避免 GUI 每 120ms 轮询时经过 Python socket 对象。
 #include "JiYuNetApi.h"
 
+#include "NetUtils.h"
+
 #include <ws2tcpip.h>
 
 #include <cstring>
@@ -23,22 +25,35 @@ namespace
         volatile LONG stop = 0;
         CRITICAL_SECTION lock;
         SOCKET client = INVALID_SOCKET;
-        std::string incoming;
+        // 固定容量环形缓冲：容量是上限的两倍，积压超过两倍上限时只移动
+        // 头指针丢弃旧数据，不再对约 1MB 字符串做整体平移。
+        std::vector<char> incoming;
+        size_t incomingHead = 0;
+        size_t incomingSize = 0;
         std::string address;
         int port = 0;
     };
 
-    bool SendAll(SOCKET sock, const char* data, int length)
+    void AppendIncoming(ShellServer* server, const char* buffer, size_t read)
     {
-        int sent = 0;
-        while (sent < length)
+        const size_t capacity = server->incoming.size();
+        if (capacity == 0 || read == 0)
+            return;
+        if (server->incomingSize + read > kIncomingLimit * 2)
         {
-            const int result = send(sock, data + sent, length - sent, 0);
-            if (result <= 0)
-                return false;
-            sent += result;
+            const size_t drop = server->incomingSize + read - kIncomingLimit;
+            if (drop > 0)
+            {
+                server->incomingHead = (server->incomingHead + drop) % capacity;
+                server->incomingSize -= drop;
+            }
         }
-        return true;
+        const size_t tail = (server->incomingHead + server->incomingSize) % capacity;
+        const size_t first = read < capacity - tail ? read : capacity - tail;
+        memcpy(server->incoming.data() + tail, buffer, first);
+        if (read > first)
+            memcpy(server->incoming.data(), buffer + first, read - first);
+        server->incomingSize += read;
     }
 
     struct ReaderArgument
@@ -61,14 +76,7 @@ namespace
             {
                 EnterCriticalSection(&server->lock);
                 if (server->client == client)
-                {
-                    server->incoming.append(buffer, (size_t)read);
-                    // 超过上限一倍时才裁回上限，避免高速输出时每次 recv
-                    // 都平移约 1MB 内存。
-                    if (server->incoming.size() > kIncomingLimit * 2)
-                        server->incoming.erase(0, server->incoming.size() -
-                                                      kIncomingLimit);
-                }
+                    AppendIncoming(server, buffer, (size_t)read);
                 LeaveCriticalSection(&server->lock);
                 continue;
             }
@@ -179,47 +187,18 @@ void* __stdcall JiyuShellServerStart(const char* bindHost, unsigned short port,
 {
     if (outPort == nullptr)
         return nullptr;
-    WSADATA wsa;
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
-        return nullptr;
     auto server = new ShellServer();
+    server->incoming.resize(kIncomingLimit * 2);
     InitializeCriticalSection(&server->lock);
-    server->listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    int listenPort = 0;
+    server->listener = NetUtils::CreateTcpListener(bindHost, port, &listenPort);
     if (server->listener == INVALID_SOCKET)
     {
         DeleteCriticalSection(&server->lock);
         delete server;
-        WSACleanup();
         return nullptr;
     }
-    int reuse = 1;
-    setsockopt(server->listener, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse,
-               sizeof(reuse));
-    sockaddr_in address = {};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(port);
-    if (bindHost == nullptr)
-        address.sin_addr.s_addr = INADDR_ANY;
-    else if (InetPtonA(AF_INET, bindHost, &address.sin_addr) != 1)
-    {
-        closesocket(server->listener);
-        DeleteCriticalSection(&server->lock);
-        delete server;
-        WSACleanup();
-        return nullptr;
-    }
-    if (bind(server->listener, (sockaddr*)&address, sizeof(address)) == SOCKET_ERROR ||
-        listen(server->listener, 8) == SOCKET_ERROR)
-    {
-        closesocket(server->listener);
-        DeleteCriticalSection(&server->lock);
-        delete server;
-        WSACleanup();
-        return nullptr;
-    }
-    int addressLength = sizeof(address);
-    getsockname(server->listener, (sockaddr*)&address, &addressLength);
-    server->port = ntohs(address.sin_port);
+    server->port = listenPort;
     server->acceptThread = CreateThread(nullptr, 0, AcceptThread, server, 0, nullptr);
     if (server->acceptThread == nullptr)
     {
@@ -250,6 +229,12 @@ int __stdcall JiyuShellServerAddress(void* handle, char* buffer, int capacity)
     if (server == nullptr || buffer == nullptr || capacity <= 0)
         return 0;
     EnterCriticalSection(&server->lock);
+    if (server->client == INVALID_SOCKET)
+    {
+        buffer[0] = '\0';
+        LeaveCriticalSection(&server->lock);
+        return 0;
+    }
     const int length = (int)server->address.size();
     const int copied = length < capacity - 1 ? length : capacity - 1;
     if (copied > 0)
@@ -265,12 +250,19 @@ int __stdcall JiyuShellServerPoll(void* handle, char* buffer, int capacity)
     if (server == nullptr || buffer == nullptr || capacity <= 0)
         return 0;
     EnterCriticalSection(&server->lock);
-    const int length = (int)server->incoming.size();
+    const size_t ringCapacity = server->incoming.size();
+    const int length = (int)server->incomingSize;
     const int copied = length < capacity ? length : capacity;
-    if (copied > 0)
+    if (copied > 0 && ringCapacity > 0)
     {
-        memcpy(buffer, server->incoming.data(), (size_t)copied);
-        server->incoming.erase(0, (size_t)copied);
+        const size_t first = (size_t)copied < ringCapacity - server->incomingHead
+                                 ? (size_t)copied
+                                 : ringCapacity - server->incomingHead;
+        memcpy(buffer, server->incoming.data() + server->incomingHead, first);
+        if ((size_t)copied > first)
+            memcpy(buffer + first, server->incoming.data(), (size_t)copied - first);
+        server->incomingHead = (server->incomingHead + (size_t)copied) % ringCapacity;
+        server->incomingSize -= (size_t)copied;
     }
     LeaveCriticalSection(&server->lock);
     return copied;
@@ -286,7 +278,8 @@ int __stdcall JiyuShellServerSend(void* handle, const char* text, int length)
     LeaveCriticalSection(&server->lock);
     // 发送可能被慢客户端阻塞到超时，不能一直占着锁：轮询与状态查询
     // 还要用同一把锁。连接被替换时这里会得到错误，按发送失败处理。
-    const bool sent = client != INVALID_SOCKET && SendAll(client, text, length);
+    const bool sent =
+        client != INVALID_SOCKET && NetUtils::SendAll(client, text, length);
     return sent ? 1 : 0;
 }
 

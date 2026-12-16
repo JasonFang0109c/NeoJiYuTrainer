@@ -71,10 +71,7 @@ class ClassroomPane(Page):
     def __init__(self, name, parent=None):
         super().__init__(name, parent)
         self.password = ""
-        self.guard_flags = 0
         self.guard_enabled = False
-        self.busy = False
-        self.injected = False
         self._suspend_options = False
 
         # 卡片较多，整页滚动；滚动条贴住窗口右缘并与页面顶部贯通。
@@ -204,7 +201,8 @@ class ClassroomGuardPage(ClassroomPane):
         self.startup_hook_switch = SwitchButton(card)
         self.startup_hook_switch.setToolTip(
             "对应上游的替换桩：把 GuardX86.dll 安装为极域目录下的 LibTDAjust.dll，"
-            "学生端下次启动时自动带防护。需要先结束学生端；关闭开关会恢复原组件。"
+            "学生端下次启动时自动带防护。通常可直接启用，若旧桩正被学生端加载而"
+            "无法替换，请先结束学生端再试；关闭开关会恢复原组件。"
         )
         self.startup_hook_switch.checkedChanged.connect(
             lambda checked: self._emit_option(STARTUP_HOOK_SETTINGS_KEY, bool(checked))
@@ -268,7 +266,6 @@ class ClassroomGuardPage(ClassroomPane):
             detail: 钩子安装与策略来源的一句话摘要，为空时不显示。
         """
         self.guard_enabled = bool(enabled)
-        self.guard_flags = int(flags)
         if enabled:
             count = sum(1 for flag, _ in self._guard_switches if flags & flag)
             text = "已启用 %d 项" % count

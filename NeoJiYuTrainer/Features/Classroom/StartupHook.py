@@ -204,13 +204,12 @@ def install(data_dir=None, student_exe=None, check_running=True):
     Args:
         data_dir: 数据目录，用于读写高级配置与侧车里的 INI 路径。
         student_exe: 直接指定学生端 EXE，测试与手工指定时使用。
-        check_running: 为真时拒绝在极域运行期间替换文件（文件被占用）。
+        check_running: 为真时在替换文件遇到占用后给出“先结束学生端”提示。
+            极域原组件在运行时可以先改名备份再写入新桩，通常无需先结束。
 
     Returns:
         dict: ``ok`` 是否成功、``message`` 给界面显示的说明。
     """
-    if check_running and _running_students():
-        return {"ok": False, "message": "请先结束极域学生端，再启用启动时自动加载"}
     exe = _student_executable(data_dir, student_exe)
     if exe is None or not exe.is_file():
         return {"ok": False, "message": "没有找到学生端程序，先启动或指定学生端路径"}
@@ -239,6 +238,11 @@ def install(data_dir=None, student_exe=None, check_running=True):
             try:
                 stub.rename(backup)
             except OSError as error:
+                if check_running and _running_students():
+                    return {
+                        "ok": False,
+                        "message": "请先结束极域学生端，再启用启动时自动加载",
+                    }
                 return {"ok": False, "message": "备份原组件失败：%s" % error}
     temp = directory / (STUB_NAME + ".new")
     try:
@@ -251,6 +255,11 @@ def install(data_dir=None, student_exe=None, check_running=True):
         with suppress(OSError):
             temp.unlink()
         _restore_original(backup, stub)
+        if check_running and _running_students():
+            return {
+                "ok": False,
+                "message": "请先结束极域学生端，再启用启动时自动加载",
+            }
         return {"ok": False, "message": "写入极域目录失败：%s" % error}
     if _sha256(stub) != state["source_hash"]:
         # 校验失败：恢复原组件，避免极域下次启动加载到损坏文件。
@@ -304,6 +313,11 @@ def restore(data_dir=None, student_exe=None):
             stub.unlink()
             removed_stub = True
         except OSError as error:
+            if _running_students():
+                return {
+                    "ok": False,
+                    "message": "请先结束极域学生端，再关闭启动时自动加载：%s" % error,
+                }
             return {"ok": False, "message": "删除桩文件失败：%s" % error}
     if backup.exists():
         try:

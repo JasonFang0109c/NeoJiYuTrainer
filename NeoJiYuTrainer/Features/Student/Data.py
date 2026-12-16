@@ -2,11 +2,6 @@
 
 import sys
 
-# 提权助手进程的入口参数，由 ``NeoJiYuTrainer/__main__.py`` 转发给学生端服务。
-STUDENT_HELPER_ARGUMENT = "--student-helper"
-
-STUDENT_RESULT_ARGUMENT = "--student-result"
-
 # 映像名里带这个片段的都算学生端；极域各版本分别叫 StudentMain.exe 与
 # StudentMain64.exe，按片段匹配比写死两个名字更稳。
 STUDENT_NAME_MARKER = "student"
@@ -103,19 +98,34 @@ def normalize_executable_path(value):
     return text
 
 
-def registry_paths():
-    """拼出精确键与通配键的 PowerShell 路径参数，避免源码里写反斜杠转义。
+def process_snapshot_signature(snapshot):
+    """把学生端状态快照归成可比较的签名，用于跳过无变化的重绘。
+
+    Args:
+        snapshot: ``student_status`` 返回的字典，或仅含进程记录的列表。
 
     Returns:
-        dict[str, list[str]]: ``exact`` 与 ``wildcard`` 两组注册表路径。
+        tuple: 规范化后的端口占用者、程序路径与进程字段签名。
     """
-    sep = chr(92)
-    base = ["SOFTWARE", "Microsoft", "Windows", "CurrentVersion", "Uninstall"]
-    exact = [*base, STUDENT_UNINSTALL_KEY]
-    wow = ["SOFTWARE", "WOW6432Node", *base[1:], STUDENT_UNINSTALL_KEY]
-    wildcard = [*base, "*"]
-    wildcard_wow = ["SOFTWARE", "WOW6432Node", *base[1:], "*"]
-    return {
-        "exact": ["HKLM:" + sep.join(exact), "HKLM:" + sep.join(wow)],
-        "wildcard": ["HKLM:" + sep.join(wildcard), "HKLM:" + sep.join(wildcard_wow)],
-    }
+    if isinstance(snapshot, dict):
+        processes = snapshot.get("processes") or []
+        port_owner = snapshot.get("port_owner", 0)
+        exe_path = snapshot.get("exe_path") or ""
+    else:
+        processes = snapshot or []
+        port_owner = 0
+        exe_path = ""
+    return (
+        int(port_owner or 0),
+        str(exe_path or ""),
+        tuple(
+            (
+                int(item.get("pid") or 0),
+                str(item.get("name") or ""),
+                tuple(int(port) for port in (item.get("ports") or ())),
+                str(item.get("path") or ""),
+                bool(item.get("genuine")),
+            )
+            for item in processes
+        ),
+    )

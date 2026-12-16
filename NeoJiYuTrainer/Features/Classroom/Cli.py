@@ -232,8 +232,12 @@ def _guard_command(arguments, data_dir):
                     "sessions": len(sessions),
                 }
             )
-        else:
+        elif arguments.boom:
             print("已爆破注入端" if boomed else "注入端未响应")
+        else:
+            print(
+                "已强制停止注入端" if boomed else "[-] 注入端未确认爆破，已尝试卸载钩子"
+            )
         return 0 if boomed else 1
     if arguments.start:
         result = classroom.start_guard(flags, data_dir)

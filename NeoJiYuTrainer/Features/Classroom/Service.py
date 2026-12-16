@@ -6,6 +6,7 @@
 """
 
 import sys
+import threading
 from contextlib import suppress
 
 from NeoJiYuTrainer.Features.Classroom import Native, StartupHook
@@ -219,19 +220,43 @@ def sync_repair_interval(data_dir=None):
     return Native.set_interval(milliseconds)
 
 
-# 记住后不再作为学生端目标，对应上游 hkb:wtf 的 PID 拉黑。
-_invalid_targets = set()
+# 记住后不再作为学生端目标，对应上游 hkb:wtf 的拉黑；值为进程创建时间，
+# 用来识别 PID 被新进程复用的情况。界面探针与后台动作会并发访问，需加锁。
+_invalid_targets = {}
+_invalid_lock = threading.Lock()
+
+
+def _creation_time(row):
+    """读取进程记录里的创建时间，缺失时返回 0。"""
+    return int(row.get("creation") or 0)
 
 
 def student_pid(processes=None):
     """返回学生端进程号；优先采用同目录带 ``LibTDMaster.dll`` 的真身。"""
     rows = find_student_processes() if processes is None else processes
-    # 已经退出的 PID 不再保留在拉黑表里，避免 PID 复用后误跳过新的学生端。
-    _invalid_targets.intersection_update(int(row.get("pid", 0)) for row in rows)
+    # 已经退出的 PID 不再保留；同一 PID 被新进程复用时也解除拉黑，避免
+    # 新启动的学生端被旧目标的拉黑记录误跳过。
+    current = {}
+    for row in rows:
+        pid = int(row.get("pid", 0))
+        current.setdefault(pid, []).append(_creation_time(row))
+    with _invalid_lock:
+        for pid in list(_invalid_targets):
+            if pid not in current:
+                _invalid_targets.pop(pid, None)
+                continue
+            recorded = _invalid_targets[pid]
+            # 记录为 0 表示拉黑时没读到创建时间；新进程创建时间已知时
+            # 也解除，避免 PID 复用后永久跳过真正的新学生端。
+            if current[pid] and all(
+                creation and creation != recorded for creation in current[pid]
+            ):
+                _invalid_targets.pop(pid, None)
+        blocked = set(_invalid_targets)
     rows = [
         row
         for row in rows
-        if int(row.get("pid", 0)) not in _invalid_targets and is_operable_student(row)
+        if int(row.get("pid", 0)) not in blocked and is_operable_student(row)
     ]
     if not rows:
         return 0
@@ -408,7 +433,11 @@ def start_guard(flags, data_dir=None):
     try:
         session.start(masked, extend, main_exe=sys.executable, ini_path=ini_path)
     except guard.InvalidGuardTarget as error:
-        _invalid_targets.add(pid)
+        creation = None
+        with suppress(OSError, RuntimeError):
+            creation = process.process_creation_time(pid)
+        with _invalid_lock:
+            _invalid_targets[pid] = int(creation or 0)
         raise RuntimeError(
             "进程 %d 不是极域主程序（StudentMain.exe/StudentMain64.exe），"
             "或同目录缺少 LibTDMaster.dll，已拉黑" % pid

@@ -80,7 +80,6 @@ class ShellPage(Page):
 
         command_row = QHBoxLayout()
         command_row.setSpacing(8)
-        self.command_row = command_row
         self.command_input = QLineEdit(self.terminal_card)
         self.command_input.setPlaceholderText("连接建立后在这里输入命令，回车发送")
         self.command_input.returnPressed.connect(self.send_line)
@@ -111,10 +110,6 @@ class ShellPage(Page):
         if len(hosts) != 1:
             return "", "反弹终端一次只能连接一个目标地址"
         return hosts[0], ""
-
-    def target_host(self):
-        """返回当前共享目标的解析结果，没填时为空字符串。"""
-        return self._single_target()[0]
 
     def udp_port(self):
         """返回共享状态里的学生端 UDP 端口。"""

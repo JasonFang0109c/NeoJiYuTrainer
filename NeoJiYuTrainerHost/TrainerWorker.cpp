@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "TrainerWorker.h"
+#include <Shlwapi.h>
 #include <tlhelp32.h>
 #include "NeoJiYuTrainer.h"
 #include "AppPublic.h"
@@ -103,10 +104,15 @@ void TrainerWorkerInternal::InitSettings()
         _AutoInjectPending = true;
     }
     // 与上游 InitSettings 一致：间隔只在 1–10 秒之间有效，默认 3.1 秒；
-    // 0 表示用户关闭了自动修复，必须原样保留，由 Python 的 SetInterval
-    // 负责停掉运行中的扫描定时器。
+    // 0 表示用户关闭了自动修复，必须原样保留并停掉扫描定时器。
     if (setCkInterval != 0 && (setCkInterval < 1000 || setCkInterval > 10000))
         setCkInterval = 3000;
+    if (_Running && hWndMain != nullptr)
+    {
+        KillTimer(hWndMain, TIMER_CK);
+        if (setCkInterval > 0)
+            SetTimer(hWndMain, TIMER_CK, (UINT)setCkInterval, TimerProc);
+    }
 
     RefreshHostPolicy();
     if (_StudentMainControlled || _VirusInstalled)
@@ -220,8 +226,8 @@ void TrainerWorkerInternal::HandleMessageFromVirus(LPCWSTR buf)
                 ManualTop(true);
             else if (arr[1] == L"wtf")
             {
-                // 插入了错误的目标，现在重置状态。消息来自任意窗口，
-                // 字段不足或 PID 非法时直接忽略，避免越界读 arr[2]。
+                // 插入了错误的目标，现在重置状态。消息来源已在宿主窗口
+                // 按令牌与注入端窗口校验过，字段不足或 PID 非法时忽略。
                 if (arr.size() < 3)
                 {
                     currentLogger->LogWarn2(L"hkb:wtf 消息缺少 PID，已忽略");
@@ -487,6 +493,8 @@ void TrainerWorkerInternal::AttachInjectedStudent(DWORD pid)
 {
     if (pid <= 4)
         return;
+    if (!EnsureGuardAuthChannel(pid) && currentLogger != nullptr)
+        currentLogger->LogWarn(L"打开防护消息认证通道失败，将按令牌校验回报");
     _StudentMainPid = pid;
     _StudentMainControlled = true;
     _VirusInstalled = true;
@@ -1429,14 +1437,17 @@ static DWORD_PTR FindRemoteModuleBase(DWORD pid, LPCWSTR moduleName)
 
 static HWND FindGuardWindowForProcess(DWORD pid)
 {
-    HWND window = FindWindowW(nullptr, L"NeoJiYuTrainer Guard Window");
-    if (window == nullptr)
+    HWND window = FindWindowW(L"JiyuGuardStatusWindow", L"NeoJiYuTrainer Guard Window");
+    while (window != nullptr)
     {
-        return nullptr;
+        DWORD owner = 0;
+        GetWindowThreadProcessId(window, &owner);
+        if (owner == pid)
+            return window;
+        window = FindWindowExW(nullptr, window, L"JiyuGuardStatusWindow",
+                               L"NeoJiYuTrainer Guard Window");
     }
-    DWORD owner = 0;
-    GetWindowThreadProcessId(window, &owner);
-    return owner == pid ? window : nullptr;
+    return nullptr;
 }
 
 // DLL 安装成功时创建 Local\JiyuGuardStatus_<pid>，卸载末尾关闭。模块可能
@@ -2028,10 +2039,12 @@ BOOL CALLBACK TrainerWorkerInternal::EnumWindowsProc(HWND hWnd, LPARAM lParam)
     TrainerWorkerInternal* self = (TrainerWorkerInternal*)lParam;
     if (IsWindowVisible(hWnd) && self->ChecIsJIYuWindow(hWnd, NULL, NULL))
     {
+        WCHAR className[64] = {};
+        if (GetClassNameW(hWnd, className, 64) > 0 &&
+            wcscmp(className, L"JiyuGuardStatusWindow") == 0)
+            return TRUE;
         WCHAR text[50];
         GetWindowText(hWnd, text, 50);
-        if (StrEqual(text, L"NeoJiYuTrainer Guard Window"))
-            return TRUE;
 
         RECT rc;
         GetWindowRect(hWnd, &rc);
