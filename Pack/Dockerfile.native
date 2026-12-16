@@ -69,7 +69,7 @@ RUN $msvc = Get-ChildItem 'C:\BuildTools\VC\Tools\MSVC' -Directory | Select-Obje
     if (-not (Test-Path 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x86\signtool.exe')) { throw '缺少 signtool.exe' }; `
     Write-Host ('构建环境自检通过：MSVC ' + $msvc.Name + '，WDK ' + $env:WDK_VERSION)
 
-# Rust 工具链：供 NeoJiYuTrainerNet 构建 Native 网络库；固定路径与版本，宿主机不需要 Rust。
+# Rust 工具链：供 NeoJiYuTrainerNet 构建、排版与静态检查；固定路径与版本，宿主机不需要 Rust。
 RUN $installer = 'C:\rustup-init.exe'; `
     Invoke-WebRequest -UseBasicParsing 'https://win.rustup.rs/x86_64' -OutFile $installer; `
     $env:RUSTUP_HOME = 'C:\Rust\rustup'; `
@@ -80,9 +80,16 @@ RUN $installer = 'C:\rustup-init.exe'; `
     if ($LASTEXITCODE -ne 0) { throw ('Rust x86 目标安装失败：' + $LASTEXITCODE) }; `
     & 'C:\Rust\cargo\bin\rustup.exe' target add x86_64-pc-windows-msvc; `
     if ($LASTEXITCODE -ne 0) { throw ('Rust x64 目标安装失败：' + $LASTEXITCODE) }; `
+    & 'C:\Rust\cargo\bin\rustup.exe' component add rustfmt clippy; `
+    if ($LASTEXITCODE -ne 0) { throw ('Rust 排版/检查组件安装失败：' + $LASTEXITCODE) }; `
     Remove-Item $installer -Force -ErrorAction SilentlyContinue; `
     if (-not (Test-Path 'C:\Rust\cargo\bin\cargo.exe')) { throw '缺少 Rust Cargo' }; `
     & 'C:\Rust\cargo\bin\rustc.exe' --version; `
+    if ($LASTEXITCODE -ne 0) { throw 'rustc 不可用' }; `
+    & 'C:\Rust\cargo\bin\rustfmt.exe' --version; `
+    if ($LASTEXITCODE -ne 0) { throw 'rustfmt 不可用' }; `
+    & 'C:\Rust\cargo\bin\cargo.exe' clippy --version; `
+    if ($LASTEXITCODE -ne 0) { throw 'clippy 不可用' }; `
     & 'C:\Rust\cargo\bin\rustup.exe' target list --installed
 ENV RUSTUP_HOME="C:\Rust\rustup"
 ENV CARGO_HOME="C:\Rust\cargo"

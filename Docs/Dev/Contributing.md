@@ -71,7 +71,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean
 
 ## 代码风格
 
-Python 排版交给 `ruff format`，静态检查交给 `ruff check`；C/C++ 排版交给容器内的 `clang-format`，配置在根目录 `.clang-format`。注释与 Docstring 手写，**每写完一处代码就格式化一次**，不要攒到提交前统一处理。行宽、目标版本、Docstring、注释写法、C/C++ 排版与界面视觉规范等完整规则见[代码风格规范](Style.md)；提交前用 `ruff format --check .`、`ruff check .` 与 `clang-format --dry-run --Werror` 确认没有待格式化或待修复内容，纯排版改动按 `style` 类型单独提交，不与功能改动混在一起。
+Python 排版交给 `ruff format`，静态检查交给 `ruff check`；C/C++ 排版交给容器内的 `clang-format`，配置在根目录 `.clang-format`；Rust 排版交给容器内的 `rustfmt`，静态检查交给 `clippy`，配置在 `NeoJiYuTrainerNet/rustfmt.toml` 与 `Cargo.toml` 的 `[lints]`。注释与 Docstring 手写，**每写完一处代码就格式化一次**，不要攒到提交前统一处理。行宽、目标版本、Docstring、注释写法、C/C++ 与 Rust 排版及界面视觉规范等完整规则见[代码风格规范](Style.md)；提交前用 `ruff format --check .`、`ruff check .`、`clang-format --dry-run --Werror` 以及容器内的 `cargo fmt --all -- --check`、`cargo clippy --locked --release --target x86_64-pc-windows-msvc -- -D warnings` 确认没有待格式化、待修复或缺失的安全说明，纯排版改动按 `style` 类型单独提交，不与功能改动混在一起。
 
 ## 验证
 
@@ -88,6 +88,7 @@ Python 排版交给 `ruff format`，静态检查交给 `ruff check`；C/C++ 排�
 | 改 `Pack/`、`Scripts/`、依赖清单、构建配置 | 实际执行一次[构建](Build.md#构建-exe)，并用构建出的 EXE 冒烟 | 全量测试（除非同时改了 `NeoJiYuTrainer/`、`NeoJiYuTrainerUI/` 或原生项目） |
 | 改 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/` 或 `NeoJiYuTrainerDriver/` 的逻辑 | 在 `jiyu-native` 容器内按对应 `Build.ps1` 重建并同步 `Resources/Native/`，再构建 EXE 并冒烟 | 全量测试（除非同时改了 Python 或界面） |
 | 只改 C/C++ 排版或 Doxygen 注释，不改逻辑 | 在 `jiyu-native` 容器内对改动文件跑 `clang-format --dry-run --Werror`；纯排版不要求重建产物 | 全量测试、截图 |
+| 只改 Rust 排版或文档注释，不改逻辑 | 在 `jiyu-native` 容器内对 `NeoJiYuTrainerNet` 跑 `cargo fmt --all -- --check` 与 `cargo clippy --locked --release --target x86_64-pc-windows-msvc -- -D warnings`；纯排版不要求重建产物 | 全量测试、截图 |
 | 同时涉及多类 | 取并集，但每一项只做一次 | — |
 
 ```powershell

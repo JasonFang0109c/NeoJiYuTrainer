@@ -39,7 +39,7 @@ Docker 装好后执行 `docker compose up -d` 启动编译容器，准备方式�
 
 | 文件 | 作用 |
 | --- | --- |
-| `Pack/Dockerfile.native` | 编译器镜像 `jiyu/native-build:ltsc2022`：基于 `servercore:ltsc2022`，装 VS Build Tools（MSVC 14.44 与 Windows 11 SDK 10.0.26100）、固定版本的 `clang-format` 18.1.8（PyPI wheel，只用于排版）、WDK 10.0.26100（NuGet 包解压到 `C:\wdk`）以及固定版本 Rust 工具链（`1.100.1`，位于 `C:\Rust`，带 x64/x86 MSVC 目标） |
+| `Pack/Dockerfile.native` | 编译器镜像 `jiyu/native-build:ltsc2022`：基于 `servercore:ltsc2022`，装 VS Build Tools（MSVC 14.44 与 Windows 11 SDK 10.0.26100）、固定版本的 `clang-format` 18.1.8（PyPI wheel，只用于排版）、WDK 10.0.26100（NuGet 包解压到 `C:\wdk`）以及固定版本 Rust 工具链（`1.100.1`，位于 `C:\Rust`，带 x64/x86 MSVC 目标与 `rustfmt`、`clippy` 组件） |
 | `compose.yaml` | 固定容器名 `jiyu-native`、Hyper-V 隔离、6 GB 内存与 4 核，把仓库根挂到 `C:\src` |
 | `.dockerignore` | 只放行 `Pack/Dockerfile.native`，避免把 `.venv/`、`Output/`、`Build/` 传给 Docker |
 
@@ -58,7 +58,7 @@ docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Dockerfile
 docker compose up -d
 ```
 
-确认工具都在，五条都输出 `True` 或版本号才可用：
+确认工具都在，七条都输出 `True` 或版本号才可用：
 
 ```powershell
 docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat'"
@@ -66,6 +66,8 @@ docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\wdk\c\Incl
 docker exec jiyu-native powershell -NoProfile -Command "Test-Path 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x86\signtool.exe'"
 docker exec jiyu-native clang-format --version
 docker exec jiyu-native powershell -NoProfile -Command "& 'C:\Rust\cargo\bin\rustc.exe' --version"
+docker exec jiyu-native powershell -NoProfile -Command "& 'C:\Rust\cargo\bin\rustfmt.exe' --version"
+docker exec jiyu-native powershell -NoProfile -Command "& 'C:\Rust\cargo\bin\cargo.exe' clippy --version"
 ```
 
 `clang-format` 用于 C/C++ 排版，配置与使用规则见[代码风格规范](Style.md#cc-原生代码)。它单独装在一层里，只改排版工具时重建镜像不会重装整个 VS Build Tools；版本固定为 `18.1.8`，避免不同机器上的换行结果不一致，实际版本以 `clang-format --version` 为准。
@@ -122,6 +124,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 - 源码在 `NeoJiYuTrainerNet/`（Rust crate，对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`src/win.rs` 封装 Winsock、IP Helper 与错误文本；`src/udp.rs` 负责 UDP 批量发送、逐目标送达判定与 ARP 并发扫描；`src/http.rs` 负责蓝屏/提权/反弹终端的脚本服务和文件传送的原生文件服务；`src/shell.rs` 负责反弹终端 TCP 会话与收发缓冲；`src/lib.rs` 只做 C ABI 导出。模块职责见[项目结构](Structure.md)。
 - 导出接口：`JiyuNetVersion`、`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP`，以及 `JiyuScriptServer*`（脚本托管）、`JiyuFileServer*`（文件托管）与 `JiyuShellServer*`（反弹终端 TCP 会话）三组。`SendTracked` 在 Rust 内完成“多目标 × 多报文 × 轮次”的发送、ICMP 端口不可达收集、ICMP 回显与 ARP 缓存检查；扫描按每 2 个地址一组、最多 128 线程并发 `SendARP`。x86 的 `__stdcall` 导出名带 `_Name@N` 修饰，`Native.py` 会先按无修饰名查找，再回退到修饰名。
 - 重新编译：容器起来后执行 `NeoJiYuTrainerNet/Build.ps1`，`Build.bat` 设置 `C:\Rust` 工具链后分别执行 `cargo build --locked --release --target x86_64-pc-windows-msvc` 与 `i686-pc-windows-msvc`（静态 CRT，默认 `panic = unwind` 并在 FFI 内吞掉互斥锁毒化），产物落在 `Build/Native/Net/` 并自动同步到 `NeoJiYuTrainer/Resources/Native/`。Rust 工具链版本固定为 `1.100.1`，`Cargo.lock` 随源码提交，不依赖宿主机安装 Rust。
+- 排版与静态检查：镜像安装 `rustfmt` 与 `clippy` 组件；`rustfmt.toml` 固定 88 列、4 空格与 LF，`Cargo.toml` 的 `[lints]` 拒绝通配符导入、缺失 `# Safety` 文档与无 `// SAFETY:` 说明的 `unsafe` 块。改动 Rust 源码后先格式化并跑一次 `clippy`，规则见[代码风格规范](Style.md#rust-原生代码)。
 - 缺少 `NeoJiYuTrainerNetX64.dll`/`NeoJiYuTrainerNetX86.dll` 时，局域网扫描与文本消息发送会提示缺少原生网络库，不会静默降级；改动原生网络代码后必须同步产物。
 
 ### 原生主程序层
