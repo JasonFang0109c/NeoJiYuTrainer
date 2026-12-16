@@ -2,17 +2,20 @@
 
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr;
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::win::{
-    self, close_socket, create_udp_socket, format_wsa_error, get_mac_by_ip, icmp_close,
-    icmp_echo_with_handle, icmp_open, is_canceled, is_port_unreachable, last_wsa_error,
-    parse_ipv4_a, parse_ipv4_w, read_arp_cache, recv_byte, select_read, send_bytes, send_to,
-    set_detail, set_send_buffer, set_socket_timeout, sleep_ms, tick_count64, WsaSession, FdSet,
-    SockAddrIn, AF_INET, INVALID_SOCKET, SOCKET_ERROR, SO_SNDTIMEO,
+    self, AF_INET, FdSet, INVALID_SOCKET, SO_SNDTIMEO, SOCKET_ERROR, SockAddrIn,
+    WsaSession, close_socket, create_udp_socket, format_wsa_error, get_mac_by_ip,
+    icmp_close, icmp_echo_with_handle, icmp_open, is_canceled, is_port_unreachable,
+    last_wsa_error, parse_ipv4_a, parse_ipv4_w, read_arp_cache, recv_byte, select_read,
+    send_bytes, send_to, set_detail, set_send_buffer, set_socket_timeout, sleep_ms,
+    tick_count64,
 };
-use crate::{JiyuNetDelivery, JiyuNetHost, JiyuNetPayload, JiyuNetProgress, JiyuNetRoundProgress};
+use crate::{
+    JiyuNetDelivery, JiyuNetHost, JiyuNetPayload, JiyuNetProgress, JiyuNetRoundProgress,
+};
 
 const ICMP_WAIT_MS: u64 = 200;
 const ECHO_TIMEOUT_MS: u32 = 400;
@@ -128,7 +131,9 @@ pub unsafe fn send_batch(
                     }
                 }
             }
-            if interval_ms > 0 && round + 1 < loops && wait_with_cancel(interval_ms, cancel_addr)
+            if interval_ms > 0
+                && round + 1 < loops
+                && wait_with_cancel(interval_ms, cancel_addr)
             {
                 return sent;
             }
@@ -158,13 +163,12 @@ unsafe fn ping_chunk(indices: &[usize], hosts_addr: usize, cancel_addr: usize) {
         // SAFETY: 各线程只访问自己的索引。
         let host = unsafe { &mut *(hosts_addr as *mut TrackedHost).add(index) };
         // SAFETY: handle 有效，host.dest.sin_addr 为网络序 IPv4。
-        let ok = unsafe { icmp_echo_with_handle(handle, host.dest.sin_addr, ECHO_TIMEOUT_MS) };
+        let ok = unsafe {
+            icmp_echo_with_handle(handle, host.dest.sin_addr, ECHO_TIMEOUT_MS)
+        };
         if !ok {
             host.state = DELIVERY_NO_RESPONSE;
-            set_detail(
-                &mut host.detail,
-                b"host may be offline or blocks ICMP echo",
-            );
+            set_detail(&mut host.detail, b"host may be offline or blocks ICMP echo");
         }
     }
     // SAFETY: 成对关闭句柄。
@@ -173,7 +177,11 @@ unsafe fn ping_chunk(indices: &[usize], hosts_addr: usize, cancel_addr: usize) {
     }
 }
 
-unsafe fn ping_pending(hosts: &mut [TrackedHost], pending: &[usize], cancel_addr: usize) {
+unsafe fn ping_pending(
+    hosts: &mut [TrackedHost],
+    pending: &[usize],
+    cancel_addr: usize,
+) {
     if pending.is_empty() || is_canceled(cancel_addr) {
         return;
     }
@@ -208,7 +216,9 @@ unsafe fn ping_pending(hosts: &mut [TrackedHost], pending: &[usize], cancel_addr
                 Err(_) => {
                     for &index in indices {
                         // SAFETY: 主线程访问同一互不重叠索引集合。
-                        let host = unsafe { &mut *(hosts_addr as *mut TrackedHost).add(index) };
+                        let host = unsafe {
+                            &mut *(hosts_addr as *mut TrackedHost).add(index)
+                        };
                         host.state = DELIVERY_NO_RESPONSE;
                         set_detail(&mut host.detail, b"cannot start ICMP probe thread");
                     }
@@ -250,7 +260,8 @@ pub unsafe fn send_tracked(
         return -1;
     };
 
-    let mut state: Vec<TrackedHost> = (0..host_count).map(|_| TrackedHost::new()).collect();
+    let mut state: Vec<TrackedHost> =
+        (0..host_count).map(|_| TrackedHost::new()).collect();
     for index in 0..host_count {
         // SAFETY: out 至少有 capacity >= host_count 个元素。
         unsafe {
@@ -358,7 +369,8 @@ pub unsafe fn send_tracked(
 
     let mut pending: Vec<usize> = (0..host_count)
         .filter(|&index| {
-            state[index].sock != INVALID_SOCKET && state[index].state == DELIVERY_DELIVERED
+            state[index].sock != INVALID_SOCKET
+                && state[index].state == DELIVERY_DELIVERED
         })
         .collect();
     if !canceled && !pending.is_empty() {
@@ -388,7 +400,8 @@ pub unsafe fn send_tracked(
                 }
                 let end = (start + SELECT_BATCH).min(pending.len());
                 let batch = &pending[start..end];
-                let sockets: Vec<usize> = batch.iter().map(|&index| state[index].sock).collect();
+                let sockets: Vec<usize> =
+                    batch.iter().map(|&index| state[index].sock).collect();
                 let wait_ms = deadline.saturating_sub(batch_now).min(50);
                 // SAFETY: sockets 不超过 60 个。
                 let (ready, set): (c_int, FdSet) =
@@ -428,7 +441,8 @@ pub unsafe fn send_tracked(
 
     let silent: Vec<usize> = (0..host_count)
         .filter(|&index| {
-            state[index].sock != INVALID_SOCKET && state[index].state == DELIVERY_DELIVERED
+            state[index].sock != INVALID_SOCKET
+                && state[index].state == DELIVERY_DELIVERED
         })
         .collect();
     if !canceled {

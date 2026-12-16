@@ -260,7 +260,9 @@ pub unsafe fn parse_ipv4_a(host: *const c_char) -> Option<u32> {
     wide.push(0);
     let mut addr = 0u32;
     // SAFETY: wide 是 NUL 结尾宽字符串。
-    let ok = unsafe { InetPtonW(AF_INET, wide.as_ptr(), &mut addr as *mut u32 as *mut c_void) };
+    let ok = unsafe {
+        InetPtonW(AF_INET, wide.as_ptr(), &mut addr as *mut u32 as *mut c_void)
+    };
     (ok == 1).then_some(addr)
 }
 
@@ -389,10 +391,7 @@ pub unsafe fn create_tcp_listener(
     Some((listener, u16::from_be(actual.sin_port)))
 }
 
-pub unsafe fn select_read(
-    sockets: &[Socket],
-    timeout_ms: i32,
-) -> (c_int, FdSet) {
+pub unsafe fn select_read(sockets: &[Socket], timeout_ms: i32) -> (c_int, FdSet) {
     let mut set = FdSet::new();
     for &socket in sockets {
         set.add(socket);
@@ -402,15 +401,8 @@ pub unsafe fn select_read(
         tv_usec: timeout_ms.saturating_mul(1000),
     };
     // SAFETY: set 与 timeout 在调用期间有效。
-    let ready = unsafe {
-        select(
-            0,
-            &mut set,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            &timeout,
-        )
-    };
+    let ready =
+        unsafe { select(0, &mut set, ptr::null_mut(), ptr::null_mut(), &timeout) };
     (ready, set)
 }
 
@@ -494,7 +486,8 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
     }
     let mut address = 0u32;
     // SAFETY: ip 是宽字符 IPv4 字符串。
-    let parsed = unsafe { InetPtonW(AF_INET, ip, &mut address as *mut u32 as *mut c_void) };
+    let parsed =
+        unsafe { InetPtonW(AF_INET, ip, &mut address as *mut u32 as *mut c_void) };
     if parsed != 1 {
         return false;
     }
@@ -531,13 +524,8 @@ pub fn read_arp_cache() -> std::collections::HashSet<u32> {
     }
     let mut buffer = vec![0u8; size as usize];
     // SAFETY: buffer 长度为系统返回的大小。
-    let result = unsafe {
-        GetIpNetTable(
-            buffer.as_mut_ptr() as *mut c_void,
-            &mut size,
-            1,
-        )
-    };
+    let result =
+        unsafe { GetIpNetTable(buffer.as_mut_ptr() as *mut c_void, &mut size, 1) };
     if result != 0 {
         return addresses;
     }
@@ -607,7 +595,11 @@ pub unsafe fn icmp_close(handle: isize) {
 }
 
 /// 用已打开的 Icmp 句柄发送一次回显并检查回复状态。
-pub unsafe fn icmp_echo_with_handle(handle: isize, address: u32, timeout_ms: u32) -> bool {
+pub unsafe fn icmp_echo_with_handle(
+    handle: isize,
+    address: u32,
+    timeout_ms: u32,
+) -> bool {
     let payload = b"NeoJiYuTrainer";
     let mut reply = [0u8; 512];
     // SAFETY: payload 与 reply 在调用期间有效，handle 由调用方保证有效。
@@ -746,11 +738,15 @@ pub unsafe fn clone_arc<T>(pointer: *const T) -> std::sync::Arc<T> {
 }
 
 /// 等待线程结束，超时返回 false；线程继续保持运行不阻塞调用方。
-pub fn join_timeout(mut handle: Option<std::thread::JoinHandle<()>>, timeout_ms: u64) -> bool {
+pub fn join_timeout(
+    mut handle: Option<std::thread::JoinHandle<()>>,
+    timeout_ms: u64,
+) -> bool {
     let Some(thread) = handle.take() else {
         return true;
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
     while !thread.is_finished() {
         if std::time::Instant::now() >= deadline {
             // 不等待的线程句柄直接分离，线程持有的 Arc 仍保证状态存活。

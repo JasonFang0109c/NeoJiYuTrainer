@@ -10,12 +10,13 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use crate::win::{
-    accept_client, clone_arc, close_socket, copy_c_string_bytes, copy_wide_string,
-    create_tcp_listener, format_peer_address, join_timeout, recv_into, select_read, send_all_bytes, set_socket_timeout, shutdown_socket, WsaSession, SockAddrIn, INVALID_SOCKET,
-    SO_RCVTIMEO, SO_SNDTIMEO,
-};
 use crate::JiyuFileServerStatus;
+use crate::win::{
+    INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SockAddrIn, WsaSession, accept_client,
+    clone_arc, close_socket, copy_c_string_bytes, copy_wide_string,
+    create_tcp_listener, format_peer_address, join_timeout, recv_into, select_read,
+    send_all_bytes, set_socket_timeout, shutdown_socket,
+};
 
 const READ_BUFFER_SIZE: usize = 2048;
 const FILE_CHUNK_SIZE: usize = 256 * 1024;
@@ -205,7 +206,8 @@ fn script_client_thread(server: Arc<ScriptServer>, client: usize, client_ip: Str
     read_request(client, &mut request);
     let parsed = parse_request(&request);
     let is_get = parsed.is_some_and(|(method, _)| method == b"GET");
-    let path_ok = parsed.is_some_and(|(_, path)| script_path_matches(&server.path, path));
+    let path_ok =
+        parsed.is_some_and(|(_, path)| script_path_matches(&server.path, path));
     if is_get && path_ok {
         if serve_script(&server, client) {
             let mut clients = server
@@ -273,7 +275,9 @@ fn script_serve_thread(server: Arc<ScriptServer>) {
                     .sockets
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
-                if let Some(position) = sockets.iter().position(|&socket| socket == client) {
+                if let Some(position) =
+                    sockets.iter().position(|&socket| socket == client)
+                {
                     sockets.remove(position);
                 }
             }
@@ -296,12 +300,16 @@ pub unsafe fn script_server_start_ex(
         return ptr::null_mut();
     };
     // SAFETY: 调用方已经启动 Winsock，bind_host 可为空或 NUL 结尾字符串。
-    let Some((listener, actual_port)) = (unsafe { create_tcp_listener(bind_host, port) }) else {
+    let Some((listener, actual_port)) =
+        (unsafe { create_tcp_listener(bind_host, port) })
+    else {
         return ptr::null_mut();
     };
     let body_bytes = if length > 0 {
         // SAFETY: 调用方保证 body 至少有 length 字节。
-        unsafe { std::slice::from_raw_parts(body as *const u8, length as usize).to_vec() }
+        unsafe {
+            std::slice::from_raw_parts(body as *const u8, length as usize).to_vec()
+        }
     } else {
         Vec::new()
     };
@@ -356,7 +364,9 @@ pub unsafe fn script_server_start(
     out_port: *mut c_int,
 ) -> *mut c_void {
     // SAFETY: 直接转发到带路径的入口，path 传空表示任意路径。
-    unsafe { script_server_start_ex(bind_host, port, body, length, ptr::null(), out_port) }
+    unsafe {
+        script_server_start_ex(bind_host, port, body, length, ptr::null(), out_port)
+    }
 }
 
 unsafe fn borrow_script<'a>(handle: *mut c_void) -> Option<&'a ScriptServer> {
@@ -398,7 +408,9 @@ pub unsafe fn script_server_set_body(
     }
     let bytes = if length > 0 {
         // SAFETY: body 至少有 length 字节。
-        unsafe { std::slice::from_raw_parts(body as *const u8, length as usize).to_vec() }
+        unsafe {
+            std::slice::from_raw_parts(body as *const u8, length as usize).to_vec()
+        }
     } else {
         Vec::new()
     };
@@ -575,7 +587,11 @@ pub unsafe fn file_server_create(
     count: c_int,
     out_port: *mut c_int,
 ) -> *mut c_void {
-    if token.is_null() || paths.is_null() || sizes.is_null() || count <= 0 || out_port.is_null()
+    if token.is_null()
+        || paths.is_null()
+        || sizes.is_null()
+        || count <= 0
+        || out_port.is_null()
     {
         return ptr::null_mut();
     }
@@ -583,7 +599,9 @@ pub unsafe fn file_server_create(
         return ptr::null_mut();
     };
     // SAFETY: bind_host 可为空或 NUL 结尾地址字符串。
-    let Some((listener, actual_port)) = (unsafe { create_tcp_listener(bind_host, port) }) else {
+    let Some((listener, actual_port)) =
+        (unsafe { create_tcp_listener(bind_host, port) })
+    else {
         return ptr::null_mut();
     };
     let count = count as usize;
@@ -648,7 +666,9 @@ pub unsafe fn file_server_set_script(
     }
     let bytes = if length > 0 {
         // SAFETY: body 至少有 length 字节。
-        unsafe { std::slice::from_raw_parts(body as *const u8, length as usize).to_vec() }
+        unsafe {
+            std::slice::from_raw_parts(body as *const u8, length as usize).to_vec()
+        }
     } else {
         Vec::new()
     };

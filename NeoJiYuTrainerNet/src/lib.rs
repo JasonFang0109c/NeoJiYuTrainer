@@ -10,7 +10,8 @@ mod win;
 use std::ffi::{c_char, c_int, c_void};
 
 pub type JiyuNetProgress = Option<unsafe extern "system" fn(c_int, c_int, *mut c_void)>;
-pub type JiyuNetRoundProgress = Option<unsafe extern "system" fn(c_int, c_int, *mut c_void)>;
+pub type JiyuNetRoundProgress =
+    Option<unsafe extern "system" fn(c_int, c_int, *mut c_void)>;
 
 #[repr(C)]
 pub struct JiyuNetHost {
@@ -149,7 +150,9 @@ pub unsafe extern "system" fn JiyuScriptServerStartEx(
     out_port: *mut c_int,
 ) -> *mut c_void {
     // SAFETY: 参数由调用方按 C ABI 提供。
-    unsafe { http::script_server_start_ex(bind_host, port, body, length, path, out_port) }
+    unsafe {
+        http::script_server_start_ex(bind_host, port, body, length, path, out_port)
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -159,7 +162,9 @@ pub unsafe extern "system" fn JiyuScriptServerServed(handle: *mut c_void) -> c_i
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuScriptServerServedCount(handle: *mut c_void) -> c_int {
+pub unsafe extern "system" fn JiyuScriptServerServedCount(
+    handle: *mut c_void,
+) -> c_int {
     // SAFETY: handle 来自本模块 Start/StartEx。
     unsafe { http::script_server_served_count(handle) }
 }

@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use crate::win::{
-    accept_client, close_socket, create_tcp_listener, format_peer_address, join_timeout,
-    last_wsa_error, recv_into, select_read, send_all_raw, set_socket_timeout, shutdown_socket,
-    WsaSession, SockAddrIn, INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, WSAETIMEDOUT,
-    WSAEWOULDBLOCK,
+    INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SockAddrIn, WSAETIMEDOUT, WSAEWOULDBLOCK,
+    WsaSession, accept_client, close_socket, create_tcp_listener, format_peer_address,
+    join_timeout, last_wsa_error, recv_into, select_read, send_all_raw,
+    set_socket_timeout, shutdown_socket,
 };
 
 const READ_SIZE: usize = 8192;
@@ -174,7 +174,9 @@ pub unsafe fn shell_server_start(
         return ptr::null_mut();
     };
     // SAFETY: bind_host 可为空或 NUL 结尾地址字符串。
-    let Some((listener, actual_port)) = (unsafe { create_tcp_listener(bind_host, port) }) else {
+    let Some((listener, actual_port)) =
+        (unsafe { create_tcp_listener(bind_host, port) })
+    else {
         return ptr::null_mut();
     };
     let server = Arc::new(ShellServer {
@@ -287,7 +289,8 @@ pub unsafe fn shell_server_poll(
     let copied = state.incoming.len().min(capacity as usize);
     if copied > 0 {
         // SAFETY: buffer 至少有 capacity 字节。
-        let output = unsafe { std::slice::from_raw_parts_mut(buffer as *mut u8, copied) };
+        let output =
+            unsafe { std::slice::from_raw_parts_mut(buffer as *mut u8, copied) };
         for (slot, value) in output.iter_mut().zip(state.incoming.drain(..copied)) {
             *slot = value;
         }
