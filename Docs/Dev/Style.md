@@ -9,7 +9,7 @@
 
 ---
 
-排版由 `ruff format` 自动完成，静态检查由 `ruff check` 把关，注释与 Docstring 由开发者按本文手写。**每写完一处代码就格式化一次**，不要攒到提交前统一处理。
+Python 用 Ruff 排版和检查，[C/C++](#cc-原生代码) 用 clang-format 排版，[Rust](#rust-原生代码) 用 rustfmt 排版、Clippy 检查。三种语言都用 4 个空格缩进，目标行宽为 88 列。注释和接口文档用中文手写。**每写完一处代码就格式化一次**，不要攒到提交前统一处理。
 
 ## 工具与配置
 
@@ -33,6 +33,7 @@ python -m pip install -r requirements-dev.txt
 | --- | --- | --- |
 | `.github/workflows/` 目录 | 全小写 | GitHub Actions 只认这个目录名;目录里的工作流文件名仍用大驼峰 |
 | `__init__.py`、`__main__.py` | 固定 | Python 包与入口的固定名字 |
+| Rust 项目 | `src/`、`lib.rs`、`Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`、`rustfmt.toml` 沿用工具约定，模块文件用 `snake_case` | 见 [Rust 原生代码](#rust-原生代码) |
 | `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`.gitignore`、`.gitattributes`、`.gitmessage`、`AGENTS.md`、`README.md`、`LICENSE` | 固定 | 工具与平台按名字识别 |
 | `NeoJiYuTrainerHooks/Mhook/`、`NeoJiYuTrainerHooks/DisasmLib/` 内部文件 | 原样 | 第三方裸源码,保持与本家一致,便于比对升级 |
 | 构建产物 | 由打包脚本决定 | `NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe` |
