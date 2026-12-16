@@ -45,7 +45,8 @@ static BOOLEAN JiyuGuardIsCriticalProcess(_In_ PEPROCESS Process)
 
 // 句柄优先：与上游一致，先把目标进程当普通进程结束。只请求
 // PROCESS_TERMINATE，避免无关的读/写权限被拒就把请求推入线程回退路径。
-// 对受保护进程，Ob 回调会剥掉该权限并返回 STATUS_ACCESS_DENIED。
+// 对受保护进程，Ob 回调只清除 DesiredAccess 的结束权限位并返回
+// OB_PREOP_SUCCESS，随后的 ZwTerminateProcess 会得到 STATUS_ACCESS_DENIED。
 static NTSTATUS JiyuGuardKillProcessByHandle(_In_ PEPROCESS Process,
                                              _In_ ULONG ExitCode)
 {
@@ -118,6 +119,30 @@ static NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode,
     return status;
 }
 
+static NTSTATUS JiyuGuardHandleSelfProtection(_In_ PVOID buffer,
+                                             _In_ ULONG inputLength,
+                                             _In_ BOOLEAN protect)
+{
+    ULONG process_id;
+    if (inputLength < sizeof(ULONG))
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    process_id = *(ULONG*)buffer;
+    if (process_id == 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    // 保护表只允许登记调用者自己：避免同设备上的其它进程替别人
+    // 加保护，也避免用 CLEAR/UNPROTECT 摘掉别人的保护。
+    if (process_id != HandleToULong(PsGetCurrentProcessId()))
+    {
+        return STATUS_ACCESS_DENIED;
+    }
+    return protect ? JiyuGuardProtectAdd(process_id)
+                   : JiyuGuardProtectRemove(process_id);
+}
+
 static NTSTATUS JiyuGuardDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp)
 {
     PIO_STACK_LOCATION stack;
@@ -147,48 +172,10 @@ static NTSTATUS JiyuGuardDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ PI
     switch (code)
     {
     case IOCTL_JIYU_GUARD_PROTECT:
-        if (input_length < sizeof(ULONG))
-        {
-            status = STATUS_BUFFER_TOO_SMALL;
-            break;
-        }
-        {
-            ULONG process_id = *(ULONG*)buffer;
-            if (process_id == 0)
-            {
-                status = STATUS_INVALID_PARAMETER;
-                break;
-            }
-            // 保护表只允许登记调用者自己：避免同设备上的其它进程替别人
-            // 加保护，也避免用 CLEAR/UNPROTECT 摘掉别人的保护。
-            if (process_id != HandleToULong(PsGetCurrentProcessId()))
-            {
-                status = STATUS_ACCESS_DENIED;
-                break;
-            }
-            status = JiyuGuardProtectAdd(process_id);
-        }
+        status = JiyuGuardHandleSelfProtection(buffer, input_length, TRUE);
         break;
     case IOCTL_JIYU_GUARD_UNPROTECT:
-        if (input_length < sizeof(ULONG))
-        {
-            status = STATUS_BUFFER_TOO_SMALL;
-            break;
-        }
-        {
-            ULONG process_id = *(ULONG*)buffer;
-            if (process_id == 0)
-            {
-                status = STATUS_INVALID_PARAMETER;
-                break;
-            }
-            if (process_id != HandleToULong(PsGetCurrentProcessId()))
-            {
-                status = STATUS_ACCESS_DENIED;
-                break;
-            }
-            status = JiyuGuardProtectRemove(process_id);
-        }
+        status = JiyuGuardHandleSelfProtection(buffer, input_length, FALSE);
         break;
     case IOCTL_JIYU_GUARD_KILL:
         if (input_length < sizeof(JIYU_GUARD_KILL_REQUEST))

@@ -1,10 +1,12 @@
 """图形界面的离线测试：窗口装配、页面交互、日志与单实例行为。"""
 
+import base64
 import io
 import json
 import os
 import shutil
 import socket
+import struct
 import sys
 import time
 import unittest
@@ -141,6 +143,12 @@ class GuiTests(unittest.TestCase):
         self.alias_store = gui.DeviceAliasStore(
             settings=settings_service.portable_settings(self.data_dir)
         )
+        # 自动看护会在窗口构造后枚举真实学生端；测试统一按“没有学生端”
+        # 处理，避免向本机正在运行的 StudentMain 注入防护或在退出流程中
+        # 走“杀死极域退出”分支误结束它。需要验证自动启用的用例自行覆盖。
+        student_pid = patch.object(gui, "student_pid", return_value=0)
+        student_pid.start()
+        self.addCleanup(student_pid.stop)
         self.window = gui.MainWindow(
             alias_store=self.alias_store, data_dir=self.data_dir, enable_tray=False
         )
@@ -685,8 +693,9 @@ class GuiTests(unittest.TestCase):
         self.application.processEvents()
         self.assertEqual(self.window.current_page(), "studentproc")
         self.assertTrue(self.window._studentproc_timer.isActive())
-        self.assertIsNotNone(
-            self.window._student_probe_thread or self.window.pages["studentproc"].loaded
+        self.assertTrue(
+            self.window._student_probe_thread is not None
+            or self.window.pages["studentproc"].loaded
         )
         self.window.show_page("remote")
         self.application.processEvents()
@@ -1779,6 +1788,9 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.device.footer.send_button.text(), "执行重启")
 
     def test_target_preview_is_local_parsing_only(self):
+        self.window.show()
+        self.window.show_page("device")
+        self.application.processEvents()
         with patch.object(
             system_net_targets, "get_ip", return_value=["模拟目标甲", "模拟目标乙"]
         ):
@@ -1937,18 +1949,28 @@ class GuiTests(unittest.TestCase):
         dialogs = []
 
         def click_dialog(button_name):
-            modal = QApplication.activeModalWidget()
-            dialog = modal or next(
-                (
-                    widget
-                    for widget in self.window.findChildren(QDialog)
-                    if widget.isVisible()
-                ),
-                None,
-            )
-            dialogs.append((dialog, modal is dialog))
-            if dialog is not None:
+            timer = QTimer(self.window)
+            timer.setInterval(20)
+
+            def attempt():
+                modal = QApplication.activeModalWidget()
+                dialog = modal or next(
+                    (
+                        widget
+                        for widget in self.window.findChildren(QDialog)
+                        if widget.isVisible()
+                    ),
+                    None,
+                )
+                if dialog is None:
+                    return
+                timer.stop()
+                timer.deleteLater()
+                dialogs.append((dialog, modal is dialog))
                 QTest.mouseClick(getattr(dialog, button_name), Qt.LeftButton)
+
+            timer.timeout.connect(attempt)
+            timer.start()
 
         self.window.show()
         self.window.activateWindow()
@@ -2999,6 +3021,36 @@ class GuiTests(unittest.TestCase):
             settings_data.WINDOW_GEOMETRY_SETTINGS_KEY
         )
         self.assertIsNotNone(stored)
+        window = gui.MainWindow(
+            alias_store=gui.DeviceAliasStore(
+                settings=settings_service.portable_settings(self.data_dir)
+            ),
+            data_dir=self.data_dir,
+            enable_tray=False,
+        )
+        try:
+            self.assertEqual(window.size(), QSize(1000, 700))
+            self.assertEqual(window.pos(), QPoint(120, 90))
+        finally:
+            window._quit_requested = True
+            window.close()
+            window.deleteLater()
+
+    def test_window_geometry_restores_when_screen_width_differs(self):
+        self.window.resize(1000, 700)
+        self.window.move(120, 90)
+        self.window._quit_requested = True
+        self.window.close()
+        saved = settings_service.portable_settings(self.data_dir)
+        raw = saved.value(settings_data.WINDOW_GEOMETRY_SETTINGS_KEY)
+        data = bytearray(base64.b64decode(raw.encode("ascii"), validate=True))
+        screen = self.window.screen() or QApplication.primaryScreen()
+        data[46:50] = struct.pack(">i", max(1, screen.geometry().width() // 2))
+        saved.set_value(
+            settings_data.WINDOW_GEOMETRY_SETTINGS_KEY,
+            base64.b64encode(bytes(data)).decode("ascii"),
+        )
+        saved.sync()
         window = gui.MainWindow(
             alias_store=gui.DeviceAliasStore(
                 settings=settings_service.portable_settings(self.data_dir)

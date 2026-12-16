@@ -2,6 +2,18 @@
 
 import sys
 
+from NeoJiYuTrainer.System.Windows import Guard as _guard
+
+# 注入方式常量、标签表与规范化函数统一取 Guard.py 的定义，避免两处漂移。
+INJECT_MODE_AUTO = _guard.INJECT_MODE_AUTO
+INJECT_MODE_REMOTE_THREAD = _guard.INJECT_MODE_REMOTE_THREAD
+INJECT_MODE_NT_CREATE_THREAD = _guard.INJECT_MODE_NT_CREATE_THREAD
+INJECT_MODE_QUEUE_APC = _guard.INJECT_MODE_QUEUE_APC
+INJECT_MODES = _guard.INJECT_MODES
+INJECT_MODE_LABELS = _guard.INJECT_MODE_LABELS
+DEFAULT_INJECT_MODE = _guard.DEFAULT_INJECT_MODE
+normalize_inject_mode = _guard.normalize_inject_mode
+
 SETTINGS_FILE_NAME = "NeoJiYuTrainer.ini"
 
 USAGE_NOTICE_ACCEPTED_SETTINGS_KEY = "gui/notice/accepted"
@@ -92,7 +104,7 @@ AUTO_GUARD_SETTINGS_KEY = "core/app/auto_guard"
 
 DEFAULT_AUTO_GUARD = True
 
-# 运行日志写入阈值；GUI 与命令行共用，默认 INFO。
+# 运行日志写入阈值设置键；默认值随构建变体由 Shared/Logs/Levels.py 决定。
 LOG_LEVEL_SETTINGS_KEY = "core/app/log_level"
 
 INJECT_MASTER_HELPER_SETTINGS_KEY = "core/app/inject_master_helper"
@@ -123,29 +135,7 @@ DEFAULT_KILL_MODE = KILL_MODE_NT
 
 INJECT_MODE_SETTINGS_KEY = "core/app/inject_mode"
 
-INJECT_MODE_AUTO = "Auto"
-
-INJECT_MODE_REMOTE_THREAD = "RemoteThread"
-
-INJECT_MODE_NT_CREATE_THREAD = "NtCreateThread"
-
-INJECT_MODE_QUEUE_APC = "QueueUserAPC"
-
-INJECT_MODES = (
-    INJECT_MODE_AUTO,
-    INJECT_MODE_REMOTE_THREAD,
-    INJECT_MODE_NT_CREATE_THREAD,
-    INJECT_MODE_QUEUE_APC,
-)
-
-INJECT_MODE_LABELS = {
-    INJECT_MODE_AUTO: "自动（32 位用同位数注入器，64 位用远程线程，推荐）",
-    INJECT_MODE_REMOTE_THREAD: "远程线程（CreateRemoteThread）",
-    INJECT_MODE_NT_CREATE_THREAD: "原生线程（NtCreateThreadEx，绕开 kernel32 钩子）",
-    INJECT_MODE_QUEUE_APC: "线程 APC（QueueUserAPC，不新建线程）",
-}
-
-DEFAULT_INJECT_MODE = INJECT_MODE_AUTO
+# 注入方式的常量、标签表与规范化函数统一来自 Guard.py，设置层直接复用。
 
 # 学生端启动时自动加载防护：把 GuardX86.dll 复制成极域目录里的
 # LibTDAjust.dll，学生端下次启动就会带着防护起来（对应上游的替换桩）。
@@ -220,22 +210,6 @@ def normalize_kill_mode(value):
         if text == mode or text.casefold() == KILL_MODE_LABELS[mode].casefold():
             return mode
     return DEFAULT_KILL_MODE
-
-
-def normalize_inject_mode(value):
-    """把设置值转换为受支持的注入方式。
-
-    Args:
-        value: 从 ``NeoJiYuTrainer.ini`` 读出的方式标识或显示名。
-
-    Returns:
-        str: ``INJECT_MODES`` 中的标识，无法识别时退回默认的自动。
-    """
-    text = str(value or "").strip()
-    for mode in INJECT_MODES:
-        if text == mode or text.casefold() == INJECT_MODE_LABELS[mode].casefold():
-            return mode
-    return DEFAULT_INJECT_MODE
 
 
 def normalize_theme_accent(value):

@@ -21,7 +21,7 @@ from NeoJiYuTrainer.Features.Logs.Data import (
 )
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
-from NeoJiYuTrainer.Shared.Logs.Rotation import rotate_if_needed
+from NeoJiYuTrainer.Shared.Logs.Rotation import backup_paths, rotate_if_needed
 
 
 class LogStore(QObject):
@@ -197,7 +197,7 @@ class LogStore(QObject):
                 handle.write(entry.as_text() + "\n")
                 handle.flush()
                 # 每 100 条检查一次大小，避免每条日志都 stat；超过上限后
-                # 关闭句柄改名为 .1，下一条记录自动写新文件。
+                # 关闭句柄按 Runtime-oldN.log 轮转，下一条记录自动写新文件。
                 self._lines_since_rotate += 1
                 if self._lines_since_rotate >= 100:
                     self._lines_since_rotate = 0
@@ -241,7 +241,7 @@ class LogStore(QObject):
             return
         self._close_file()
         counts = Counter(entry.as_text() for entry in removed)
-        for path in (self._log_path, Path(str(self._log_path) + ".1")):
+        for path in (self._log_path, *backup_paths(self._log_path)):
             if not path.is_file():
                 continue
             blocks = []
@@ -430,7 +430,8 @@ class LogStore(QObject):
             if persist:
                 self._rewrite_file()
                 if self._log_path is not None:
-                    with suppress(OSError):
-                        Path(str(self._log_path) + ".1").unlink(missing_ok=True)
+                    for backup in backup_paths(self._log_path):
+                        with suppress(OSError):
+                            backup.unlink(missing_ok=True)
             self._pending_notifications.append(("cleared", None))
         self._notify_changes()

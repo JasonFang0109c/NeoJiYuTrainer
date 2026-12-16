@@ -13,10 +13,6 @@ from NeoJiYuTrainer.Features.Send import Cli as send_cli
 from NeoJiYuTrainer.Features.Settings import Cli as settings_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
 from NeoJiYuTrainer.Features.Student import Cli as student_cli
-from NeoJiYuTrainer.Features.Student.Service import (
-    STUDENT_HELPER_ARGUMENT,
-    run_student_helper,
-)
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_cli_log_path
@@ -112,10 +108,8 @@ def run_from_cmd(arguments):
 
 
 def main(argv=None):
-    """解析参数并执行 CLI 或隐藏的学生端助手。"""
+    """解析参数并执行对应的命令行命令。"""
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if arguments[:1] == [STUDENT_HELPER_ARGUMENT]:
-        return run_student_helper(arguments[1:])
     parse_error = None
     try:
         # 由解析器识别所有层级的帮助与版本参数，避免把参数值误当成帮助。

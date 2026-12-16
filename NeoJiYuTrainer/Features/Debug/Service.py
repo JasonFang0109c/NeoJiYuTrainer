@@ -167,13 +167,20 @@ def _killst(_arguments, _context):
     except (OSError, RuntimeError, ValueError) as error:
         return _result(False, str(error))
     done = [item for item in results if item.get("success")]
-    if done:
+    failed = [item for item in results if not item.get("success")]
+    if results and not failed:
         return _result(
             True,
             "已结束 %d 个学生端进程：%s"
             % (len(done), "、".join(str(item.get("pid")) for item in done)),
         )
-    return _result(False, "没有成功结束学生端进程；详情见运行日志")
+    detail = "；".join(
+        "PID %s：%s" % (item.get("pid"), item.get("output") or "结束失败")
+        for item in failed
+    )
+    if done:
+        return _result(False, "只结束了部分学生端：%s" % (detail or "其余进程仍在运行"))
+    return _result(False, "没有成功结束学生端进程：%s" % (detail or "详情见运行日志"))
 
 
 def _rerunst(_arguments, _context):
@@ -263,10 +270,16 @@ def _boom_guard(_arguments, context):
 
 
 def _ckend(_arguments, context):
-    sessions, _attached, error = _guard_sessions(context)
+    sessions, attached, error = _guard_sessions(context)
     if not sessions:
         return _result(False, "没有可操作的注入端：%s" % (error or "未启用课堂防护"))
-    classroom.stop_guard(sessions)
+    try:
+        classroom.stop_guard(sessions)
+    finally:
+        if attached:
+            for session in sessions:
+                with suppress(Exception):
+                    session.detach()
     _finish_guard(context)
     return _result(True, "已卸载注入端，极域进程继续运行")
 
@@ -289,10 +302,16 @@ def _ukt(_arguments, context):
 
 
 def _uj(_arguments, context):
-    sessions, _attached, error = _guard_sessions(context)
+    sessions, attached, error = _guard_sessions(context)
     if not sessions:
         return _result(False, "没有可操作的注入端：%s" % (error or "未启用课堂防护"))
-    outcome = classroom.force_stop_guard(sessions)
+    try:
+        outcome = classroom.force_stop_guard(sessions)
+    finally:
+        if attached:
+            for session in sessions:
+                with suppress(Exception):
+                    session.detach()
     _finish_guard(context)
     return _result(
         True,

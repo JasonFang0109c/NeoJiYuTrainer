@@ -95,7 +95,6 @@ class DebugPage(Page):
         self.clear_button.clicked.connect(self.output.clear)
         row.addWidget(self.clear_button)
         card.body.addLayout(row)
-        self.console_card = card
         self.vbox.addWidget(card)
 
     def _build_quick_actions(self):

@@ -242,9 +242,10 @@ static NTSTATUS JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG Exi
     return g_JiyuGuardTerminateThread(Thread, (NTSTATUS)ExitCode, TRUE);
 }
 
-// 线程链没有导出接口，只能按线程 ID 探测。第一段覆盖常见范围；整段都没
-// 命中时再扫到 0x100000，避免繁忙机器上线程号整体超过 16 位时一个都杀不到。
-// 两段都找不到就按失败返回，由用户态复核，不做无限范围扫描。
+// 回退路径：按线程 ID 探测。仅在 ZwGetNextThread 线程链枚举不可用（旧系统或
+// 受保护目标）时使用。第一段覆盖常见范围；整段都没命中时再扫到 0x100000，
+// 避免繁忙机器上线程号整体超过 16 位时一个都杀不到。两段都找不到就按失败
+// 返回，由用户态复核，不做无限范围扫描。
 static ULONG JiyuGuardTerminateThreadRange(_In_ PEPROCESS Process, _In_ ULONG Start,
                                            _In_ ULONG End, _In_ ULONG ExitCode)
 {

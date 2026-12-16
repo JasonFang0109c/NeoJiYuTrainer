@@ -77,6 +77,7 @@ class AdvancedOptionsTests(unittest.TestCase):
         self.assertTrue(options["top_most"])
         self.assertEqual(options["kill_mode"], settings_data.KILL_MODE_KERNEL)
         self.assertEqual(options["inject_mode"], settings_data.INJECT_MODE_QUEUE_APC)
+        self.assertFalse(options["auto_guard"])
         self.assertTrue(options["startup_hook"])
 
     def test_unknown_kill_mode_falls_back_to_default(self):
@@ -92,6 +93,14 @@ class AdvancedOptionsTests(unittest.TestCase):
         store.sync()
         options = settings_service.advanced_options(self.data_dir)
         self.assertEqual(options["inject_mode"], settings_data.DEFAULT_INJECT_MODE)
+
+    def test_unknown_setting_key_is_rejected(self):
+        store = settings_service.portable_settings(self.data_dir)
+        with self.assertRaisesRegex(ValueError, "未知的设置键"):
+            store.set_value("core/app/unknown", True)
+        store.sync()
+        self.assertEqual(store.status(), 0)
+        self.assertFalse((self.data_dir / "NeoJiYuTrainer.ini").exists())
 
     def test_sync_preserves_keys_written_by_another_process(self):
         # 模拟 CLI 在本进程加载之后写入 ShowTrayIcon：GUI 只改 AutoGuard 时

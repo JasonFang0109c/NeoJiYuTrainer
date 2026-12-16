@@ -343,7 +343,8 @@ def _run_clear_data(arguments):
         print("将删除数据目录：%s" % resolved)
         print("设备备注、设置与运行日志都会丢失，此操作不能撤销；确认请加 --yes")
         return 1
-    # Windows 上已打开的日志句柄会阻止删除，先关掉命令行日志；之后不再写日志。
+    # Windows 上已打开的日志句柄会阻止删除，先关掉命令行日志；删除成功后
+    # 连路径也清掉，避免命令行收尾日志把 Data/Log 重新建出来。
     with suppress(OSError):
         cli_log.LOG.close()
     Crash.close()
@@ -354,6 +355,7 @@ def _run_clear_data(arguments):
     except OSError as error:
         print("[-] 清除数据失败：%s" % error)
         return 1
+    cli_log.configure(None)
     print("已清除数据目录：%s" % resolved)
     if keeps_driver:
         print("已安装的内核驱动副本保留在：%s" % driver_copy.parent)
@@ -456,9 +458,13 @@ def run_command(arguments):
         store = portable_settings()
         advanced = advanced_options()
         advanced.pop("top_most", None)
+        classroom_values = classroom.load_options()
+        # startup_hook 属于 core/app，高级配置里已经输出，不能在课堂助手
+        # 段重复打印一个不存在的 core/classroom/startup_hook。
+        classroom_values.pop("startup_hook", None)
         values = {
             "advanced": advanced,
-            "classroom": classroom.load_options(),
+            "classroom": classroom_values,
             "log_level": FORCED_LEVEL
             or store.value(LOG_LEVEL_SETTINGS_KEY, str(DEFAULT_LOG_LEVEL)),
             "gui": {

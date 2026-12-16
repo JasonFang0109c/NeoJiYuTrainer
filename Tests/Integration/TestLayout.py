@@ -42,8 +42,10 @@ class ModuleLayoutTests(unittest.TestCase):
             "PySide6",
             "qfluentwidgets",
         )
-        for layer in ("packets", "system", "shared"):
-            for path in (CORE / layer).rglob("*.py"):
+        for layer in ("Packets", "System", "Shared"):
+            layer_root = CORE / layer
+            self.assertTrue(layer_root.is_dir(), layer)
+            for path in layer_root.rglob("*.py"):
                 imports = imported_names(path)
                 with self.subTest(path=path.relative_to(ROOT)):
                     self.assertFalse(
@@ -51,7 +53,7 @@ class ModuleLayoutTests(unittest.TestCase):
                     )
 
     def test_core_keeps_qt_out_of_everything_but_start(self):
-        # 只有 NeoJiYuTrainerHost/start/ 这层装配入口能拉起 Qt 与界面项目,
+        # 只有 NeoJiYuTrainer/Start/ 这层装配入口能拉起 Qt 与界面项目,
         # 业务、报文、系统适配与公共基础都必须能在没有 Qt 的环境里导入。
         offenders = {}
         for path in CORE.rglob("*.py"):

@@ -553,8 +553,8 @@ class SettingsPage(Page):
         with QSignalBlocker(self.close_behavior_switch):
             self.close_behavior_switch.setChecked(behavior == "tray")
 
-    def set_tray_available(self, available):
-        """系统托盘不可用时禁用关闭行为开关并说明原因。"""
+    def set_tray_available(self, available, tray_supported=None):
+        """系统托盘不可用时禁用关闭行为与托盘图标开关，并说明原因。"""
         if not available:
             with QSignalBlocker(self.close_behavior_switch):
                 self.close_behavior_switch.setChecked(False)
@@ -564,6 +564,17 @@ class SettingsPage(Page):
             if available
             else "托盘图标未启用或系统托盘不可用，关闭窗口将直接退出"
         )
+        if tray_supported is not None:
+            switch = self.advanced_switches.get("show_tray_icon")
+            if switch is not None:
+                if not tray_supported:
+                    with QSignalBlocker(switch):
+                        switch.setChecked(False)
+                    switch.setEnabled(False)
+                    switch.setToolTip("当前系统托盘不可用，无法显示托盘图标")
+                else:
+                    switch.setEnabled(True)
+                    switch.setToolTip("关掉后托盘里不显示图标，仍可用快捷键唤出窗口")
 
     def _select_log_level(self, index):
         if 0 <= index < len(LOG_LEVELS):

@@ -168,10 +168,12 @@ def main(argv=None):
     if args.repeat < 1:
         parser.error("--repeat 必须大于 0")
 
-    target = args.target or detect_local_ip()
-    if not target:
-        target = "127.0.0.1"
-        print("未能自动检测局域网地址，改用回环地址 127.0.0.1。")
+    if args.target:
+        target = args.target
+    else:
+        target = detect_local_ip()
+        if target == "127.0.0.1":
+            print("未能自动检测局域网地址，改用回环地址 127.0.0.1。")
     try:
         run(target, args.port, args.timeout, args.repeat)
     except (TestFailure, ValueError, OSError) as error:

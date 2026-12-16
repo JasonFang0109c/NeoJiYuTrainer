@@ -59,7 +59,7 @@ def advanced_options(data_dir=None):
     Returns:
         dict: ``disable_driver``、``self_protect``、``auto_force_kill``、
         ``show_tray_icon``、``disable_watchdog``、``inject_master_helper``、
-        ``inject_proc_helper``、``kill_mode``、``inject_mode``、``top_most``
+        ``inject_proc_helper``、``kill_mode``、``inject_mode``、``top_most``、
         ``auto_guard`` 与 ``startup_hook``。
     """
     store = portable_settings(data_dir)

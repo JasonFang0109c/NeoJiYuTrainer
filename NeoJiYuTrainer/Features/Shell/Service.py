@@ -175,7 +175,15 @@ class ShellServer:
         """
         if self._native_shell is not None:
             self._closed = False
-            self._start_http()
+            try:
+                self._start_http()
+            except OSError:
+                self._closed = True
+                with suppress(Exception):
+                    self._native_shell.close()
+                self._native_shell = None
+                self._http_port = 0
+                raise
             runtime.info(
                 "反弹终端",
                 "开始监听",
@@ -197,7 +205,19 @@ class ShellServer:
         self._socket = sock
         self._port = sock.getsockname()[1]
         self._closed = False
-        self._start_http()
+        try:
+            self._start_http()
+        except OSError:
+            self._closed = True
+            if self._http is not None:
+                with suppress(Exception):
+                    self._http.close()
+                self._http = None
+            self._http_port = 0
+            with suppress(OSError):
+                sock.close()
+            self._socket = None
+            raise
         self._thread = threading.Thread(target=self._accept_loop, daemon=True)
         self._thread.start()
         runtime.info(

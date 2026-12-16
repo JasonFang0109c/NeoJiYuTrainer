@@ -19,3 +19,5 @@ void GuardRemoveTrackedWindow(HWND window);
 BOOL GuardTrueSetWindowPos(HWND hwnd, HWND insert_after, int x, int y, int cx, int cy,
                            UINT flags);
 BOOL GuardTrueMoveWindow(HWND hwnd, int x, int y, int cx, int cy, BOOL repaint);
+// 绕过本 DLL 的 SetWindowLongW / SetWindowLongPtrW 钩子，供菜单子类化使用。
+LONG_PTR GuardTrueSetWindowLongPtr(HWND hwnd, int index, LONG_PTR new_value);

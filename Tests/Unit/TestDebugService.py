@@ -108,6 +108,9 @@ class _FakeSession:
         self.forced += 1
         return True
 
+    def detach(self):
+        self.detached += 1
+
 
 class DebugGuardTests(unittest.TestCase):
     def setUp(self):
@@ -132,6 +135,30 @@ class DebugGuardTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(self.session.stopped, 1)
         self.assertEqual(self.cleared, 1)
+
+    def test_ckend_detaches_temporarily_attached_session(self):
+        with patch.object(debug.classroom, "attach_guard", return_value=self.session):
+            result = debug.run_command(
+                "ckend", debug.DebugContext(on_guard_stopped=lambda: None)
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.session.stopped, 1)
+        self.assertEqual(self.session.detached, 1)
+
+    def test_uj_detaches_temporarily_attached_session(self):
+        with (
+            patch.object(debug.classroom, "attach_guard", return_value=self.session),
+            patch.object(
+                debug.classroom,
+                "force_stop_guard",
+                return_value={"boomed": 0, "stopped": 1},
+            ),
+        ):
+            result = debug.run_command(
+                "uj", debug.DebugContext(on_guard_stopped=lambda: None)
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.session.detached, 1)
 
     def test_ukt_requests_keyboard_unlock(self):
         result = debug.run_command("ukt", self.context)

@@ -143,7 +143,7 @@ __declspec(dllexport) int __stdcall JiyuNetScanARP(const wchar_t* localIp,
  * @param port     监听端口，0 表示由系统分配。
  * @param body     脚本文本，调用期间必须保持有效。
  * @param length   脚本文节数。
- * @param outPort  可选，返回实际监听端口。
+ * @param outPort  必须提供，返回实际监听端口。
  * @return 服务句柄；失败返回 NULL。
  * @note 句柄必须用 JiyuScriptServerStop 释放。
  */
@@ -163,7 +163,7 @@ __declspec(dllexport) void* __stdcall JiyuScriptServerStart(const char* bindHost
  * @param body     脚本文本，调用期间必须保持有效。
  * @param length   脚本文节数。
  * @param path     唯一允许的请求路径，例如 "/bs-xxxx.ps1"。
- * @param outPort  可选，返回实际监听端口。
+ * @param outPort  必须提供，返回实际监听端口。
  * @return 服务句柄；失败返回 NULL。
  * @note 句柄必须用 JiyuScriptServerStop 释放。
  */
@@ -208,7 +208,7 @@ typedef struct JiyuFileServerStatus
     int requestedStage;  /**< 0 未访问、1 已取脚本、2 已开始下载。 */
     int servedCount;     /**< 已经完整下载的文件数。 */
     long long bytesSent; /**< 已发送的总字节数。 */
-    int errorCode; /**< 0 正常；1 写响应失败；2 连接被目标关闭；3 源文件被截短。 */
+    int errorCode; /**< 0 正常；1 写响应失败；2 连接被目标关闭；3 源文件被截短；4 源文件不可用。 */
 } JiyuFileServerStatus;
 
 /**
@@ -223,7 +223,7 @@ typedef struct JiyuFileServerStatus
  * @param paths    待发送文件的完整路径数组。
  * @param sizes    与 paths 对应的文件大小快照，传送时不会超过这个长度。
  * @param count    文件数量。
- * @param outPort  可选，返回实际监听端口。
+ * @param outPort  必须提供，返回实际监听端口。
  * @return 服务句柄；失败返回 NULL。
  * @note 句柄必须用 JiyuFileServerStop 释放。
  */
@@ -243,7 +243,10 @@ __declspec(dllexport) int __stdcall JiyuFileServerSetScript(void* handle,
                                                             int length);
 
 /**
- * @brief 开始监听并发送文件。
+ * @brief 启动服务线程开始接受连接并发送文件。
+ *
+ * 监听套接字在 JiyuFileServerCreate 时已绑定并监听，这里只创建处理线程。
+ *
  * @param handle 文件服务句柄。
  * @return 成功返回 1，失败返回 0。
  */
@@ -272,7 +275,7 @@ __declspec(dllexport) void __stdcall JiyuFileServerStop(void* handle);
  *
  * @param bindHost 监听地址字符串。
  * @param port     监听端口，0 表示由系统分配。
- * @param outPort  可选，返回实际监听端口。
+ * @param outPort  必须提供，返回实际监听端口。
  * @return 服务句柄；失败返回 NULL。
  * @note 句柄必须用 JiyuShellServerStop 释放。
  */

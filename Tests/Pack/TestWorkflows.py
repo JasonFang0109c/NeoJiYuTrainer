@@ -52,11 +52,13 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertIn("runs-on: windows-latest", self.build)
         self.assertIn("Pack\\Build.ps1 -Clean", self.build)
         # 构建哪些变体由 variants 输入决定：both 产出正常版本与 _Debug 版本，
-        # nightly 与正式版都传 both，发布页两个资产一起给。
+        # nightly 与正式版都使用默认值 both，发布页两个资产一起给。
         self.assertIn("variants:", self.build)
         self.assertIn("default: both", self.build)
         self.assertIn('-Variant "$env:VARIANTS"', self.build)
-        self.assertIn('$names = @("NeoJiYuTrainer")', self.build)
+        self.assertIn("$names = @()", self.build)
+        self.assertIn('if ($env:VARIANTS -ne "debug") {', self.build)
+        self.assertIn('$names += "NeoJiYuTrainer"', self.build)
         self.assertIn('if ($env:VARIANTS -ne "release") {', self.build)
         self.assertIn('$names += "NeoJiYuTrainer_Debug"', self.build)
         self.assertIn("name: NeoJiYuTrainer-build", self.build)
@@ -193,8 +195,8 @@ class NightlyWorkflowTests(unittest.TestCase):
 
     def test_workflow_publishes_unified_exe(self):
         self.assertIn("files: |", self.workflow)
-        # 只发布一个带提交哈希的正常版本：调试版本留在 Actions 运行产物里，
-        # 固定名副本会让发布页堆出多余资产。
+        # 发布说明与资产都包含正常版本与调试版本；固定名副本会让发布页
+        # 堆出多余资产。
         self.assertIn(
             "dist/NeoJiYuTrainer-${{ needs.build.outputs.display }}.exe",
             self.workflow,
@@ -234,7 +236,7 @@ class NightlyWorkflowTests(unittest.TestCase):
 
     def test_workflow_clears_stale_assets_before_reusing(self):
         # 资产名带提交哈希，复用当天预发布时旧名字的资产不会被覆盖，
-        # 发布后统一清理，只保留本次构建的那一个文件。
+        # 发布后统一清理，只保留本次构建的正常与调试两个文件。
         self.assertIn("name: Prune unexpected nightly assets", self.workflow)
         self.assertIn(
             'expect_debug="NeoJiYuTrainer_Debug-${DISPLAY}.exe"',

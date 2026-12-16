@@ -1,5 +1,6 @@
 """课堂防护 DLL 的 Python 侧协议与生命周期测试（不加载真实 DLL）。"""
 
+import ctypes
 import struct
 import sys
 import threading
@@ -70,6 +71,65 @@ class GuardProtocolTests(unittest.TestCase):
         self.assertEqual(guard.policy_name(17600), "Local\\JiyuGuardPolicy_17600")
         self.assertEqual(guard.supported(), sys.platform == "win32")
         self.assertEqual(guard.GUARD_HOOK_TOTAL, 39)
+
+    def test_auth_name_and_payload(self):
+        self.assertEqual(guard.auth_name(17600), "Local\\JiyuGuardAuth_17600")
+        token = bytes(range(32))
+        payload = guard.build_auth_payload(token, "hk:reset")
+        self.assertEqual(payload[:64], token.hex())
+        self.assertEqual(payload[64], ":")
+        self.assertEqual(payload[65:], "hk:reset")
+        self.assertEqual(guard.AUTH_MAGIC, 0x3141554A)
+        self.assertEqual(guard.AUTH_SIZE, 40)
+
+    def test_send_paths_maps_venv_python_to_process_image(self):
+        session = guard.GuardSession(17600, "GuardX64.dll")
+        image = "E:\\Python\\Python314\\python.exe"
+        with (
+            patch.object(guard, "_find_guard_window", return_value=1234),
+            patch.object(guard, "_process_image_path", return_value=image),
+            patch.object(guard, "_send_guard_message", return_value=True) as send,
+        ):
+            self.assertTrue(
+                session.send_paths(
+                    "D:\\Project\\.venv\\Scripts\\python.exe",
+                    "D:\\Project\\Data\\NeoJiYuTrainer.ini",
+                )
+            )
+        self.assertEqual(
+            send.call_args_list[0].args,
+            (1234, "hk:path:%s" % image),
+        )
+        self.assertEqual(
+            send.call_args_list[1].args,
+            (1234, "hk:inipath:D:\\Project\\Data\\NeoJiYuTrainer.ini"),
+        )
+
+    def test_send_paths_keeps_non_python_executable_path(self):
+        session = guard.GuardSession(17600, "GuardX64.dll")
+        with (
+            patch.object(guard, "_find_guard_window", return_value=1234),
+            patch.object(
+                guard,
+                "_process_image_path",
+                return_value="E:\\Python\\Python314\\python.exe",
+            ),
+            patch.object(guard, "_send_guard_message", return_value=True) as send,
+        ):
+            session.send_paths("D:\\App\\NeoJiYuTrainer.exe", None)
+        send.assert_called_once_with(1234, "hk:path:D:\\App\\NeoJiYuTrainer.exe")
+
+    @unittest.skipUnless(sys.platform == "win32", "仅 Windows 创建发送方窗口")
+    def test_sender_window_stays_alive_on_dedicated_thread(self):
+        first = guard._sender_window()
+        self.assertTrue(first)
+        self.assertEqual(guard._sender_window(), first)
+        self.assertIsNotNone(guard._SENDER_THREAD)
+        self.assertTrue(guard._SENDER_THREAD.is_alive())
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.IsWindow.argtypes = (ctypes.c_void_p,)
+        user32.IsWindow.restype = ctypes.c_int
+        self.assertTrue(user32.IsWindow(first))
 
     def test_unlock_keyboard_sends_ukt(self):
         session = guard.GuardSession(17600, "GuardX86.dll")

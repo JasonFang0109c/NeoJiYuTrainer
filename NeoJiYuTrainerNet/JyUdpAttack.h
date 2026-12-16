@@ -5,9 +5,7 @@
 #include "JiYuNetApi.h"
 
 // 对应上游 NeoJiYuTrainerHost/JyUdpAttack.h。上游把结果通过 WM_MY_* 消息发回界面，
-// 这里改成返回值，发送、扫描与查端口三段逻辑保持上游的结构与命名。
-#define SEND_BUFFER_SIZE 1024
-#define PACK_BUFFER_SIZE 128
+// 这里改成返回值，保留发送与扫描两段逻辑及上游的结构与命名。
 
 class JyUdpAttack
 {

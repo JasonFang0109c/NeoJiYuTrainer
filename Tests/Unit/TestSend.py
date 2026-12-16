@@ -182,8 +182,10 @@ class SendTests(OfflineCase):
         first.close.assert_called_once()
 
     def test_hosted_servers_keep_previous_address_alive(self):
-        blue_screen._servers = []
-        elevated._SERVERS = []
+        for registry in (blue_screen._servers, elevated._SERVERS):
+            for server in list(registry):
+                server.close()
+            registry.clear()
         self.addCleanup(setattr, blue_screen, "_servers", [])
         self.addCleanup(setattr, elevated, "_SERVERS", [])
 

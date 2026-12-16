@@ -10,7 +10,46 @@ import NeoJiYuTrainer.Packets.Constants as constants
 from Tests.Fixtures.Offline import OfflineCase
 
 
+def _download(url):
+    with urllib.request.urlopen(url, timeout=5) as response:
+        return response.read()
+
+
 class FilesTests(OfflineCase):
+    def _bootstrap_script(self, packet):
+        """解码文件传送首条报文里的引导脚本地址并取回脚本文本。"""
+        command = self.command_text(packet)
+        bootstrap_url = command.split('-o "%TEMP%\\jyt.cmd" "', 1)[1].split('"', 1)[0]
+        return _download(bootstrap_url).decode("utf-8-sig")
+
+    @staticmethod
+    def _single_file_url(script):
+        """从单文件引导脚本中取出文件下载地址。"""
+        return script.split('curl.exe -fsSL --noproxy "*" --retry 2 -o "%PART%" "', 1)[
+            1
+        ].split('"', 1)[0]
+
+    def _fake_send(
+        self, *, payload=None, skip=None, sent=None, on_script=None, fetch_script=True
+    ):
+        """构造假发送回调：取回脚本并核对单文件载荷，可跳过目标或记录发送。"""
+
+        def fake_send(
+            packets, target, port, loops, interval, report=None, cancel_event=None
+        ):
+            if skip is not None and skip(target):
+                return 1
+            if sent is not None:
+                sent.append((packets, target, port, loops, interval))
+            script = self._bootstrap_script(packets[0]) if fetch_script else None
+            if payload is not None:
+                self.assertEqual(_download(self._single_file_url(script)), payload)
+            if on_script is not None:
+                on_script(target, script)
+            return 1
+
+        return fake_send
+
     def test_file_transfer_validation(self):
         directory = self.test_root / "validation"
         shutil.rmtree(directory, ignore_errors=True)
@@ -129,30 +168,13 @@ class FilesTests(OfflineCase):
             payload = b"multi-mode-payload"
             source.write_bytes(payload)
             reported = []
-            sent_hosts = []
+            sent = []
 
-            def fake_send(
-                packets, target, port, loops, interval, report=None, cancel_event=None
+            with patch.object(
+                files_service,
+                "send",
+                side_effect=self._fake_send(payload=payload, sent=sent),
             ):
-                sent_hosts.append(target)
-                command = (
-                    bytes(packets[0][constants.COMMAND_OFFSET :])
-                    .decode("utf-16le")
-                    .split("\x00", 1)[0]
-                )
-                bootstrap_url = command.split('-o "%TEMP%\\jyt.cmd" "', 1)[1].split(
-                    '"', 1
-                )[0]
-                with urllib.request.urlopen(bootstrap_url, timeout=5) as response:
-                    script = response.read().decode("utf-8-sig")
-                file_url = script.split(
-                    'curl.exe -fsSL --noproxy "*" --retry 2 -o "%PART%" "', 1
-                )[1].split('"', 1)[0]
-                with urllib.request.urlopen(file_url, timeout=5) as response:
-                    self.assertEqual(response.read(), payload)
-                return 1
-
-            with patch.object(files_service, "send", side_effect=fake_send):
                 result = files_service.transfer_file(
                     "192.168.1.1-3",
                     4705,
@@ -161,6 +183,7 @@ class FilesTests(OfflineCase):
                     timeout=5,
                     report=reported.append,
                 )
+            sent_hosts = [item[1] for item in sent]
             self.assertEqual(sent_hosts, ["192.168.1.1", "192.168.1.2", "192.168.1.3"])
             self.assertEqual(result["targets"], sent_hosts)
             self.assertEqual(result["transferred"], sent_hosts)
@@ -181,33 +204,18 @@ class FilesTests(OfflineCase):
         try:
             source = directory / "payload.bin"
             source.write_bytes(b"partial-payload")
-            requested = []
-
-            def fake_send(
-                packets, target, port, loops, interval, report=None, cancel_event=None
-            ):
-                if target.endswith(".1"):
-                    return 1
-                requested.append(target)
-                command = (
-                    bytes(packets[0][constants.COMMAND_OFFSET :])
-                    .decode("utf-16le")
-                    .split("\x00", 1)[0]
-                )
-                bootstrap_url = command.split('-o "%TEMP%\\jyt.cmd" "', 1)[1].split(
-                    '"', 1
-                )[0]
-                with urllib.request.urlopen(bootstrap_url, timeout=5) as response:
-                    script = response.read().decode("utf-8-sig")
-                file_url = script.split(
-                    'curl.exe -fsSL --noproxy "*" --retry 2 -o "%PART%" "', 1
-                )[1].split('"', 1)[0]
-                with urllib.request.urlopen(file_url, timeout=5) as response:
-                    self.assertEqual(response.read(), b"partial-payload")
-                return 1
+            sent = []
 
             with (
-                patch.object(files_service, "send", side_effect=fake_send),
+                patch.object(
+                    files_service,
+                    "send",
+                    side_effect=self._fake_send(
+                        payload=b"partial-payload",
+                        skip=lambda target: target.endswith(".1"),
+                        sent=sent,
+                    ),
+                ),
                 self.assertRaisesRegex(RuntimeError, "完成 1/2 个目标") as failure,
             ):
                 files_service.transfer_file(
@@ -220,7 +228,7 @@ class FilesTests(OfflineCase):
                     retry_delay=0,
                 )
             self.assertIn("192.168.1.1", str(failure.exception))
-            self.assertEqual(requested, ["192.168.1.2"])
+            self.assertEqual([item[1] for item in sent], ["192.168.1.2"])
         finally:
             shutil.rmtree(directory, ignore_errors=True)
 
@@ -286,29 +294,19 @@ class FilesTests(OfflineCase):
             payloads = {}
             reported = []
 
-            def fake_send(
-                packets, target, port, loops, interval, report=None, cancel_event=None
-            ):
-                command = (
-                    bytes(packets[0][constants.COMMAND_OFFSET :])
-                    .decode("utf-16le")
-                    .split("\x00", 1)[0]
-                )
-                bootstrap_url = command.split('-o "%TEMP%\\jyt.cmd" "', 1)[1].split(
-                    '"', 1
-                )[0]
-                with urllib.request.urlopen(bootstrap_url, timeout=5) as response:
-                    script = response.read().decode("utf-8-sig")
+            def collect_payloads(target, script):
                 for line in script.splitlines():
                     if not line.startswith("curl.exe"):
                         continue
                     file_url = line.split('-o "%PART%" "', 1)[1].rstrip('"')
-                    with urllib.request.urlopen(file_url, timeout=5) as response:
-                        payloads[file_url.rsplit("/", 1)[-1]] = response.read()
-                return 1
+                    payloads[file_url.rsplit("/", 1)[-1]] = _download(file_url)
 
             items = files_service.collect_transfer_items([directory / "资料"])
-            with patch.object(files_service, "send", side_effect=fake_send):
+            with patch.object(
+                files_service,
+                "send",
+                side_effect=self._fake_send(on_script=collect_payloads),
+            ):
                 result = files_service.transfer_file(
                     "192.168.1.10",
                     4705,
@@ -362,17 +360,13 @@ class FilesTests(OfflineCase):
             sends = []
             server_holder = []
 
-            def fake_send(
-                packets, target, port, loops, interval, report=None, cancel_event=None
-            ):
-                sends.append((target, port))
+            def retry_on_second_send(target, script):
                 if len(sends) == 2:
                     server = server_holder[0]
                     with urllib.request.urlopen(
                         server.file_url("127.0.0.1"), timeout=5
                     ) as response:
                         self.assertEqual(response.read(), b"retry-payload")
-                return 1
 
             original_init = files_service.FileTransferServer.__init__
 
@@ -381,7 +375,15 @@ class FilesTests(OfflineCase):
                 server_holder.append(server)
 
             with (
-                patch.object(files_service, "send", side_effect=fake_send),
+                patch.object(
+                    files_service,
+                    "send",
+                    side_effect=self._fake_send(
+                        sent=sends,
+                        on_script=retry_on_second_send,
+                        fetch_script=False,
+                    ),
+                ),
                 patch.object(
                     files_service.FileTransferServer, "__init__", capture_server
                 ),
@@ -438,28 +440,11 @@ class FilesTests(OfflineCase):
             desktop.mkdir()
             sent = []
 
-            def fake_send(
-                packets, target, port, loops, interval, report=None, cancel_event=None
+            with patch.object(
+                files_service,
+                "send",
+                side_effect=self._fake_send(payload=payload, sent=sent),
             ):
-                sent.append((packets, target, port, loops, interval))
-                command = (
-                    bytes(packets[0][constants.COMMAND_OFFSET :])
-                    .decode("utf-16le")
-                    .split("\x00", 1)[0]
-                )
-                bootstrap_url = command.split('-o "%TEMP%\\jyt.cmd" "', 1)[1].split(
-                    '"', 1
-                )[0]
-                with urllib.request.urlopen(bootstrap_url, timeout=5) as response:
-                    script = response.read().decode("utf-8-sig")
-                file_url = script.split(
-                    'curl.exe -fsSL --noproxy "*" --retry 2 -o "%PART%" "', 1
-                )[1].split('"', 1)[0]
-                with urllib.request.urlopen(file_url, timeout=5) as response:
-                    self.assertEqual(response.read(), payload)
-                return 1
-
-            with patch.object(files_service, "send", side_effect=fake_send):
                 result = files_service.transfer_file(
                     "192.168.1.10",
                     4705,

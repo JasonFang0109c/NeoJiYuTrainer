@@ -129,7 +129,7 @@ def detect_local_ip(target=None):
         runtime.warning(
             "网络",
             "本机地址回退到出口地址",
-            "候选：%s；出口：%s" % (usable, route_local),
+            "候选：%s；出口：%s" % (candidates or "无", route_local),
         )
         return route_local
     runtime.warning("网络", "本机地址探测失败，回退到回环地址")

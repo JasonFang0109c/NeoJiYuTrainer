@@ -313,7 +313,11 @@ class GuiService:
         )
 
     def _save_text(self, filename, text):
-        """写出 UTF-8（带 BOM）文本，失败时提示并记录日志。"""
+        """写出 UTF-8（带 BOM）文本，失败时提示并记录日志。
+
+        Returns:
+            bool: 写入成功返回 True，否则返回 False。
+        """
         window = self.window
         try:
             Path(filename).write_text(text, encoding="utf-8-sig")
@@ -322,8 +326,9 @@ class GuiService:
                 "应用", "保存文本失败", "文件：%s；异常：%s" % (filename, error)
             )
             window._notify("保存失败", str(error), "错误")
-        else:
-            window.logs.info(
-                "应用", "文本已保存", "文件：%s；字符数：%d" % (filename, len(text))
-            )
-            window._notify("已保存", Path(filename).name, "成功")
+            return False
+        window.logs.info(
+            "应用", "文本已保存", "文件：%s；字符数：%d" % (filename, len(text))
+        )
+        window._notify("已保存", Path(filename).name, "成功")
+        return True

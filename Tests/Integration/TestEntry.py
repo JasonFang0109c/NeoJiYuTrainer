@@ -140,17 +140,6 @@ for arguments in (['-h'], ['--version'], ['remote', 'message', '-h']):
         )
         self.assertNotIn("AllocConsole", source.read_text(encoding="utf-8"))
 
-    def test_hidden_helpers_dispatch_without_console(self):
-        for arguments in (["--student-helper", "--student-result", "result.json"],):
-            with (
-                self.subTest(arguments=arguments),
-                patch("NeoJiYuTrainer.Start.Service._show_cli_console") as show,
-                patch("NeoJiYuTrainer.Start.Cli.main", return_value=0) as run_cli,
-            ):
-                self.assertEqual(main(arguments), 0)
-            show.assert_not_called()
-            run_cli.assert_called_once_with(arguments)
-
     def test_frozen_entry_runs_as_main_without_package_context(self):
         project_root = Path(__file__).resolve().parents[2]
         program = """import runpy, sys

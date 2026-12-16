@@ -107,18 +107,3 @@ BOOL MRegReadKeyString(HKEY hRootKey, LPCWSTR path, LPCWSTR keyName, LPWSTR buff
     SetLastError(lastError);
     return rs;
 }
-/*
-BOOL MRegCheckUninstallItemExists(LPCWSTR keyName) {
-    WCHAR Data[MAX_PATH];
-    if (MRegReadKeyString64And32(HKEY_LOCAL_MACHINE,
-        FormatString(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%s",
-keyName).c_str(),
-        FormatString(L"SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%s",
-keyName).c_str(), L"DisplayIcon", Data, MAX_PATH)) { return TRUE;
-    }
-    else currentLogger->LogWarn(L"MRegReadKeyString64And32 failed : %s (%d) ",
-PRINT_LAST_ERROR_STR);
-
-    return FALSE;
-}
-*/

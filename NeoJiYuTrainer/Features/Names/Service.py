@@ -31,6 +31,8 @@ class DeviceAliasService:
 
     def _load(self):
         """从设置文件读取备注；整体损坏时保留空表并拒绝写回。"""
+        self.load_error = ""
+        self._readonly = False
         raw = self._settings.value(self.SETTINGS_KEY, {})
         try:
             if isinstance(raw, str):
@@ -51,11 +53,14 @@ class DeviceAliasService:
             try:
                 aliases[self._normalize_name(name)] = self._normalize_address(address)
             except TypeError, ValueError:
-                # 一条坏数据不该让整张备注表不可用，跳过它并提示保存会丢弃。
+                # 一条坏数据不该让整张备注表不可用，跳过它并在界面提示
+                # 这些条目被忽略，避免手工修复前被静默吞掉。
                 invalid += 1
         self._aliases = aliases
         if invalid:
-            self.load_error = "设备备注中有 %d 条无法读取，保存后会被丢弃" % invalid
+            self.load_error = (
+                "设备备注中有 %d 条无法读取，已忽略；请修复或从配置中删除" % invalid
+            )
 
     @classmethod
     def _normalize_name(cls, name):
@@ -141,7 +146,6 @@ class DeviceAliasService:
                 "设备备注保存失败：%s" % (self._settings.message or "写入失败")
             )
         self._load()
-        self.load_error = ""
 
     def _save(self, aliases):
         """整表写入备注；保留给设备备注页的批量替换入口。"""

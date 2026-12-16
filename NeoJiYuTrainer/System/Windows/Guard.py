@@ -11,6 +11,7 @@ import os
 import struct
 import subprocess
 import sys
+import threading
 import time
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -47,6 +48,11 @@ INJECT_AUTO = "Auto"
 INJECT_REMOTE_THREAD = "RemoteThread"
 INJECT_NT_CREATE_THREAD = "NtCreateThread"
 INJECT_QUEUE_APC = "QueueUserAPC"
+# 设置层沿用的 INJECT_MODE_* 命名，与上面四个值共用同一份定义。
+INJECT_MODE_AUTO = INJECT_AUTO
+INJECT_MODE_REMOTE_THREAD = INJECT_REMOTE_THREAD
+INJECT_MODE_NT_CREATE_THREAD = INJECT_NT_CREATE_THREAD
+INJECT_MODE_QUEUE_APC = INJECT_QUEUE_APC
 INJECT_MODES = (
     INJECT_AUTO,
     INJECT_REMOTE_THREAD,
@@ -67,6 +73,8 @@ CREATE_NO_WINDOW = 0x08000000
 # 送进目标进程，DLL 才能读 INI 并把日志落到数据目录。
 GUARD_WINDOW_CLASS = "JiyuGuardStatusWindow"
 GUARD_WINDOW_TITLE = "NeoJiYuTrainer Guard Window"
+PYTHON_SENDER_CLASS = "NeoJiYuTrainerPythonSender"
+PYTHON_SENDER_TITLE = "NeoJiYuTrainer Python Sender"
 REMOTE_TIMEOUT_MS = 15000
 # 安装/卸载会串行等待对方线程、撤 39 个钩子，还可能同步通知宿主窗口；
 # 15 秒在并发场景下不够，单独给生命周期调用更长的上限。
@@ -77,10 +85,10 @@ APC_WAIT_MS = 5000
 
 
 def normalize_inject_mode(value):
-    """把设置里的注入方式规范成 ``INJECT_MODES`` 之一。"""
-    text = str(value or "").strip()
+    """把设置里的注入方式规范成 ``INJECT_MODES`` 之一（也接受显示名）。"""
+    text = str(value or "").strip().casefold()
     for mode in INJECT_MODES:
-        if text.lower() == mode.lower():
+        if text in (mode.casefold(), INJECT_MODE_LABELS[mode].casefold()):
             return mode
     return DEFAULT_INJECT_MODE
 
@@ -132,6 +140,11 @@ FILE_MAP_ALL_ACCESS = 0x000F001F
 STATUS_MAGIC = 0x3153474A
 STATUS_VERSION = 1
 STATUS_SIZE = 36
+# 消息来源认证共享内存：每个目标进程一份随机令牌，桌面端与注入端约定
+# WM_COPYDATA 文本前带 64 个十六进制字符的令牌，并校验发送方窗口与进程路径。
+AUTH_MAGIC = 0x3141554A
+AUTH_VERSION = 1
+AUTH_SIZE = 40
 # 模块身份标记：DLL 一加载就创建，卸载钩子后仍保留到进程退出。桌面端
 # 用它确认 LibTDAjust.dll 确实是本项目副本而不是极域原组件。
 MODULE_MAGIC = 0x314D474A
@@ -219,6 +232,32 @@ def _kernel32():
         ctypes.c_size_t,
     )
     kernel32.Sleep.argtypes = (wintypes.DWORD,)
+    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    kernel32.GetModuleHandleW.argtypes = (wintypes.LPCWSTR,)
+    kernel32.OpenFileMappingW.restype = wintypes.HANDLE
+    kernel32.OpenFileMappingW.argtypes = (
+        wintypes.DWORD,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    )
+    kernel32.CreateFileMappingW.restype = wintypes.HANDLE
+    kernel32.CreateFileMappingW.argtypes = (
+        wintypes.HANDLE,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPCWSTR,
+    )
+    kernel32.MapViewOfFile.restype = wintypes.LPVOID
+    kernel32.MapViewOfFile.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_size_t,
+    )
+    kernel32.UnmapViewOfFile.argtypes = (ctypes.c_void_p,)
     _KERNEL32 = kernel32
     return _KERNEL32
 
@@ -273,6 +312,120 @@ def status_name(pid):
 def module_name(pid):
     """按目标进程号生成“本项目 DLL 已加载”身份标记名。"""
     return "Local\\JiyuGuardModule_%d" % int(pid)
+
+
+def auth_name(pid):
+    """按目标进程号生成消息来源令牌共享内存名。"""
+    return "Local\\JiyuGuardAuth_%d" % int(pid)
+
+
+def build_auth_payload(token, text):
+    """按 DLL/宿主约定拼装带令牌前缀的文本载荷。"""
+    return "%s:%s" % (bytes(token).hex(), str(text))
+
+
+def _process_image_path():
+    """返回当前进程映像的完整路径，读不到时返回空串。
+
+    源码在 Windows venv 下由 ``venvlauncher`` 重定向到基础解释器时，
+    ``sys.executable`` 指向启动器而进程映像路径是基础 ``python.exe``；
+    消息认证按进程映像路径比对，因此需要取实际路径。
+    """
+    if not supported():
+        return ""
+    kernel32 = _kernel32()
+    kernel32.GetModuleFileNameW.restype = wintypes.DWORD
+    kernel32.GetModuleFileNameW.argtypes = (
+        wintypes.HMODULE,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+    )
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = int(kernel32.GetModuleFileNameW(None, buffer, len(buffer)))
+    if length <= 0 or length >= len(buffer):
+        return ""
+    return buffer.value
+
+
+def _auth_executable_path(main_exe):
+    """把发给注入端的主程序路径规范成实际进程映像路径。
+
+    只有当传入路径与当前进程映像同名，或两者都是 Python 解释器（venv
+    重定向）时才替换；打包 EXE 与其它自定义路径原样保留。
+    """
+    text = str(main_exe or "")
+    if not text:
+        return text
+    image = _process_image_path()
+    if not image:
+        return text
+    name = Path(text).name.casefold()
+    image_name = Path(image).name.casefold()
+    python_names = ("python.exe", "pythonw.exe")
+    if name == image_name or (name in python_names and image_name in python_names):
+        return image
+    return text
+
+
+class _AuthChannel:
+    """保持目标进程的认证令牌共享内存存活，并按需读取最新 32 字节令牌。"""
+
+    def __init__(self, pid, handle, view):
+        self.pid = int(pid)
+        self.name = auth_name(pid)
+        self.handle = handle
+        self.view = view
+
+    def token(self):
+        """读取当前令牌；映射标识不是本项目协议时返回 ``None``。"""
+        magic, version = struct.unpack("<II", ctypes.string_at(self.view, 8))
+        if magic != AUTH_MAGIC or version != AUTH_VERSION:
+            return None
+        return ctypes.string_at(self.view + 8, 32)
+
+
+_AUTH_CHANNELS = {}
+_AUTH_LOCK = threading.Lock()
+
+
+def ensure_auth_channel(pid):
+    """打开目标进程创建的认证共享内存并返回通道，尚未创建时返回 ``None``。"""
+    if not supported():
+        return None
+    try:
+        pid = int(pid)
+    except TypeError, ValueError:
+        return None
+    if pid <= 4:
+        return None
+    with _AUTH_LOCK:
+        cached = _AUTH_CHANNELS.get(pid)
+        if cached is not None:
+            return cached
+        kernel32 = _kernel32()
+        # 令牌固定由目标进程里的 Guard 创建，桌面端只读打开；这样 Trainer
+        # 以管理员高完整性运行时也不会在目标进程之前以高完整性建映射，
+        # 导致中等完整性的学生端无法打开。
+        handle = kernel32.OpenFileMappingW(FILE_MAP_READ, False, auth_name(pid))
+        if not handle:
+            return None
+        view = kernel32.MapViewOfFile(handle, FILE_MAP_READ, 0, 0, AUTH_SIZE)
+        if not view:
+            kernel32.CloseHandle(handle)
+            return None
+        try:
+            magic, version = struct.unpack("<II", ctypes.string_at(view, 8))
+        except Exception:
+            kernel32.UnmapViewOfFile(view)
+            kernel32.CloseHandle(handle)
+            return None
+        if magic != AUTH_MAGIC or version != AUTH_VERSION:
+            kernel32.UnmapViewOfFile(view)
+            kernel32.CloseHandle(handle)
+            return None
+        channel = _AuthChannel(pid, handle, view)
+        _AUTH_CHANNELS[pid] = channel
+        return channel
 
 
 def guard_module_base(pid):
@@ -364,14 +517,193 @@ def _find_guard_window(timeout=0.0):
         time.sleep(0.05)
 
 
+class _WNDCLASSEXW(ctypes.Structure):
+    """注册发送方窗口类所需的 WNDCLASSEXW。"""
+
+    _fields_ = [
+        ("cbSize", wintypes.UINT),
+        ("style", wintypes.UINT),
+        ("lpfnWndProc", ctypes.c_void_p),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", wintypes.HINSTANCE),
+        ("hIcon", wintypes.HICON),
+        ("hCursor", wintypes.HANDLE),
+        ("hbrBackground", wintypes.HANDLE),
+        ("lpszMenuName", wintypes.LPCWSTR),
+        ("lpszClassName", wintypes.LPCWSTR),
+        ("hIconSm", wintypes.HICON),
+    ]
+
+
+_WNDPROC = ctypes.WINFUNCTYPE(
+    ctypes.c_ssize_t,
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+)
+
+
+class _MSG(ctypes.Structure):
+    """GetMessageW/DispatchMessageW 使用的 MSG 结构。"""
+
+    _fields_ = [
+        ("hwnd", wintypes.HWND),
+        ("message", wintypes.UINT),
+        ("wParam", wintypes.WPARAM),
+        ("lParam", wintypes.LPARAM),
+        ("time", wintypes.DWORD),
+        ("pt", wintypes.POINT),
+    ]
+
+
+_SENDER_WNDPROC = None
+_SENDER_WINDOW = 0
+_SENDER_LOCK = threading.Lock()
+_SENDER_THREAD = None
+
+
+def _create_sender_window(user32):
+    """在当前线程创建发送方隐藏顶层窗口；失败返回 0。"""
+    global _SENDER_WNDPROC
+    user32.DefWindowProcW.restype = ctypes.c_ssize_t
+    user32.DefWindowProcW.argtypes = (
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+    )
+    if _SENDER_WNDPROC is None:
+        _SENDER_WNDPROC = _WNDPROC(
+            lambda hwnd, msg, wparam, lparam: user32.DefWindowProcW(
+                hwnd, msg, wparam, lparam
+            )
+        )
+    hinstance = _kernel32().GetModuleHandleW(None) or 0
+    wc = _WNDCLASSEXW()
+    wc.cbSize = ctypes.sizeof(_WNDCLASSEXW)
+    wc.lpfnWndProc = ctypes.cast(_SENDER_WNDPROC, ctypes.c_void_p).value
+    wc.hInstance = hinstance
+    wc.lpszClassName = PYTHON_SENDER_CLASS
+    user32.RegisterClassExW.restype = wintypes.ATOM
+    user32.RegisterClassExW.argtypes = (ctypes.POINTER(_WNDCLASSEXW),)
+    atom = user32.RegisterClassExW(ctypes.byref(wc))
+    if not atom and ctypes.get_last_error() != 1410:
+        return 0
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.CreateWindowExW.argtypes = (
+        wintypes.DWORD,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.HWND,
+        wintypes.HMENU,
+        wintypes.HINSTANCE,
+        wintypes.LPVOID,
+    )
+    hwnd = user32.CreateWindowExW(
+        0,
+        PYTHON_SENDER_CLASS,
+        PYTHON_SENDER_TITLE,
+        0x80000000,
+        0,
+        0,
+        0,
+        0,
+        None,
+        None,
+        hinstance,
+        None,
+    )
+    return int(hwnd or 0)
+
+
+def _sender_window():
+    """在常驻后台线程创建发送方隐藏窗口，DLL 用它校验消息来源。
+
+    窗口属于创建线程；如果建在临时任务线程里，线程结束后窗口会被系统
+    销毁，后续消息就会因来源窗口失效被注入端拒绝。因此固定由守护线程
+    持有并运行消息循环，整个进程生命周期内复用同一个窗口。
+    """
+    global _SENDER_THREAD, _SENDER_WINDOW
+    if _SENDER_WINDOW:
+        return _SENDER_WINDOW
+    if not supported():
+        return 0
+    with _SENDER_LOCK:
+        if _SENDER_WINDOW:
+            return _SENDER_WINDOW
+        ready = threading.Event()
+
+        def run():
+            global _SENDER_WINDOW
+            hwnd = 0
+            try:
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                hwnd = _create_sender_window(user32)
+                if not hwnd:
+                    return
+                user32.GetMessageW.restype = wintypes.BOOL
+                user32.GetMessageW.argtypes = (
+                    ctypes.POINTER(_MSG),
+                    wintypes.HWND,
+                    wintypes.UINT,
+                    wintypes.UINT,
+                )
+                user32.TranslateMessage.restype = wintypes.BOOL
+                user32.TranslateMessage.argtypes = (ctypes.POINTER(_MSG),)
+                user32.DispatchMessageW.restype = ctypes.c_ssize_t
+                user32.DispatchMessageW.argtypes = (ctypes.POINTER(_MSG),)
+                _SENDER_WINDOW = hwnd
+            finally:
+                ready.set()
+            if not hwnd:
+                return
+            msg = _MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+
+        thread = threading.Thread(
+            target=run, name="NeoJiYuTrainerGuardSender", daemon=True
+        )
+        _SENDER_THREAD = thread
+        thread.start()
+        ready.wait(5.0)
+        return _SENDER_WINDOW
+
+
 def _send_guard_message(hwnd, text):
     """向注入端状态窗发一条 ``hk:`` 文本，返回是否送达。"""
     if not hwnd:
         return False
-    payload = str(text).encode("utf-16-le") + b"\0\0"
-    buffer = ctypes.create_string_buffer(payload)
-    data = _CopyDataStruct(0, len(payload), ctypes.cast(buffer, ctypes.c_void_p))
     user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetWindowThreadProcessId.argtypes = (
+        wintypes.HWND,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    process_id = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id))
+    channel = ensure_auth_channel(process_id.value)
+    if channel is None:
+        return False
+    token = channel.token()
+    if token is None:
+        return False
+    sender = _sender_window()
+    if not sender:
+        return False
+    payload = (build_auth_payload(token, text) + "\0").encode("utf-16-le")
+    buffer = ctypes.create_string_buffer(payload)
+    data = _CopyDataStruct(
+        0x4A475544, len(payload), ctypes.cast(buffer, ctypes.c_void_p)
+    )
     user32.SendMessageTimeoutW.restype = ctypes.c_size_t
     user32.SendMessageTimeoutW.argtypes = (
         wintypes.HWND,
@@ -385,9 +717,15 @@ def _send_guard_message(hwnd, text):
     result = ctypes.c_size_t()
     # SMTO_ABORTIFHUNG：目标无响应时不要卡住界面线程，1 秒足够。
     sent = user32.SendMessageTimeoutW(
-        hwnd, 0x004A, 0, ctypes.byref(data), 0x0002, 1000, ctypes.byref(result)
+        hwnd,
+        0x004A,
+        sender,
+        ctypes.byref(data),
+        0x0002,
+        1000,
+        ctypes.byref(result),
     )
-    return bool(sent)
+    return bool(sent) and bool(result.value)
 
 
 class PolicyChannel:
@@ -1308,7 +1646,8 @@ class GuardSession:
             return False
         sent = False
         if main_exe:
-            sent = _send_guard_message(hwnd, "hk:path:%s" % main_exe) or sent
+            auth_main = _auth_executable_path(main_exe)
+            sent = _send_guard_message(hwnd, "hk:path:%s" % auth_main) or sent
         if ini_path:
             sent = _send_guard_message(hwnd, "hk:inipath:%s" % ini_path) or sent
         return sent
@@ -1471,8 +1810,9 @@ class GuardSession:
         )
 
     def force_stop(self, cancel_event=None):
-        """强制卸载：先让 DLL 自杀退出，再卸钩子并释放模块。
+        """强制停止：先让 DLL 自杀退出，再撤钩子并关闭本地句柄与共享内存。
 
+        与 :meth:`stop` 一致，模块映射保留到目标进程退出，不在桌面端释放。
         与 :meth:`stop` 的差别是每一步都单独吞掉异常。目标进程卡死、DLL
         已经自行退出、或钩子拒绝卸载时，仍然把本地视图、句柄与共享内存
         清干净，避免界面这边一直以为防护还挂着。

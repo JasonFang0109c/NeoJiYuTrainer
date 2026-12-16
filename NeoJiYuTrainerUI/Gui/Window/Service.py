@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import struct
 
 from PySide6.QtCore import (
     QByteArray,
@@ -245,10 +246,13 @@ class WindowService:
             window._center_on_screen()
             return
         if not window.restoreGeometry(stored):
-            window.logs.warning("设置", "窗口位置恢复失败，使用默认大小")
-            window._clamp_to_screen()
-            window._center_on_screen()
-            return
+            adjusted = self._geometry_for_current_screen(stored)
+            if adjusted is None or not window.restoreGeometry(adjusted):
+                window.logs.warning("设置", "窗口位置恢复失败，使用默认大小")
+                window._clamp_to_screen()
+                window._center_on_screen()
+                return
+            window.logs.debug("应用", "已按当前屏幕宽度恢复窗口位置")
         window._clamp_to_screen()
         window.logs.debug(
             "应用",
@@ -256,6 +260,24 @@ class WindowService:
             "位置：%s；大小：%sx%s"
             % (window.pos().toTuple(), window.width(), window.height()),
         )
+
+    def _geometry_for_current_screen(self, stored):
+        """Qt 会拒绝屏幕宽度变化超过 25% 的旧记录；改写记录的屏幕宽度后重试。"""
+        screen = self.window.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return None
+        data = bytes(stored)
+        width = screen.geometry().width()
+        if (
+            width <= 0
+            or len(data) < 50
+            or data[:4] != b"\x01\xd9\xd0\xcb"
+            or struct.unpack_from(">H", data, 4)[0] < 2
+        ):
+            return None
+        adjusted = bytearray(data)
+        adjusted[46:50] = struct.pack(">i", int(width))
+        return QByteArray(bytes(adjusted))
 
     def _clamp_to_screen(self):
         """把窗口夹回当前屏幕可用区域，并在需要时收窄宽高。"""

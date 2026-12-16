@@ -128,7 +128,7 @@ jobs:
       - name: Run offline checks
         shell: pwsh
         run: |
-          .\.venv\Scripts\python.exe -B -m unittest discover -s Tests -v
+          .\.venv\Scripts\python.exe -B -m unittest discover -s Tests -t . -v
           .\.venv\Scripts\python.exe -X utf8 -m compileall -q NeoJiYuTrainer Tests
 
       - name: Build EXE
@@ -137,7 +137,7 @@ jobs:
           VARIANTS: ${{ inputs.variants }}
         run: |
           # both 同时产出正常版本与 _Debug 版本，两者只差日志等级；
-          # nightly 与正式版都传 both，发布页两个资产一起给。
+          # nightly 与正式版都使用默认的 both，发布页两个资产一起给。
           powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean `
             -Variant "$env:VARIANTS" -Version "${{ steps.version.outputs.base }}" `
             -Commit "${{ steps.version.outputs.commit }}"
@@ -148,9 +148,15 @@ jobs:
           VERSION: ${{ steps.version.outputs.display }}
           VARIANTS: ${{ inputs.variants }}
         run: |
-          $names = @("NeoJiYuTrainer")
+          $names = @()
+          if ($env:VARIANTS -ne "debug") {
+            $names += "NeoJiYuTrainer"
+          }
           if ($env:VARIANTS -ne "release") {
             $names += "NeoJiYuTrainer_Debug"
+          }
+          if ($names.Count -eq 0) {
+            throw "无效的 variants：$env:VARIANTS"
           }
           New-Item -ItemType Directory -Path "dist" -Force | Out-Null
           foreach ($name in $names) {

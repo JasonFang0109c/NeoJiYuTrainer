@@ -13,7 +13,7 @@ from NeoJiYuTrainer.System.Windows import DriverLoader as driver
 class DriverProtocolTests(unittest.TestCase):
     def setUp(self):
         # 安装驱动需要管理员；协议与参数测试只验证 sc 调用，假造权限。
-        self.admin = patch.object(driver, "_is_admin", return_value=True)
+        self.admin = patch.object(driver, "is_admin", return_value=True)
         self.admin.start()
         self.addCleanup(self.admin.stop)
 
@@ -151,7 +151,7 @@ class DriverProtocolTests(unittest.TestCase):
     def test_install_rejects_non_admin_before_touching_service(self):
         session = driver.DriverSession(Path("C:/driver.sys"))
         with (
-            patch.object(driver, "_is_admin", return_value=False),
+            patch.object(driver, "is_admin", return_value=False),
             patch.object(session, "_ensure_driver_file") as ensure,
             patch.object(session, "_run_sc") as run_sc,
             self.assertRaises(OSError),

@@ -31,6 +31,10 @@
 #include "Remote.h"
 #include "Status.h"
 
+// 直接导入系统随机源：/OPT:REF 下仅靠 GetProcAddress 不会让链接器保留
+// advapi32 依赖，目标进程未加载 advapi32 时会退回弱随机源。
+extern "C" __declspec(dllimport) BOOLEAN NTAPI SystemFunction036(PVOID, ULONG);
+
 volatile LONG g_jiyu_fake_full = 0;
 
 namespace
@@ -61,6 +65,20 @@ namespace
     // 标题是 "NeoJiYuTrainer Guard Window"，双方用 FindWindow + WM_COPYDATA 互发
     // hk:/hkb:/hs:/hw: 文本。共享内存继续承担策略与窗口快照，消息通道只补回
     // 上游那几条控制指令，避免两条链路各说各话。
+    // WM_COPYDATA 固定魔数：宿主、Python 与注入端只接受带这个标记的文本。
+    constexpr ULONG_PTR kGuardCopyDataMagic = 0x4A475544;
+    const wchar_t kHostClass[] = L"NeoJiYuTrainerHostWindow";
+    const wchar_t kHostTitle[] = L"NeoJiYuTrainer Main Window";
+    const wchar_t kPythonSenderClass[] = L"NeoJiYuTrainerPythonSender";
+    const wchar_t kPythonSenderTitle[] = L"NeoJiYuTrainer Python Sender";
+    const wchar_t kGuardClass[] = L"JiyuGuardStatusWindow";
+    const wchar_t kGuardTitle[] = L"NeoJiYuTrainer Guard Window";
+    // 自检拒绝等状态窗尚未创建的阶段，用临时发送窗向宿主回执。
+    const wchar_t kGuardSenderClass[] = L"JiyuGuardSenderWindow";
+    const wchar_t kGuardSenderTitle[] = L"NeoJiYuTrainer Guard Sender";
+    // hk:ckend 触发的卸载不能再同步回发 hkb:quit，否则双方互相阻塞等超时。
+    thread_local bool t_uninstall_from_host = false;
+
     HWND g_host_hwnd = nullptr;
     std::wstring g_main_exe_path;
     std::wstring g_ini_path;
@@ -105,10 +123,363 @@ namespace
         ReleaseSRWLockShared(&g_path_lock);
         return empty;
     }
+
+    // 消息来源认证：桌面端与注入端共享一段目标进程专属的随机令牌，
+    // 每条 WM_COPYDATA 文本前加 64 个十六进制字符的令牌；发送方窗口还要校验
+    // 窗口类、标题、所属进程与可执行文件路径，避免只凭固定魔数仿冒控制命令。
+    constexpr ULONG kGuardAuthMagic = 0x3141554A;
+    constexpr ULONG kGuardAuthVersion = 1;
+#pragma pack(push, 1)
+    struct GuardAuthData
+    {
+        ULONG magic;
+        ULONG version;
+        unsigned char token[32];
+    };
+#pragma pack(pop)
+    static_assert(sizeof(GuardAuthData) == 40,
+                  "GuardAuthData layout must match Guard.py");
+
+    HANDLE g_auth_mapping = nullptr;
+    GuardAuthData* g_auth_data = nullptr;
+    SRWLOCK g_auth_lock = SRWLOCK_INIT;
+
+    bool GenerateAuthToken(unsigned char* token)
+    {
+        // 原生钩子可能在 DllMain 的加载器锁内初始化令牌，不能在这里
+        // LoadLibrary 新模块；advapi32（转发到 cryptbase）已随 DLL 导入表
+        // 在 DllMain 之前加载，可直接取系统随机源。
+        if (SystemFunction036(token, 32))
+            return true;
+        LARGE_INTEGER counter = {};
+        QueryPerformanceCounter(&counter);
+        ULONGLONG state = (ULONGLONG)counter.QuadPart ^
+                          ((ULONGLONG)GetTickCount64() << 32) ^
+                          (ULONGLONG)GetCurrentProcessId();
+        state ^= (ULONGLONG)(ULONG_PTR)&state;
+        bool nonzero = false;
+        for (int i = 0; i < 32; i++)
+        {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            token[i] = (unsigned char)(state >> 24);
+            if (token[i] != 0)
+                nonzero = true;
+        }
+        if (!nonzero)
+            token[0] = 1;
+        return true;
+    }
+
+    bool AuthDataValid(const GuardAuthData* data)
+    {
+        return data != nullptr && data->magic == kGuardAuthMagic &&
+               data->version == kGuardAuthVersion;
+    }
+
+    bool EnsureAuthToken(bool replace_existing = false)
+    {
+        AcquireSRWLockExclusive(&g_auth_lock);
+        if (AuthDataValid(g_auth_data))
+        {
+            ReleaseSRWLockExclusive(&g_auth_lock);
+            return true;
+        }
+        if (g_auth_data != nullptr)
+        {
+            UnmapViewOfFile(g_auth_data);
+            g_auth_data = nullptr;
+        }
+        if (g_auth_mapping != nullptr)
+        {
+            CloseHandle(g_auth_mapping);
+            g_auth_mapping = nullptr;
+        }
+        wchar_t name[80] = {};
+        swprintf_s(name, L"Local\\JiyuGuardAuth_%lu",
+                   (unsigned long)GetCurrentProcessId());
+        HANDLE mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
+        if (mapping == nullptr)
+        {
+            mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+                                         0, sizeof(GuardAuthData), name);
+        }
+        GuardAuthData* data = nullptr;
+        if (mapping != nullptr)
+        {
+            void* view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0,
+                                       sizeof(GuardAuthData));
+            if (view != nullptr)
+            {
+                data = static_cast<GuardAuthData*>(view);
+                // 首次初始化总是换成目标进程自己生成的新令牌，不沿用
+                // 其它进程预先放好的同名映射内容；惰性副本只读取。
+                if (replace_existing || !AuthDataValid(data))
+                {
+                    unsigned char token[32] = {};
+                    GenerateAuthToken(token);
+                    memset(data, 0, sizeof(GuardAuthData));
+                    memcpy(data->token, token, sizeof(token));
+                    MemoryBarrier();
+                    data->version = kGuardAuthVersion;
+                    MemoryBarrier();
+                    data->magic = kGuardAuthMagic;
+                    MemoryBarrier();
+                }
+            }
+            else
+            {
+                CloseHandle(mapping);
+                mapping = nullptr;
+            }
+        }
+        if (mapping == nullptr || data == nullptr)
+        {
+            if (mapping != nullptr)
+                CloseHandle(mapping);
+            ReleaseSRWLockExclusive(&g_auth_lock);
+            return false;
+        }
+        g_auth_mapping = mapping;
+        g_auth_data = data;
+        ReleaseSRWLockExclusive(&g_auth_lock);
+        return true;
+    }
+
+    bool ReadAuthToken(unsigned char token[32])
+    {
+        if (!EnsureAuthToken() || token == nullptr)
+            return false;
+        AcquireSRWLockShared(&g_auth_lock);
+        const bool valid = AuthDataValid(g_auth_data);
+        if (valid)
+            memcpy(token, g_auth_data->token, 32);
+        ReleaseSRWLockShared(&g_auth_lock);
+        return valid;
+    }
+
+    int AuthHexDigit(wchar_t value)
+    {
+        if (value >= L'0' && value <= L'9')
+            return value - L'0';
+        if (value >= L'a' && value <= L'f')
+            return value - L'a' + 10;
+        if (value >= L'A' && value <= L'F')
+            return value - L'A' + 10;
+        return -1;
+    }
+
+    std::wstring BuildAuthPayload(const unsigned char token[32],
+                                  const std::wstring& text)
+    {
+        static const wchar_t hex[] = L"0123456789abcdef";
+        std::wstring payload;
+        payload.resize(65);
+        for (int i = 0; i < 32; i++)
+        {
+            payload[i * 2] = hex[token[i] >> 4];
+            payload[i * 2 + 1] = hex[token[i] & 0x0F];
+        }
+        payload[64] = L':';
+        payload += text;
+        return payload;
+    }
+
+    bool ParseAuthPayload(const std::wstring& raw, const unsigned char token[32],
+                          std::wstring& payload)
+    {
+        if (raw.size() < 65 || raw[64] != L':')
+            return false;
+        unsigned int diff = 0;
+        for (int i = 0; i < 32; i++)
+        {
+            const int hi = AuthHexDigit(raw[i * 2]);
+            const int lo = AuthHexDigit(raw[i * 2 + 1]);
+            if (hi < 0 || lo < 0)
+                return false;
+            diff |= (unsigned int)(((hi << 4) | lo) ^ token[i]);
+        }
+        if (diff != 0)
+            return false;
+        payload.assign(raw, 65, std::wstring::npos);
+        return true;
+    }
+
+    std::wstring NormalizeComparePath(const std::wstring& path)
+    {
+        std::wstring normalized = path;
+        std::vector<wchar_t> buffer(32768);
+        DWORD length = GetFullPathNameW(normalized.c_str(), (DWORD)buffer.size(),
+                                        buffer.data(), nullptr);
+        if (length > 0 && length < buffer.size())
+            normalized.assign(buffer.data(), length);
+        length =
+            GetLongPathNameW(normalized.c_str(), buffer.data(), (DWORD)buffer.size());
+        if (length > 0 && length < buffer.size())
+            normalized.assign(buffer.data(), length);
+        if (normalized.rfind(L"\\\\?\\", 0) == 0)
+            normalized.erase(0, 4);
+        for (wchar_t& ch : normalized)
+        {
+            if (ch == L'/')
+                ch = L'\\';
+            ch = static_cast<wchar_t>(towlower(ch));
+        }
+        return normalized;
+    }
+
+    bool SameExecutablePath(const std::wstring& left, const std::wstring& right)
+    {
+        if (left.empty() || right.empty())
+            return false;
+        return NormalizeComparePath(left) == NormalizeComparePath(right);
+    }
+
+    bool GetProcessImagePath(DWORD pid, std::wstring& path)
+    {
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (process == nullptr)
+            return false;
+        std::vector<wchar_t> buffer(32768);
+        DWORD size = (DWORD)buffer.size();
+        const BOOL ok = QueryFullProcessImageNameW(process, 0, buffer.data(), &size);
+        CloseHandle(process);
+        if (!ok || size == 0)
+            return false;
+        path.assign(buffer.data(), size);
+        return true;
+    }
+
+    enum class GuardSenderKind
+    {
+        ExternalHost,
+        ExternalPython,
+        SelfGuard,
+    };
+
+    struct GuardSenderIdentity
+    {
+        GuardSenderKind kind = GuardSenderKind::ExternalHost;
+        DWORD pid = 0;
+        std::wstring imagePath;
+    };
+
+    bool ResolveSenderIdentity(HWND sender, GuardSenderIdentity& identity)
+    {
+        if (sender == nullptr || !IsWindow(sender))
+            return false;
+        DWORD owner = 0;
+        GetWindowThreadProcessId(sender, &owner);
+        if (owner == 0)
+            return false;
+        wchar_t className[128] = {};
+        if (GetClassNameW(sender, className, 128) == 0)
+            return false;
+        wchar_t title[256] = {};
+        GetWindowTextW(sender, title, 256);
+        if (owner == GetCurrentProcessId())
+        {
+            if (wcscmp(className, kGuardClass) == 0 && wcscmp(title, kGuardTitle) == 0)
+            {
+                identity.kind = GuardSenderKind::SelfGuard;
+                identity.pid = owner;
+                return true;
+            }
+            return false;
+        }
+        if (wcscmp(className, kHostClass) == 0 && wcscmp(title, kHostTitle) == 0)
+            identity.kind = GuardSenderKind::ExternalHost;
+        else if (wcscmp(className, kPythonSenderClass) == 0 &&
+                 wcscmp(title, kPythonSenderTitle) == 0)
+            identity.kind = GuardSenderKind::ExternalPython;
+        else
+            return false;
+        if (!GetProcessImagePath(owner, identity.imagePath))
+            return false;
+        identity.pid = owner;
+        return true;
+    }
+
+    bool IsValidHostWindowTarget(HWND target, DWORD expectedPid)
+    {
+        if (target == nullptr || !IsWindow(target))
+            return false;
+        DWORD owner = 0;
+        GetWindowThreadProcessId(target, &owner);
+        if (owner != expectedPid)
+            return false;
+        wchar_t className[128] = {};
+        if (GetClassNameW(target, className, 128) == 0 ||
+            wcscmp(className, kHostClass) != 0)
+            return false;
+        wchar_t title[256] = {};
+        if (GetWindowTextW(target, title, 256) == 0 || wcscmp(title, kHostTitle) != 0)
+            return false;
+        return true;
+    }
+
+    bool AuthorizeHostMessage(WPARAM wparam, const std::wstring& raw,
+                              std::wstring& payload)
+    {
+        unsigned char token[32] = {};
+        if (!ReadAuthToken(token) || !ParseAuthPayload(raw, token, payload))
+            return false;
+        GuardSenderIdentity sender;
+        if (!ResolveSenderIdentity(reinterpret_cast<HWND>(wparam), sender))
+            return false;
+        if (sender.kind == GuardSenderKind::SelfGuard)
+        {
+            // 同进程重复副本刷新策略；不允许冒充自己发送爆破或卸载命令。
+            return payload == L"hk:reset";
+        }
+        if (payload.rfind(L"hs:", 0) == 0)
+        {
+            if (sender.kind != GuardSenderKind::ExternalHost)
+                return false;
+            const std::wstring main = MainExePath();
+            if (!main.empty() && !SameExecutablePath(sender.imagePath, main))
+                return false;
+            const std::wstring value = payload.substr(3);
+            if (value.empty())
+                return false;
+            for (wchar_t ch : value)
+            {
+                if (!iswxdigit(ch))
+                    return false;
+            }
+            wchar_t* end = nullptr;
+            const unsigned long long rawHandle = wcstoull(value.c_str(), &end, 16);
+            if (end == value.c_str() || *end != L'\0')
+                return false;
+            return IsValidHostWindowTarget(
+                reinterpret_cast<HWND>(static_cast<LONG_PTR>(rawHandle)), sender.pid);
+        }
+        if (payload.rfind(L"hk:path:", 0) == 0)
+        {
+            const std::wstring path = payload.substr(8);
+            if (path.empty() || !SameExecutablePath(sender.imagePath, path))
+                return false;
+            const std::wstring current = MainExePath();
+            // 主程序路径首次写入后固定下来，防止其它进程在运行期把
+            // 自己声明成主程序再接管后续控制消息。
+            return current.empty() || SameExecutablePath(current, path);
+        }
+        const std::wstring main = MainExePath();
+        if (main.empty() || !SameExecutablePath(sender.imagePath, main))
+            return false;
+        if (payload.rfind(L"hk:", 0) == 0)
+            return payload.size() > 3;
+        if (payload == L"ukt" || payload == L"ss2:0" || payload == L"ss:0")
+            return true;
+        return payload.rfind(L"hw:", 0) == 0 || payload.rfind(L"hwf:", 0) == 0;
+    }
+
     std::vector<std::wstring> g_pending_guard_logs;
     void FlushPendingGuardLogs();
     volatile LONG g_host_seen = 0;
     volatile LONG g_disconnect_handled = 0;
+    volatile LONG g_host_succ_pending = 0;
     extern HWND g_guard_hwnd;
 
     extern "C" __declspec(dllexport) int JiyuGuardUninstall();
@@ -188,15 +559,23 @@ namespace
     {
         if (g_host_hwnd != nullptr && IsWindow(g_host_hwnd))
         {
-            return g_host_hwnd;
+            wchar_t className[128] = {};
+            if (GetClassNameW(g_host_hwnd, className, 128) > 0 &&
+                wcscmp(className, kHostClass) == 0)
+                return g_host_hwnd;
         }
-        g_host_hwnd = FindWindowW(nullptr, L"NeoJiYuTrainer Main Window");
+        g_host_hwnd = FindWindowW(kHostClass, kHostTitle);
         return g_host_hwnd;
     }
 
-    bool SendHostMessage(const wchar_t* text)
+    bool SendHostMessageWithSender(const wchar_t* text, HWND sender)
     {
-        if (text == nullptr)
+        if (text == nullptr || sender == nullptr || !IsWindow(sender))
+        {
+            return false;
+        }
+        unsigned char token[32] = {};
+        if (!ReadAuthToken(token))
         {
             return false;
         }
@@ -205,20 +584,116 @@ namespace
         {
             return false;
         }
+        const std::wstring payload = BuildAuthPayload(token, text);
         COPYDATASTRUCT data = {};
-        data.dwData = 0;
-        data.cbData = static_cast<DWORD>(sizeof(wchar_t) * (wcslen(text) + 1));
-        data.lpData = const_cast<wchar_t*>(text);
+        data.dwData = kGuardCopyDataMagic;
+        data.cbData = static_cast<DWORD>(sizeof(wchar_t) * (payload.size() + 1));
+        data.lpData = const_cast<wchar_t*>(payload.c_str());
         // 宿主正在同步等待注入结果时，界面线程可能暂时不处理消息；确认
         // 受控的 hkb:succ 多等一会儿。安装持有生命周期锁，这里不能等满
         // 5 秒：宿主若同时在等 guard 窗口卸载，会形成短暂的循环等待。
         const DWORD timeout = wcscmp(text, L"hkb:succ") == 0 ? 1500 : 500;
-        SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(g_guard_hwnd),
-                            reinterpret_cast<LPARAM>(&data),
-                            SMTO_ABORTIFHUNG | SMTO_NORMAL, timeout, nullptr);
+        DWORD_PTR result = 0;
+        const LRESULT sent =
+            SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(sender),
+                                reinterpret_cast<LPARAM>(&data),
+                                SMTO_ABORTIFHUNG | SMTO_NORMAL, timeout, &result);
+        if (sent == 0)
+            return false;
         InterlockedExchange(&g_host_seen, 1);
         InterlockedExchange(&g_disconnect_handled, 0);
         return true;
+    }
+
+    bool SendHostMessage(const wchar_t* text)
+    {
+        HWND sender = (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd)) ? g_guard_hwnd
+                                                                          : nullptr;
+        return SendHostMessageWithSender(text, sender);
+    }
+
+    struct RejectNotifyArgs
+    {
+        std::wstring text;
+    };
+
+    DWORD WINAPI RejectNotifyThread(LPVOID parameter)
+    {
+        // 自检拒绝发生在 DllMain 加载器锁内，状态窗线程此时无法建窗；
+        // 由独立线程等锁释放后创建临时发送窗，把拒绝消息带有效来源补发给宿主。
+        RejectNotifyArgs* args = static_cast<RejectNotifyArgs*>(parameter);
+        if (args == nullptr)
+        {
+            return 0;
+        }
+        WNDCLASSEXW windowClass = {};
+        windowClass.cbSize = sizeof(windowClass);
+        windowClass.lpfnWndProc = DefWindowProcW;
+        windowClass.hInstance = g_module;
+        windowClass.lpszClassName = kGuardSenderClass;
+        const ATOM atom = RegisterClassExW(&windowClass);
+        if (atom == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        {
+            delete args;
+            return 0;
+        }
+        HWND sender = nullptr;
+        for (int attempt = 0; attempt < 100 && sender == nullptr; ++attempt)
+        {
+            sender = CreateWindowExW(0, kGuardSenderClass, kGuardSenderTitle, 0, 0, 0,
+                                     0, 0, nullptr, nullptr, g_module, nullptr);
+            if (sender == nullptr)
+                Sleep(20);
+        }
+        if (sender != nullptr)
+        {
+            // 宿主等待注入结果时可能暂时阻塞在同步消息里；带超时重试，
+            // 避免拒绝通知在宿主未处理消息期间丢失。
+            for (int attempt = 0; attempt < 10; ++attempt)
+            {
+                if (SendHostMessageWithSender(args->text.c_str(), sender))
+                    break;
+                Sleep(100);
+            }
+            DestroyWindow(sender);
+        }
+        delete args;
+        return 0;
+    }
+
+    void NotifyHostInstalled()
+    {
+        if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd))
+        {
+            InterlockedExchange(&g_host_succ_pending, 0);
+            SendHostMessage(L"hkb:succ");
+            return;
+        }
+        // 状态窗线程还没建好（常见于 DllMain 安装路径），由
+        // GuardWindowThread 建窗后补发，避免用空来源窗口骗过宿主。
+        InterlockedExchange(&g_host_succ_pending, 1);
+    }
+
+    void NotifyHostRejected(DWORD pid)
+    {
+        const std::wstring text = L"hkb:wtf:" + std::to_wstring(pid);
+        if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd))
+        {
+            SendHostMessage(text.c_str());
+            return;
+        }
+        RejectNotifyArgs* args = new RejectNotifyArgs{text};
+        if (args == nullptr)
+            return;
+        HANDLE thread = CreateThread(nullptr, 0, RejectNotifyThread, args, 0, nullptr);
+        if (thread != nullptr)
+        {
+            CloseHandle(thread);
+        }
+        else
+        {
+            delete args;
+        }
     }
 
     void HandleHostMessage(const std::wstring& text)
@@ -290,7 +765,9 @@ namespace
         }
         if (command == L"ckend")
         {
+            t_uninstall_from_host = true;
             JiyuGuardUninstall();
+            t_uninstall_from_host = false;
             return;
         }
         if (command.rfind(L"fkfull:", 0) == 0)
@@ -355,6 +832,9 @@ namespace
     using ShowWindowFn = BOOL(WINAPI*)(HWND, int);
     using SetWindowLongWFn = LONG(WINAPI*)(HWND, int, LONG);
     using SetWindowLongAFn = LONG(WINAPI*)(HWND, int, LONG);
+#ifdef _WIN64
+    using SetWindowLongPtrWFn = LONG_PTR(WINAPI*)(HWND, int, LONG_PTR);
+#endif
     using SetClassLongWFn = DWORD(WINAPI*)(HWND, int, LONG);
     using SetClassLongAFn = DWORD(WINAPI*)(HWND, int, LONG);
     using BringWindowToTopFn = BOOL(WINAPI*)(HWND);
@@ -402,6 +882,9 @@ namespace
     ShowWindowFn TrueShowWindow = nullptr;
     SetWindowLongWFn TrueSetWindowLongW = nullptr;
     SetWindowLongAFn TrueSetWindowLongA = nullptr;
+#ifdef _WIN64
+    SetWindowLongPtrWFn TrueSetWindowLongPtrW = nullptr;
+#endif
     SetClassLongWFn TrueSetClassLongW = nullptr;
     SetClassLongAFn TrueSetClassLongA = nullptr;
     BringWindowToTopFn TrueBringWindowToTop = nullptr;
@@ -1508,8 +1991,8 @@ namespace
             return kConfirmUnavailable;
         }
 
-        // 与上游一致：没有超时，没人处理就一直等。注入线程退出时
-        // StopConfirmThread 会把队列里的请求按拒绝收尾。
+        // 等待结果事件不设额外超时；确认窗自身有 30 秒倒计时，归零按拒绝
+        // 收尾，注入线程退出时 StopConfirmThread 也会把队列请求按拒绝收尾。
         WaitForSingleObject(result->done, INFINITE);
         const ConfirmDecision decision = static_cast<ConfirmDecision>(result->decision);
         CloseHandle(result->done);
@@ -1541,9 +2024,6 @@ namespace
     // 钩子写 PENDING，桌面端回 ALLOW/DENY），没有可承载"隐藏状态窗口"这类控制消息
     // 的语义，因此这里不接该指令，只保留 2600 ms 定时器自动滑出屏幕。
 
-    const wchar_t kGuardClass[] = L"JiyuGuardStatusWindow";
-    // 标题与上游 "JiYu Trainer Virus Window" 区分，避免两个实现互相 FindWindow。
-    const wchar_t kGuardTitle[] = L"NeoJiYuTrainer Guard Window";
     const int kGuardTimerWatchDog = 10011;
     const int kGuardTimerAutoHide = 10012;
     const int kGuardTimerLightDelay = 10013;
@@ -1557,6 +2037,7 @@ namespace
     const int kGuardButtonKill = 3007;
     const UINT kGuardMessageDestroy = WM_APP + 51;
     const UINT kGuardMessageApplyPolicy = WM_APP + 52;
+    const UINT kGuardMessageHostReady = WM_APP + 53;
 
     enum GuardLightState
     {
@@ -2262,13 +2743,15 @@ namespace
         InvalidateRect(control, nullptr, TRUE);
     }
 
-    // 等价上游 VBoom（561-570 行）：先拆状态窗口，再 PostQuitMessage + ExitProcess。
+    // 等价上游 VBoom（561-570 行）：先置停止位并拆状态窗口，再 ExitProcess。
     //
     // 这里刻意不拉起主程序：GetModuleFileNameW(nullptr) 拿到的是被注入进程
     // （StudentMain.exe）的路径，不是主程序路径，猜出来只会拉起错的目标。拉起主程序
     // 加 -r2 由 Python 侧在判定失联时完成，DLL 只提供"被要求自杀"的能力。
     void BoomProcess(UINT exit_code = 0)
     {
+        // 先置停止位：WM_DESTROY 看到后不再重建替代状态窗，等待循环能立即结束。
+        InterlockedExchange(&g_guard_stop, 1);
         if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd))
         {
             if (GetCurrentThreadId() == g_guard_thread_id)
@@ -2285,7 +2768,6 @@ namespace
                 }
             }
         }
-        PostQuitMessage(0);
         ExitProcess(exit_code);
     }
 
@@ -2544,8 +3026,10 @@ namespace
         case WM_COPYDATA:
         {
             PCOPYDATASTRUCT data = reinterpret_cast<PCOPYDATASTRUCT>(lparam);
-            if (data != nullptr && data->lpData != nullptr &&
-                data->cbData >= sizeof(wchar_t))
+            bool accepted = false;
+            if (data != nullptr && data->dwData == kGuardCopyDataMagic &&
+                data->lpData != nullptr && data->cbData >= sizeof(wchar_t) &&
+                data->cbData <= 4096 * sizeof(wchar_t))
             {
                 std::wstring text(reinterpret_cast<const wchar_t*>(data->lpData),
                                   data->cbData / sizeof(wchar_t));
@@ -2554,9 +3038,14 @@ namespace
                 {
                     text.resize(end);
                 }
-                HandleHostMessage(text);
+                std::wstring payload;
+                if (AuthorizeHostMessage(wparam, text, payload))
+                {
+                    HandleHostMessage(payload);
+                    accepted = true;
+                }
             }
-            return TRUE;
+            return accepted ? TRUE : FALSE;
         }
         case WM_TIMER:
         {
@@ -2625,6 +3114,12 @@ namespace
         }
         case kGuardMessageApplyPolicy:
             ApplyPolicySwitches();
+            return 0;
+        case kGuardMessageHostReady:
+            if (InterlockedCompareExchange(&g_installed, 0, 0) != 0)
+            {
+                SendHostMessage(L"hkb:succ");
+            }
             return 0;
         case WM_DISPLAYCHANGE:
             // 分辨率/显示器变化后刷新缓存，窗口定位钩子才能继续识别全屏。
@@ -2722,6 +3217,12 @@ namespace
             return 0;
         }
         ShowWindow(window, SW_SHOWNOACTIVATE);
+        if (InterlockedExchange(&g_host_succ_pending, 0) != 0)
+        {
+            // 用自定义消息在消息循环启动后补发成功通知，避免窗口线程在
+            // 进入 GetMessage 之前和宿主的同步通知互相等待超时。
+            PostMessageW(window, kGuardMessageHostReady, 0, 0);
+        }
 
         MSG message = {};
         while (InterlockedCompareExchange(&g_guard_stop, 0, 0) == 0 &&
@@ -3246,13 +3747,21 @@ namespace
         return token;
     }
 
+    std::wstring ExecutableBaseName(const std::wstring& lower_path)
+    {
+        const size_t slash = lower_path.find_last_of(L"\\/");
+        return slash == std::wstring::npos ? lower_path : lower_path.substr(slash + 1);
+    }
+
     bool IsBenignProcess(const std::wstring& lower_path)
     {
-        return ContainsText(lower_path, L"jiyutrainer.exe") ||
-               ContainsText(lower_path, L"explorer") ||
-               ContainsText(lower_path, L"sogouinput") ||
-               ContainsText(lower_path, L"ime") ||
-               ContainsText(lower_path, L"baidupinyin");
+        const std::wstring name = ExecutableBaseName(lower_path);
+        return name == L"jiyutrainer.exe" || name == L"explorer.exe" ||
+               name == L"sogouinput.exe" || name == L"sogoucloud.exe" ||
+               name == L"sogoutsf.exe" || name == L"sgtool.exe" ||
+               name == L"sogou.exe" || name == L"baidupinyin.exe" ||
+               name == L"baiduime.exe" || name == L"imebroker.exe" ||
+               name == L"chsime.exe";
     }
 
     std::wstring TruncateForLog(const std::wstring& text, size_t limit)
@@ -3285,6 +3794,7 @@ namespace
     {
         const std::wstring exe = ResolveExecutablePath(application, command_line);
         const std::wstring lower = ToLowerString(exe);
+        const std::wstring base_name = ExecutableBaseName(lower);
         const std::wstring params = command_line != nullptr ? command_line : L"";
 
         // 上游顺序：AllowAllRunOp 直接放行，shutdown.exe 单独询问，常见输入法/
@@ -3301,7 +3811,7 @@ namespace
             LogProcessDecision(exe, params, api_name, L"允许（本次运行期间全部允许）");
             return true;
         }
-        if (ContainsText(lower, L"shutdown.exe"))
+        if (base_name == L"shutdown.exe")
         {
             const bool allowed = ConfirmOrRemote(L"shutdown.exe", params);
             LogProcessDecision(L"shutdown.exe", params, api_name,
@@ -3314,7 +3824,7 @@ namespace
             LogProcessDecision(exe, params, api_name, L"允许（常见程序或白名单）");
             return true;
         }
-        if (ContainsText(lower, L"tdchalk.exe"))
+        if (base_name == L"tdchalk.exe")
         {
             LogProcessDecision(exe, params, api_name, L"拒绝（tdchalk.exe）");
             return false;
@@ -3753,6 +4263,31 @@ namespace
         }
         return TrueSetWindowLongA ? TrueSetWindowLongA(window, index, new_value) : 0;
     }
+
+#ifdef _WIN64
+    LONG_PTR WINAPI HookSetWindowLongPtrW(HWND window, int index, LONG_PTR new_value)
+    {
+        if (g_installed)
+        {
+            if (window == g_guard_hwnd)
+            {
+                return 0;
+            }
+            if (g_jiyu_fake_full != 0 && WindowIsBroadcastOrBlack(window))
+            {
+                return TrueSetWindowLongPtrW
+                           ? TrueSetWindowLongPtrW(window, index, new_value)
+                           : 0;
+            }
+            if (IsIllegalWindow(window))
+            {
+                return GetWindowLongPtrW(window, index);
+            }
+        }
+        return TrueSetWindowLongPtrW ? TrueSetWindowLongPtrW(window, index, new_value)
+                                     : 0;
+    }
+#endif
 
     DWORD WINAPI HookSetClassLongW(HWND window, int index, LONG new_value)
     {
@@ -4433,6 +4968,10 @@ namespace
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowLongW"));
         TrueSetWindowLongA = reinterpret_cast<SetWindowLongAFn>(
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowLongA"));
+#ifdef _WIN64
+        TrueSetWindowLongPtrW = reinterpret_cast<SetWindowLongPtrWFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowLongPtrW"));
+#endif
         TrueSetClassLongW = reinterpret_cast<SetClassLongWFn>(
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetClassLongW"));
         TrueSetClassLongA = reinterpret_cast<SetClassLongAFn>(
@@ -4547,8 +5086,32 @@ namespace
                 reinterpret_cast<PVOID>(HookMoveWindow), 1ull << 17);
         HookOne(reinterpret_cast<PVOID*>(&TrueShowWindow),
                 reinterpret_cast<PVOID>(HookShowWindow), 1ull << 18);
+#ifdef _WIN64
+        // x64 的 SetWindowLongW 与 SetWindowLongPtrW 是两个独立导出，
+        // 共用 bit19：任一挂钩失败都回滚，避免只拦一半形成绕过。
+        bool long_w_ok = TrueSetWindowLongW != nullptr &&
+                         Mhook_SetHook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW),
+                                       reinterpret_cast<PVOID>(HookSetWindowLongW));
+        bool long_ptr_ok =
+            TrueSetWindowLongPtrW != nullptr &&
+            Mhook_SetHook(reinterpret_cast<PVOID*>(&TrueSetWindowLongPtrW),
+                          reinterpret_cast<PVOID>(HookSetWindowLongPtrW));
+        if (long_w_ok && long_ptr_ok)
+        {
+            g_hooked |= 1ull << 19;
+        }
+        else
+        {
+            if (long_w_ok)
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW));
+            if (long_ptr_ok)
+                Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongPtrW));
+            g_hook_failed |= 1ull << 19;
+        }
+#else
         HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowLongW),
                 reinterpret_cast<PVOID>(HookSetWindowLongW), 1ull << 19);
+#endif
         HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowLongA),
                 reinterpret_cast<PVOID>(HookSetWindowLongA), 1ull << 20);
         HookOne(reinterpret_cast<PVOID*>(&TrueSetClassLongW),
@@ -4767,13 +5330,22 @@ namespace
                 }
                 break;
             case 19:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW)))
-
-                {
-
+            {
+#ifdef _WIN64
+                const bool long_w =
+                    TrueSetWindowLongW == nullptr ||
+                    Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW));
+                const bool long_ptr =
+                    TrueSetWindowLongPtrW == nullptr ||
+                    Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongPtrW));
+                if (long_w && long_ptr)
                     remaining &= ~mask;
-                }
+#else
+                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW)))
+                    remaining &= ~mask;
+#endif
                 break;
+            }
             case 20:
                 if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongA)))
 
@@ -5156,11 +5728,16 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     LoadStubEnvironment();
     if (g_instance_mutex == nullptr)
     {
+        g_duplicate_instance = false;
         wchar_t name[80] = {};
         swprintf_s(name, L"Local\\JiyuGuardInstance_%lu", GetCurrentProcessId());
         g_instance_mutex = CreateMutexW(nullptr, FALSE, name);
         if (g_instance_mutex != nullptr && GetLastError() == ERROR_ALREADY_EXISTS)
         {
+            // 重复实例不持有命名互斥量，否则真正例卸载后它仍让后来者
+            // 命中 ERROR_ALREADY_EXISTS，误以为自己也是重复实例。
+            CloseHandle(g_instance_mutex);
+            g_instance_mutex = nullptr;
             g_duplicate_instance = true;
             GuardLog(L"同一进程已有防护实例，本模块保持惰性");
             return TRUE;
@@ -5170,6 +5747,9 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     {
         return TRUE;
     }
+    // 令牌由目标进程里的防护副本创建：桌面端只读打开，避免桌面端以高
+    // 完整性抢先建映射时中等完整性的学生端无法打开。
+    EnsureAuthToken(true);
     if (g_installed)
     {
         ReadPolicy();
@@ -5177,17 +5757,22 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
         WriteGuardStatus();
         if (!g_helper_mode)
         {
-            SendHostMessage(L"hkb:succ");
+            NotifyHostInstalled();
         }
         return TRUE;
     }
     if (!IsExpectedStudentTarget())
     {
+        // 自检失败不安装任何钩子；关掉这次打开的实例互斥量，
+        // 否则宿主拒绝卸载后同一进程下次加载会一直误判为重复实例。
+        if (g_instance_mutex != nullptr)
+        {
+            CloseHandle(g_instance_mutex);
+            g_instance_mutex = nullptr;
+        }
         if (!g_helper_mode)
         {
-            const std::wstring reject =
-                L"hkb:wtf:" + std::to_wstring(GetCurrentProcessId());
-            SendHostMessage(reject.c_str());
+            NotifyHostRejected(GetCurrentProcessId());
         }
         return -2;
     }
@@ -5248,7 +5833,7 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     if (!g_helper_mode)
     {
         StartGuardMenu();
-        SendHostMessage(L"hkb:succ");
+        NotifyHostInstalled();
     }
     wchar_t summary[192] = {};
     const wchar_t* source_name = InterlockedCompareExchange(&g_policy_source, 0, 0) ==
@@ -5284,23 +5869,29 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     if (g_duplicate_instance)
     {
         // 本模块没装过任何钩子、没建过任何通道，不能去动真正实例的现场。
+        if (g_instance_mutex != nullptr)
+        {
+            CloseHandle(g_instance_mutex);
+            g_instance_mutex = nullptr;
+        }
+        g_duplicate_instance = false;
         return 1;
     }
     const bool was_installed = g_installed;
     g_installed = false;
     GuardLog(L"防护已卸载");
     StopGuardMenu();
+    // 卸载通知要在状态窗销毁前发出，发送方窗口才有效；宿主收到后只
+    // 清掉受控标记，随后继续撤钩子并拆窗。
+    if (was_installed && !g_helper_mode && !t_uninstall_from_host)
+    {
+        SendHostMessage(L"hkb:quit");
+    }
     const bool guard_stopped = StopGuardWindow();
     const bool confirm_stopped = StopConfirmThread();
     // 钩子函数可能仍在其它线程栈上；只有全部确认撤掉才允许调用方释放
     // DLL。失败位保留在 g_hooked 里，下次 Install 会先重试卸载。
     const bool unhooked = UnhookAll();
-    // 钩子已经撤掉后再通知宿主；这条消息只是 Python 直接调用导出时的
-    // best-effort 通知，宿主卸载状态以命名事件为准。
-    if (was_installed && !g_helper_mode)
-    {
-        SendHostMessage(L"hkb:quit");
-    }
     CloseProtectedDeviceHandles();
     // LibTDMaster 的锁键钩子指向本 DLL 的回调；卸载前必须由这里主动解除，
     // 否则 FreeLibrary 后下一次输入事件会跳到已释放的代码。
@@ -5379,13 +5970,16 @@ extern "C" __declspec(dllexport) void JiyuGuardRefresh()
         // 惰性副本收到策略刷新时，转给真正安装钩子的实例（启动桩），
         // 让桌面端的设置热更新仍然生效。
         HWND window = FindWindowW(kGuardClass, kGuardTitle);
-        if (window != nullptr)
+        unsigned char token[32] = {};
+        if (window != nullptr && ReadAuthToken(token))
         {
-            const wchar_t command[] = L"hk:reset";
+            const std::wstring payload = BuildAuthPayload(token, L"hk:reset");
             COPYDATASTRUCT data = {};
-            data.cbData = static_cast<DWORD>(sizeof(command));
-            data.lpData = const_cast<wchar_t*>(command);
-            SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data),
+            data.dwData = kGuardCopyDataMagic;
+            data.cbData = static_cast<DWORD>(sizeof(wchar_t) * (payload.size() + 1));
+            data.lpData = const_cast<wchar_t*>(payload.c_str());
+            SendMessageTimeoutW(window, WM_COPYDATA, reinterpret_cast<WPARAM>(window),
+                                reinterpret_cast<LPARAM>(&data),
                                 SMTO_ABORTIFHUNG | SMTO_NORMAL, 1000, nullptr);
         }
         return;
@@ -5448,6 +6042,20 @@ BOOL GuardTrueMoveWindow(HWND hwnd, int x, int y, int cx, int cy, BOOL repaint)
                           : MoveWindow(hwnd, x, y, cx, cy, repaint);
 }
 
+LONG_PTR GuardTrueSetWindowLongPtr(HWND hwnd, int index, LONG_PTR new_value)
+{
+#ifdef _WIN64
+    return TrueSetWindowLongPtrW ? TrueSetWindowLongPtrW(hwnd, index, new_value)
+                                 : SetWindowLongPtrW(hwnd, index, new_value);
+#else
+    if (TrueSetWindowLongW != nullptr)
+    {
+        return TrueSetWindowLongW(hwnd, index, static_cast<LONG>(new_value));
+    }
+    return SetWindowLongW(hwnd, index, static_cast<LONG>(new_value));
+#endif
+}
+
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)
 {
     (void)reserved;
@@ -5482,6 +6090,16 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)
         {
             CloseHandle(g_module_mapping);
             g_module_mapping = nullptr;
+        }
+        if (g_auth_data != nullptr)
+        {
+            UnmapViewOfFile(g_auth_data);
+            g_auth_data = nullptr;
+        }
+        if (g_auth_mapping != nullptr)
+        {
+            CloseHandle(g_auth_mapping);
+            g_auth_mapping = nullptr;
         }
     }
     return TRUE;

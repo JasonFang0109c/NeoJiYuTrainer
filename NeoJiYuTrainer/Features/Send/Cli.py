@@ -1,5 +1,7 @@
 """远程发送的公共参数、组合发送与终端结果输出。"""
 
+from math import isfinite
+
 from NeoJiYuTrainer.Packets import BlueScreen as packets_blue_screen
 from NeoJiYuTrainer.Packets import Elevated as packets_elevated
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
@@ -108,14 +110,27 @@ def print_delivery(outcome):
         print("共 %d 个目标：全部未发现异常" % total)
 
 
+def _validate_send_arguments(arguments):
+    """在构造报文前校验端口、轮数与间隔，避免无效参数启动临时 HTTP 服务。"""
+    if not 1 <= arguments.p <= 65535:
+        raise ValueError("端口必须在 1 到 65535 之间")
+    if arguments.l < 1:
+        raise ValueError("发送轮数必须大于 0")
+    if arguments.t < 0:
+        raise ValueError("发送间隔不能小于 0")
+    if not isfinite(arguments.t):
+        raise ValueError("发送间隔必须是有限的秒数")
+
+
 def run_send(arguments):
     """执行一个远程消息、命令或设备操作子命令。"""
     log = cli_log.LOG
-    # 先校验目标，避免命令/蓝屏在地址非法时已经启动临时 HTTP 服务，
+    # 先校验目标与发送参数，避免命令/蓝屏在参数非法时已经启动临时 HTTP 服务，
     # 失败后服务仍要等 300 秒才关闭。
     if not getattr(arguments, "ip", None):
         raise ValueError("请填写目标地址（-ip）")
     target_hosts = get_ip(arguments.ip)
+    _validate_send_arguments(arguments)
     send_list = create_send_packets(arguments)
     if send_list:
         log.info(

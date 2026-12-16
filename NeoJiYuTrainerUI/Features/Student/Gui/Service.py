@@ -3,7 +3,10 @@
 from functools import partial
 
 import NeoJiYuTrainer.Features.Student.Service as student_service
-from NeoJiYuTrainer.Features.Student.Data import STUDENT_PORT
+from NeoJiYuTrainer.Features.Student.Data import (
+    STUDENT_PORT,
+    process_snapshot_signature,
+)
 from NeoJiYuTrainer.System.Windows.DriverLoader import driver_ready
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 
@@ -96,28 +99,7 @@ class StudentService:
     @staticmethod
     def _signature(snapshot):
         """比较页面实际展示的进程字段与快照状态。"""
-        if isinstance(snapshot, dict):
-            processes = snapshot.get("processes") or []
-            port_owner = snapshot.get("port_owner", 0)
-            exe_path = snapshot.get("exe_path") or ""
-        else:
-            processes = snapshot or []
-            port_owner = 0
-            exe_path = ""
-        return (
-            port_owner,
-            exe_path,
-            tuple(
-                (
-                    item.get("pid"),
-                    item.get("name", ""),
-                    tuple(item.get("ports") or ()),
-                    item.get("path") or "",
-                    bool(item.get("genuine")),
-                )
-                for item in processes
-            ),
-        )
+        return process_snapshot_signature(snapshot)
 
     def _student_processes_ready(self, purpose, snapshot):
         """拿到状态：轮询只在集合变化时重绘，动作前先核对再执行。"""
@@ -147,6 +129,7 @@ class StudentService:
         self._snapshot_signature = signature
         if purpose == "toggle":
             if window.thread is not None:
+                page.set_busy(False)
                 window.logs.info(
                     "课堂助手",
                     "已有任务在运行，本次启停未执行",
@@ -369,9 +352,9 @@ class StudentService:
         return success
 
     def copy_student_port(self):
-        """把当前学生端 UDP 端口复制到剪贴板。"""
+        """把学生端固定的 UDP 端口复制到剪贴板。"""
         window = self.window
-        port = str(window.connection_state.values.get("port", STUDENT_PORT))
+        port = str(STUDENT_PORT)
         page = window.pages["studentproc"]
         if page.copy_text(port):
             window.logs.info("课堂助手", "已复制学生端端口", port)

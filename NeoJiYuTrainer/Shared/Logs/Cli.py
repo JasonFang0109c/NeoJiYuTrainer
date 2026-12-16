@@ -2,7 +2,7 @@
 
 命令行没有界面，排查问题时只能靠终端回滚，日志文件保留完整过程。写入阈值
 与界面共用 :mod:`NeoJiYuTrainer.Shared.Logs.Levels`：正常版本只记 ``WARNING`` 及以上，debug
-版本从 ``DEBUG`` 起全量记录，运行时不可更改。文件与界面的 ``runtime.log``
+版本从 ``DEBUG`` 起全量记录，运行时不可更改。文件与界面的 ``Runtime.log``
 分开，两者可以同时运行。
 
 本模块只依赖标准库：``NeoJiYuTrainer/Shared/Logs/Cli.py`` 不允许引入 ``PySide6``。
@@ -21,7 +21,7 @@ DEFAULT_CATEGORY = "命令行"
 
 
 class CliLog:
-    """把日志按界面的文本格式追加到 ``cli.log``。
+    """把日志按界面的文本格式追加到 ``Cli.log``。
 
     复用文件句柄，每条记录写入后刷新文件缓冲，减少重复打开文件的开销。
     """

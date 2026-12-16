@@ -65,22 +65,6 @@ class CliLifecycleTests(unittest.TestCase):
         self.dispatch.assert_not_called()
         self.assertFalse(self.log_path.parent.exists())
 
-    def test_hidden_helpers_skip_parser_and_log_lifecycle(self):
-        for flag, handler in (("--student-helper", "run_student_helper"),):
-            with (
-                self.subTest(flag=flag),
-                patch.object(cli, handler, return_value=9) as helper,
-                patch.object(cli, "build_group_parser") as select,
-                patch.object(cli.cli_log, "close") as close,
-            ):
-                self.assertEqual(cli.main([flag, "result.json"]), 9)
-                helper.assert_called_once_with(["result.json"])
-                select.assert_not_called()
-                close.assert_not_called()
-            self.path_lookup.assert_not_called()
-            self.dispatch.assert_not_called()
-            self.assertFalse(self.log_path.parent.exists())
-
     def test_help_text_used_as_value_still_dispatches_and_logs(self):
         self.assertEqual(
             cli.main(["remote", "message", "-ip", "127.0.0.1", "-msg=--help"]), 0
@@ -139,18 +123,14 @@ class CliDispatchTests(unittest.TestCase):
 
     def test_each_command_dispatches_to_its_feature(self):
         cases = (
-            (["remote", "message", "-msg", "hello"], "run_send", "options"),
-            (["remote", "command", "-c", "echo test"], "run_send", "options"),
-            (["remote", "device", "--reboot"], "run_send", "options"),
-            (
-                ["remote", "file", "--file", "fixture.txt"],
-                "run_file_transfer",
-                "options",
-            ),
-            (["remote", "shell"], "run_shell", "options"),
-            (["classroom", "student", "--list"], "run_student_command", "options"),
+            (["remote", "message", "-msg", "hello"], "run_send"),
+            (["remote", "command", "-c", "echo test"], "run_send"),
+            (["remote", "device", "--reboot"], "run_send"),
+            (["remote", "file", "--file", "fixture.txt"], "run_file_transfer"),
+            (["remote", "shell"], "run_shell"),
+            (["classroom", "student", "--list"], "run_student_command"),
         )
-        for arguments, name, argument in cases:
+        for arguments, name in cases:
             if arguments[0] == "remote":
                 arguments = [*arguments[:2], "-ip", "127.0.0.1", *arguments[2:]]
             with self.subTest(arguments=arguments):
@@ -158,10 +138,7 @@ class CliDispatchTests(unittest.TestCase):
                     handler.reset_mock()
                 options = cli.build_group_parser().parse_args(arguments)
                 self.assertEqual(cli.run_from_cmd(options), 17)
-                expected = (options,) if argument == "options" else (argument,)
-                if argument is None:
-                    expected = ()
-                self.handlers[name].assert_called_once_with(*expected)
+                self.handlers[name].assert_called_once_with(options)
                 for other, handler in self.handlers.items():
                     if other != name:
                         handler.assert_not_called()

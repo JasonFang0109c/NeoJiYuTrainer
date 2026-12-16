@@ -260,7 +260,7 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--force-stop` | 开关 | — | 强制卸载注入端 |
 | `--unlock-keyboard` | 开关 | — | 让注入端调用 LibTDMaster 解锁被极域锁定的键盘与鼠标 |
 | `--unload-netfilter` | 开关 | — | 停止并删除极域网络过滤驱动 `TDNetFilter` |
-| `--startup-hook on/off` | 选项 | 不改 | 学生端启动时自动加载防护：安装/恢复极域目录下的 `LibTDAjust.dll` 替换桩；启用前需结束学生端 |
+| `--startup-hook on/off` | 选项 | 不改 | 学生端启动时自动加载防护：安装/恢复极域目录下的 `LibTDAjust.dll` 替换桩；通常无需先结束学生端，旧桩被占用时会提示先结束 |
 | `--flags MASK` | 整数 | 已保存值 | 直接指定防护位掩码 |
 | `--allow-monitor on/off` | 选项 | 不改 | 允许屏幕监视（位 1 取反） |
 | `--allow-control on/off` | 选项 | 不改 | 允许输入控制（位 2 取反） |
@@ -272,7 +272,7 @@ debug 版本会在发送前写一条 `DEBUG` 日志“蓝屏载荷”，给出�
 | `--hide-window on/off` | 选项 | 不改 | 是否隐藏注入端状态窗口 |
 | `--json` | 开关 | 关 | 以 JSON 输出结果 |
 
-`--startup-hook on` 会把 `GuardX86.dll` 复制成极域安装目录下的 `LibTDAjust.dll`，原组件备份为 `LibTDAjust.dll.bak.dll`，并在同目录写入 `NeoJiYuTrainerGuard.ini`；`off` 会校验文件哈希后恢复原组件。目前只支持 32 位学生端。该操作会改动极域安装目录，需要相应写权限，关闭前应先结束学生端。
+`--startup-hook on` 会把 `GuardX86.dll` 复制成极域安装目录下的 `LibTDAjust.dll`，原组件备份为 `LibTDAjust.dll.bak.dll`，并在同目录写入 `NeoJiYuTrainerGuard.ini`；`off` 会校验文件哈希后恢复原组件。目前只支持 32 位学生端。该操作会改动极域安装目录，需要相应写权限；原组件运行时可以先改名备份再替换，若旧桩正被学生端加载导致文件占用，会提示先结束学生端。
 
 ### classroom password（破解密码）
 
