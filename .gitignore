@@ -15,6 +15,7 @@ htmlcov/
 # 构建产物和本地预览
 /Build/
 /Output/
+/NeoJiYuTrainerNet/target/
 
 # 便携运行数据
 /Data/

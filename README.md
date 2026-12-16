@@ -154,7 +154,7 @@ EXE 无需安装 Python；从源码运行 GUI 需按 `requirements.txt` 安装�
 开发和编译一共两套环境：
 
 - Python 3.14，界面使用 PySide6，EXE 构建使用 PyInstaller
-- Docker Desktop（Windows 容器模式），只用于编译四个原生项目（宿主、课堂防护、网络库与可选内核驱动）；不改 C/C++ 源码时不装也能开发和打包
+- Docker Desktop（Windows 容器模式），只用于编译四个原生项目（宿主、课堂防护、网络库与可选内核驱动）；不改原生源码（C/C++ 与 Rust）时不装也能开发和打包
 
 ```powershell
 py -3.14 -m venv .venv
@@ -175,7 +175,7 @@ docker compose up -d
 
 容器名固定为 `jiyu-native`，构建脚本按这个名字找它。镜像里没有 Python，Python 侧始终在宿主机跑；完整步骤、验证命令与改 Dockerfile 的注意事项见[EXE 构建](Docs/Dev/Build.md#原生构建容器)。
 
-原生项目一共四个，都只在这台容器里编译，产物进 `NeoJiYuTrainer/Resources/Native/`：`NeoJiYuTrainerHost/Build.ps1` 出无界面原生宿主 `NeoJiYuTrainerHostX64.dll`/`NeoJiYuTrainerHostX86.dll`（课堂窗口修复、假全屏与密码）和 32 位注入器 `NeoJiYuTrainerInject32.exe`，`NeoJiYuTrainerHooks/Build.ps1` 出课堂防护与广播窗口菜单 DLL `GuardX64.dll`/`GuardX86.dll`，`NeoJiYuTrainerNet/Build.ps1` 出 UDP 发送与 ARP 扫描用的 `NeoJiYuTrainerNetX64.dll`/`NeoJiYuTrainerNetX86.dll`，`NeoJiYuTrainerDriver/Build.ps1` 出可选的内核驱动。仓库里已经带了编译好的文件，只改 Python 与界面时不用跑它们。
+原生项目一共四个，都只在这台容器里编译（C/C++ 与 Rust），产物进 `NeoJiYuTrainer/Resources/Native/`：`NeoJiYuTrainerHost/Build.ps1` 出无界面原生宿主 `NeoJiYuTrainerHostX64.dll`/`NeoJiYuTrainerHostX86.dll`（课堂窗口修复、假全屏与密码）和 32 位注入器 `NeoJiYuTrainerInject32.exe`，`NeoJiYuTrainerHooks/Build.ps1` 出课堂防护与广播窗口菜单 DLL `GuardX64.dll`/`GuardX86.dll`，`NeoJiYuTrainerNet/Build.ps1` 用 Rust 出 UDP 发送、ARP 扫描与临时服务用的 `NeoJiYuTrainerNetX64.dll`/`NeoJiYuTrainerNetX86.dll`，`NeoJiYuTrainerDriver/Build.ps1` 出可选的内核驱动。仓库里已经带了编译好的文件，只改 Python 与界面时不用跑它们。
 
 构建 EXE：
 

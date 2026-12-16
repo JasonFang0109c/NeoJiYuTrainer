@@ -1,5 +1,5 @@
 # escape=`
-# 课堂防护 DLL（GuardX86.dll / GuardX64.dll）与内核驱动（JiYuGuardDriver.sys）的原生构建环境。
+# 课堂防护 DLL（GuardX86.dll / GuardX64.dll）、Rust 网络库与内核驱动（JiYuGuardDriver.sys）的原生构建环境。
 # 宿主机不安装 MSVC、Windows SDK 与 WDK，全部编译与签名都在这个容器里完成。
 # 构建、验证与排错方式见 Docs/Dev/Build.md「原生构建容器」。
 FROM mcr.microsoft.com/windows/servercore:ltsc2022
@@ -13,6 +13,8 @@ ARG VS_BUILDTOOLS_URL=https://aka.ms/vs/17/release/vs_buildtools.exe
 ARG WDK_VERSION=10.0.26100.6584
 # 固定排版工具版本，避免不同机器上 clang-format 的换行结果不一致。
 ARG CLANG_FORMAT_VERSION=18.1.8
+# 固定 Rust 工具链版本，同时安装 x86/x64 两个 MSVC 目标。
+ARG RUST_VERSION=1.100.1
 
 # VS Build Tools 提供 cl.exe 与 vcvarsall.bat；Windows 11 SDK 26100 提供 signtool.exe。
 # 安装器是 bootstrapper，Start-Process -Wait 可能提前返回，所以再轮询 vcvarsall.bat 等到真正装完。
@@ -66,5 +68,23 @@ RUN $msvc = Get-ChildItem 'C:\BuildTools\VC\Tools\MSVC' -Directory | Select-Obje
     if (-not (Test-Path 'C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat')) { throw '缺少 vcvars64.bat' }; `
     if (-not (Test-Path 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x86\signtool.exe')) { throw '缺少 signtool.exe' }; `
     Write-Host ('构建环境自检通过：MSVC ' + $msvc.Name + '，WDK ' + $env:WDK_VERSION)
+
+# Rust 工具链：供 NeoJiYuTrainerNet 构建 Native 网络库；固定路径与版本，宿主机不需要 Rust。
+RUN $installer = 'C:\rustup-init.exe'; `
+    Invoke-WebRequest -UseBasicParsing 'https://win.rustup.rs/x86_64' -OutFile $installer; `
+    $env:RUSTUP_HOME = 'C:\Rust\rustup'; `
+    $env:CARGO_HOME = 'C:\Rust\cargo'; `
+    & $installer -y --no-modify-path --profile minimal --default-toolchain $env:RUST_VERSION; `
+    if ($LASTEXITCODE -ne 0) { throw ('Rust 安装失败：' + $LASTEXITCODE) }; `
+    & 'C:\Rust\cargo\bin\rustup.exe' target add i686-pc-windows-msvc; `
+    if ($LASTEXITCODE -ne 0) { throw ('Rust x86 目标安装失败：' + $LASTEXITCODE) }; `
+    & 'C:\Rust\cargo\bin\rustup.exe' target add x86_64-pc-windows-msvc; `
+    if ($LASTEXITCODE -ne 0) { throw ('Rust x64 目标安装失败：' + $LASTEXITCODE) }; `
+    Remove-Item $installer -Force -ErrorAction SilentlyContinue; `
+    if (-not (Test-Path 'C:\Rust\cargo\bin\cargo.exe')) { throw '缺少 Rust Cargo' }; `
+    & 'C:\Rust\cargo\bin\rustc.exe' --version; `
+    & 'C:\Rust\cargo\bin\rustup.exe' target list --installed
+ENV RUSTUP_HOME="C:\Rust\rustup"
+ENV CARGO_HOME="C:\Rust\cargo"
 
 WORKDIR C:\src

@@ -123,7 +123,7 @@ self.table.blockSignals(True)
 - 大括号按 Allman 风格另起一行；指针与引用符号靠类型，例如 `const char* data`。
 - 不手工竖排对齐赋值、声明与宏。
 - 不自动排序 `#include`：`winsock2.h` 必须先于 `windows.h`，顺序本身有语义。
-- 仓库内全部 C/C++ 源码（`NeoJiYuTrainerNet/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/` 含 `Mhook/` 与 `DisasmLib/`、`NeoJiYuTrainerDriver/`）统一按本配置格式化，不再保留 `DisableFormat` 例外。
+- 仓库内全部 C/C++ 源码（`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/` 含 `Mhook/` 与 `DisasmLib/`、`NeoJiYuTrainerDriver/`）统一按本配置格式化，不再保留 `DisableFormat` 例外；`NeoJiYuTrainerNet/` 已迁移为 Rust，不适用 clang-format。
 - `Mhook/`、`DisasmLib/` 是第三方裸源码，格式化只改排版；升级第三方版本时用同一份配置重新格式化，或者用忽略空白的 diff 和上游对照。
 - `NeoJiYuTrainerHost/` 虽然源自上游，但已经整体格式化；再和上游逐行对照时，先对上游文件跑同一份 `.clang-format`，或者用忽略空白的 diff。
 - 格式化属于 `style` 改动，与功能改动分开提交；改动单个文件时只格式化该文件，避免把无关文件一起带进提交。
@@ -131,14 +131,14 @@ self.table.blockSignals(True)
 在容器内格式化单个文件或一组文件：
 
 ```powershell
-docker exec jiyu-native clang-format -i C:\src\NeoJiYuTrainerNet\HttpServer.cpp
-docker exec jiyu-native cmd /c "clang-format -i C:\src\NeoJiYuTrainerNet\*.cpp C:\src\NeoJiYuTrainerNet\*.h"
+docker exec jiyu-native clang-format -i C:\src\NeoJiYuTrainerHost\TrainerWorker.cpp
+docker exec jiyu-native cmd /c "clang-format -i C:\src\NeoJiYuTrainerHost\*.cpp C:\src\NeoJiYuTrainerHost\*.h"
 ```
 
 提交前检查是否还有未格式化的自有代码：
 
 ```powershell
-docker exec jiyu-native cmd /c "clang-format --dry-run --Werror C:\src\NeoJiYuTrainerNet\*.cpp C:\src\NeoJiYuTrainerNet\*.h"
+docker exec jiyu-native cmd /c "clang-format --dry-run --Werror C:\src\NeoJiYuTrainerHost\*.cpp C:\src\NeoJiYuTrainerHost\*.h"
 ```
 
 ### C/C++ 文档注释

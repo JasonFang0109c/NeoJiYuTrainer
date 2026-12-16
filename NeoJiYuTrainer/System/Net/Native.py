@@ -1,9 +1,9 @@
 """原生网络库：UDP 批量发送与 ARP 主动扫描。
 
-对应上游 JiYuTrainer 的 ``JyUdpAttack.cpp`` 与 ``NetUtils.cpp``，编译成
-``NeoJiYuTrainerNetX64.dll`` / ``NeoJiYuTrainerNetX86.dll`` 放进 ``NeoJiYuTrainer/Resources/Native``。
-“地址 × 报文”的发送内层循环与 ARP 请求的并发都在 C++ 里完成，Python 只负责
-轮次、间隔、进度回调与界面展示。
+对应上游 JiYuTrainer 的 ``JyUdpAttack.cpp`` 与 ``NetUtils.cpp``，由 ``NeoJiYuTrainerNet/``
+的 Rust crate 构建成 ``NeoJiYuTrainerNetX64.dll`` / ``NeoJiYuTrainerNetX86.dll``，
+放进 ``NeoJiYuTrainer/Resources/Native``。“地址 × 报文”的发送内层循环与 ARP
+请求的并发都在原生库里完成，Python 只负责轮次、间隔、进度回调与界面展示。
 """
 
 import ctypes
@@ -12,20 +12,20 @@ from contextlib import suppress
 
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
-# 与 NeoJiYuTrainerNet/JyUdpAttack.h 的 JIYU_NET_HOST_MAX 一致。
+# 与 NeoJiYuTrainerNet/src/udp.rs 的扫描容量上限一致。
 HOST_LIMIT = 4096
 HOST_IP_LENGTH = 16
 HOST_MAC_LENGTH = 18
 
 
 class _Payload(ctypes.Structure):
-    """一条待发送报文，对应 C++ 侧的 ``JiyuNetPayload``。"""
+    """一条待发送报文，对应原生侧的 ``JiyuNetPayload``。"""
 
     _fields_ = [("data", ctypes.c_void_p), ("length", ctypes.c_int)]
 
 
 class _Host(ctypes.Structure):
-    """扫描结果，对应 C++ 侧的 ``JiyuNetHost``。"""
+    """扫描结果，对应原生侧的 ``JiyuNetHost``。"""
 
     _fields_ = [
         ("ip", ctypes.c_wchar * HOST_IP_LENGTH),
@@ -34,7 +34,7 @@ class _Host(ctypes.Structure):
 
 
 class _Delivery(ctypes.Structure):
-    """单个目标的送达结果，对应 C++ 侧的 ``JiyuNetDelivery``。"""
+    """单个目标的送达结果，对应原生侧的 ``JiyuNetDelivery``。"""
 
     _fields_ = [
         ("host", ctypes.c_char * HOST_IP_LENGTH),
@@ -45,7 +45,7 @@ class _Delivery(ctypes.Structure):
 
 
 class _FileStatus(ctypes.Structure):
-    """原生文件服务的状态，对应 C++ 侧 ``JiyuFileServerStatus``。"""
+    """原生文件服务的状态，对应 Rust 侧 ``JiyuFileServerStatus``。"""
 
     _fields_ = [
         ("requestedStage", ctypes.c_int),
