@@ -1,4 +1,4 @@
-// 反弹终端的 TCP 会话：监听目标回连、收发字节并缓冲输出。
+//! 反弹终端的 TCP 会话：监听目标回连、收发字节并缓冲输出。
 
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_int};

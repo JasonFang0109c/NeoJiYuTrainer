@@ -1,4 +1,4 @@
-// UDP 批量发送、逐目标送达判定与 ARP 并发扫描。
+//! UDP 批量发送、逐目标送达判定与 ARP 并发扫描。
 
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr;
@@ -60,6 +60,10 @@ fn wait_with_cancel(interval_ms: i32, cancel_addr: usize) -> bool {
     false
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "参数与 C ABI 逐项对应，拆结构体会增加 FFI 转换层"
+)]
 pub unsafe fn send_batch(
     payloads: *const JiyuNetPayload,
     payload_count: c_int,
@@ -231,6 +235,10 @@ unsafe fn ping_pending(
     });
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "参数与 C ABI 逐项对应，拆结构体会增加 FFI 转换层"
+)]
 pub unsafe fn send_tracked(
     payloads: *const JiyuNetPayload,
     payload_count: c_int,
@@ -262,16 +270,17 @@ pub unsafe fn send_tracked(
 
     let mut state: Vec<TrackedHost> =
         (0..host_count).map(|_| TrackedHost::new()).collect();
-    for index in 0..host_count {
-        // SAFETY: out 至少有 capacity >= host_count 个元素。
+    for (index, slot) in state.iter_mut().enumerate() {
+        // SAFETY: hosts 至少有 host_count 个元素。
+        let host_ptr = unsafe { *hosts.add(index) };
+        // SAFETY: out 至少有 capacity >= host_count 个元素，host_ptr 可空或为
+        // 调用方提供的 C 字符串。
         unsafe {
             ptr::write_bytes(out.add(index), 0, 1);
-            let item = &mut *out.add(index);
-            let host_ptr = *hosts.add(index);
-            win::copy_c_string_truncated(&mut item.host, host_ptr);
+            let delivery = &mut *out.add(index);
+            win::copy_c_string_truncated(&mut delivery.host, host_ptr);
         }
-        let host_ptr = unsafe { *hosts.add(index) };
-        state[index].dest = SockAddrIn {
+        slot.dest = SockAddrIn {
             sin_family: AF_INET as u16,
             sin_port: port.to_be(),
             sin_addr: 0,
@@ -279,27 +288,27 @@ pub unsafe fn send_tracked(
         };
         // SAFETY: host_ptr 为 NUL 结尾 IPv4 字符串或空指针。
         let Some(addr) = (unsafe { parse_ipv4_a(host_ptr) }) else {
-            state[index].state = DELIVERY_UNREACHABLE;
-            set_detail(&mut state[index].detail, b"invalid IPv4 address");
+            slot.state = DELIVERY_UNREACHABLE;
+            set_detail(&mut slot.detail, b"invalid IPv4 address");
             continue;
         };
-        state[index].dest.sin_addr = addr;
+        slot.dest.sin_addr = addr;
         let sock = create_udp_socket(true);
         if sock == INVALID_SOCKET {
-            state[index].state = DELIVERY_UNREACHABLE;
-            format_wsa_error(last_wsa_error(), &mut state[index].detail);
+            slot.state = DELIVERY_UNREACHABLE;
+            format_wsa_error(last_wsa_error(), &mut slot.detail);
             continue;
         }
-        state[index].sock = sock;
+        slot.sock = sock;
         set_send_buffer(sock, 1 << 20);
         set_socket_timeout(sock, SO_SNDTIMEO, 1000);
-        // SAFETY: sock 与 dest 均有效。
-        if unsafe { win::connect_socket(sock, &state[index].dest) } == SOCKET_ERROR {
+        // SAFETY: sock 与 slot.dest 均有效。
+        if unsafe { win::connect_socket(sock, &slot.dest) } == SOCKET_ERROR {
             let error = last_wsa_error();
             close_socket(sock);
-            state[index].sock = INVALID_SOCKET;
-            state[index].state = DELIVERY_UNREACHABLE;
-            format_wsa_error(error, &mut state[index].detail);
+            slot.sock = INVALID_SOCKET;
+            slot.state = DELIVERY_UNREACHABLE;
+            format_wsa_error(error, &mut slot.detail);
         }
     }
 
@@ -310,11 +319,11 @@ pub unsafe fn send_tracked(
         if canceled {
             break;
         }
-        for index in 0..host_count {
+        for slot in &mut state {
             if canceled {
                 break;
             }
-            if state[index].sock == INVALID_SOCKET {
+            if slot.sock == INVALID_SOCKET {
                 continue;
             }
             for payload_index in 0..payload_count {
@@ -335,35 +344,37 @@ pub unsafe fn send_tracked(
                     )
                 };
                 // SAFETY: sock 有效。
-                let result = unsafe { send_bytes(state[index].sock, bytes) };
+                let result = unsafe { send_bytes(slot.sock, bytes) };
                 if result != SOCKET_ERROR {
-                    state[index].sent += 1;
+                    slot.sent += 1;
                     total_sent += 1;
                     continue;
                 }
                 let error = last_wsa_error();
                 if is_port_unreachable(error) {
-                    if state[index].state == DELIVERY_DELIVERED {
-                        state[index].state = DELIVERY_REJECTED;
+                    if slot.state == DELIVERY_DELIVERED {
+                        slot.state = DELIVERY_REJECTED;
                     }
-                } else if state[index].state == DELIVERY_DELIVERED {
-                    state[index].state = DELIVERY_UNREACHABLE;
-                    format_wsa_error(error, &mut state[index].detail);
+                } else if slot.state == DELIVERY_DELIVERED {
+                    slot.state = DELIVERY_UNREACHABLE;
+                    format_wsa_error(error, &mut slot.detail);
                 }
             }
         }
-        if let Some(callback) = progress {
-            if !canceled {
-                // SAFETY: 回调由调用方提供，user 原样回传。
-                unsafe {
-                    callback(round + 1, loops, user);
-                }
+        if let Some(callback) = progress
+            && !canceled
+        {
+            // SAFETY: 回调由调用方提供，user 原样回传。
+            unsafe {
+                callback(round + 1, loops, user);
             }
         }
-        if round + 1 < loops && interval_ms > 0 && !canceled {
-            if wait_with_cancel(interval_ms, cancel_addr) {
-                canceled = true;
-            }
+        if round + 1 < loops
+            && interval_ms > 0
+            && !canceled
+            && wait_with_cancel(interval_ms, cancel_addr)
+        {
+            canceled = true;
         }
     }
 
@@ -452,26 +463,30 @@ pub unsafe fn send_tracked(
         }
     }
 
-    for index in 0..host_count {
-        // SAFETY: out 至少 host_count 项；state 仍有效。
+    for (index, slot) in state.iter_mut().enumerate() {
+        // SAFETY: out 至少 host_count 项；slot 仍有效。
         unsafe {
             let item = &mut *out.add(index);
-            item.sent = state[index].sent;
-            item.state = state[index].state;
-            let detail = &state[index].detail;
+            item.sent = slot.sent;
+            item.state = slot.state;
+            let detail = &slot.detail;
             let end = detail.iter().position(|&byte| byte == 0).unwrap_or(127);
             let end = end.min(127);
             item.detail.fill(0);
             item.detail[..end].copy_from_slice(&detail[..end]);
         }
-        if state[index].sock != INVALID_SOCKET {
-            close_socket(state[index].sock);
-            state[index].sock = INVALID_SOCKET;
+        if slot.sock != INVALID_SOCKET {
+            close_socket(slot.sock);
+            slot.sock = INVALID_SOCKET;
         }
     }
     total_sent
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "参数由扫描线程上下文直接传递，避免共享可变状态"
+)]
 unsafe fn scan_chunk(
     chunk: &[Vec<u16>],
     local_value: u32,
@@ -521,6 +536,10 @@ unsafe fn scan_chunk(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "参数由扫描线程上下文直接传递，避免共享可变状态"
+)]
 pub unsafe fn scan_network_ip(
     local_ip: *const u16,
     hosts: *const *const u16,
@@ -541,7 +560,7 @@ pub unsafe fn scan_network_ip(
     let local_value = unsafe { parse_ipv4_w(local_ip) };
 
     let total = host_count as usize;
-    let worker_count = ((total + 1) / 2).clamp(1, 128);
+    let worker_count = total.div_ceil(2).clamp(1, 128);
     let chunk_size = total.div_ceil(worker_count);
     let mut chunks: Vec<Vec<Vec<u16>>> = Vec::new();
     let mut current = 0usize;
@@ -620,8 +639,7 @@ pub unsafe fn scan_network_ip(
         for handle in handles {
             let _ = handle.join();
         }
-        let value = *found.lock().unwrap_or_else(|err| err.into_inner());
-        value
+        *found.lock().unwrap_or_else(|err| err.into_inner())
     });
     found_count as c_int
 }

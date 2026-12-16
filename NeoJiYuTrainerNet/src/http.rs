@@ -1,4 +1,4 @@
-// 临时脚本与文件 HTTP 服务。
+//! 临时脚本与文件 HTTP 服务。
 
 use std::ffi::{c_char, c_int, c_void};
 use std::fs::File;
@@ -62,12 +62,12 @@ fn skip_whitespace(buffer: &[u8], end: usize, mut index: usize) -> usize {
     index
 }
 
-fn read_token<'a>(
-    buffer: &'a [u8],
+fn read_token(
+    buffer: &[u8],
     end: usize,
     start: usize,
     width: usize,
-) -> Option<(&'a [u8], usize)> {
+) -> Option<(&[u8], usize)> {
     if start >= end {
         return None;
     }
@@ -105,10 +105,10 @@ fn match_request(path: &[u8], token: &[u8]) -> (i32, usize) {
         return (0, 0);
     };
     if let Some(rest) = rest.strip_prefix(b"b/") {
-        if let Some(tail) = rest.strip_prefix(token) {
-            if tail.is_empty() || tail[0] == b'?' {
-                return (1, 0);
-            }
+        if let Some(tail) = rest.strip_prefix(token)
+            && (tail.is_empty() || tail[0] == b'?')
+        {
+            return (1, 0);
         }
         return (0, 0);
     }
@@ -619,10 +619,12 @@ pub unsafe fn file_server_create(
     // SAFETY: sizes 至少有 count 个 long long。
     let size_list = unsafe { std::slice::from_raw_parts(sizes, count).to_vec() };
     let flags = (0..count).map(|_| AtomicI32::new(0)).collect();
+    // SAFETY: token 为调用方按 C ABI 提供的 NUL 结尾字节串。
+    let token_bytes = unsafe { copy_c_string_bytes(token) };
     let server = Arc::new(FileServer {
         listener,
         stop: AtomicBool::new(false),
-        token: unsafe { copy_c_string_bytes(token) },
+        token: token_bytes,
         script: Mutex::new(Vec::new()),
         paths: path_list,
         sizes: size_list,

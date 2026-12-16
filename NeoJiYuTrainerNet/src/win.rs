@@ -1,4 +1,4 @@
-// Win32/Winsock 的最小 FFI 封装，只暴露本模块真正用到的 API。
+//! Win32/Winsock 的最小 FFI 封装，只暴露本模块真正用到的 API。
 
 use std::ffi::{c_char, c_int, c_void};
 use std::mem::{self, MaybeUninit};
@@ -505,6 +505,7 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
     if result != 0 || length == 0 || length > 6 {
         return false;
     }
+    // SAFETY: mac_words 是 8 字节数组，length 已确认在 1..=6 范围内。
     let bytes = unsafe {
         std::slice::from_raw_parts(mac_words.as_ptr() as *const u8, length as usize)
     };
