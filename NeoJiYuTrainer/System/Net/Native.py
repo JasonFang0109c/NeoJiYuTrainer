@@ -1,8 +1,9 @@
 """原生网络库：UDP 批量发送与 ARP 主动扫描。
 
-对应上游 JiYuTrainer 的 ``JyUdpAttack.cpp`` 与 ``NetUtils.cpp``，由 ``NeoJiYuTrainerNet/``
-的 Rust crate 构建成 ``NeoJiYuTrainerNetX64.dll`` / ``NeoJiYuTrainerNetX86.dll``，
-放进 ``NeoJiYuTrainer/Resources/Native``。“地址 × 报文”的发送内层循环与 ARP
+对应上游 JiYuTrainer 的 ``JyUdpAttack.cpp`` 与 ``NetUtils.cpp`` 的 Rust 实现，由
+``NeoJiYuTrainerNet/`` 的 crate 通过 ``windows-sys`` 与 ``parking_lot`` 构建成
+``NeoJiYuTrainerNetX64.dll`` / ``NeoJiYuTrainerNetX86.dll``，放进
+``NeoJiYuTrainer/Resources/Native``。“地址 × 报文”的发送内层循环与 ARP
 请求的并发都在原生库里完成，Python 只负责轮次、间隔、进度回调与界面展示。
 """
 
@@ -294,7 +295,7 @@ def missing_message():
 def send(payloads, hosts, port, cancel_event=None):
     """把一批报文发往多个地址，只发一轮。
 
-    轮次、间隔与取消由调用方控制；取消标志会传给 C++，让它在“地址 × 报文”
+    轮次、间隔与取消由调用方控制；取消标志会传给原生库，让它在“地址 × 报文”
     内层循环里尽快停下。
 
     Args:
@@ -728,9 +729,9 @@ def scan(hosts, local_ip=None, progress=None, cancel=None):
     Args:
         hosts: 待扫描的地址序列。
         local_ip: 本机在该网段的地址，决定从哪块网卡发 ARP；省略时自动探测。
-        progress: 可选回调，参数为 ``(已完成数量, 总数)``，由 C++ 侧在每扫完
+        progress: 可选回调，参数为 ``(已完成数量, 总数)``，由原生库在每扫完
             一个地址时调用，调用线程不是界面线程。
-        cancel: 可选的 ``threading.Event``，置位后 C++ 侧不再发起新请求。
+        cancel: 可选的 ``threading.Event``，置位后原生库不再发起新请求。
 
     Returns:
         list[dict]: 每项含 ``ip`` 与 ``mac``，按地址由小到大排序。

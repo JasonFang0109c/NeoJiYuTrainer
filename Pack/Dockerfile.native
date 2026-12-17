@@ -1,5 +1,5 @@
 # escape=`
-# 课堂防护 DLL（GuardX86.dll / GuardX64.dll）、Rust 网络库与内核驱动（JiYuGuardDriver.sys）的原生构建环境。
+# 课堂防护 DLL（GuardX86.dll / GuardX64.dll）、Rust 宿主/网络库与内核驱动（JiYuGuardDriver.sys）的原生构建环境。
 # 宿主机不安装 MSVC、Windows SDK 与 WDK，全部编译与签名都在这个容器里完成。
 # 构建、验证与排错方式见 Docs/Dev/Build.md「原生构建容器」。
 FROM mcr.microsoft.com/windows/servercore:ltsc2022
@@ -72,7 +72,7 @@ RUN $msvc = Get-ChildItem 'C:\BuildTools\VC\Tools\MSVC' -Directory | Select-Obje
 # 可选：通过 --build-arg RUSTUP_DIST_SERVER=... 覆盖 Rust 分发源，默认使用官方地址。
 ARG RUSTUP_DIST_SERVER=https://static.rust-lang.org
 
-# Rust 工具链：供 NeoJiYuTrainerNet 构建、排版与静态检查；固定路径与版本，宿主机不需要 Rust。
+# Rust 工具链：供 NeoJiYuTrainerHost 与 NeoJiYuTrainerNet 构建、排版与静态检查；固定路径与版本，宿主机不需要 Rust。
 RUN $installer = 'C:\rustup-init.exe'; `
     Invoke-WebRequest -UseBasicParsing 'https://win.rustup.rs/x86_64' -OutFile $installer; `
     if (-not $env:RUSTUP_DIST_SERVER) { $env:RUSTUP_DIST_SERVER = 'https://static.rust-lang.org' }; `

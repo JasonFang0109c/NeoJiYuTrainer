@@ -1,8 +1,8 @@
 """课堂助手的原生实现：直接调用 ``NeoJiYuTrainerHostX64.dll``。
 
-上游 JiYuTrainer 把课堂助手写在 ``NeoJiYuTrainerHost/TrainerWorker.cpp`` 里，由主程序
-直接调用；本项目的主程序是 Python，所以同一份 ``TrainerWorker.cpp`` 被编进
-``NeoJiYuTrainerHostX64.dll``，这里只负责准备参数、切到 Windows 与转发结果。
+上游 JiYuTrainer 把课堂助手写在 ``TrainerWorker.cpp`` 里，由主程序直接调用；本项目
+主程序是 Python，所以对应的 Rust 实现 ``NeoJiYuTrainerHost/Src/TrainerWorker.rs``
+被编进 ``NeoJiYuTrainerHostX64.dll``，这里只负责准备参数、切到 Windows 与转发结果。
 
 DLL 缺失（例如没跑 ``NeoJiYuTrainerHost/Build.ps1``）时所有函数都返回空结果，
 课堂窗口修复与假全屏不可用，界面会提示缺少原生组件。

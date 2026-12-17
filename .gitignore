@@ -16,6 +16,7 @@ htmlcov/
 /Build/
 /Output/
 /NeoJiYuTrainerNet/target/
+/NeoJiYuTrainerHost/target/
 
 # 便携运行数据
 /Data/

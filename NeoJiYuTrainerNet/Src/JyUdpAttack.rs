@@ -1,8 +1,8 @@
 //! UDP 批量发送、逐目标送达判定与 ARP 并发扫描。
 
+use parking_lot::Mutex;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::net_utils::{
@@ -506,7 +506,7 @@ unsafe fn scan_chunk(
         let mut mac = [0u8; 6];
         // SAFETY: ip 是 NUL 结尾宽字符串。
         if unsafe { get_mac_by_ip(ip.as_ptr(), local_value, &mut mac) } {
-            let mut found_guard = found.lock().unwrap_or_else(|err| err.into_inner());
+            let mut found_guard = found.lock();
             let index = *found_guard;
             if index < capacity {
                 // SAFETY: 写的是当前唯一索引，out 容量足够。
@@ -639,7 +639,7 @@ pub unsafe fn scan_network_ip(
         for handle in handles {
             let _ = handle.join();
         }
-        *found.lock().unwrap_or_else(|err| err.into_inner())
+        *found.lock()
     });
     found_count as c_int
 }

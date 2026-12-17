@@ -3,6 +3,8 @@
 *.rs text eol=lf
 NeoJiYuTrainerNet/**/*.toml text eol=lf
 NeoJiYuTrainerNet/Cargo.lock text eol=lf
+NeoJiYuTrainerHost/**/*.toml text eol=lf
+NeoJiYuTrainerHost/Cargo.lock text eol=lf
 *.md text eol=lf
 *.ps1 text eol=crlf
 *.spec text eol=lf

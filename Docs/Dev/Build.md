@@ -29,13 +29,13 @@ python -m pip install -r requirements.txt
 | 环境 | 用途 | 不装的后果 |
 | --- | --- | --- |
 | Python 3.14 + `.venv` | 跑界面、命令行、测试、打包 EXE | 无法开发和构建 |
-| Docker Desktop（Windows 容器模式） | 编译 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/` 与 `NeoJiYuTrainerDriver/` 里的 C/C++ 与 Rust 源码 | 只改 Python 与界面时不受影响；仓库里已有预编译的 DLL 与 SYS，普通打包不需要它 |
+| Docker Desktop（Windows 容器模式） | 编译 `NeoJiYuTrainerHost/` 与 `NeoJiYuTrainerNet/` 里的 Rust 源码，以及 `NeoJiYuTrainerHooks/`、`NeoJiYuTrainerDriver/` 里的 C/C++ 源码 | 只改 Python 与界面时不受影响；仓库里已有预编译的 DLL 与 SYS，普通打包不需要它 |
 
 Docker 装好后执行 `docker compose up -d` 启动编译容器，准备方式见下一节。
 
 ## 原生构建容器
 
-课堂防护 DLL、内核驱动是 C/C++ 代码，原生网络库是 Rust 代码；编译分别需要 MSVC、Windows SDK、WDK 与 Rust 工具链。它们不装在宿主机上，全部放在一个 Windows 容器里；仓库只提交源码、`Pack/Dockerfile.native` 与 `compose.yaml`。
+原生宿主与网络库是 Rust 代码，课堂防护 DLL 与内核驱动是 C/C++ 代码；编译分别需要 Rust 工具链、MSVC、Windows SDK 与 WDK。它们不装在宿主机上，全部放在一个 Windows 容器里；仓库只提交源码、`Pack/Dockerfile.native` 与 `compose.yaml`。
 
 | 文件 | 作用 |
 | --- | --- |
@@ -53,6 +53,8 @@ docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Dockerfile
 ```
 
 访问 Rust 官方分发源较慢时，可在构建命令追加 `--build-arg RUSTUP_DIST_SERVER=https://rsproxy.cn` 改用镜像源；工具链版本仍由 `RUST_VERSION` 固定，下载内容由 rustup 校验。
+
+`NeoJiYuTrainerHost/` 与 `NeoJiYuTrainerNet/` 两个 Rust 工程都通过 `Cargo.lock` 锁定外部 crate（`windows-sys` 提供 Win32/WDK 与 Winsock/IpHelper 接口，`parking_lot` 提供互斥锁），构建使用 `--locked`。两个工程各自的 `.cargo/config.toml` 配置了静态 CRT 与 rsproxy 稀疏镜像；如需官方 crates.io，可删除文件里的 `[source.crates-io]` 替换段后沿用同一份 `Cargo.lock`。
 
 之后启动容器。构建脚本按名字 `jiyu-native` 找它，所以用 compose 启动而不是手写 `docker run`：
 
@@ -117,25 +119,25 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 
 ### 课堂防护原生组件
 
-- 源码在 `NeoJiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `NeoJiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略、防护钩子、状态窗日志、失联处理与远程命令确认；策略优先读 `[JTSettings]`，读不到时才用命名共享内存，`Status.h` 定义钩子位图与策略来源的状态共享内存。安装与卸载在 DLL 内用生命周期锁串行；状态窗线程异步创建，安装不等待窗口就绪；模块身份共享内存记录活动副本的实际基址，桌面端只认该基址对应的模块，避免把极域原版 `LibTDAjust.dll` 当成启动桩。`JiyuGuardInstall` 按宿主映像名自检，接受 `StudentMain.exe`/`StudentMain64.exe` 与可选的 `MasterHelper.exe`/`ProcHelper64.exe`，四者都要求同目录存在 `LibTDMaster.dll`；学生端还要求该模块已加载，否则返回 -2。远程启动钩子覆盖 `CreateProcessW/A`、`WinExec`、`CreateProcessAsUserW` 与 `CreateProcessWithTokenW`，后两项在 advapi32 已加载时安装。DLL 以 `LibTDAjust.dll` 命名加载时会转发 `LibTDAjust.dll.bak.dll` 的真实 `TDAjustCreateInstance`，配合 `Features/Classroom/StartupHook.py` 实现学生端启动期自动加载；该功能默认关闭，会写入极域安装目录并保留可恢复的备份。学生端装完整防护；助手模式只装上游 `VirusModeMaster` 对应的关机、进程启动与输入钩子子集，不启动状态窗、菜单、看门狗和伪桌面。状态窗支持最小化到任务栏、隐藏、备用杀死与 `ukt` 手动解锁键鼠；日志同时追加到数据目录的 `Log\Guard-<pid>.log`（4 MB 轮转为 `Guard-<pid>-old1.log`～`-old5.log`，数字越大越旧），学生端没有桌面时也能事后排查；`Menu.cpp` 负责广播窗口右键菜单、显示时窗口化、ESC 退出假全屏和 TDDesk/版本布局，窗口的枚举、修复与假全屏由主程序宿主 `TrainerWorker.cpp` 执行，控制指令走 `WM_COPYDATA` 的 `hk:`/`hkb:`/`hs:`/`hw:` 文本。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
+- 源码在 `NeoJiYuTrainerHooks/`（对应上游 JiYuTrainer 的 `NeoJiYuTrainerHooks`）：`Hooks.cpp` 为窄接口 Hook DLL，负责注入、策略、防护钩子、状态窗日志、失联处理与远程命令确认；策略优先读 `[JTSettings]`，读不到时才用命名共享内存，`Status.h` 定义钩子位图与策略来源的状态共享内存。安装与卸载在 DLL 内用生命周期锁串行；状态窗线程异步创建，安装不等待窗口就绪；模块身份共享内存记录活动副本的实际基址，桌面端只认该基址对应的模块，避免把极域原版 `LibTDAjust.dll` 当成启动桩。`JiyuGuardInstall` 按宿主映像名自检，接受 `StudentMain.exe`/`StudentMain64.exe` 与可选的 `MasterHelper.exe`/`ProcHelper64.exe`，四者都要求同目录存在 `LibTDMaster.dll`；学生端还要求该模块已加载，否则返回 -2。远程启动钩子覆盖 `CreateProcessW/A`、`WinExec`、`CreateProcessAsUserW` 与 `CreateProcessWithTokenW`，后两项在 advapi32 已加载时安装。DLL 以 `LibTDAjust.dll` 命名加载时会转发 `LibTDAjust.dll.bak.dll` 的真实 `TDAjustCreateInstance`，配合 `Features/Classroom/StartupHook.py` 实现学生端启动期自动加载；该功能默认关闭，会写入极域安装目录并保留可恢复的备份。学生端装完整防护；助手模式只装上游 `VirusModeMaster` 对应的关机、进程启动与输入钩子子集，不启动状态窗、菜单、看门狗和伪桌面。状态窗支持最小化到任务栏、隐藏、备用杀死与 `ukt` 手动解锁键鼠；日志同时追加到数据目录的 `Log\Guard-<pid>.log`（4 MB 轮转为 `Guard-<pid>-old1.log`～`-old5.log`，数字越大越旧），学生端没有桌面时也能事后排查；`Menu.cpp` 负责广播窗口右键菜单、显示时窗口化、ESC 退出假全屏和 TDDesk/版本布局，窗口的枚举、修复与假全屏由主程序宿主 `TrainerWorker.rs` 执行，控制指令走 `WM_COPYDATA` 的 `hk:`/`hkb:`/`hs:`/`hw:` 文本。`Mhook/` 与 `DisasmLib/` 来自 JiYuTrainer 的第三方源码（MIT 与原作者版权，见目录内说明）。
 - 仓库提交 `NeoJiYuTrainer/Resources/Native/GuardX86.dll`、`GuardX64.dll` 的预编译产物，普通 EXE 构建不需要编译器；PyInstaller 通过 `Pack/NeoJiYuTrainer.spec` 一并收集。
 - 只有修改 `NeoJiYuTrainerHooks/` 下参与编译的源码或头文件（`Hooks.cpp`、`Menu.cpp`、`Policy.h`、`Status.h`、`Remote.h` 等）或升级 Mhook/DisasmLib 时才需要重新编译课堂防护 DLL：先按[原生构建容器](#原生构建容器)启动 `jiyu-native`，再执行 `NeoJiYuTrainerHooks/Build.ps1`，脚本用 `Build.bat` 分别编译 x86/x64，产物落在 `Build/Native/Hooks/`，脚本会自动同步到 `NeoJiYuTrainer/Resources/Native/`。宿主机不安装编译器与 SDK。需要一次重建全部原生项目时，依次执行 `NeoJiYuTrainerHost/Build.ps1`、`NeoJiYuTrainerHooks/Build.ps1`、`NeoJiYuTrainerNet/Build.ps1` 与 `NeoJiYuTrainerDriver/Build.ps1`。
 
 ### 原生网络库
 
-- 源码在 `NeoJiYuTrainerNet/`（Rust crate，对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`Src/NetUtils.rs` 封装 Winsock、IP Helper 与错误文本；`Src/JyUdpAttack.rs` 负责 UDP 批量发送、逐目标送达判定与 ARP 并发扫描；`Src/HttpServer.rs` 负责蓝屏/提权/反弹终端的脚本服务和文件传送的原生文件服务；`Src/ShellServer.rs` 负责反弹终端 TCP 会话与收发缓冲；`Src/JiYuNetApi.rs` 只做 C ABI 导出。模块职责见[项目结构](Structure.md)。
-- 导出接口：`JiyuNetVersion`、`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP`，以及 `JiyuScriptServer*`（脚本托管）、`JiyuFileServer*`（文件托管）与 `JiyuShellServer*`（反弹终端 TCP 会话）三组。`SendTracked` 在 Rust 内完成“多目标 × 多报文 × 轮次”的发送、ICMP 端口不可达收集、ICMP 回显与 ARP 缓存检查；扫描按每 2 个地址一组、最多 128 线程并发 `SendARP`。x86 的 `__stdcall` 导出名带 `_Name@N` 修饰，`Native.py` 会先按无修饰名查找，再回退到修饰名。
-- 重新编译：容器起来后执行 `NeoJiYuTrainerNet/Build.ps1`，`Build.bat` 设置 `C:\Rust` 工具链后分别执行 `cargo build --locked --release --target x86_64-pc-windows-msvc` 与 `i686-pc-windows-msvc`（静态 CRT，默认 `panic = unwind` 并在 FFI 内吞掉互斥锁毒化），产物落在 `Build/Native/Net/` 并自动同步到 `NeoJiYuTrainer/Resources/Native/`。Rust 工具链版本固定为 `1.100.1`，`Cargo.lock` 随源码提交，不依赖宿主机安装 Rust。
+- 源码在 `NeoJiYuTrainerNet/`（Rust crate，对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`Src/NetUtils.rs` 用 `windows-sys` 封装 Winsock、IP Helper 与错误文本；`Src/JyUdpAttack.rs` 负责 UDP 批量发送、逐目标送达判定与 ARP 并发扫描；`Src/HttpServer.rs` 负责蓝屏/提权/反弹终端的脚本服务和文件传送的原生文件服务；`Src/ShellServer.rs` 负责反弹终端 TCP 会话与收发缓冲；`Src/JiYuNetApi.rs` 只做 C ABI 导出。三个服务与发送模块用 `parking_lot::Mutex` 保存共享状态，不再保留 std 锁毒化回退。模块职责见[项目结构](Structure.md)。
+- 导出接口：`JiyuNetVersion`、`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP`，以及 `JiyuScriptServer*`（脚本托管）、`JiyuFileServer*`（文件托管）与 `JiyuShellServer*`（反弹终端 TCP 会话）三组。`SendTracked` 在 Rust 内完成“多目标 × 多报文 × 轮次”的发送、ICMP 端口不可达收集、ICMP 回显与 ARP 缓存检查；扫描按每 2 个地址一组、最多 128 线程并发 `SendARP`。当前 Rust 构建的 x86 导出名无修饰；`Native.py` 先按无修饰名查找，旧版 DLL 的 `_Name@N` 修饰名走回退。
+- 重新编译：容器起来后执行 `NeoJiYuTrainerNet/Build.ps1`，`Build.bat` 设置 `C:\Rust` 工具链后分别执行 `cargo build --locked --release --target x86_64-pc-windows-msvc` 与 `i686-pc-windows-msvc`（静态 CRT，外部依赖由 `Cargo.lock` 锁定为 `windows-sys` 与 `parking_lot`），产物落在 `Build/Native/Net/` 并自动同步到 `NeoJiYuTrainer/Resources/Native/`。Rust 工具链版本固定为 `1.100.1`，`Cargo.lock` 随源码提交，不依赖宿主机安装 Rust。
 - 排版与静态检查：镜像安装 `rustfmt` 与 `clippy` 组件；`rustfmt.toml` 固定 88 列、4 空格与 LF，`Cargo.toml` 的 `[lints]` 拒绝通配符导入、缺失 `# Safety` 文档与无 `// SAFETY:` 说明的 `unsafe` 块。改动 Rust 源码后先格式化并跑一次 `clippy`，规则见[代码风格规范](Style.md#rust-原生代码)。
 - 缺少 `NeoJiYuTrainerNetX64.dll`/`NeoJiYuTrainerNetX86.dll` 时，局域网扫描与文本消息发送会提示缺少原生网络库，不会静默降级；改动原生网络代码后必须同步产物。
 
 ### 原生主程序层
 
-- 源码在 `NeoJiYuTrainerHost/`（对应上游 `JiYuTrainer/` 里的同名文件）：`TrainerWorker.cpp`、`Logger.cpp`、`NtHlp.cpp`、`RegHlp.cpp`、`SysHlp.cpp`、`PathHelper.cpp`、`StringHlp.cpp`、`StringSplit.cpp`、`MsgCenter.cpp` 从上游复制或按本项目接口收敛；上游的 `DriverLoader.cpp`、`KernelUtils.cpp`（旧设备名 `JKRK`、只支持 32 位）已删除，内核强杀统一由 `System/Windows/DriverLoader.py` 操作 JiyuGuard 设备。`App.cpp` 是去掉界面的宿主（建一个 0×0 的隐藏顶层窗口承载 `WM_COPYDATA`，另有一个 message-only 热键窗口），`JiYuApi.cpp` 只把课堂助手函数导出成 C 接口。
-- 导出的 C 接口：`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuTrainerSetHookerPath`，课堂助手的 `JiyuClassroomInit/Start/Watch/Stop/Running/StudentPid/Controlled/Kill/Rerun/FakeFull/SetInterval/SetNotifyCallback/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`、`JiyuClassroomAttach/Detach/Announce/ReloadSettings`，以及 `JiyuHotkeyToKeyCode`、`JiyuHotkeyRegister`、`JiyuHotkeyUnregister`、`JiyuHotkeyTake` 四个热键导出。不再导出任何 `JiyuDriver*` / `JiyuKernelKill`。
-- 32 位学生端由 `Inject32.cpp` 编出的 `NeoJiYuTrainerInject32.exe` 注入：宿主是 x64，不能直接把 32 位 `LoadLibraryW` 地址用于 32 位目标，因此宿主启动这个 32 位短进程加载 `GuardX86.dll`。正常停止防护只调用 DLL 的卸载导出撤掉钩子，不再 `FreeLibrary` 释放模块映射（避免卸载时仍在执行的钩子回调落到已释放代码）；只有被目标自检拒绝（返回 `-2`、从未安装钩子）的模块才由注入器按“目标 kernel32 基址 + 导出 RVA”解析 `FreeLibrary` 并卸载。它与两个 Host DLL 一起同步到 `Resources/Native/`。
-- 窗口修复与上游一致：`TrainerWorker.cpp` 的 `Start()` 按 `CKInterval` 建 `TIMER_CK` 定时器，`TimerProc` 到点调 `RunCk()`；程序启动时 Python 用 `JiyuClassroomWatch` 启动这套扫描，宿主同时按上游流程自动注入 x64 学生端，并通过 32 位注入器加载 `GuardX86.dll`，因此窗口修复不依赖课堂防护页是否启用。宿主通过进程定位到学生端时会把完整路径写回 `[JTSettings]` 的 `StudentMainPath`，供“结束再启动”直接复用。注入的 Hook DLL 继续负责防回弹与右键菜单。
-- 重新编译：执行 `NeoJiYuTrainerHost/Build.ps1`，脚本会把 `NeoJiYuTrainerHost/` 拷进容器，产物落在 `Build/Native/NeoJiYuTrainerHost/`，脚本会自动同步到 `NeoJiYuTrainer/Resources/Native/`。
+- 源码在 `NeoJiYuTrainerHost/`（Rust crate，模块名与迁移前 C++ 文件对应）：`Src/TrainerWorker.rs`、`Src/Logger.rs`、`Src/NtHlp.rs`、`Src/RegHlp.rs`、`Src/SysHlp.rs`、`Src/PathHelper.rs`、`Src/StringHlp.rs`、`Src/StringSplit.rs`、`Src/MsgCenter.rs`、`Src/SettingHlp.rs`、`Src/AppPublic.rs` 从旧 C++ 移植并收敛到本项目接口；上游的 `DriverLoader.cpp`、`KernelUtils.cpp`（旧设备名 `JKRK`、只支持 32 位）已删除，内核强杀统一由 `System/Windows/DriverLoader.py` 操作 JiyuGuard 设备。`Src/App.rs` 是无界面宿主（建一个 0×0 的隐藏顶层窗口承载 `WM_COPYDATA`，另有一个 message-only 热键窗口），`Src/JiYuApi.rs` 只把课堂助手函数导出成 C 接口。底层 Win32/WDK 调用统一使用 `windows-sys`，跨线程状态用 `parking_lot::Mutex`。
+- 导出的 C 接口：`JiyuTrainerVersion`、`JiyuTrainerInit`、`JiyuTrainerSetHookerPath`，课堂助手的 `JiyuClassroomInit/Start/Watch/Stop/Running/StudentPid/Controlled/Kill/Rerun/FakeFull/SetInterval/SetNotifyCallback/StudentPath/UnloadVirus/UnloadNetFilter/Password/Close`、`JiyuClassroomAttach/Detach/Announce/ReloadSettings`，以及 `JiyuHotkeyToKeyCode`、`JiyuHotkeyRegister`、`JiyuHotkeyUnregister`、`JiyuHotkeyTake` 四个热键导出。x64 导出无修饰名，x86 保留旧 C++ 的 `_Name@N` 修饰名（`LibraryProxy` 两种都能解析）。不再导出任何 `JiyuDriver*` / `JiyuKernelKill`。
+- 32 位学生端由 `Src/Inject32.rs` 编出的 `NeoJiYuTrainerInject32.exe` 注入：宿主是 x64，不能直接把 32 位 `LoadLibraryW` 地址用于 32 位目标，因此宿主启动这个 32 位短进程加载 `GuardX86.dll`。正常停止防护只调用 DLL 的卸载导出撤掉钩子，不再 `FreeLibrary` 释放模块映射（避免卸载时仍在执行的钩子回调落到已释放代码）；只有被目标自检拒绝（返回 `-2`、从未安装钩子）的模块才由注入器按“目标 kernel32 基址 + 导出 RVA”解析 `FreeLibrary` 并卸载。它与两个 Host DLL 一起同步到 `Resources/Native/`。
+- 窗口修复与上游一致：`Src/TrainerWorker.rs` 的 `Start()` 按 `CKInterval` 建 `TIMER_CK` 定时器，定时器回调到点调 `RunCk()`；程序启动时 Python 用 `JiyuClassroomWatch` 启动这套扫描，宿主同时按上游流程自动注入 x64 学生端，并通过 32 位注入器加载 `GuardX86.dll`，因此窗口修复不依赖课堂防护页是否启用。宿主通过进程定位到学生端时会把完整路径写回 `[JTSettings]` 的 `StudentMainPath`，供“结束再启动”直接复用。注入的 Hook DLL 继续负责防回弹与右键菜单。
+- 重新编译：执行 `NeoJiYuTrainerHost/Build.ps1`，脚本会把 `NeoJiYuTrainerHost/` 拷进容器，由 `Build.bat` 分别执行 `cargo build --locked --release --target x86_64-pc-windows-msvc --lib` 与 `i686-pc-windows-msvc --lib --bin neojy_inject32`（静态 CRT，外部依赖由 `Cargo.lock` 锁定为 `windows-sys` 与 `parking_lot`），产物落在 `Build/Native/NeoJiYuTrainerHost/`，脚本会自动同步到 `NeoJiYuTrainer/Resources/Native/`。
 - 缺少 Host DLL 或 `NeoJiYuTrainerInject32.exe` 时，课堂助手与 32 位防护注入不可用，界面会提示用 `NeoJiYuTrainerHost/Build.ps1` 重新构建。
 - `Build/Native/Hooks/` 里只有 `GuardX64.dll` 与 `GuardX86.dll` 两个产物，构建脚本不再生成任何自测程序。
 

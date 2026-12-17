@@ -1,13 +1,14 @@
 //! 临时脚本与文件 HTTP 服务。
 
+use parking_lot::Mutex;
 use std::ffi::{c_char, c_int, c_void};
 use std::fs::File;
 use std::io::Read;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use crate::JiyuFileServerStatus;
@@ -166,10 +167,7 @@ struct ScriptServer {
 }
 
 fn prune_workers(server: &ScriptServer) {
-    let mut guard = server
-        .workers
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let mut guard = server.workers.lock();
     let mut active = Vec::with_capacity(guard.len());
     for handle in guard.drain(..) {
         if handle.is_finished() {
@@ -182,11 +180,7 @@ fn prune_workers(server: &ScriptServer) {
 }
 
 fn serve_script(server: &ScriptServer, client: usize) -> bool {
-    let body = server
-        .body
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .clone();
+    let body = server.body.lock().clone();
     let header = format!(
         "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\
 Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -210,10 +204,7 @@ fn script_client_thread(server: Arc<ScriptServer>, client: usize, client_ip: Str
         parsed.is_some_and(|(_, path)| script_path_matches(&server.path, path));
     if is_get && path_ok {
         if serve_script(&server, client) {
-            let mut clients = server
-                .clients
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut clients = server.clients.lock();
             if !clients.iter().any(|known| known == &client_ip) {
                 clients.push(client_ip);
                 server.served_count.fetch_add(1, Ordering::SeqCst);
@@ -224,10 +215,7 @@ fn script_client_thread(server: Arc<ScriptServer>, client: usize, client_ip: Str
     }
     shutdown_socket(client);
     close_socket(client);
-    let mut sockets = server
-        .sockets
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let mut sockets = server.sockets.lock();
     if let Some(position) = sockets.iter().position(|&socket| socket == client) {
         sockets.remove(position);
     }
@@ -251,30 +239,19 @@ fn script_serve_thread(server: Arc<ScriptServer>) {
             .rsplit_once(':')
             .map(|(ip, _)| ip.to_string())
             .unwrap_or_default();
-        server
-            .sockets
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .push(client);
+        server.sockets.lock().push(client);
         let worker_server = Arc::clone(&server);
         match thread::Builder::new()
             .name("neojy-script-client".into())
             .spawn(move || script_client_thread(worker_server, client, client_ip))
         {
             Ok(handle) => {
-                server
-                    .workers
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .push(handle);
+                server.workers.lock().push(handle);
             }
             Err(_) => {
                 shutdown_socket(client);
                 close_socket(client);
-                let mut sockets = server
-                    .sockets
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
+                let mut sockets = server.sockets.lock();
                 if let Some(position) =
                     sockets.iter().position(|&socket| socket == client)
                 {
@@ -339,10 +316,7 @@ pub unsafe fn script_server_start_ex(
         .spawn(move || script_serve_thread(thread_server))
     {
         Ok(handle) => {
-            *server
-                .serve_thread
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()) = Some(handle);
+            *server.serve_thread.lock() = Some(handle);
         }
         Err(_) => {
             close_socket(listener);
@@ -414,10 +388,7 @@ pub unsafe fn script_server_set_body(
     } else {
         Vec::new()
     };
-    *server
-        .body
-        .lock()
-        .unwrap_or_else(|error| error.into_inner()) = bytes;
+    *server.body.lock() = bytes;
     1
 }
 
@@ -429,18 +400,11 @@ pub unsafe fn script_server_stop(handle: *mut c_void) {
     let server = unsafe { Arc::from_raw(handle as *const ScriptServer) };
     server.stop.store(true, Ordering::SeqCst);
     shutdown_socket(server.listener);
-    let serve_handle = server
-        .serve_thread
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .take();
+    let serve_handle = server.serve_thread.lock().take();
     let serve_joined = join_timeout(serve_handle, 5000);
     close_socket(server.listener);
     let workers = {
-        let mut guard = server
-            .workers
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut guard = server.workers.lock();
         std::mem::take(&mut *guard)
     };
     for handle in workers {
@@ -553,11 +517,7 @@ fn file_serve_thread(server: Arc<FileServer>) {
                     Ordering::SeqCst,
                     Ordering::SeqCst,
                 );
-                let script = server
-                    .script
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .clone();
+                let script = server.script.lock().clone();
                 let header = format!(
                     "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\
 Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -674,10 +634,7 @@ pub unsafe fn file_server_set_script(
     } else {
         Vec::new()
     };
-    *server
-        .script
-        .lock()
-        .unwrap_or_else(|error| error.into_inner()) = bytes;
+    *server.script.lock() = bytes;
     1
 }
 
@@ -697,10 +654,7 @@ pub unsafe fn file_server_start(handle: *mut c_void) -> c_int {
     {
         Ok(thread) => {
             server.started.store(true, Ordering::SeqCst);
-            *server
-                .thread
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()) = Some(thread);
+            *server.thread.lock() = Some(thread);
             1
         }
         Err(_) => 0,
@@ -737,13 +691,9 @@ pub unsafe fn file_server_stop(handle: *mut c_void) {
     let server = unsafe { Arc::from_raw(handle as *const FileServer) };
     server.stop.store(true, Ordering::SeqCst);
     shutdown_socket(server.listener);
-    let thread = server
-        .thread
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .take();
+    let thread = server.thread.lock().take();
     if !join_timeout(thread, 5000) {
-        // 发送线程仍在读状态字段，保持服务存活，和 C++ 的保守处理一致。
+        // 发送线程仍在读状态字段，保持服务存活，和上游版本的保守处理一致。
         return;
     }
     close_socket(server.listener);
