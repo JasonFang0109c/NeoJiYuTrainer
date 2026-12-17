@@ -69,9 +69,13 @@ RUN $msvc = Get-ChildItem 'C:\BuildTools\VC\Tools\MSVC' -Directory | Select-Obje
     if (-not (Test-Path 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x86\signtool.exe')) { throw '缺少 signtool.exe' }; `
     Write-Host ('构建环境自检通过：MSVC ' + $msvc.Name + '，WDK ' + $env:WDK_VERSION)
 
+# 可选：通过 --build-arg RUSTUP_DIST_SERVER=... 覆盖 Rust 分发源，默认使用官方地址。
+ARG RUSTUP_DIST_SERVER=https://static.rust-lang.org
+
 # Rust 工具链：供 NeoJiYuTrainerNet 构建、排版与静态检查；固定路径与版本，宿主机不需要 Rust。
 RUN $installer = 'C:\rustup-init.exe'; `
     Invoke-WebRequest -UseBasicParsing 'https://win.rustup.rs/x86_64' -OutFile $installer; `
+    if (-not $env:RUSTUP_DIST_SERVER) { $env:RUSTUP_DIST_SERVER = 'https://static.rust-lang.org' }; `
     $env:RUSTUP_HOME = 'C:\Rust\rustup'; `
     $env:CARGO_HOME = 'C:\Rust\cargo'; `
     & $installer -y --no-modify-path --profile minimal --default-toolchain $env:RUST_VERSION; `

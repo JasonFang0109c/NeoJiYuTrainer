@@ -52,6 +52,8 @@ $env:DOCKER_BUILDKIT='0'
 docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Dockerfile.native .
 ```
 
+访问 Rust 官方分发源较慢时，可在构建命令追加 `--build-arg RUSTUP_DIST_SERVER=https://rsproxy.cn` 改用镜像源；工具链版本仍由 `RUST_VERSION` 固定，下载内容由 rustup 校验。
+
 之后启动容器。构建脚本按名字 `jiyu-native` 找它，所以用 compose 启动而不是手写 `docker run`：
 
 ```powershell
