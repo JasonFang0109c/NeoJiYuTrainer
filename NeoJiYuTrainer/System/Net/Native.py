@@ -12,7 +12,7 @@ from contextlib import suppress
 
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
-# 与 NeoJiYuTrainerNet/src/udp.rs 的扫描容量上限一致。
+# 与 NeoJiYuTrainerNet/Src/Udp.rs 的扫描容量上限一致。
 HOST_LIMIT = 4096
 HOST_IP_LENGTH = 16
 HOST_MAC_LENGTH = 18

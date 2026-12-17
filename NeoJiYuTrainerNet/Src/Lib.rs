@@ -2,9 +2,14 @@
 //!
 //! 对外保持与旧 C++ 版本完全一致的 C ABI，Python 侧仍通过 ctypes 调用。
 
+// Rust 模块标识符使用小写，用 `#[path]` 保持仓库要求的大驼峰文件名。
+#[path = "Http.rs"]
 mod http;
+#[path = "Shell.rs"]
 mod shell;
+#[path = "Udp.rs"]
 mod udp;
+#[path = "Win.rs"]
 mod win;
 
 use std::ffi::{c_char, c_int, c_void};

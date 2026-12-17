@@ -33,7 +33,7 @@ python -m pip install -r requirements-dev.txt
 | --- | --- | --- |
 | `.github/workflows/` 目录 | 全小写 | GitHub Actions 只认这个目录名;目录里的工作流文件名仍用大驼峰 |
 | `__init__.py`、`__main__.py` | 固定 | Python 包与入口的固定名字 |
-| Rust 项目 | `src/`、`lib.rs`、`Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`、`rustfmt.toml` 沿用工具约定，模块文件用 `snake_case` | 见 [Rust 原生代码](#rust-原生代码) |
+| Cargo 与 rustfmt 配置 | `Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`、`rustfmt.toml` | Cargo 与 rustfmt 按固定文件名与目录名识别 |
 | `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`.gitignore`、`.gitattributes`、`.gitmessage`、`AGENTS.md`、`README.md`、`LICENSE` | 固定 | 工具与平台按名字识别 |
 | `NeoJiYuTrainerHooks/Mhook/`、`NeoJiYuTrainerHooks/DisasmLib/` 内部文件 | 原样 | 第三方裸源码,保持与本家一致,便于比对升级 |
 | 构建产物 | 由打包脚本决定 | `NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe` |
@@ -167,7 +167,7 @@ std::vector<std::string> SplitMessage(const std::string& content);
 `NeoJiYuTrainerNet/` 的排版交给容器内的 `rustfmt`（通过 `cargo fmt`），静态检查交给 `clippy`，配置在 `NeoJiYuTrainerNet/rustfmt.toml` 与 `Cargo.toml` 的 `[lints]`。工具装在 `jiyu-native` 镜像里，宿主机不需要 Rust。
 
 - 排版固定 4 空格缩进、行宽 88、UTF-8 无 BOM、LF，使用块缩进与折行尾随逗号；`rustfmt.toml` 只写稳定选项（`edition`、`style_edition`、`max_width`、`tab_spaces`、`hard_tabs`、`newline_style`）。`brace_style`、`control_brace_style`、`imports_granularity`、`group_imports`、`wrap_comments` 只支持 nightly，不写进配置；大括号沿用 Rust 官方默认同行风格，不照搬 C/C++ 的 Allman。默认 `use_small_heuristics = "Default"` 会随 88 自动收缩；不手工竖排对齐赋值、声明与属性。
-- 模块文件使用 Rust 约定的 `lib.rs`、`udp.rs` 这类小写名字，是“目录与文件名大驼峰”的固定例外；函数、变量、字段用 `snake_case`，类型用 `UpperCamelCase`，常量用 `SCREAMING_SNAKE_CASE`。对外导出的 `JiyuNet*`、`JiyuScriptServer*` 等保持旧 C ABI 符号名，`#[repr(C)]` 结构体的字段顺序就是 ABI，不得重排。
+- 源文件与源码目录按仓库规则使用大驼峰：`Src/Lib.rs`、`Src/Http.rs`、`Src/Shell.rs`、`Src/Udp.rs`、`Src/Win.rs`，并在 `Src/Lib.rs` 用 `#[path = "Http.rs"] mod http;` 把它们映射为 Rust 的小写模块标识符；函数、变量、字段用 `snake_case`，类型用 `UpperCamelCase`，常量用 `SCREAMING_SNAKE_CASE`。对外导出的 `JiyuNet*`、`JiyuScriptServer*` 等保持旧 C ABI 符号名，`#[repr(C)]` 结构体的字段顺序就是 ABI，不得重排。
 - 导入分两组：`std::...` 在前，`crate::...` 在后，组间空一行；不用通配符导入。`rustfmt` 只负责组内排序，不自动合并或移动分组，分组由手写保证；`Cargo.toml` 的 `wildcard_imports = "deny"` 负责拦截通配符。
 - 注释一律使用整行中文 `//` 写在被解释代码上方，与代码同缩进，解释“为什么”或契约，不复述代码；不写行尾注释，不保留注释掉的旧代码。待办写成 `// TODO(负责人): 具体动作`；术语首次出现写中文并附英文原词；魔法数字要说明来源或改动风险。
 - 模块顶部使用 `//!` 写一句以句号结尾的中文摘要，对应 Python 模块 Docstring。公开 FFI 函数、公共结构体与复杂内部函数用 `///` 文档注释：首行一句中文摘要，之后按需用英文小节标题 `# Safety`、`# Arguments`、`# Returns`、`# Errors`，正文用中文。所有公开 `unsafe fn` 必须有 `# Safety` 小节，写清调用方必须保证的指针有效性、缓冲区容量、生命周期与线程安全契约；普通私有小函数不强制，名字能说清就不写。

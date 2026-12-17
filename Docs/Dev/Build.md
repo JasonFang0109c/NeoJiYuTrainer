@@ -121,7 +121,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Python "C:\Python314\
 
 ### 原生网络库
 
-- 源码在 `NeoJiYuTrainerNet/`（Rust crate，对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`src/win.rs` 封装 Winsock、IP Helper 与错误文本；`src/udp.rs` 负责 UDP 批量发送、逐目标送达判定与 ARP 并发扫描；`src/http.rs` 负责蓝屏/提权/反弹终端的脚本服务和文件传送的原生文件服务；`src/shell.rs` 负责反弹终端 TCP 会话与收发缓冲；`src/lib.rs` 只做 C ABI 导出。模块职责见[项目结构](Structure.md)。
+- 源码在 `NeoJiYuTrainerNet/`（Rust crate，对应上游 JiYuTrainer 的 `JyUdpAttack` 工程）：`Src/Win.rs` 封装 Winsock、IP Helper 与错误文本；`Src/Udp.rs` 负责 UDP 批量发送、逐目标送达判定与 ARP 并发扫描；`Src/Http.rs` 负责蓝屏/提权/反弹终端的脚本服务和文件传送的原生文件服务；`Src/Shell.rs` 负责反弹终端 TCP 会话与收发缓冲；`Src/Lib.rs` 只做 C ABI 导出。模块职责见[项目结构](Structure.md)。
 - 导出接口：`JiyuNetVersion`、`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP`，以及 `JiyuScriptServer*`（脚本托管）、`JiyuFileServer*`（文件托管）与 `JiyuShellServer*`（反弹终端 TCP 会话）三组。`SendTracked` 在 Rust 内完成“多目标 × 多报文 × 轮次”的发送、ICMP 端口不可达收集、ICMP 回显与 ARP 缓存检查；扫描按每 2 个地址一组、最多 128 线程并发 `SendARP`。x86 的 `__stdcall` 导出名带 `_Name@N` 修饰，`Native.py` 会先按无修饰名查找，再回退到修饰名。
 - 重新编译：容器起来后执行 `NeoJiYuTrainerNet/Build.ps1`，`Build.bat` 设置 `C:\Rust` 工具链后分别执行 `cargo build --locked --release --target x86_64-pc-windows-msvc` 与 `i686-pc-windows-msvc`（静态 CRT，默认 `panic = unwind` 并在 FFI 内吞掉互斥锁毒化），产物落在 `Build/Native/Net/` 并自动同步到 `NeoJiYuTrainer/Resources/Native/`。Rust 工具链版本固定为 `1.100.1`，`Cargo.lock` 随源码提交，不依赖宿主机安装 Rust。
 - 排版与静态检查：镜像安装 `rustfmt` 与 `clippy` 组件；`rustfmt.toml` 固定 88 列、4 空格与 LF，`Cargo.toml` 的 `[lints]` 拒绝通配符导入、缺失 `# Safety` 文档与无 `// SAFETY:` 说明的 `unsafe` 块。改动 Rust 源码后先格式化并跑一次 `clippy`，规则见[代码风格规范](Style.md#rust-原生代码)。
