@@ -1,12 +1,12 @@
 ﻿#requires -Version 5.1
 <#
 .SYNOPSIS
-    在 Windows 容器内构建原生网络 DLL（UDP 批量发送与 ARP 扫描）。
+    在 Windows 容器内用 Rust 构建原生网络 DLL（UDP 批量发送、ARP 扫描与临时服务）。
 
 .DESCRIPTION
-    对应 JiYuTrainer 上游的 JyUdpAttack 与 NetUtils。宿主机不安装 MSVC 与
-    Windows SDK：源码通过容器的 C:\src 绑定装入容器，再调用容器内的
-    Build.bat 分别编译 x64 与 x86，产物写入 Build/Native/Net/。
+    对应 JiYuTrainer 上游的 JyUdpAttack 与 NetUtils。宿主机不安装 MSVC、
+    Windows SDK 或 Rust：源码通过容器的 C:\src 绑定装入容器，再调用
+    容器内的 Build.bat 调用 Cargo 分别构建 x64 与 x86，产物写入 Build/Native/Net/。
 
 .PARAMETER Container
     Windows 容器名，默认 jiyu-native。

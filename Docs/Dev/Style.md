@@ -9,7 +9,7 @@
 
 ---
 
-排版由 `ruff format` 自动完成，静态检查由 `ruff check` 把关，注释与 Docstring 由开发者按本文手写。**每写完一处代码就格式化一次**，不要攒到提交前统一处理。
+Python 用 Ruff 排版和检查，[C/C++](#cc-原生代码) 用 clang-format 排版，[Rust](#rust-原生代码) 用 rustfmt 排版、Clippy 检查。三种语言都用 4 个空格缩进，目标行宽为 88 列。注释和接口文档用中文手写。**每写完一处代码就格式化一次**，不要攒到提交前统一处理。
 
 ## 工具与配置
 
@@ -33,6 +33,7 @@ python -m pip install -r requirements-dev.txt
 | --- | --- | --- |
 | `.github/workflows/` 目录 | 全小写 | GitHub Actions 只认这个目录名;目录里的工作流文件名仍用大驼峰 |
 | `__init__.py`、`__main__.py` | 固定 | Python 包与入口的固定名字 |
+| Cargo 与 rustfmt 配置 | `Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`、`rustfmt.toml` | Cargo 与 rustfmt 按固定文件名与目录名识别 |
 | `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`.gitignore`、`.gitattributes`、`.gitmessage`、`AGENTS.md`、`README.md`、`LICENSE` | 固定 | 工具与平台按名字识别 |
 | `NeoJiYuTrainerHooks/Mhook/`、`NeoJiYuTrainerHooks/DisasmLib/` 内部文件 | 原样 | 第三方裸源码,保持与本家一致,便于比对升级 |
 | 构建产物 | 由打包脚本决定 | `NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe` |
@@ -123,7 +124,7 @@ self.table.blockSignals(True)
 - 大括号按 Allman 风格另起一行；指针与引用符号靠类型，例如 `const char* data`。
 - 不手工竖排对齐赋值、声明与宏。
 - 不自动排序 `#include`：`winsock2.h` 必须先于 `windows.h`，顺序本身有语义。
-- 仓库内全部 C/C++ 源码（`NeoJiYuTrainerNet/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/` 含 `Mhook/` 与 `DisasmLib/`、`NeoJiYuTrainerDriver/`）统一按本配置格式化，不再保留 `DisableFormat` 例外。
+- 仓库内全部 C/C++ 源码（`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/` 含 `Mhook/` 与 `DisasmLib/`、`NeoJiYuTrainerDriver/`）统一按本配置格式化，不再保留 `DisableFormat` 例外；`NeoJiYuTrainerNet/` 已迁移为 Rust，不适用 clang-format。
 - `Mhook/`、`DisasmLib/` 是第三方裸源码，格式化只改排版；升级第三方版本时用同一份配置重新格式化，或者用忽略空白的 diff 和上游对照。
 - `NeoJiYuTrainerHost/` 虽然源自上游，但已经整体格式化；再和上游逐行对照时，先对上游文件跑同一份 `.clang-format`，或者用忽略空白的 diff。
 - 格式化属于 `style` 改动，与功能改动分开提交；改动单个文件时只格式化该文件，避免把无关文件一起带进提交。
@@ -131,14 +132,14 @@ self.table.blockSignals(True)
 在容器内格式化单个文件或一组文件：
 
 ```powershell
-docker exec jiyu-native clang-format -i C:\src\NeoJiYuTrainerNet\HttpServer.cpp
-docker exec jiyu-native cmd /c "clang-format -i C:\src\NeoJiYuTrainerNet\*.cpp C:\src\NeoJiYuTrainerNet\*.h"
+docker exec jiyu-native clang-format -i C:\src\NeoJiYuTrainerHost\TrainerWorker.cpp
+docker exec jiyu-native cmd /c "clang-format -i C:\src\NeoJiYuTrainerHost\*.cpp C:\src\NeoJiYuTrainerHost\*.h"
 ```
 
 提交前检查是否还有未格式化的自有代码：
 
 ```powershell
-docker exec jiyu-native cmd /c "clang-format --dry-run --Werror C:\src\NeoJiYuTrainerNet\*.cpp C:\src\NeoJiYuTrainerNet\*.h"
+docker exec jiyu-native cmd /c "clang-format --dry-run --Werror C:\src\NeoJiYuTrainerHost\*.cpp C:\src\NeoJiYuTrainerHost\*.h"
 ```
 
 ### C/C++ 文档注释
@@ -160,6 +161,40 @@ docker exec jiyu-native cmd /c "clang-format --dry-run --Werror C:\src\NeoJiYuTr
  */
 std::vector<std::string> SplitMessage(const std::string& content);
 ```
+
+## Rust 原生代码
+
+`NeoJiYuTrainerNet/` 的排版交给容器内的 `rustfmt`（通过 `cargo fmt`），静态检查交给 `clippy`，配置在 `NeoJiYuTrainerNet/rustfmt.toml` 与 `Cargo.toml` 的 `[lints]`。工具装在 `jiyu-native` 镜像里，宿主机不需要 Rust。
+
+- 排版固定 4 空格缩进、行宽 88、UTF-8 无 BOM、LF，使用块缩进与折行尾随逗号；`rustfmt.toml` 只写稳定选项（`edition`、`style_edition`、`max_width`、`tab_spaces`、`hard_tabs`、`newline_style`）。`brace_style`、`control_brace_style`、`imports_granularity`、`group_imports`、`wrap_comments` 只支持 nightly，不写进配置；大括号沿用 Rust 官方默认同行风格，不照搬 C/C++ 的 Allman。默认 `use_small_heuristics = "Default"` 会随 88 自动收缩；不手工竖排对齐赋值、声明与属性。
+- 源文件与源码目录按仓库规则使用大驼峰，并沿用迁移前 C/C++ 与上游命名：`Src/JiYuNetApi.rs`（C ABI 导出）、`Src/JyUdpAttack.rs`（UDP 发送与扫描）、`Src/NetUtils.rs`（Win32/Winsock 封装）、`Src/HttpServer.rs`、`Src/ShellServer.rs`；在 `Src/JiYuNetApi.rs` 用 `#[path = "HttpServer.rs"] mod http_server;` 把它们映射为 Rust 的小写模块标识符；函数、变量、字段用 `snake_case`，类型用 `UpperCamelCase`，常量用 `SCREAMING_SNAKE_CASE`。对外导出的 `JiyuNet*`、`JiyuScriptServer*` 等保持旧 C ABI 符号名，`#[repr(C)]` 结构体的字段顺序就是 ABI，不得重排。
+- 导入分两组：`std::...` 在前，`crate::...` 在后，组间空一行；不用通配符导入。`rustfmt` 只负责组内排序，不自动合并或移动分组，分组由手写保证；`Cargo.toml` 的 `wildcard_imports = "deny"` 负责拦截通配符。
+- 注释一律使用整行中文 `//` 写在被解释代码上方，与代码同缩进，解释“为什么”或契约，不复述代码；不写行尾注释，不保留注释掉的旧代码。待办写成 `// TODO(负责人): 具体动作`；术语首次出现写中文并附英文原词；魔法数字要说明来源或改动风险。
+- 模块顶部使用 `//!` 写一句以句号结尾的中文摘要，对应 Python 模块 Docstring。公开 FFI 函数、公共结构体与复杂内部函数用 `///` 文档注释：首行一句中文摘要，之后按需用英文小节标题 `# Safety`、`# Arguments`、`# Returns`、`# Errors`，正文用中文。所有公开 `unsafe fn` 必须有 `# Safety` 小节，写清调用方必须保证的指针有效性、缓冲区容量、生命周期与线程安全契约；普通私有小函数不强制，名字能说清就不写。
+- 每个 `unsafe` 块紧邻上一行必须有 `// SAFETY:`（英文标签固定，正文中文），说明该块依赖的不变量和为何安全，不能只写“已检查非空”。`unsafe fn` 内部每个不安全操作同样单独包进 `unsafe` 块；不得把不会导致未定义行为的操作标成 `unsafe`，也不得让安全接口产生未定义行为。Cargo 的 `unsafe_op_in_unsafe_fn = "deny"`、`missing_safety_doc = "deny"`、`undocumented_unsafe_blocks = "deny"` 负责机械检查；确需局部豁免时用 `#[expect(clippy::..., reason = "...")]` 并写明原因，不用无限期的 `#[allow]`。
+- 格式化与静态检查命令（x86 目标同源，检查一次 x64 即可）：
+
+```powershell
+docker exec jiyu-native powershell -NoProfile -Command "Set-Location C:\src\NeoJiYuTrainerNet; & 'C:\Rust\cargo\bin\cargo.exe' fmt --all"
+docker exec jiyu-native powershell -NoProfile -Command "Set-Location C:\src\NeoJiYuTrainerNet; & 'C:\Rust\cargo\bin\cargo.exe' fmt --all -- --check"
+docker exec jiyu-native powershell -NoProfile -Command "Set-Location C:\src\NeoJiYuTrainerNet; & 'C:\Rust\cargo\bin\cargo.exe' clippy --locked --release --target x86_64-pc-windows-msvc -- -D warnings"
+```
+
+```rust
+//! 反弹终端 TCP 会话：监听目标回连、收发字节并缓冲输出。
+
+/// 查询反弹终端当前是否有客户端连接，返回 0 或 1。
+///
+/// # Safety
+/// `handle` 必须为空，或为 ShellServerStart 返回且尚未 Stop 的句柄。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuShellServerConnected(handle: *mut c_void) -> c_int {
+    // SAFETY: handle 符合上述契约，内部先判空再借用。
+    ...
+}
+```
+
+规则依据：Rust Style Guide、Rust API Guidelines 的文档约定、Rust 标准库的 Safety comments 政策与 Microsoft Pragmatic Rust Guidelines（unsafe 与 FFI）。
 
 ## 组件库资料
 

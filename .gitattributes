@@ -1,5 +1,8 @@
 * text=auto
 *.py text eol=lf
+*.rs text eol=lf
+NeoJiYuTrainerNet/**/*.toml text eol=lf
+NeoJiYuTrainerNet/Cargo.lock text eol=lf
 *.md text eol=lf
 *.ps1 text eol=crlf
 *.spec text eol=lf

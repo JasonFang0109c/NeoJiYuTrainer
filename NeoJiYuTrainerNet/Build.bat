@@ -1,5 +1,5 @@
 @echo off
-rem Ported from upstream JiYuTrainer (JyUdpAttack.cpp + NetUtils.cpp).
+rem Build the Rust native network DLL inside a Windows container.
 rem Usage: Build.bat <x64^|x86> [source dir] [output dir]
 setlocal
 if "%~1"=="" goto usage
@@ -10,25 +10,37 @@ set "OUT=%~3"
 if "%OUT%"=="" set "OUT=%~dp0..\Build\Native\Net"
 
 if /I "%ARCH%"=="x64" (
-    call C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat
+    set "TARGET=x86_64-pc-windows-msvc"
+    set "NAME=NeoJiYuTrainerNetX64.dll"
+    call C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat >nul
+) else if /I "%ARCH%"=="x86" (
+    set "TARGET=i686-pc-windows-msvc"
+    set "NAME=NeoJiYuTrainerNetX86.dll"
+    call C:\BuildTools\VC\Auxiliary\Build\vcvarsall.bat x86 >nul
 ) else (
-    call C:\BuildTools\VC\Auxiliary\Build\vcvarsall.bat x86
+    echo Unknown architecture: %ARCH%
+    exit /b 2
 )
 if errorlevel 1 exit /b 1
 
+set "RUSTUP_HOME=C:\Rust\rustup"
+set "CARGO_HOME=C:\Rust\cargo"
+set "CARGO=C:\Rust\cargo\bin\cargo.exe"
+if not exist "%CARGO%" (
+    echo MISSING_RUST "%CARGO%"
+    exit /b 1
+)
+set "TARGET_DIR=%SRC%\target"
 pushd "%SRC%"
-cl /nologo /LD /MT /O2 /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE ^
-    JyUdpAttack.cpp NetUtils.cpp HttpServer.cpp ShellServer.cpp JiYuNetApi.cpp ^
-    /Fe:JiYuNet.dll ws2_32.lib iphlpapi.lib
+"%CARGO%" build --locked --release --target %TARGET% --target-dir "%TARGET_DIR%"
 if errorlevel 1 (
     popd
     exit /b 1
 )
 popd
 
-if /I "%ARCH%"=="x64" (set "NAME=NeoJiYuTrainerNetX64.dll") else (set "NAME=NeoJiYuTrainerNetX86.dll")
 if not exist "%OUT%" mkdir "%OUT%"
-copy /Y "%SRC%\JiYuNet.dll" "%OUT%\%NAME%" >nul
+copy /Y "%TARGET_DIR%\%TARGET%\release\neojy_net.dll" "%OUT%\%NAME%" >nul
 if errorlevel 1 (
     echo COPY_FAILED %ARCH%
     exit /b 1

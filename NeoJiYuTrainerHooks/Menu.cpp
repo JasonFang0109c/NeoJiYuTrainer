@@ -187,7 +187,7 @@ namespace
             {
                 g_tddesk_original = original;
                 GuardTrueSetWindowLongPtr(g_tddesk_wnd, GWLP_WNDPROC,
-                                  reinterpret_cast<LONG_PTR>(TdDeskWndProc));
+                                          reinterpret_cast<LONG_PTR>(TdDeskWndProc));
             }
         }
         if (!IsWindow(g_tddesk_wnd) || GetParent(g_tddesk_wnd) != parent)
@@ -440,8 +440,8 @@ namespace
                 }
                 ZeroMemory(slot, sizeof(*slot));
                 slot->hwnd = hwnd;
-                slot->original = reinterpret_cast<WNDPROC>(
-                    GetWindowLongPtrW(hwnd, GWLP_WNDPROC));
+                slot->original =
+                    reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC));
                 slot->topmost =
                     (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
                 // 不能直接 SetWindowLongPtrW：x86 下它会被本模块自己的
@@ -647,7 +647,7 @@ void StopGuardMenu()
         if (current == TdDeskWndProc && g_tddesk_original != nullptr)
         {
             GuardTrueSetWindowLongPtr(g_tddesk_wnd, GWLP_WNDPROC,
-                              reinterpret_cast<LONG_PTR>(g_tddesk_original));
+                                      reinterpret_cast<LONG_PTR>(g_tddesk_original));
         }
     }
     g_tddesk_wnd = nullptr;

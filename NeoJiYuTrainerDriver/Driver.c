@@ -119,9 +119,8 @@ static NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode,
     return status;
 }
 
-static NTSTATUS JiyuGuardHandleSelfProtection(_In_ PVOID buffer,
-                                             _In_ ULONG inputLength,
-                                             _In_ BOOLEAN protect)
+static NTSTATUS JiyuGuardHandleSelfProtection(_In_ PVOID buffer, _In_ ULONG inputLength,
+                                              _In_ BOOLEAN protect)
 {
     ULONG process_id;
     if (inputLength < sizeof(ULONG))
