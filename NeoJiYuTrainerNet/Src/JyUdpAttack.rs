@@ -5,7 +5,7 @@ use std::ptr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use crate::win::{
+use crate::net_utils::{
     self, AF_INET, FdSet, INVALID_SOCKET, SO_SNDTIMEO, SOCKET_ERROR, SockAddrIn,
     WsaSession, close_socket, create_udp_socket, format_wsa_error, get_mac_by_ip,
     icmp_close, icmp_echo_with_handle, icmp_open, is_canceled, is_port_unreachable,
@@ -89,7 +89,7 @@ pub unsafe fn send_batch(
     if sock == INVALID_SOCKET {
         return -1;
     }
-    win::set_reuse_addr(sock);
+    net_utils::set_reuse_addr(sock);
     set_send_buffer(sock, 1 << 20);
     let cancel_addr = cancel as usize;
 
@@ -278,7 +278,7 @@ pub unsafe fn send_tracked(
         unsafe {
             ptr::write_bytes(out.add(index), 0, 1);
             let delivery = &mut *out.add(index);
-            win::copy_c_string_truncated(&mut delivery.host, host_ptr);
+            net_utils::copy_c_string_truncated(&mut delivery.host, host_ptr);
         }
         slot.dest = SockAddrIn {
             sin_family: AF_INET as u16,
@@ -303,7 +303,7 @@ pub unsafe fn send_tracked(
         set_send_buffer(sock, 1 << 20);
         set_socket_timeout(sock, SO_SNDTIMEO, 1000);
         // SAFETY: sock 与 slot.dest 均有效。
-        if unsafe { win::connect_socket(sock, &slot.dest) } == SOCKET_ERROR {
+        if unsafe { net_utils::connect_socket(sock, &slot.dest) } == SOCKET_ERROR {
             let error = last_wsa_error();
             close_socket(sock);
             slot.sock = INVALID_SOCKET;
@@ -577,7 +577,7 @@ pub unsafe fn scan_network_ip(
                 continue;
             }
             // SAFETY: host_ptr 是 NUL 结尾宽字符串。
-            addresses.push(unsafe { win::copy_wide_string(host_ptr) });
+            addresses.push(unsafe { net_utils::copy_wide_string(host_ptr) });
         }
         if addresses.is_empty() {
             break 'chunks;

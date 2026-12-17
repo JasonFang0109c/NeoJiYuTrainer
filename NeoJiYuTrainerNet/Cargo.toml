@@ -7,7 +7,7 @@ publish = false
 [lib]
 name = "neojy_net"
 crate-type = ["cdylib"]
-path = "Src/Lib.rs"
+path = "Src/JiYuNetApi.rs"
 
 [profile.release]
 opt-level = 3

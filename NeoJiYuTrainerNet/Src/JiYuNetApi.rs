@@ -3,14 +3,14 @@
 //! 对外保持与旧 C++ 版本完全一致的 C ABI，Python 侧仍通过 ctypes 调用。
 
 // Rust 模块标识符使用小写，用 `#[path]` 保持仓库要求的大驼峰文件名。
-#[path = "Http.rs"]
-mod http;
-#[path = "Shell.rs"]
-mod shell;
-#[path = "Udp.rs"]
-mod udp;
-#[path = "Win.rs"]
-mod win;
+#[path = "HttpServer.rs"]
+mod http_server;
+#[path = "JyUdpAttack.rs"]
+mod jy_udp_attack;
+#[path = "NetUtils.rs"]
+mod net_utils;
+#[path = "ShellServer.rs"]
+mod shell_server;
 
 use std::ffi::{c_char, c_int, c_void};
 
@@ -82,7 +82,7 @@ pub unsafe extern "system" fn JiyuNetSendBatch(
 ) -> c_int {
     // SAFETY: 参数由调用方按 C ABI 提供，函数内部统一判空与边界。
     unsafe {
-        udp::send_batch(
+        jy_udp_attack::send_batch(
             payloads,
             payload_count,
             hosts,
@@ -117,7 +117,7 @@ pub unsafe extern "system" fn JiyuNetSendTracked(
 ) -> c_int {
     // SAFETY: 参数由调用方按 C ABI 提供，函数内部统一判空与边界。
     unsafe {
-        udp::send_tracked(
+        jy_udp_attack::send_tracked(
             payloads,
             payload_count,
             hosts,
@@ -154,7 +154,7 @@ pub unsafe extern "system" fn JiyuNetScanARP(
 ) -> c_int {
     // SAFETY: 参数由调用方按 C ABI 提供，函数内部统一判空与边界。
     unsafe {
-        udp::scan_network_ip(
+        jy_udp_attack::scan_network_ip(
             local_ip, hosts, host_count, out, capacity, progress, user, cancel,
         )
     }
@@ -174,7 +174,7 @@ pub unsafe extern "system" fn JiyuScriptServerStart(
     out_port: *mut c_int,
 ) -> *mut c_void {
     // SAFETY: 直接转发到带路径入口，path 为空表示任意路径。
-    unsafe { http::script_server_start(bind_host, port, body, length, out_port) }
+    unsafe { http_server::script_server_start(bind_host, port, body, length, out_port) }
 }
 
 /// 在指定地址、端口与路径上启动脚本服务。
@@ -192,7 +192,9 @@ pub unsafe extern "system" fn JiyuScriptServerStartEx(
 ) -> *mut c_void {
     // SAFETY: 参数由调用方按 C ABI 提供。
     unsafe {
-        http::script_server_start_ex(bind_host, port, body, length, path, out_port)
+        http_server::script_server_start_ex(
+            bind_host, port, body, length, path, out_port,
+        )
     }
 }
 
@@ -203,7 +205,7 @@ pub unsafe extern "system" fn JiyuScriptServerStartEx(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn JiyuScriptServerServed(handle: *mut c_void) -> c_int {
     // SAFETY: handle 来自本模块 Start/StartEx。
-    unsafe { http::script_server_served(handle) }
+    unsafe { http_server::script_server_served(handle) }
 }
 
 /// 查询脚本服务已成功响应请求的次数。
@@ -215,7 +217,7 @@ pub unsafe extern "system" fn JiyuScriptServerServedCount(
     handle: *mut c_void,
 ) -> c_int {
     // SAFETY: handle 来自本模块 Start/StartEx。
-    unsafe { http::script_server_served_count(handle) }
+    unsafe { http_server::script_server_served_count(handle) }
 }
 
 /// 替换脚本服务当前返回的脚本文本。
@@ -230,7 +232,7 @@ pub unsafe extern "system" fn JiyuScriptServerSetBody(
     length: c_int,
 ) -> c_int {
     // SAFETY: handle 来自本模块 Start/StartEx。
-    unsafe { http::script_server_set_body(handle, body, length) }
+    unsafe { http_server::script_server_set_body(handle, body, length) }
 }
 
 /// 停止脚本服务并释放句柄。
@@ -242,7 +244,7 @@ pub unsafe extern "system" fn JiyuScriptServerSetBody(
 pub unsafe extern "system" fn JiyuScriptServerStop(handle: *mut c_void) {
     // SAFETY: handle 来自本模块 Start/StartEx，Stop 后调用方不再使用。
     unsafe {
-        http::script_server_stop(handle);
+        http_server::script_server_stop(handle);
     }
 }
 
@@ -264,7 +266,9 @@ pub unsafe extern "system" fn JiyuFileServerCreate(
 ) -> *mut c_void {
     // SAFETY: 参数由调用方按 C ABI 提供，内部统一判空。
     unsafe {
-        http::file_server_create(bind_host, port, token, paths, sizes, count, out_port)
+        http_server::file_server_create(
+            bind_host, port, token, paths, sizes, count, out_port,
+        )
     }
 }
 
@@ -280,7 +284,7 @@ pub unsafe extern "system" fn JiyuFileServerSetScript(
     length: c_int,
 ) -> c_int {
     // SAFETY: handle 来自本模块 Create。
-    unsafe { http::file_server_set_script(handle, body, length) }
+    unsafe { http_server::file_server_set_script(handle, body, length) }
 }
 
 /// 开始处理文件服务连接并在脚本与文件阶段间推进。
@@ -290,7 +294,7 @@ pub unsafe extern "system" fn JiyuFileServerSetScript(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn JiyuFileServerStart(handle: *mut c_void) -> c_int {
     // SAFETY: handle 来自本模块 Create。
-    unsafe { http::file_server_start(handle) }
+    unsafe { http_server::file_server_start(handle) }
 }
 
 /// 读取文件服务器的阶段、计数、字节数与错误码。
@@ -304,7 +308,7 @@ pub unsafe extern "system" fn JiyuFileServerGetStatus(
     status: *mut JiyuFileServerStatus,
 ) -> c_int {
     // SAFETY: handle 来自本模块 Create，status 由调用方提供。
-    unsafe { http::file_server_get_status(handle, status) }
+    unsafe { http_server::file_server_get_status(handle, status) }
 }
 
 /// 停止文件服务并释放句柄。
@@ -316,7 +320,7 @@ pub unsafe extern "system" fn JiyuFileServerGetStatus(
 pub unsafe extern "system" fn JiyuFileServerStop(handle: *mut c_void) {
     // SAFETY: handle 来自本模块 Create，Stop 后调用方不再使用。
     unsafe {
-        http::file_server_stop(handle);
+        http_server::file_server_stop(handle);
     }
 }
 
@@ -332,7 +336,7 @@ pub unsafe extern "system" fn JiyuShellServerStart(
     out_port: *mut c_int,
 ) -> *mut c_void {
     // SAFETY: 参数由调用方按 C ABI 提供。
-    unsafe { shell::shell_server_start(bind_host, port, out_port) }
+    unsafe { shell_server::shell_server_start(bind_host, port, out_port) }
 }
 
 /// 查询反弹终端当前是否有客户端连接，返回 0 或 1。
@@ -342,7 +346,7 @@ pub unsafe extern "system" fn JiyuShellServerStart(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn JiyuShellServerConnected(handle: *mut c_void) -> c_int {
     // SAFETY: handle 来自本模块 Start。
-    unsafe { shell::shell_server_connected(handle) }
+    unsafe { shell_server::shell_server_connected(handle) }
 }
 
 /// 读取当前客户端地址写入调用方缓冲区，返回写入长度。
@@ -357,7 +361,7 @@ pub unsafe extern "system" fn JiyuShellServerAddress(
     capacity: c_int,
 ) -> c_int {
     // SAFETY: handle 来自本模块 Start，buffer 由调用方提供。
-    unsafe { shell::shell_server_address(handle, buffer, capacity) }
+    unsafe { shell_server::shell_server_address(handle, buffer, capacity) }
 }
 
 /// 取出并清空已收到的终端输出写入缓冲区，返回写入字节数。
@@ -372,7 +376,7 @@ pub unsafe extern "system" fn JiyuShellServerPoll(
     capacity: c_int,
 ) -> c_int {
     // SAFETY: handle 来自本模块 Start，buffer 由调用方提供。
-    unsafe { shell::shell_server_poll(handle, buffer, capacity) }
+    unsafe { shell_server::shell_server_poll(handle, buffer, capacity) }
 }
 
 /// 向当前连接的客户端发送终端输入字节，返回实际发送字节数。
@@ -387,7 +391,7 @@ pub unsafe extern "system" fn JiyuShellServerSend(
     length: c_int,
 ) -> c_int {
     // SAFETY: handle 来自本模块 Start，text 由调用方提供。
-    unsafe { shell::shell_server_send(handle, text, length) }
+    unsafe { shell_server::shell_server_send(handle, text, length) }
 }
 
 /// 停止反弹终端服务并释放句柄。
@@ -399,6 +403,6 @@ pub unsafe extern "system" fn JiyuShellServerSend(
 pub unsafe extern "system" fn JiyuShellServerStop(handle: *mut c_void) {
     // SAFETY: handle 来自本模块 Start，Stop 后调用方不再使用。
     unsafe {
-        shell::shell_server_stop(handle);
+        shell_server::shell_server_stop(handle);
     }
 }
