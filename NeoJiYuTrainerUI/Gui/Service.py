@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """GuiService 的界面协调逻辑。"""
 
 import time
@@ -322,8 +323,13 @@ class GuiService:
         try:
             Path(filename).write_text(text, encoding="utf-8-sig")
         except OSError as error:
+            import traceback
+
             window.logs.error(
-                "应用", "保存文本失败", "文件：%s；异常：%s" % (filename, error)
+                "应用",
+                "保存文本失败",
+                "文件：%s；异常：%s\n%s"
+                % (filename, error, traceback.format_exc().rstrip()),
             )
             window._notify("保存失败", str(error), "错误")
             return False

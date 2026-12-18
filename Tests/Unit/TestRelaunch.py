@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """重新拉起主程序的命令行与失败处理测试。"""
 
 import unittest

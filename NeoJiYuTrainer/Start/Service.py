@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """按调用参数选择命令行或图形界面生命周期。"""
 
 import sys
@@ -30,7 +31,8 @@ def main(argv=None):
             arguments = [item for item in arguments if item != argument]
             break
     if notice is not None and not arguments:
-        from NeoJiYuTrainer.Start.Gui import main as run_gui
+        # 界面入口位于 GPL-3.0 的 NeoJiYuTrainerUI 包内，只在打开 GUI 时延迟导入。
+        from NeoJiYuTrainerUI.Gui.Application import main as run_gui
 
         # 上游 -r1 是崩溃后重新拉起，旧实例可能还没退干净，跳过单实例判定。
         return run_gui(notice=notice, skip_single_instance=notice == "crash")
@@ -39,6 +41,6 @@ def main(argv=None):
         from NeoJiYuTrainer.Start.Cli import main as run_cli
 
         return run_cli(arguments)
-    from NeoJiYuTrainer.Start.Gui import main as run_gui
+    from NeoJiYuTrainerUI.Gui.Application import main as run_gui
 
     return run_gui()

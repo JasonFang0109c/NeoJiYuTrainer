@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """侧边导航：一级入口、面板宽度动画与标题栏顶部按钮。"""
 
 import contextlib

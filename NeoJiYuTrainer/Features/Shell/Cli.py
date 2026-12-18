@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """交互终端的命令行参数与标准输入输出适配。"""
 
 import sys

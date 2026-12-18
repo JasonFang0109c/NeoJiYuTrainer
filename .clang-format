@@ -1,5 +1,5 @@
 # C/C++ 统一排版（clang-format，版本以容器 `clang-format --version` 为准）。
-# 安装与用法见 Docs/Dev/Build.md「原生构建容器」，约定见 Docs/Dev/Style.md。
+# 安装与用法见 Docs/Dev/Native.md「原生构建容器」，约定见 Docs/Dev/Style.md。
 # 覆盖仓库内全部 C/C++ 源码，包括第三方 Mhook 与 DisasmLib 裸源码。
 BasedOnStyle: Microsoft
 

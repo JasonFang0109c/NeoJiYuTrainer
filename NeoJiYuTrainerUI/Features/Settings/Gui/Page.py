@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """设置页：界面主题、窗口材质、日志等级、关闭行为与数据清理。"""
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot

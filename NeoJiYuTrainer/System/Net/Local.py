@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """本机 IPv4 地址校验与出口地址选择。"""
 
 import ipaddress
@@ -74,8 +75,10 @@ def detect_local_ip(target=None):
         hosts = get_ip(target) if target else []
         if hosts:
             probes.append((hosts[0], 9))
-    except ValueError:
-        pass
+    except ValueError as error:
+        runtime.debug(
+            "网络", "本机地址探测的目标无效", "目标：%s；原因：%s" % (target, error)
+        )
     if not probes:
         probes.append(("8.8.8.8", 80))
     route_local = None
@@ -84,7 +87,10 @@ def detect_local_ip(target=None):
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
                 probe.connect((address, port))
                 local = probe.getsockname()[0]
-        except OSError:
+        except OSError as error:
+            runtime.debug(
+                "网络", "出口地址探测失败", "目标：%s；原因：%s" % (address, error)
+            )
             continue
         if local:
             route_local = local
@@ -103,8 +109,8 @@ def detect_local_ip(target=None):
             address = info[4][0]
             if address and address not in candidates:
                 candidates.append(address)
-    except OSError:
-        pass
+    except OSError as error:
+        runtime.debug("网络", "读取主机名地址失败", str(error))
     target_host = hosts[0] if hosts else None
     usable = [
         value for value in candidates if _is_usable_local_address(value, target_host)

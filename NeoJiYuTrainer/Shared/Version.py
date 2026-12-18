@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """版本号与打包提交后缀的读取。
 
 打包时 `Pack/Build.ps1` 把显示版本写入 `version.txt` 并随 EXE 一起打包，

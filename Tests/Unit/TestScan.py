@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """局域网扫描测试：范围校验、原生调用转发与结果整理。"""
 
 import unittest

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """设备操作的参数注册与报文适配。"""
 
 from NeoJiYuTrainer.Features.Send.Cli import add_loop, add_port, add_target

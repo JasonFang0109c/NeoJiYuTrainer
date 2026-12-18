@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """崩溃报告的行为测试。"""
 
 import faulthandler

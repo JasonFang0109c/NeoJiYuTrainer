@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """无窗口 Windows 命令运行与输出解码。"""
 
 import subprocess

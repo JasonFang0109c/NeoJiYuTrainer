@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """发送功能的数据类型。"""
 
 from dataclasses import dataclass

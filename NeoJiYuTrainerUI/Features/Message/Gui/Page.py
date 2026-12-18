@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """文本消息页：编辑消息正文并统计会被拆成几条报文。"""
 
 from PySide6.QtCore import Qt, QTimer, Signal

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """报文编码、消息分片与容量校验。"""
 
 from NeoJiYuTrainer.Packets.Constants import (

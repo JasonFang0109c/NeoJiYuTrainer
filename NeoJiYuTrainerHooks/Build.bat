@@ -1,4 +1,5 @@
 @echo off
+@REM SPDX-License-Identifier: MIT
 rem Build the classroom guard DLL inside a Windows container.
 rem Usage: Build.bat ^<x86^|x64^> ^<work-dir^> ^<out-dir^>
 setlocal

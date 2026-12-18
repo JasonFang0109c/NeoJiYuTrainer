@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """源码与打包产物共用的应用入口。"""
 
 import sys

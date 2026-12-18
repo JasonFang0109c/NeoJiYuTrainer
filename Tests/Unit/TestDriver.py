@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """JiyuGuard 驱动用户态接口测试。"""
 
 import json

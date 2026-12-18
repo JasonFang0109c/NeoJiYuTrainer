@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Qt 图标适配；资源根目录由共享路径模块决定。"""
 
 from PySide6.QtGui import QIcon

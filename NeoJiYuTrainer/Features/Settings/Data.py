@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """窗口设置的持久化键、默认值与平台能力规则。"""
 
 import sys

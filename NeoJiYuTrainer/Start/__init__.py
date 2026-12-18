@@ -1,1 +1,2 @@
+# SPDX-License-Identifier: MIT
 """应用启动、命令行生命周期与界面启动装配。"""

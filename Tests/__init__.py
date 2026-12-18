@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """报文、入口与界面的离线测试。"""
 
 from __future__ import annotations

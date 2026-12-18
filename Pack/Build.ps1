@@ -1,4 +1,5 @@
-﻿[CmdletBinding()]
+﻿# SPDX-License-Identifier: MIT
+[CmdletBinding()]
 param(
     [string]$Python = ".\.venv\Scripts\python.exe",
     [string]$Version = "",

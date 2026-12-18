@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """反弹终端：本机监听端口，让目标主动连回来形成交互式命令行。
 
 远程命令通道一条报文只装得下一百多个字符，完整的 PowerShell 反弹脚本塞不进
@@ -133,8 +134,14 @@ class ShellServer:
             from NeoJiYuTrainer.System.Net import Native as native
 
             self._native_shell = native.shell_server_start(bind_ip, port)
-        except OSError, AttributeError:
+        except (OSError, AttributeError) as error:
+            runtime.debug(
+                "反弹终端", "原生终端服务不可用，回退 Python 实现", str(error)
+            )
             self._native_shell = None
+        else:
+            if self._native_shell is None:
+                runtime.debug("反弹终端", "原生终端服务返回空句柄，回退 Python 实现")
         if self._native_shell is not None:
             self._port = self._native_shell.port
 
@@ -306,6 +313,9 @@ class ShellServer:
         payload = text if text.endswith("\n") else text + "\r\n"
         if self._native_shell is not None:
             if not self._native_shell.send(payload):
+                runtime.warning(
+                    "反弹终端", "发送命令失败", "原生终端连接不可用或发送失败"
+                )
                 self._push("\n发送失败：目标连接已断开\n")
                 return False
             return True
@@ -368,7 +378,11 @@ class ShellServer:
         if native_server is not None:
             self._http = native_server
             self._http_port = native_server.port
+            runtime.debug(
+                "反弹终端", "脚本 HTTP 服务已启动（原生）", "端口：%d" % self._http_port
+            )
             return
+        runtime.debug("反弹终端", "原生脚本 HTTP 服务不可用，回退 Python 实现")
         http = HostedHttpServer(bind_host=self.bind_ip, handler=self._serve_script)
         self._http = http
         self._http_port = http.port
@@ -383,7 +397,11 @@ class ShellServer:
                 client, address = listener.accept()
             except socket.timeout:
                 continue
-            except OSError:
+            except OSError as error:
+                if not self._closed:
+                    runtime.warning("反弹终端", "监听连接失败", str(error))
+                else:
+                    runtime.debug("反弹终端", "监听套接字已关闭", str(error))
                 return
             with self._lock:
                 previous = self._client
@@ -406,7 +424,8 @@ class ShellServer:
         while not self._closed:
             try:
                 data = client.recv(READ_SIZE)
-            except OSError:
+            except OSError as error:
+                runtime.debug("反弹终端", "读取目标输出中断", str(error))
                 break
             if not data:
                 break

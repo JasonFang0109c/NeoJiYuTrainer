@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """设备备注校验、持久化及变更通知，保持与界面框架无关。"""
 
 import ipaddress
@@ -9,6 +10,7 @@ from NeoJiYuTrainer.Features.Names.Data import (
     MAX_NAME_LENGTH,
 )
 from NeoJiYuTrainer.Features.Settings.Service import portable_settings
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
 
 
@@ -46,6 +48,7 @@ class DeviceAliasService:
         except (TypeError, ValueError, json.JSONDecodeError) as error:
             self.load_error = "设备备注读取失败：%s" % error
             self._readonly = True
+            runtime.warning("设备备注", "读取设备备注失败，已转为只读", self.load_error)
             return
         aliases = {}
         invalid = 0
@@ -61,6 +64,7 @@ class DeviceAliasService:
             self.load_error = (
                 "设备备注中有 %d 条无法读取，已忽略；请修复或从配置中删除" % invalid
             )
+            runtime.warning("设备备注", "部分设备备注无效，已忽略", self.load_error)
 
     @classmethod
     def _normalize_name(cls, name):
@@ -142,9 +146,9 @@ class DeviceAliasService:
         """落盘并按合并后的磁盘内容重新载入备注。"""
         self._settings.sync()
         if self._settings.status() != STATUS_NO_ERROR:
-            raise OSError(
-                "设备备注保存失败：%s" % (self._settings.message or "写入失败")
-            )
+            message = "设备备注保存失败：%s" % (self._settings.message or "写入失败")
+            runtime.error("设备备注", "保存设备备注失败", message)
+            raise OSError(message)
         self._load()
 
     def _save(self, aliases):

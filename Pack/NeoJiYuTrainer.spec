@@ -1,4 +1,5 @@
 ﻿# -*- mode: python ; coding: utf-8 -*-
+# SPDX-License-Identifier: MIT
 
 import os
 from pathlib import Path
@@ -114,6 +115,8 @@ a.binaries = [
     and Path(entry[0]).name.casefold() not in QT_UNUSED_PLUGINS
     and not _is_qt_translation(entry[0])
 ]
+# Qt 翻译由 PyInstaller 的 Qt hook 放进 datas，同样按路径过滤掉。
+a.datas = [entry for entry in a.datas if not _is_qt_translation(entry[0])]
 
 pyz = PYZ(a.pure)
 exe = EXE(

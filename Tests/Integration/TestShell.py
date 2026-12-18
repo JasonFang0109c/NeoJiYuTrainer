@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """反弹终端的离线测试：脚本正文、连接命令与本机回环会话。"""
 
 import socket

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """核心模块日志出口与等级规范化测试。"""
 
 import tempfile
@@ -36,6 +37,25 @@ class RuntimeTests(unittest.TestCase):
             "test_messages_reach_the_sink_with_caller_location", received[0][4]
         )
         self.assertGreater(received[0][5], 0)
+
+    def test_exception_appends_traceback_to_details(self):
+        received = []
+        Runtime.set_sink(
+            lambda level, category, message, details, name, line: received.append(
+                (level, category, message, details, name)
+            )
+        )
+        try:
+            raise ValueError("boom")
+        except ValueError as error:
+            Runtime.exception("测试", "操作失败", error, "上下文")
+
+        self.assertEqual(received[0][0], "ERROR")
+        self.assertEqual(received[0][1], "测试")
+        self.assertEqual(received[0][2], "操作失败")
+        self.assertIn("上下文", received[0][3])
+        self.assertIn("ValueError: boom", received[0][3])
+        self.assertIn("test_exception_appends_traceback_to_details", received[0][3])
 
     def test_without_sink_does_nothing(self):
         Runtime.set_sink(None)

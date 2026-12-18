@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """NavigationService 的界面协调逻辑。"""
 
 from PySide6.QtCore import (
@@ -94,8 +95,14 @@ class NavigationService:
     def _save_navigation_expanded(self, expanded):
         """把侧边栏最后一次收展请求写进设置。"""
         window = self.window
-        window.settings.set_value(NAVIGATION_EXPANDED_SETTINGS_KEY, expanded)
+        window.settings.set_value(NAVIGATION_EXPANDED_SETTINGS_KEY, bool(expanded))
         window.settings.sync()
+        if window.settings.status() != 0:
+            window.logs.warning(
+                "设置",
+                "侧边栏展开状态保存失败",
+                "原因：%s" % (window.settings.message or "写入失败"),
+            )
 
     def _on_current_page_changed(self, _index=0):
         """页面变化后同步返回按钮与侧边栏轮询。"""
@@ -127,8 +134,11 @@ class NavigationService:
             window.show_page(target)
             return
         url = HOME_LINKS.get(target)
-        if url is not None:
-            QDesktopServices.openUrl(QUrl(url))
+        if url is None:
+            window.logs.warning("应用", "首页链接目标无法识别", str(target))
+            return
+        if not QDesktopServices.openUrl(QUrl(url)):
+            window.logs.warning("应用", "打开外部链接失败", "%s：%s" % (target, url))
 
     def show_page(self, key):
         """切换到指定页面；组内页面先切到容器页再选中对应标签。"""

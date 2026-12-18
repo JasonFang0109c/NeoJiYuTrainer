@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """按功能组织的 Fluent 工作页面。"""
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal

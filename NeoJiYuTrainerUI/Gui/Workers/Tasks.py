@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """图形界面的后台任务。"""
 
 import time
@@ -62,20 +63,22 @@ class SendWorker(_LoggingWorker):
         try:
             outcome = self.runner(self.options, report=self.progress.emit)
         except RuntimeError as error:
+            details = traceback.format_exc()
             self._log(
                 "debug",
                 "发送线程因取消结束",
                 "耗时：%.3f 秒；异常：%s" % (time.monotonic() - started, error),
             )
-            self.failed.emit(str(error), traceback.format_exc())
+            self.failed.emit(str(error), details)
         except Exception as error:
+            details = traceback.format_exc()
             self._log(
                 "debug",
                 "发送线程因异常结束",
-                "耗时：%.3f 秒；异常类型：%s"
-                % (time.monotonic() - started, type(error).__name__),
+                "耗时：%.3f 秒；异常类型：%s\n%s"
+                % (time.monotonic() - started, type(error).__name__, details.rstrip()),
             )
-            self.failed.emit("发送失败：%s" % error, traceback.format_exc())
+            self.failed.emit("发送失败：%s" % error, details)
         else:
             self._log(
                 "debug",
@@ -137,17 +140,19 @@ class TaskWorker(_LoggingWorker):
         try:
             result = self.function(*self.args, report=self.progress.emit, **self.kwargs)
         except Exception as error:
+            details = traceback.format_exc()
             self._log(
                 "debug",
                 "后台任务因异常结束",
-                "函数：%s；耗时：%.3f 秒；异常类型：%s"
+                "函数：%s；耗时：%.3f 秒；异常类型：%s\n%s"
                 % (
                     getattr(self.function, "__name__", ""),
                     time.monotonic() - started,
                     type(error).__name__,
+                    details.rstrip(),
                 ),
             )
-            self.failed.emit(str(error), traceback.format_exc())
+            self.failed.emit(str(error), details)
         else:
             self._log(
                 "debug",

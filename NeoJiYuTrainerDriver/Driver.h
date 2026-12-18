@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // JiyuGuard 驱动内部公共头：模块间共享的类型、未导出例程句柄与函数声明。
 //
 // 只保留 Windows 10/11（19041–26100）可用路径，不再带任何 XP/2003 适配。
@@ -7,6 +8,20 @@
 #include <wdmsec.h>
 
 #include "IoCtl.h"
+
+// 统一的分级诊断日志：Error 用默认可见级别，其余等级需配置 Debug Print Filter。
+#define JIYU_LOG_DEBUG(fmt, ...) \
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_TRACE_LEVEL, "JiyuGuard: [D] " fmt, \
+               ##__VA_ARGS__)
+#define JIYU_LOG_INFO(fmt, ...) \
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "JiyuGuard: [I] " fmt, \
+               ##__VA_ARGS__)
+#define JIYU_LOG_WARN(fmt, ...) \
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_WARNING_LEVEL, "JiyuGuard: [W] " fmt, \
+               ##__VA_ARGS__)
+#define JIYU_LOG_ERROR(fmt, ...) \
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "JiyuGuard: [E] " fmt, \
+               ##__VA_ARGS__)
 
 // 受保护进程表容量，与用户态 IOCTL 行为保持一致。
 #define JIYU_GUARD_MAX_PIDS 64

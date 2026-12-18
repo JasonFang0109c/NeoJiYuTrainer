@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 课堂防护 DLL 与 Python 注入端共用的策略结构，必须保持 16 字节定长。
 #pragma once
 

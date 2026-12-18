@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """设备备注命令行：列出、新增、修改、删除与解析备注名。
 
 命令与图形界面“设备备注”页一一对应；`remote` 各子命令的 `-ip` 也会在
@@ -50,6 +51,8 @@ def run_command(arguments):
     service = DeviceAliasService()
     command = arguments.command
     if service.load_error:
+        log = cli_log.LOG.error if service.readonly else cli_log.LOG.warning
+        log("设备备注加载异常", CATEGORY, service.load_error)
         print("[-] %s" % service.load_error, file=sys.stderr)
         if service.readonly:
             return 1
@@ -92,6 +95,11 @@ def run_command(arguments):
         print("已删除：%s" % arguments.name)
         return 0
     if command == "resolve":
-        print(service.resolve(arguments.target))
+        resolved = service.resolve(arguments.target)
+        cli_log.LOG.debug(
+            "解析设备备注", CATEGORY, "%s -> %s" % (arguments.target, resolved)
+        )
+        print(resolved)
         return 0
+    cli_log.LOG.warning("未知的设备备注子命令", CATEGORY, str(command))
     raise RuntimeError("未知的设备备注子命令：%s" % command)

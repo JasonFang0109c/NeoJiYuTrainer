@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """NeoJiYuTrainer.ini 的读写：上游 [JTSettings] 键名与本项目扩展分组。
 
 业务键写进与上游同名的 ``[JTSettings]`` 段，使用说明确认写
@@ -14,6 +15,8 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 
 STATUS_NO_ERROR = 0
 STATUS_ACCESS_ERROR = 1
@@ -415,11 +418,21 @@ class SettingsStore:
                 self._status = STATUS_FORMAT_ERROR
                 self.message = "配置文件读取失败：%s" % error
                 self._remember_broken_file()
+                runtime.warning(
+                    "设置",
+                    "配置文件格式错误",
+                    "%s；文件：%s" % (self.message, self.path),
+                )
                 return
             except OSError as error:
                 self._status = STATUS_ACCESS_ERROR
                 self.message = "配置文件读取失败：%s" % error
                 self._remember_broken_file()
+                runtime.warning(
+                    "设置",
+                    "配置文件读取失败",
+                    "%s；文件：%s" % (self.message, self.path),
+                )
                 return
             values.clear()
             for key, spec in KEY_SPECS.items():
@@ -574,11 +587,17 @@ class SettingsStore:
             self._status = STATUS_FORMAT_ERROR
             self.message = "配置文件读取失败：%s" % error
             self._remember_broken_file()
+            runtime.warning(
+                "设置", "配置文件格式错误", "%s；文件：%s" % (self.message, self.path)
+            )
             return None
         except OSError as error:
             self._status = STATUS_ACCESS_ERROR
             self.message = "配置文件读取失败：%s" % error
             self._remember_broken_file()
+            runtime.warning(
+                "设置", "配置文件读取失败", "%s；文件：%s" % (self.message, self.path)
+            )
             return None
 
     def sync(self):
@@ -594,6 +613,7 @@ class SettingsStore:
                 self.message = (
                     "配置文件读取失败且无法备份原文，已拒绝覆盖：%s" % self.path
                 )
+                runtime.error("设置", "拒绝覆盖损坏的配置文件", self.message)
                 return
             self.message = ""
             self._status = STATUS_NO_ERROR
@@ -607,6 +627,11 @@ class SettingsStore:
                 # 占用重试耗尽；按契约只更新状态与原因，不把异常抛给调用方。
                 self._status = STATUS_ACCESS_ERROR
                 self.message = "配置文件保存失败：%s" % error
+                runtime.error(
+                    "设置",
+                    "配置文件保存失败",
+                    "%s；文件：%s" % (self.message, self.path),
+                )
 
     def _sync_locked(self, dirty_keys):
         """在进程锁内合并并写回磁盘；调用方持有实例锁与文件锁。"""
@@ -676,6 +701,9 @@ class SettingsStore:
         except (OSError, UnicodeEncodeError) as error:
             self._status = STATUS_ACCESS_ERROR
             self.message = "配置文件保存失败：%s" % error
+            runtime.error(
+                "设置", "配置文件写入失败", "%s；文件：%s" % (self.message, self.path)
+            )
         finally:
             if temp_path is not None:
                 with contextlib.suppress(OSError):

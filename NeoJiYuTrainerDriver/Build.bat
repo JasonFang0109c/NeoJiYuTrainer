@@ -1,4 +1,5 @@
 @echo off
+@REM SPDX-License-Identifier: MIT
 setlocal
 if "%~1"=="" (
     echo usage: Build.bat WORKDIR OUTDIR

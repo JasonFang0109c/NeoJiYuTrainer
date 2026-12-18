@@ -1,4 +1,5 @@
 ﻿#requires -Version 5.1
+# SPDX-License-Identifier: MIT
 <#
 .SYNOPSIS
     在 Windows 容器内用 Rust 构建原生网络 DLL（UDP 批量发送、ARP 扫描与临时服务）。

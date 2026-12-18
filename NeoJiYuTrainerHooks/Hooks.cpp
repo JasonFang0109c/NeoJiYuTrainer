@@ -1,4 +1,5 @@
-﻿// 课堂防护：注入学生端后按上游 NeoJiYuTrainerHooks 的判定逻辑拦截监视、控制、
+﻿// SPDX-License-Identifier: MIT
+// 课堂防护：注入学生端后按上游 NeoJiYuTrainerHooks 的判定逻辑拦截监视、控制、
 // 关窗、关机与杀进程，并在被控进程内提供确认对话框与运行白名单。
 //
 // 上游参考：NeoJiYuTrainerHost/NeoJiYuTrainerHooks/NeoJiYuTrainerHooks.cpp（MIT）。
@@ -492,7 +493,8 @@ namespace
     void RemoveCanSizeWindow(HWND window);
     HWND CreateFakeDesktop();
     bool UnlockKeyboardWithLibTDMaster();
-    void GuardLog(const wchar_t* text);
+    void GuardLog(const wchar_t* text, wchar_t level = L'I');
+    void ReportGuardLogError(const wchar_t* stage);
     void LogProcessDecision(const std::wstring& path, const std::wstring& params,
                             const wchar_t* api, const wchar_t* decision);
 
@@ -525,12 +527,16 @@ namespace
                                sizeof(JiyuGuardModule), name);
         if (g_module_mapping == nullptr)
         {
+            GuardLog(L"模块身份共享内存创建失败", L'W');
             return;
         }
         g_module_identity = static_cast<JiyuGuardModule*>(MapViewOfFile(
             g_module_mapping, FILE_MAP_WRITE, 0, 0, sizeof(JiyuGuardModule)));
         if (g_module_identity == nullptr)
         {
+            wchar_t message[160] = {};
+            swprintf_s(message, L"模块身份共享内存映射失败：error=%lu", GetLastError());
+            GuardLog(message, L'W');
             CloseHandle(g_module_mapping);
             g_module_mapping = nullptr;
             return;
@@ -756,6 +762,16 @@ namespace
             ReadPolicy();
             LoadWhitelist();
             SendHostMessage(L"hkb:succ");
+            return;
+        }
+        if (command == L"hostbye")
+        {
+            // 命令行等一次性注入方退出前主动解除托管：钩子与状态窗保留，
+            // 但不再把宿主窗口消失当成失联而弹窗或重启主程序。
+            g_host_hwnd = nullptr;
+            InterlockedExchange(&g_host_seen, 0);
+            InterlockedExchange(&g_disconnect_handled, 0);
+            GuardLog(L"宿主主动解除托管，保留防护钩子继续运行");
             return;
         }
         if (command == L"ckstat")
@@ -1434,12 +1450,17 @@ namespace
                                   nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
         {
+            ReportGuardLogError(L"写入白名单打开文件");
             return;
         }
         const std::string line = WideToUtf8(normalized) + "\r\n";
         DWORD written = 0;
-        WriteFile(file, line.data(), static_cast<DWORD>(line.size()), &written,
-                  nullptr);
+        if (!WriteFile(file, line.data(), static_cast<DWORD>(line.size()), &written,
+                       nullptr) ||
+            written != line.size())
+        {
+            ReportGuardLogError(L"写入白名单文件");
+        }
         CloseHandle(file);
     }
 
@@ -2240,6 +2261,13 @@ namespace
         }
         if (g_heartbeat_mapping == nullptr)
         {
+            static volatile LONG reported = 0;
+            if (InterlockedCompareExchange(&reported, 1, 0) == 0)
+            {
+                wchar_t message[160] = {};
+                swprintf_s(message, L"心跳共享内存创建失败：error=%lu", GetLastError());
+                GuardLog(message, L'W');
+            }
             return false;
         }
         auto* view = static_cast<unsigned char*>(
@@ -2247,6 +2275,13 @@ namespace
                           sizeof(JiyuGuardHeartbeatHeader)));
         if (view == nullptr)
         {
+            static volatile LONG reported = 0;
+            if (InterlockedCompareExchange(&reported, 1, 0) == 0)
+            {
+                wchar_t message[160] = {};
+                swprintf_s(message, L"心跳共享内存映射失败：error=%lu", GetLastError());
+                GuardLog(message, L'W');
+            }
             CloseHandle(g_heartbeat_mapping);
             g_heartbeat_mapping = nullptr;
             return false;
@@ -2324,7 +2359,14 @@ namespace
         {
             return std::wstring();
         }
-        CreateDirectoryW(directory.c_str(), nullptr);
+        if (CreateDirectoryW(directory.c_str(), nullptr) == 0 &&
+            GetLastError() != ERROR_ALREADY_EXISTS)
+        {
+            wchar_t message[320] = {};
+            swprintf_s(message, L"JiyuGuard 创建日志目录失败：%s error=%lu\r\n",
+                       directory.c_str(), GetLastError());
+            OutputDebugStringW(message);
+        }
         return directory + L"\\Guard-" + std::to_wstring(GetCurrentProcessId()) +
                L".log";
     }
@@ -2343,25 +2385,61 @@ namespace
         return backup;
     }
 
+    void ReportGuardLogError(const wchar_t* stage)
+    {
+        const DWORD error = GetLastError();
+        static volatile LONG reported = 0;
+        if (InterlockedIncrement(&reported) <= 5)
+        {
+            wchar_t message[320] = {};
+            swprintf_s(message, L"JiyuGuard 防护日志写入失败：阶段=%s error=%lu\r\n",
+                       stage, error);
+            OutputDebugStringW(message);
+        }
+    }
+
     void RotateGuardLogLocked()
     {
-        DeleteFileW(GuardLogBackupPath(kGuardLogBackupCount).c_str());
+        const std::wstring oldest = GuardLogBackupPath(kGuardLogBackupCount);
+        if (!DeleteFileW(oldest.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
+        {
+            ReportGuardLogError(L"删除最旧备份");
+        }
         for (int index = kGuardLogBackupCount - 1; index >= 1; --index)
         {
             const std::wstring previous = GuardLogBackupPath(index);
-            if (GetFileAttributesW(previous.c_str()) != INVALID_FILE_ATTRIBUTES)
+            if (GetFileAttributesW(previous.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                !MoveFileExW(previous.c_str(), GuardLogBackupPath(index + 1).c_str(),
+                             MOVEFILE_REPLACE_EXISTING))
             {
-                MoveFileExW(previous.c_str(), GuardLogBackupPath(index + 1).c_str(),
-                            MOVEFILE_REPLACE_EXISTING);
+                ReportGuardLogError(L"轮转旧备份");
             }
         }
-        MoveFileExW(g_log_path.c_str(), GuardLogBackupPath(1).c_str(),
-                    MOVEFILE_REPLACE_EXISTING);
+        if (!MoveFileExW(g_log_path.c_str(), GuardLogBackupPath(1).c_str(),
+                         MOVEFILE_REPLACE_EXISTING))
+        {
+            ReportGuardLogError(L"轮转当前日志");
+        }
     }
 
-    void AppendGuardLogLocked(const wchar_t* text)
+    std::wstring MakeGuardLogEntry(const wchar_t* text, wchar_t level)
     {
-        if (g_log_path.empty() || text == nullptr)
+        std::wstring entry;
+        if (text == nullptr)
+        {
+            return entry;
+        }
+        entry.reserve(wcslen(text) + 8);
+        entry += L"[";
+        entry += level;
+        entry += L"] ";
+        entry += text;
+        return entry;
+    }
+
+    void AppendGuardLogLocked(const std::wstring& entry)
+    {
+        if (g_log_path.empty() || entry.empty())
         {
             return;
         }
@@ -2369,43 +2447,54 @@ namespace
         HANDLE file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file != INVALID_HANDLE_VALUE)
+        if (file == INVALID_HANDLE_VALUE)
         {
-            LARGE_INTEGER size = {};
-            if (GetFileSizeEx(file, &size) && size.QuadPart > 4 * 1024 * 1024)
+            ReportGuardLogError(L"打开文件");
+            return;
+        }
+        LARGE_INTEGER size = {};
+        if (GetFileSizeEx(file, &size) && size.QuadPart > 4 * 1024 * 1024)
+        {
+            CloseHandle(file);
+            RotateGuardLogLocked();
+            file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file == INVALID_HANDLE_VALUE)
             {
-                CloseHandle(file);
-                RotateGuardLogLocked();
-                file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
-                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            }
-            if (file != INVALID_HANDLE_VALUE)
-            {
-                SYSTEMTIME now = {};
-                GetLocalTime(&now);
-                wchar_t prefix[80] = {};
-                swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ",
-                           now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
-                           now.wSecond, now.wMilliseconds, GetCurrentProcessId());
-                std::wstring line(prefix);
-                line += text;
-                line += L"\r\n";
-                const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1,
-                                                      nullptr, 0, nullptr, nullptr);
-                if (bytes > 1)
-                {
-                    std::string utf8(static_cast<size_t>(bytes), '\0');
-                    WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, &utf8[0], bytes,
-                                        nullptr, nullptr);
-                    utf8.resize(static_cast<size_t>(bytes - 1));
-                    DWORD written = 0;
-                    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()),
-                              &written, nullptr);
-                }
-                CloseHandle(file);
+                ReportGuardLogError(L"轮转后重新打开");
+                return;
             }
         }
+        SYSTEMTIME now = {};
+        GetLocalTime(&now);
+        wchar_t prefix[96] = {};
+        swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ", now.wYear,
+                   now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
+                   now.wMilliseconds, GetCurrentProcessId());
+        std::wstring line(prefix);
+        line += entry;
+        line += L"\r\n";
+        const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, nullptr, 0,
+                                              nullptr, nullptr);
+        if (bytes <= 1)
+        {
+            CloseHandle(file);
+            ReportGuardLogError(L"UTF-8 编码");
+            return;
+        }
+        std::string utf8(static_cast<size_t>(bytes), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, &utf8[0], bytes, nullptr,
+                            nullptr);
+        utf8.resize(static_cast<size_t>(bytes - 1));
+        DWORD written = 0;
+        if (!WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written,
+                       nullptr) ||
+            written != utf8.size())
+        {
+            ReportGuardLogError(L"写入文件");
+        }
+        CloseHandle(file);
     }
 
     void FlushPendingGuardLogs()
@@ -2419,19 +2508,20 @@ namespace
         {
             for (const std::wstring& item : g_pending_guard_logs)
             {
-                AppendGuardLogLocked(item.c_str());
+                AppendGuardLogLocked(item);
             }
             g_pending_guard_logs.clear();
         }
         ReleaseSRWLockExclusive(&g_log_lock);
     }
 
-    void WriteGuardLogFile(const wchar_t* text)
+    void WriteGuardLogFile(const wchar_t* text, wchar_t level)
     {
         if (text == nullptr)
         {
             return;
         }
+        const std::wstring entry = MakeGuardLogEntry(text, level);
         AcquireSRWLockExclusive(&g_log_lock);
         if (g_log_path.empty())
         {
@@ -2442,23 +2532,32 @@ namespace
             // 路径由宿主稍后通过 hk:inipath 送入；先缓存最早的安装日志。
             if (g_pending_guard_logs.size() < 200)
             {
-                g_pending_guard_logs.emplace_back(text);
+                g_pending_guard_logs.emplace_back(entry);
+            }
+            else
+            {
+                static volatile LONG dropped = 0;
+                if (InterlockedIncrement(&dropped) == 1)
+                {
+                    OutputDebugStringW(L"JiyuGuard 日志路径尚未就绪，待写日志超过 200 "
+                                       L"条，后续记录丢弃\r\n");
+                }
             }
             ReleaseSRWLockExclusive(&g_log_lock);
             return;
         }
         for (const std::wstring& item : g_pending_guard_logs)
         {
-            AppendGuardLogLocked(item.c_str());
+            AppendGuardLogLocked(item);
         }
         g_pending_guard_logs.clear();
-        AppendGuardLogLocked(text);
+        AppendGuardLogLocked(entry);
         ReleaseSRWLockExclusive(&g_log_lock);
     }
 
-    void GuardLog(const wchar_t* text)
+    void GuardLog(const wchar_t* text, wchar_t level)
     {
-        WriteGuardLogFile(text);
+        WriteGuardLogFile(text, level);
         if (g_guard_hwnd == nullptr || text == nullptr)
         {
             return;
@@ -2690,7 +2789,7 @@ namespace
         {
             return;
         }
-        GuardLog(L"与主程序失去联系");
+        GuardLog(L"与主程序失去联系", L'W');
         const std::wstring main_exe = MainExePath();
         if (HasReservedFlag(JIYU_GUARD_RESERVED_FORCE_KILL))
         {
@@ -2711,7 +2810,7 @@ namespace
             }
             else
             {
-                GuardLog(L"主程序是源码运行，未自动重启");
+                GuardLog(L"主程序是源码运行，未自动重启", L'W');
             }
             InterlockedExchange(&g_disconnect_handled, 0);
         }
@@ -3171,10 +3270,8 @@ namespace
 
     bool RegisterGuardClass()
     {
-        if (g_guard_class_registered)
-        {
-            return true;
-        }
+        // 重新安装时状态窗线程会重建窗口；不能只信缓存的布尔值，若窗口类
+        // 已随旧窗口线程消失会报 1407，这里每次尝试注册并接受已存在。
         WNDCLASSEXW window_class = {};
         window_class.cbSize = sizeof(window_class);
         window_class.lpfnWndProc = GuardWindowProc;
@@ -3199,7 +3296,7 @@ namespace
         EnableThreadDpiAwareness();
         if (!RegisterGuardClass())
         {
-            GuardLog(L"状态窗窗口类注册失败，防护以降级模式运行");
+            GuardLog(L"状态窗窗口类注册失败，防护以降级模式运行", L'W');
             return 0;
         }
         // 伪桌面必须由常驻的消息线程创建：窗口属于创建线程，注入线程在
@@ -3208,12 +3305,16 @@ namespace
         HWND window = CreateGuardWindowInstance();
         if (window == nullptr)
         {
+            const DWORD error = GetLastError();
             if (g_fake_desktop != nullptr)
             {
                 DestroyWindow(g_fake_desktop);
                 g_fake_desktop = nullptr;
             }
-            GuardLog(L"状态窗创建失败，防护以降级模式运行");
+            wchar_t message[96] = {};
+            swprintf_s(message, L"状态窗创建失败（错误 %lu），防护以降级模式运行",
+                       error);
+            GuardLog(message);
             return 0;
         }
         ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -3559,7 +3660,7 @@ namespace
         }
         if (InterlockedCompareExchange(&g_remote_users, 0, 0) != 0)
         {
-            GuardLog(L"远程命令通道仍有线程在读取，保留映射等待进程退出");
+            GuardLog(L"远程命令通道仍有线程在读取，保留映射等待进程退出", L'W');
             return;
         }
         if (g_remote_header != nullptr)
@@ -5038,7 +5139,7 @@ namespace
             {
                 wchar_t text[64] = {};
                 swprintf_s(text, L"部分钩子安装失败：0x%llX", g_hook_failed);
-                GuardLog(text);
+                GuardLog(text, L'D');
             }
             return g_hooked != 0;
         }
@@ -5540,12 +5641,23 @@ namespace
                                sizeof(JiyuGuardStatus), name);
         if (g_status_mapping == nullptr)
         {
+            static volatile LONG reported = 0;
+            if (InterlockedCompareExchange(&reported, 1, 0) == 0)
+            {
+                wchar_t message[160] = {};
+                swprintf_s(message, L"防护状态共享内存创建失败：error=%lu",
+                           GetLastError());
+                GuardLog(message, L'W');
+            }
             return;
         }
         g_status = static_cast<JiyuGuardStatus*>(MapViewOfFile(
             g_status_mapping, FILE_MAP_WRITE, 0, 0, sizeof(JiyuGuardStatus)));
         if (g_status == nullptr)
         {
+            wchar_t message[160] = {};
+            swprintf_s(message, L"防护状态共享内存映射失败：error=%lu", GetLastError());
+            GuardLog(message, L'W');
             CloseHandle(g_status_mapping);
             g_status_mapping = nullptr;
         }
@@ -5739,7 +5851,7 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
             CloseHandle(g_instance_mutex);
             g_instance_mutex = nullptr;
             g_duplicate_instance = true;
-            GuardLog(L"同一进程已有防护实例，本模块保持惰性");
+            GuardLog(L"同一进程已有防护实例，本模块保持惰性", L'W');
             return TRUE;
         }
     }
@@ -5782,7 +5894,7 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
         // 再打一跳，形成自跳死循环；必须先重试卸载，失败就拒绝重装。
         if (!UnhookAll())
         {
-            GuardLog(L"上次卸载残留钩子，拒绝重复安装");
+            GuardLog(L"上次卸载残留钩子，拒绝重复安装", L'W');
             return FALSE;
         }
     }
@@ -5800,20 +5912,20 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     }
     if (!StartConfirmThread())
     {
-        GuardLog(L"确认框线程启动失败，远程命令改走共享内存确认");
+        GuardLog(L"确认框线程启动失败，远程命令改走共享内存确认", L'W');
     }
     if (!g_helper_mode && !StartGuardWindow())
     {
         // 无交互桌面（Session 0/容器）时窗口线程可能起不来；钩子仍可
         // 工作，只是反监视拿不到伪桌面、界面没有状态窗。上游同样不把
         // 这种环境当成安装失败。
-        GuardLog(L"状态窗线程启动失败，防护以降级模式运行");
+        GuardLog(L"状态窗线程启动失败，防护以降级模式运行", L'W');
     }
     g_installed = HookAll();
     WriteGuardStatus();
     if (!g_installed)
     {
-        GuardLog(L"防护安装失败：有钩子未能安装");
+        GuardLog(L"防护安装失败：有钩子未能安装", L'E');
         StopGuardWindow();
         StopConfirmThread();
         UnhookAll();
@@ -5846,7 +5958,7 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
     swprintf_s(summary, L"防护已安装：钩子 %d/%d，失败 %d 个（0x%llX），策略来源 %s",
                CountBits(g_hooked), kGuardHookTotal, CountBits(g_hook_failed),
                static_cast<unsigned long long>(g_hook_failed), source_name);
-    GuardLog(summary);
+    GuardLog(summary, L'I');
     return TRUE;
 }
 
@@ -5878,8 +5990,6 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
         return 1;
     }
     const bool was_installed = g_installed;
-    g_installed = false;
-    GuardLog(L"防护已卸载");
     StopGuardMenu();
     // 卸载通知要在状态窗销毁前发出，发送方窗口才有效；宿主收到后只
     // 清掉受控标记，随后继续撤钩子并拆窗。
@@ -5892,6 +6002,7 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     // 钩子函数可能仍在其它线程栈上；只有全部确认撤掉才允许调用方释放
     // DLL。失败位保留在 g_hooked 里，下次 Install 会先重试卸载。
     const bool unhooked = UnhookAll();
+    const bool uninstalled = guard_stopped && confirm_stopped && unhooked;
     CloseProtectedDeviceHandles();
     // LibTDMaster 的锁键钩子指向本 DLL 的回调；卸载前必须由这里主动解除，
     // 否则 FreeLibrary 后下一次输入事件会跳到已释放的代码。
@@ -5912,53 +6023,66 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     CloseHeartbeat();
     // 伪桌面由状态窗线程自己销毁（StopGuardWindow 已发停止消息）；
     // 这里不能跨线程 DestroyWindow，否则句柄会失效而窗口仍在。
-    if (g_window_lock_ready)
+    if (uninstalled)
     {
-        EnterCriticalSection(&g_window_lock);
-        g_windows.clear();
-        g_can_size_windows.clear();
-        LeaveCriticalSection(&g_window_lock);
+        if (g_window_lock_ready)
+        {
+            EnterCriticalSection(&g_window_lock);
+            g_windows.clear();
+            g_can_size_windows.clear();
+            LeaveCriticalSection(&g_window_lock);
+        }
+        InterlockedExchange(&g_locked, 0);
+        InterlockedExchange(&g_is_gb_founded, 0);
+        InterlockedExchange(&g_allow_all_session, 0);
+        // 确认框里勾过“拒绝极域继续运行任何程序”同样要复位，否则同一学生端
+        // 进程重新启用防护后仍会保持静默拒绝。
+        InterlockedExchange(&g_band_all_run_override, 0);
     }
-    InterlockedExchange(&g_locked, 0);
-    InterlockedExchange(&g_is_gb_founded, 0);
-    InterlockedExchange(&g_allow_all_session, 0);
-    // 确认框里勾过“拒绝极域继续运行任何程序”同样要复位，否则同一学生端
-    // 进程重新启用防护后仍会保持静默拒绝。
-    InterlockedExchange(&g_band_all_run_override, 0);
     CloseGuardStatusChannel();
     // 清理全部结束后再通知宿主；宿主收到后才释放模块，保证 FreeLibrary
     // 触发的 DLL_PROCESS_DETACH 里没有需要等待的线程。用命名事件而不是
     // WM_COPYDATA，是因为宿主等待期间不能处理窗口消息，发消息会互相等。
     // 钩子没有全部撤掉时绝不能置事件：调用方会 FreeLibrary，残留跳转
     // 会落到已释放的代码上。
-    const bool uninstalled = guard_stopped && confirm_stopped && unhooked;
     wchar_t summary[160] = {};
     swprintf_s(summary, L"卸载结果：状态窗=%d，确认线程=%d，钩子=%d，残留=0x%llX",
                guard_stopped ? 1 : 0, confirm_stopped ? 1 : 0, unhooked ? 1 : 0,
                static_cast<unsigned long long>(g_hooked));
-    GuardLog(summary);
-    if (was_installed && !g_helper_mode && uninstalled)
+    GuardLog(summary, L'I');
+    if (uninstalled)
     {
-        wchar_t name[80] = {};
-        swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", g_current_pid);
-        HANDLE done = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
-        if (done != nullptr)
+        InterlockedExchange(&g_installed, 0);
+        GuardLog(L"防护已卸载", L'I');
+        if (was_installed && !g_helper_mode)
         {
-            SetEvent(done);
-            CloseHandle(done);
+            wchar_t name[80] = {};
+            swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", g_current_pid);
+            HANDLE done = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+            if (done != nullptr)
+            {
+                SetEvent(done);
+                CloseHandle(done);
+            }
+        }
+        // 兜底清掉策略位：卸载后钩子回调即使被在飞线程再进一次，也不会
+        // 按旧策略继续拦截。
+        InterlockedExchange(&g_flags, 0);
+        InterlockedExchange(&g_policy_reserved, 0);
+        InterlockedExchange(&g_policy_source, JIYU_GUARD_POLICY_SOURCE_NONE);
+        if (g_instance_mutex != nullptr)
+        {
+            // 只有全部钩子撤掉后才释放实例锁；残留钩子时保持占用，
+            // 防止另一个模块副本接手后在同一函数头上二次挂钩。
+            CloseHandle(g_instance_mutex);
+            g_instance_mutex = nullptr;
         }
     }
-    // 兜底清掉策略位：卸载后钩子回调即使被在飞线程再进一次，也不会
-    // 按旧策略继续拦截。
-    InterlockedExchange(&g_flags, 0);
-    InterlockedExchange(&g_policy_reserved, 0);
-    InterlockedExchange(&g_policy_source, JIYU_GUARD_POLICY_SOURCE_NONE);
-    if (uninstalled && g_instance_mutex != nullptr)
+    else
     {
-        // 只有全部钩子撤掉后才释放实例锁；残留钩子时保持占用，
-        // 防止另一个模块副本接手后在同一函数头上二次挂钩。
-        CloseHandle(g_instance_mutex);
-        g_instance_mutex = nullptr;
+        // 卸载不完整时保留策略位与实例锁：残留钩子仍按原策略工作，
+        // 调用方收到 0 后不会 FreeLibrary，下一次安装/卸载可继续重试。
+        GuardLog(L"防护卸载不完整，保留策略状态与模块映射等待重试", L'E');
     }
     return uninstalled ? 1 : 0;
 }

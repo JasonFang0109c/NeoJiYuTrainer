@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """崩溃报告：把未捕获异常与硬崩溃写进数据目录下的 ``Log`` 文件夹。
 
 对应上游 ``GenerateCrashInfo``：进程异常结束时留下可读的报告，下次启动
@@ -76,8 +77,18 @@ def write_report(directory, title, details):
     target.mkdir(parents=True, exist_ok=True)
     path = target / ("CrashInfo-%s.txt" % _timestamp())
     text = "%s\n时间：%s\n\n%s" % (title, datetime.now().isoformat(" "), details)
-    path.write_text(text, encoding="utf-8", errors="replace")
-    (target / PENDING_NAME).write_text(str(path), encoding="utf-8")
+    try:
+        path.write_text(text, encoding="utf-8", errors="replace")
+    except OSError as error:
+        with contextlib.suppress(Exception):
+            sys.__stderr__.write("崩溃报告写入失败：%s；%s\n" % (error, title))
+            sys.__stderr__.write(str(details)[:4000] + "\n")
+        raise
+    try:
+        (target / PENDING_NAME).write_text(str(path), encoding="utf-8")
+    except OSError as error:
+        with contextlib.suppress(Exception):
+            sys.__stderr__.write("崩溃报告待提示标记写入失败：%s\n" % error)
     _append_log_line(target, title, details, path)
     return path
 
@@ -170,7 +181,13 @@ def _patch_excepthook():
                 details = "".join(
                     traceback.format_exception(exception_type, exception, tb)
                 )
-                write_report(Path(_install_dir), "未捕获异常", details + _thread_dump())
+                try:
+                    write_report(
+                        Path(_install_dir), "未捕获异常", details + _thread_dump()
+                    )
+                except Exception as error:
+                    with contextlib.suppress(Exception):
+                        sys.__stderr__.write("写入未捕获异常报告失败：%s\n" % error)
         finally:
             previous(exception_type, exception, tb)
 
@@ -194,7 +211,13 @@ def _patch_thread_hook():
             )
         )
         thread_name = getattr(args.thread, "name", "?")
-        write_report(Path(_install_dir), "线程未捕获异常（%s）" % thread_name, details)
+        try:
+            write_report(
+                Path(_install_dir), "线程未捕获异常（%s）" % thread_name, details
+            )
+        except Exception as error:
+            with contextlib.suppress(Exception):
+                sys.__stderr__.write("写入线程异常报告失败：%s\n" % error)
 
     if getattr(previous, "_jiyu_crash_hook", False):
         return
@@ -215,11 +238,16 @@ def _patch_unraisable_hook():
                 args.exc_type, args.exc_value, args.exc_traceback
             )
         )
-        write_report(
-            Path(_install_dir),
-            "未raisable异常（%s）" % getattr(args.obj, "__qualname__", repr(args.obj)),
-            details,
-        )
+        try:
+            write_report(
+                Path(_install_dir),
+                "未raisable异常（%s）"
+                % getattr(args.obj, "__qualname__", repr(args.obj)),
+                details,
+            )
+        except Exception as error:
+            with contextlib.suppress(Exception):
+                sys.__stderr__.write("写入未回收对象异常报告失败：%s\n" % error)
 
     if getattr(previous, "_jiyu_crash_hook", False):
         return

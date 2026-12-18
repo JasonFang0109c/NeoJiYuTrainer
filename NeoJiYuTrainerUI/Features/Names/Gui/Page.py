@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """设备备注页：给常用目标起中文名字，后续直接按名字发送。"""
 
 from PySide6.QtCore import Qt
@@ -204,6 +205,8 @@ class AliasPage(Page):
                 self.store.update(original, name, address)
                 action = "已修改备注「%s」" % name
         except (OSError, ValueError) as error:
+            import traceback
+
             message = str(error)
             name_error = "备注名" in message
             self.name_input.setError(name_error)
@@ -211,11 +214,25 @@ class AliasPage(Page):
                 not name_error and ("IP" in message or "地址" in message)
             )
             self._set_status(message, error=True)
-            self._log(
-                "warning",
-                "设备备注保存失败",
-                "备注名：%s；地址：%s；异常：%s" % (name or "（空）", address, error),
-            )
+            if isinstance(error, OSError):
+                self._log(
+                    "error",
+                    "设备备注保存失败",
+                    "备注名：%s；地址：%s；异常：%s\n%s"
+                    % (
+                        name or "（空）",
+                        address,
+                        error,
+                        traceback.format_exc().rstrip(),
+                    ),
+                )
+            else:
+                self._log(
+                    "warning",
+                    "设备备注保存失败",
+                    "备注名：%s；地址：%s；异常：%s"
+                    % (name or "（空）", address, error),
+                )
             return
         self._log(
             "info",
@@ -282,11 +299,14 @@ class AliasPage(Page):
         try:
             self.store.remove(matched[0])
         except (OSError, ValueError) as error:
+            import traceback
+
             self._set_status(str(error), error=True)
             self._log(
                 "error",
                 "设备备注删除失败",
-                "备注名：%s；地址：%s；异常：%s" % (matched[0], matched[1], error),
+                "备注名：%s；地址：%s；异常：%s\n%s"
+                % (matched[0], matched[1], error, traceback.format_exc().rstrip()),
             )
             return
         if self._editing_name == matched[0]:

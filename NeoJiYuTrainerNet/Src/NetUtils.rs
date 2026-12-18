@@ -1,47 +1,49 @@
-//! Win32/Winsock 的最小 FFI 封装，只暴露本模块真正用到的 API。
+// SPDX-License-Identifier: MIT
+//! Winsock、IP Helper 与错误文本封装；底层调用统一交给 windows-sys。
 
 use std::ffi::{c_char, c_int, c_void};
 use std::mem::{self, MaybeUninit};
 use std::ptr;
+use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+
+use crate::logger;
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    GetIpNetTable, IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, MIB_IPNETTABLE,
+    SendARP,
+};
+use windows_sys::Win32::Networking::WinSock::{
+    self, FD_SET, InetPtonW, SOCKADDR, TIMEVAL, WSACleanup, WSADATA, WSAGetLastError,
+    WSAStartup, accept, bind, closesocket, connect, getsockname, listen, recv, select,
+    send, sendto, setsockopt, shutdown, socket,
+};
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    FORMAT_MESSAGE_FROM_SYSTEM, FORMAT_MESSAGE_IGNORE_INSERTS, FormatMessageA,
+};
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+use windows_sys::Win32::System::Threading::Sleep;
 
 pub type Socket = usize;
 
-pub const INVALID_SOCKET: Socket = !0usize;
-pub const SOCKET_ERROR: c_int = -1;
-pub const INVALID_HANDLE_VALUE: isize = -1;
+pub const INVALID_SOCKET: Socket = WinSock::INVALID_SOCKET;
+pub const SOCKET_ERROR: c_int = WinSock::SOCKET_ERROR;
+pub const INVALID_HANDLE_VALUE: usize = usize::MAX;
 
-pub const AF_INET: c_int = 2;
-pub const SOCK_STREAM: c_int = 1;
-pub const SOCK_DGRAM: c_int = 2;
-pub const IPPROTO_TCP: c_int = 6;
-pub const IPPROTO_UDP: c_int = 17;
-pub const SOL_SOCKET: c_int = 0xFFFF;
-pub const SO_REUSEADDR: c_int = 0x0004;
-pub const SO_SNDBUF: c_int = 0x1001;
-pub const SO_SNDTIMEO: c_int = 0x1005;
-pub const SO_RCVTIMEO: c_int = 0x1006;
-pub const SD_BOTH: c_int = 2;
+pub const AF_INET: c_int = WinSock::AF_INET as c_int;
+pub const SOCK_STREAM: c_int = WinSock::SOCK_STREAM as c_int;
+pub const SOCK_DGRAM: c_int = WinSock::SOCK_DGRAM as c_int;
+pub const IPPROTO_TCP: c_int = WinSock::IPPROTO_TCP as c_int;
+pub const IPPROTO_UDP: c_int = WinSock::IPPROTO_UDP as c_int;
+pub const SOL_SOCKET: c_int = WinSock::SOL_SOCKET;
+pub const SO_REUSEADDR: c_int = WinSock::SO_REUSEADDR;
+pub const SO_SNDBUF: c_int = WinSock::SO_SNDBUF;
+pub const SO_SNDTIMEO: c_int = WinSock::SO_SNDTIMEO;
+pub const SO_RCVTIMEO: c_int = WinSock::SO_RCVTIMEO;
+pub const SD_BOTH: c_int = WinSock::SD_BOTH;
 
-pub const WSAECONNRESET: c_int = 10054;
-pub const WSAECONNREFUSED: c_int = 10061;
-pub const WSAETIMEDOUT: c_int = 10060;
-pub const WSAEWOULDBLOCK: c_int = 10035;
-
-const FD_SETSIZE: usize = 64;
-const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
-const FORMAT_MESSAGE_FROM_SYSTEM: u32 = 0x0000_1000;
-const FORMAT_MESSAGE_IGNORE_INSERTS: u32 = 0x0000_0200;
-
-#[repr(C)]
-struct Wsadata {
-    w_version: u16,
-    w_high_version: u16,
-    sz_description: [u8; 257],
-    sz_system_status: [u8; 129],
-    i_max_sockets: u16,
-    i_max_udp_dg: u16,
-    lp_vendor_info: *mut c_char,
-}
+pub const WSAECONNRESET: c_int = WinSock::WSAECONNRESET;
+pub const WSAECONNREFUSED: c_int = WinSock::WSAECONNREFUSED;
+pub const WSAETIMEDOUT: c_int = WinSock::WSAETIMEDOUT;
+pub const WSAEWOULDBLOCK: c_int = WinSock::WSAEWOULDBLOCK;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -53,109 +55,28 @@ pub struct SockAddrIn {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Timeval {
-    pub tv_sec: i32,
-    pub tv_usec: i32,
-}
-
-#[repr(C)]
 pub struct FdSet {
-    count: u32,
-    array: [Socket; FD_SETSIZE],
+    inner: FD_SET,
 }
 
 impl FdSet {
     pub fn new() -> Self {
         Self {
-            count: 0,
-            array: [0; FD_SETSIZE],
+            inner: FD_SET::default(),
         }
     }
 
     pub fn add(&mut self, socket: Socket) {
-        if (self.count as usize) < FD_SETSIZE {
-            self.array[self.count as usize] = socket;
-            self.count += 1;
+        let count = self.inner.fd_count as usize;
+        if count < self.inner.fd_array.len() {
+            self.inner.fd_array[count] = socket;
+            self.inner.fd_count += 1;
         }
     }
 
     pub fn contains(&self, socket: Socket) -> bool {
-        self.array[..self.count as usize].contains(&socket)
+        self.inner.fd_array[..self.inner.fd_count as usize].contains(&socket)
     }
-}
-
-#[link(name = "ws2_32")]
-unsafe extern "system" {
-    fn WSAStartup(version_requested: u16, data: *mut Wsadata) -> c_int;
-    fn WSACleanup() -> c_int;
-    fn WSAGetLastError() -> c_int;
-    fn socket(af: c_int, socket_type: c_int, protocol: c_int) -> Socket;
-    fn closesocket(socket: Socket) -> c_int;
-    fn shutdown(socket: Socket, how: c_int) -> c_int;
-    fn bind(socket: Socket, name: *const c_void, namelen: c_int) -> c_int;
-    fn listen(socket: Socket, backlog: c_int) -> c_int;
-    fn accept(socket: Socket, addr: *mut c_void, addrlen: *mut c_int) -> Socket;
-    fn getsockname(socket: Socket, name: *mut c_void, namelen: *mut c_int) -> c_int;
-    fn setsockopt(
-        socket: Socket,
-        level: c_int,
-        optname: c_int,
-        optval: *const c_char,
-        optlen: c_int,
-    ) -> c_int;
-    fn connect(socket: Socket, name: *const c_void, namelen: c_int) -> c_int;
-    fn send(socket: Socket, buf: *const c_char, len: c_int, flags: c_int) -> c_int;
-    fn sendto(
-        socket: Socket,
-        buf: *const c_char,
-        len: c_int,
-        flags: c_int,
-        to: *const c_void,
-        tolen: c_int,
-    ) -> c_int;
-    fn recv(socket: Socket, buf: *mut c_char, len: c_int, flags: c_int) -> c_int;
-    fn select(
-        nfds: c_int,
-        readfds: *mut FdSet,
-        writefds: *mut FdSet,
-        exceptfds: *mut FdSet,
-        timeout: *const Timeval,
-    ) -> c_int;
-    fn InetPtonW(family: c_int, src: *const u16, dst: *mut c_void) -> c_int;
-}
-
-#[link(name = "iphlpapi")]
-unsafe extern "system" {
-    fn SendARP(dest: u32, src: u32, mac: *mut c_void, len: *mut u32) -> u32;
-    fn GetIpNetTable(table: *mut c_void, size: *mut u32, order: i32) -> u32;
-    fn IcmpCreateFile() -> isize;
-    fn IcmpCloseHandle(handle: isize) -> i32;
-    fn IcmpSendEcho(
-        handle: isize,
-        dest: u32,
-        request_data: *const c_void,
-        request_size: u16,
-        request_options: *const c_void,
-        reply_buffer: *mut c_void,
-        reply_size: u32,
-        timeout: u32,
-    ) -> u32;
-}
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn Sleep(ms: u32);
-    fn GetTickCount64() -> u64;
-    fn FormatMessageA(
-        flags: u32,
-        source: *const c_void,
-        message_id: u32,
-        language_id: u32,
-        buffer: *mut c_char,
-        size: u32,
-        args: *const *const c_void,
-    ) -> u32;
 }
 
 /// 一次 WSAStartup/WsaCleanup 配对；随所属对象或调用结束自动释放。
@@ -163,10 +84,16 @@ pub struct WsaSession;
 
 impl WsaSession {
     pub fn start() -> Option<Self> {
-        let mut data = MaybeUninit::<Wsadata>::zeroed();
-        // SAFETY: data 指向本栈上未初始化的 WSADATA，WSAStartup 会完整写入。
-        let result = unsafe { WSAStartup(0x0202, data.as_mut_ptr()) };
-        if result == 0 { Some(Self) } else { None }
+        // SAFETY: data 指向栈上有效的 WSADATA，WSAStartup 会完整写入。
+        let mut data: WSADATA = unsafe { MaybeUninit::zeroed().assume_init() };
+        // SAFETY: WSAStartup 参数版本与输出缓冲区均有效。
+        let result = unsafe { WSAStartup(0x0202, &mut data) };
+        if result == 0 {
+            Some(Self)
+        } else {
+            logger::error(format!("WSAStartup 失败：error={result}"));
+            None
+        }
     }
 }
 
@@ -222,15 +149,13 @@ pub fn send_all_bytes(socket: Socket, data: &[u8]) -> bool {
             Err(_) => return false,
         };
         // SAFETY: data 在本调用期间有效，偏移不超过长度。
-        let result = unsafe {
-            send(
-                socket,
-                data.as_ptr().add(sent) as *const c_char,
-                remaining,
-                0,
-            )
-        };
+        let result = unsafe { send(socket, data.as_ptr().add(sent), remaining, 0) };
         if result <= 0 {
+            logger::debug(format!(
+                "TCP 发送失败：sent={sent} total={} error={}",
+                data.len(),
+                last_wsa_error()
+            ));
             return false;
         }
         sent += result as usize;
@@ -278,14 +203,20 @@ pub unsafe fn parse_ipv4_w(host: *const u16) -> u32 {
 
 unsafe fn set_socket_option_i32(socket: Socket, name: c_int, value: i32) {
     // SAFETY: value 在调用期间有效，长度与 setsockopt 要求一致。
-    unsafe {
+    let result = unsafe {
         setsockopt(
             socket,
             SOL_SOCKET,
             name,
-            &value as *const i32 as *const c_char,
+            &value as *const i32 as *const u8,
             mem::size_of::<i32>() as c_int,
-        );
+        )
+    };
+    if result == SOCKET_ERROR {
+        logger::debug(format!(
+            "setsockopt 失败：option={name} value={value} error={}",
+            last_wsa_error()
+        ));
     }
 }
 
@@ -336,6 +267,7 @@ pub unsafe fn create_tcp_listener(
     // SAFETY: 调用方已创建 WsaSession。
     let listener = unsafe { socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) };
     if listener == INVALID_SOCKET {
+        logger::error(format!("创建 TCP 套接字失败：error={}", last_wsa_error()));
         return None;
     }
     // SAFETY: listener 是刚创建的有效套接字。
@@ -351,6 +283,7 @@ pub unsafe fn create_tcp_listener(
     if !bind_host.is_null() {
         // SAFETY: bind_host 是调用方传入的 NUL 结尾字符串。
         let Some(parsed) = (unsafe { parse_ipv4_a(bind_host) }) else {
+            logger::error("TCP 监听地址无效");
             close_socket(listener);
             return None;
         };
@@ -361,16 +294,24 @@ pub unsafe fn create_tcp_listener(
     let bind_result = unsafe {
         bind(
             listener,
-            &address as *const SockAddrIn as *const c_void,
+            &address as *const SockAddrIn as *const SOCKADDR,
             addr_len,
         )
     };
     if bind_result == SOCKET_ERROR {
+        logger::error(format!(
+            "TCP 绑定失败：port={port} error={}",
+            last_wsa_error()
+        ));
         close_socket(listener);
         return None;
     }
     // SAFETY: 同上。
     if unsafe { listen(listener, 8) } == SOCKET_ERROR {
+        logger::error(format!(
+            "TCP 监听失败：port={port} error={}",
+            last_wsa_error()
+        ));
         close_socket(listener);
         return None;
     }
@@ -380,11 +321,12 @@ pub unsafe fn create_tcp_listener(
     if unsafe {
         getsockname(
             listener,
-            &mut actual as *mut SockAddrIn as *mut c_void,
+            &mut actual as *mut SockAddrIn as *mut SOCKADDR,
             &mut actual_len,
         )
     } == SOCKET_ERROR
     {
+        logger::error(format!("读取监听端口失败：error={}", last_wsa_error()));
         close_socket(listener);
         return None;
     }
@@ -396,20 +338,27 @@ pub unsafe fn select_read(sockets: &[Socket], timeout_ms: i32) -> (c_int, FdSet)
     for &socket in sockets {
         set.add(socket);
     }
-    let timeout = Timeval {
+    let timeout = TIMEVAL {
         tv_sec: 0,
         tv_usec: timeout_ms.saturating_mul(1000),
     };
     // SAFETY: set 与 timeout 在调用期间有效。
-    let ready =
-        unsafe { select(0, &mut set, ptr::null_mut(), ptr::null_mut(), &timeout) };
+    let ready = unsafe {
+        select(
+            0,
+            &mut set.inner,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &timeout,
+        )
+    };
     (ready, set)
 }
 
 pub unsafe fn recv_byte(socket: Socket) -> c_int {
     let mut byte = 0u8;
     // SAFETY: byte 可写，长度 1。
-    unsafe { recv(socket, &mut byte as *mut u8 as *mut c_char, 1, 0) }
+    unsafe { recv(socket, &mut byte as *mut u8, 1, 0) }
 }
 
 pub unsafe fn recv_into(socket: Socket, buffer: &mut [u8]) -> c_int {
@@ -421,7 +370,7 @@ pub unsafe fn recv_into(socket: Socket, buffer: &mut [u8]) -> c_int {
         Err(_) => return SOCKET_ERROR,
     };
     // SAFETY: buffer 可写且长度与 length 一致。
-    unsafe { recv(socket, buffer.as_mut_ptr() as *mut c_char, length, 0) }
+    unsafe { recv(socket, buffer.as_mut_ptr(), length, 0) }
 }
 
 pub unsafe fn accept_client(listener: Socket, peer: &mut SockAddrIn) -> Socket {
@@ -430,7 +379,7 @@ pub unsafe fn accept_client(listener: Socket, peer: &mut SockAddrIn) -> Socket {
     unsafe {
         accept(
             listener,
-            peer as *mut SockAddrIn as *mut c_void,
+            peer as *mut SockAddrIn as *mut SOCKADDR,
             &mut length,
         )
     }
@@ -441,7 +390,7 @@ pub unsafe fn connect_socket(socket: Socket, dest: &SockAddrIn) -> c_int {
     unsafe {
         connect(
             socket,
-            dest as *const SockAddrIn as *const c_void,
+            dest as *const SockAddrIn as *const SOCKADDR,
             mem::size_of::<SockAddrIn>() as c_int,
         )
     }
@@ -453,7 +402,7 @@ pub unsafe fn send_bytes(socket: Socket, data: &[u8]) -> c_int {
         Err(_) => return SOCKET_ERROR,
     };
     // SAFETY: data 在调用期间有效。
-    unsafe { send(socket, data.as_ptr() as *const c_char, length, 0) }
+    unsafe { send(socket, data.as_ptr(), length, 0) }
 }
 
 pub unsafe fn send_to(socket: Socket, data: &[u8], dest: &SockAddrIn) -> c_int {
@@ -465,10 +414,10 @@ pub unsafe fn send_to(socket: Socket, data: &[u8], dest: &SockAddrIn) -> c_int {
     unsafe {
         sendto(
             socket,
-            data.as_ptr() as *const c_char,
+            data.as_ptr(),
             length,
             0,
-            dest as *const SockAddrIn as *const c_void,
+            dest as *const SockAddrIn as *const SOCKADDR,
             mem::size_of::<SockAddrIn>() as c_int,
         )
     }
@@ -489,6 +438,7 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
     let parsed =
         unsafe { InetPtonW(AF_INET, ip, &mut address as *mut u32 as *mut c_void) };
     if parsed != 1 {
+        logger::debug("SendARP 目标 IP 解析失败");
         return false;
     }
     let mut mac_words = [0u32; 2];
@@ -503,6 +453,7 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
         )
     };
     if result != 0 || length == 0 || length > 6 {
+        logger::debug(format!("SendARP 失败：result={result} length={length}"));
         return false;
     }
     // SAFETY: mac_words 是 8 字节数组，length 已确认在 1..=6 范围内。
@@ -511,6 +462,9 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
     };
     let all_zero = bytes.iter().all(|&byte| byte == 0);
     mac[..bytes.len()].copy_from_slice(bytes);
+    if all_zero {
+        logger::debug("SendARP 返回全零 MAC");
+    }
     !all_zero
 }
 
@@ -521,13 +475,16 @@ pub fn read_arp_cache() -> std::collections::HashSet<u32> {
     // SAFETY: 查询所需缓冲区大小。
     let first = unsafe { GetIpNetTable(ptr::null_mut(), &mut size, 0) };
     if first != ERROR_INSUFFICIENT_BUFFER || size == 0 {
+        logger::debug(format!("读取 ARP 缓存大小失败：code={first} size={size}"));
         return addresses;
     }
     let mut buffer = vec![0u8; size as usize];
     // SAFETY: buffer 长度为系统返回的大小。
-    let result =
-        unsafe { GetIpNetTable(buffer.as_mut_ptr() as *mut c_void, &mut size, 1) };
+    let result = unsafe {
+        GetIpNetTable(buffer.as_mut_ptr() as *mut MIB_IPNETTABLE, &mut size, 1)
+    };
     if result != 0 {
+        logger::debug(format!("读取 ARP 缓存失败：code={result}"));
         return addresses;
     }
     let raw = buffer.as_slice();
@@ -581,17 +538,18 @@ pub fn read_arp_cache() -> std::collections::HashSet<u32> {
 pub unsafe fn icmp_open() -> Option<isize> {
     // SAFETY: IcmpCreateFile 无参数。
     let handle = unsafe { IcmpCreateFile() };
-    if handle == 0 || handle == INVALID_HANDLE_VALUE {
+    let raw = handle as isize;
+    if raw == 0 || raw == INVALID_HANDLE_VALUE as isize {
         None
     } else {
-        Some(handle)
+        Some(raw)
     }
 }
 
 pub unsafe fn icmp_close(handle: isize) {
     // SAFETY: handle 由 icmp_open 创建且只关闭一次。
     unsafe {
-        IcmpCloseHandle(handle);
+        IcmpCloseHandle(handle as usize as _);
     }
 }
 
@@ -606,7 +564,7 @@ pub unsafe fn icmp_echo_with_handle(
     // SAFETY: payload 与 reply 在调用期间有效，handle 由调用方保证有效。
     let count = unsafe {
         IcmpSendEcho(
-            handle,
+            handle as usize as _,
             address,
             payload.as_ptr() as *const c_void,
             payload.len() as u16,
@@ -633,7 +591,7 @@ pub fn format_wsa_error(code: c_int, detail: &mut [u8; 128]) {
             ptr::null(),
             code as u32,
             0,
-            message.as_mut_ptr() as *mut c_char,
+            message.as_mut_ptr(),
             message.len() as u32,
             ptr::null(),
         )

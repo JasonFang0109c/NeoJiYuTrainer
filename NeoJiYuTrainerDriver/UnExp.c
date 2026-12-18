@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 未导出内核例程定位与线程级强杀。
 //
 // 思路照搬上游 JiYuTrainerDriver 的 UnExp.c + KillProcess：先定位未导出的
@@ -225,8 +226,15 @@ VOID JiyuGuardResolveUnexported(VOID)
         }
     }
 
-    DbgPrint("JiyuGuard: PspTerminateThreadByPointer 0x%p\n",
-             g_JiyuGuardTerminateThread);
+    if (g_JiyuGuardTerminateThread != NULL)
+    {
+        JIYU_LOG_DEBUG("PspTerminateThreadByPointer 0x%p\n",
+                       g_JiyuGuardTerminateThread);
+    }
+    else
+    {
+        JIYU_LOG_ERROR("无法解析 PspTerminateThreadByPointer，线程强杀不可用\n");
+    }
 }
 
 static NTSTATUS JiyuGuardTerminateOneThread(_In_ PETHREAD Thread, _In_ ULONG ExitCode)
@@ -362,6 +370,8 @@ JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode)
     }
     if (g_JiyuGuardTerminateThread == NULL)
     {
+        JIYU_LOG_WARN("终止线程失败：例程未解析 pid=%u\n",
+                      (unsigned)PsGetProcessId(Process));
         return STATUS_NOT_SUPPORTED;
     }
 
@@ -381,7 +391,7 @@ JiyuGuardTerminateProcessThreads(_In_ PEPROCESS Process, _In_ ULONG ExitCode)
         NTSTATUS resume_status = PsResumeProcess(Process);
         if (!NT_SUCCESS(resume_status))
         {
-            DbgPrint("JiyuGuard: PsResumeProcess failed 0x%08X\n", resume_status);
+            JIYU_LOG_WARN("PsResumeProcess failed 0x%08X\n", resume_status);
         }
     }
 

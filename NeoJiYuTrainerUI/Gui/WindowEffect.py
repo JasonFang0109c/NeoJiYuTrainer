@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """窗口材质：调用组件自带的 DWM 效果实现云母与亚克力。
 
 云母（Mica）由系统按桌面壁纸采样，窗口下方压着别的应用时背景不会变化；

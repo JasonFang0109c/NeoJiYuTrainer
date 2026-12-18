@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Fluent 界面共用的连接参数、页面标题与任务栏。"""
 
 from itertools import pairwise

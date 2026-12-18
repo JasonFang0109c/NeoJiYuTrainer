@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """课堂助手业务层：课堂防护、假全屏与解锁密码。
 
 本模块不依赖 Qt，界面服务与单元测试都直接调用这些函数。窗口的枚举与修复
@@ -7,7 +8,6 @@
 
 import sys
 import threading
-from contextlib import suppress
 
 from NeoJiYuTrainer.Features.Classroom import Native, StartupHook
 from NeoJiYuTrainer.Features.Classroom.Data import (
@@ -57,6 +57,12 @@ def _as_bool(value, default):
             return True
         if text in _FALSE_VALUES:
             return False
+    if value is not None:
+        runtime.debug(
+            "课堂助手",
+            "配置布尔值无法识别，使用默认值",
+            "值：%r；默认：%s" % (value, default),
+        )
     return default
 
 
@@ -65,6 +71,8 @@ def _as_flags(value):
     try:
         flags = int(value)
     except TypeError, ValueError:
+        if value is not None:
+            runtime.debug("课堂助手", "防护位无法解析，使用默认值", "值：%r" % (value,))
         return DEFAULT_GUARD_FLAGS
     return flags & guard.GUARD_ALL
 
@@ -74,8 +82,18 @@ def _as_interval(value):
     try:
         interval = int(value)
     except TypeError, ValueError:
+        if value is not None:
+            runtime.debug(
+                "课堂助手", "扫描间隔无法解析，使用默认值", "值：%r" % (value,)
+            )
         return DEFAULT_INTERVAL
     low, high = INTERVAL_RANGE
+    if not low <= interval <= high:
+        runtime.debug(
+            "课堂助手",
+            "扫描间隔超出范围，已夹取",
+            "原值：%d；范围：%d-%d" % (interval, low, high),
+        )
     return min(max(interval, low), high)
 
 
@@ -144,12 +162,16 @@ def save_option(key, value, data_dir=None):
     # 还忽略了宿主键写入失败，界面会把失败报成成功。
     options = _options_from_store(store)
     ok = _write_host_values(store, options)
-    Native.reload_settings()
+    if not Native.reload_settings():
+        runtime.warning("课堂助手", "通知宿主重读设置失败", "键：%s" % key)
     if key in (SETTINGS_INTERVAL, SETTINGS_AUTO_REPAIR):
         # 自动修复关闭时把 CKInterval 写 0，宿主据此停掉窗口扫描定时器；
         # 只改间隔而不管开关会把“关闭”又变成默认的 3 秒。
         milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
-        Native.set_interval(milliseconds)
+        if not Native.set_interval(milliseconds):
+            runtime.warning(
+                "课堂助手", "下推窗口扫描间隔失败", "间隔：%d 毫秒" % milliseconds
+            )
     return {
         "ok": ok,
         "message": store.message,
@@ -213,11 +235,19 @@ def sync_repair_interval(data_dir=None):
     上游在 ``InitSettings`` 里读 ``CKInterval`` 后 ``SetTimer``；这里同时写
     宿主的 INI，再让它重读，保证窗口规则与界面开关一致。
     """
-    write_host_ini(data_dir)
+    written = write_host_ini(data_dir)
     options = load_options(data_dir)
     milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
-    Native.reload_settings()
-    return Native.set_interval(milliseconds)
+    reloaded = Native.reload_settings()
+    updated = Native.set_interval(milliseconds)
+    if not written or not reloaded or not updated:
+        runtime.warning(
+            "课堂助手",
+            "同步窗口扫描间隔失败",
+            "写入：%s；重读：%s；下发：%s；间隔：%d 毫秒"
+            % (written, reloaded, updated, milliseconds),
+        )
+    return bool(updated)
 
 
 # 记住后不再作为学生端目标，对应上游 hkb:wtf 的拉黑；值为进程创建时间，
@@ -268,7 +298,12 @@ def toggle_fake_full(data_dir=None):
     """翻转假全屏；与上游 SwitchFakeFull 一样由宿主判断锁屏/锁键状态。"""
     if not Native.available():
         raise RuntimeError(Native.missing_message() or "课堂助手原生组件不可用")
-    return {"enabled": bool(Native.toggle_fake_full())}
+    enabled = bool(Native.toggle_fake_full())
+    if not enabled:
+        runtime.warning("课堂助手", "切换假全屏失败", "宿主未返回成功结果")
+    else:
+        runtime.info("课堂助手", "假全屏状态已切换")
+    return {"enabled": enabled}
 
 
 def uninstall_net_filter():
@@ -282,16 +317,15 @@ def uninstall_net_filter():
         dict: ``ok`` 是否成功，``message`` 给界面显示的说明。
     """
     if not Native.available():
-        return {
-            "ok": False,
-            "message": Native.missing_message() or "课堂助手原生组件不可用",
-        }
+        message = Native.missing_message() or "课堂助手原生组件不可用"
+        runtime.warning("课堂防护", "解除网络控制失败", message)
+        return {"ok": False, "message": message}
     if Native.unload_net_filter():
+        runtime.info("课堂防护", "已停止并删除 TDNetFilter 服务")
         return {"ok": True, "message": "已停止并删除 TDNetFilter 服务"}
-    return {
-        "ok": False,
-        "message": "没有找到可卸载的 TDNetFilter，或当前权限不足；详情见宿主提示",
-    }
+    message = "没有找到可卸载的 TDNetFilter，或当前权限不足；详情见宿主提示"
+    runtime.warning("课堂防护", "解除网络控制失败", message)
+    return {"ok": False, "message": message}
 
 
 def read_password(force=False):
@@ -306,18 +340,22 @@ def read_password(force=False):
         或 ``knock``、``error`` 失败原因。
     """
     if not Native.available():
+        message = Native.missing_message() or "原生课堂助手组件不可用"
+        runtime.warning("课堂助手", "读取解锁密码失败", message)
         return {
             "password": "",
             "source": "knock" if force else "auto",
-            "error": Native.missing_message(),
+            "error": message,
         }
     text = Native.password(bool(force))
     if text:
+        runtime.debug("课堂助手", "读取解锁密码成功", "强制 Knock1：%s" % bool(force))
         return {
             "password": text,
             "source": "knock" if force else "auto",
             "error": "",
         }
+    runtime.warning("课堂助手", "没有读到解锁密码", "强制 Knock1：%s" % bool(force))
     return {
         "password": "",
         "source": "knock" if force else "auto",
@@ -341,10 +379,11 @@ PROC_HELPER_NAME = "ProcHelper64.exe"
 
 
 def _helper_pids(names):
-    """按映像名找注入目标，返回 ``(pid, 映像名)``；失败时返回空列表。"""
+    """按映像名找助手进程，返回 ``(pid, 映像名)``；失败时返回空列表。"""
     try:
         rows = process.list_processes(include_path=False)
-    except OSError:
+    except OSError as error:
+        runtime.debug("课堂助手", "枚举助手进程失败", str(error))
         return []
     wanted = {name.casefold() for name in names}
     seen = []
@@ -383,7 +422,7 @@ def guard_extend(data_dir=None):
 
 
 def _inject_targets(data_dir=None, student=None):
-    """列出本轮要注入的进程号：学生端在前，可选的助手进程在后。"""
+    """列出命令行 attach 要连接的进程号：学生端在前，可选助手进程在后。"""
     targets = []
     pid = int(student or student_pid() or 0)
     if pid:
@@ -402,76 +441,68 @@ def _inject_targets(data_dir=None, student=None):
 
 
 def start_guard(flags, data_dir=None):
-    """向学生端（以及可选的助手进程）注入课堂防护 DLL。
+    """通过宿主注入课堂防护，并连接只读监控会话。
+
+    课堂防护的唯一注入方是宿主的 ``TrainerWorker``；这里只保存/读取设置、
+    启动宿主并请求注入，随后 ``attach`` 已有模块用于状态展示与远程命令确认，
+    不再从 Python 进程向目标加载任何 DLL。
 
     Args:
         flags: ``GUARD_ITEMS`` 中各项按位或出的防护位。
-        data_dir: 数据目录；用来读高级配置里的注入开关与看门狗设置。
+        data_dir: 数据目录；用来读取高级配置里的看门狗设置与宿主 INI。
 
     Returns:
         dict: ``pid`` 学生端进程号、``flags`` 防护位、``extend`` 扩展位、
-        ``session`` 学生端会话（供停止时使用）、``sessions`` 全部会话与
-        ``inject_mode`` 实际使用的注入方式。
-        助手进程注入失败只降级为不注入，不影响学生端那条会话。
+        ``session`` 监控会话与 ``status`` 状态快照。
     """
     if not guard.supported():
         raise RuntimeError("当前系统不支持课堂防护")
+    if not Native.available():
+        raise RuntimeError(Native.missing_message() or "原生课堂助手组件不可用")
     pid = student_pid()
     if not pid:
         raise RuntimeError("学生端未运行，无法启用课堂防护")
     masked = int(flags) & guard.GUARD_ALL
     extend = guard_extend(data_dir)
-    mode = advanced_options(data_dir).get("inject_mode")
-    # 目标列表不依赖注入结果，先算好；枚举失败时还没有任何会话，不会
-    # 出现“界面报失败、学生端里却已经装了防护”的泄漏状态。
-    targets = _inject_targets(data_dir, student=pid)
-    session = guard.GuardSession(pid, str(_guard_dll(pid)), mode)
-    # 注入后把主程序与 INI 路径送进目标进程，DLL 才能按 INI 读策略并把
-    # 钩子失败日志落到数据目录；源码运行时 sys.executable 是 python.exe，
-    # DLL 会改用 INI 所在目录作为白名单目录。
-    ini_path = portable_settings(data_dir).file_name()
-    try:
-        session.start(masked, extend, main_exe=sys.executable, ini_path=ini_path)
-    except guard.InvalidGuardTarget as error:
-        creation = None
-        with suppress(OSError, RuntimeError):
-            creation = process.process_creation_time(pid)
-        with _invalid_lock:
-            _invalid_targets[pid] = int(creation or 0)
+    if not Native.running():
+        runtime.debug("课堂防护", "启动常驻宿主", "PID：%s" % pid)
+        write_host_ini(data_dir)
+        hooker = resource_path(
+            "Native",
+            "GuardX86.dll" if sys.maxsize <= 2**32 else "GuardX64.dll",
+        )
+        if not Native.watch(data_dir, hooker=hooker):
+            raise RuntimeError("无法启动课堂助手宿主")
+    runtime.debug(
+        "课堂防护",
+        "请求宿主注入防护",
+        "PID：%s；策略位：%s；扩展位：0x%X" % (pid, masked, extend),
+    )
+    if not Native.inject():
         raise RuntimeError(
-            "进程 %d 不是极域主程序（StudentMain.exe/StudentMain64.exe），"
-            "或同目录缺少 LibTDMaster.dll，已拉黑" % pid
-        ) from error
-    sessions = [session]
-    skipped = []
+            "宿主未能注入课堂防护：请确认学生端正在运行；若极域以管理员身份运行，"
+            "请先从托盘退出旧实例再以管理员身份重新运行本程序"
+        )
+    target = int(Native.locate() or pid)
     try:
-        for target_pid, label in targets:
-            if target_pid == pid:
-                continue
-            try:
-                extra = guard.GuardSession(
-                    target_pid, str(_guard_dll(target_pid)), mode, role="helper"
-                )
-                extra.start(masked, extend)
-            except Exception as error:
-                skipped.append("%s（进程 %d）：%s" % (label, target_pid, error))
-                continue
-            sessions.append(extra)
-    except BaseException:
-        for item in sessions:
-            with suppress(Exception):
-                item.stop()
-        raise
+        session = guard.GuardSession(target, str(_guard_dll(target)))
+        session.attach()
+    except Exception as error:
+        raise RuntimeError(
+            "宿主已注入课堂防护，但连接监控会话失败：%s" % error
+        ) from error
+    runtime.debug("课堂防护", "已连接防护监控会话", "PID：%s；注入路径：Host" % target)
+    status = guard_status(target)
     return {
-        "pid": pid,
+        "pid": target,
         "flags": masked,
         "extend": extend,
         "session": session,
-        "sessions": sessions,
-        "skipped": skipped,
+        "sessions": [session],
+        "skipped": [],
         "inject_mode": session.inject_mode,
-        "inject_path": session.inject_path,
-        "status": session.status(),
+        "inject_path": "Host",
+        "status": status.get("status") or session.status(),
     }
 
 
@@ -525,9 +556,9 @@ def attach_guard(pid=None, data_dir=None):
 
 
 def attach_guard_sessions(data_dir=None):
-    """连接学生端与已注入助手的全部会话，供 CLI 停止/爆破使用。
+    """连接学生端与已注入助手的全部会话，供 CLI 状态/爆破/解锁使用。
 
-    目标按当前注入设置枚举；没有加载 Guard DLL 的目标会跳过，不报错。
+    目标按当前调试设置枚举；没有加载 Guard DLL 的目标会跳过，不报错。
     """
     sessions = []
     for target, label in _inject_targets(data_dir):
@@ -535,7 +566,12 @@ def attach_guard_sessions(data_dir=None):
         try:
             session = guard.GuardSession(target, str(_guard_dll(target)), role=role)
             session.attach(role=role)
-        except OSError, RuntimeError, ValueError:
+        except (OSError, RuntimeError, ValueError) as error:
+            runtime.debug(
+                "课堂防护",
+                "跳过未注入的目标",
+                "PID：%d；角色：%s；原因：%s" % (target, label, error),
+            )
             continue
         sessions.append(session)
     return sessions
@@ -566,8 +602,11 @@ def guard_status(pid=None):
         return empty
     try:
         own_name = "GuardX86.dll" if guard.is_32bit(target) else "GuardX64.dll"
-    except OSError, RuntimeError:
+    except (OSError, RuntimeError) as error:
         # 进程刚退出或无法查询位数：按未加载处理，不能把 CLI 打崩。
+        runtime.debug(
+            "课堂防护", "查询目标位数失败", "PID：%d；原因：%s" % (target, error)
+        )
         return empty
     loaded = False
     owned_base = guard.guard_module_base(target)
@@ -576,7 +615,10 @@ def guard_status(pid=None):
     if not loaded:
         try:
             loaded = bool(guard._module_base(target, own_name))
-        except OSError, RuntimeError:
+        except (OSError, RuntimeError) as error:
+            runtime.debug(
+                "课堂防护", "查询防护模块失败", "PID：%d；原因：%s" % (target, error)
+            )
             loaded = False
     heartbeat = None
     if loaded:
@@ -586,7 +628,10 @@ def guard_status(pid=None):
                 heartbeat = channel.read()
             finally:
                 channel.close()
-        except OSError, RuntimeError:
+        except (OSError, RuntimeError) as error:
+            runtime.debug(
+                "课堂防护", "读取心跳失败", "PID：%d；原因：%s" % (target, error)
+            )
             heartbeat = None
     status = None
     if loaded:
@@ -596,7 +641,10 @@ def guard_status(pid=None):
                 status = channel.read()
             finally:
                 channel.close()
-        except OSError, RuntimeError:
+        except (OSError, RuntimeError) as error:
+            runtime.debug(
+                "课堂防护", "读取防护状态失败", "PID：%d；原因：%s" % (target, error)
+            )
             status = None
     result = {"pid": target, "loaded": loaded, "heartbeat": heartbeat, "status": status}
     if status is not None:

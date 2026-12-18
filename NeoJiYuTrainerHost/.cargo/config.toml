@@ -1,0 +1,9 @@
+[build]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# 使用稀疏镜像索引加速外部依赖下载，版本由 Cargo.lock 锁定；如需官方源可删除替换段。
+[source.crates-io]
+replace-with = "rsproxy-sparse"
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"

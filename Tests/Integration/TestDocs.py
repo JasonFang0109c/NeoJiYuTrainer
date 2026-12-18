@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """文档链接校验:确保文档之间的相对链接与锚点都能真正打开。"""
 
 import re

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """打包构建时间与版本信息。"""
 
 from datetime import datetime

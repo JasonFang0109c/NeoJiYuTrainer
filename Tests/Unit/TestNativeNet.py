@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """原生网络库封装的离线测试：参数编组、结果映射与失败文案。"""
 
 import ctypes

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 进程自保护：用 ObRegisterCallbacks 拦进程/线程句柄的危险权限。
 //
 // 受保护进程的普通句柄打开、句柄复制会被剥掉 PROCESS_TERMINATE /
@@ -232,7 +233,7 @@ JiyuGuardProtectInit(VOID)
     status = ObRegisterCallbacks(&registration, &g_JiyuGuardRegistration);
     if (!NT_SUCCESS(status))
     {
-        DbgPrint("JiyuGuard: ObRegisterCallbacks failed 0x%08X\n", status);
+        JIYU_LOG_ERROR("ObRegisterCallbacks failed 0x%08X\n", status);
         return status;
     }
     g_JiyuGuardProtect.CallbackActive = TRUE;

@@ -1,4 +1,5 @@
-﻿param(
+﻿# SPDX-License-Identifier: MIT
+param(
     [string]$Container = "jiyu-native",
     [string]$Password = "JiyuGuardTest!"
 )

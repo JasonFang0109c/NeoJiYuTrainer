@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """构建变体：正常版本与 debug 版本共用同一份源码。
 
 打包脚本把变体名写进 ``variant.txt`` 打进产物，运行时读它决定日志等级等

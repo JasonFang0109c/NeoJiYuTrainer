@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """高级配置读写的回归测试。"""
 
 import tempfile

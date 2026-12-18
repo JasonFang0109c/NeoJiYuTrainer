@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """课堂助手：看护参数、防护位与设置键常量。
 
 窗口识别、几何与密码算法都在原生宿主/Hook 中实现，这里只保留 Python 侧

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """文件传送页：选择文件或文件夹，预览目录结构并发起传送。"""
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal

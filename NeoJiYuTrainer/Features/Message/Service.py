@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """消息输入读取。"""
 
 import sys

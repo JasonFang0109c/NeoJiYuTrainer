@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """全局热键管理器：用隐藏窗口接收 WM_HOTKEY。"""
 
 from __future__ import annotations

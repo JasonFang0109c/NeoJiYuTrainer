@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """StudentService 的界面协调逻辑。"""
 
 from functools import partial
@@ -78,7 +79,9 @@ class StudentService:
             thread.deleteLater()
             details = "QThread::start 未能创建线程"
             if purpose == "poll":
-                window.logs.debug("课堂助手", "启动学生端查询线程失败", details)
+                window._poll_failed(
+                    "student-poll", "课堂助手", "启动学生端查询线程失败", details
+                )
             else:
                 window.pages["studentproc"].set_busy(False)
                 window.logs.error("课堂助手", "启动学生端查询线程失败", details)
@@ -114,6 +117,7 @@ class StudentService:
         )
         signature = self._signature(snapshot)
         if purpose == "poll":
+            window._poll_ok("student-poll", "课堂助手", "学生端状态查询已恢复")
             if page.loaded and signature == self._snapshot_signature:
                 return
             page.set_snapshot(snapshot)
@@ -148,6 +152,12 @@ class StudentService:
         if window._quit_requested:
             return
         if purpose == "poll":
+            window._poll_failed(
+                "student-poll",
+                "课堂助手",
+                "查询学生端状态失败",
+                "%s\n%s" % (message, details or ""),
+            )
             return
         page = window.pages["studentproc"]
         page.set_busy(False)
@@ -169,6 +179,7 @@ class StudentService:
         window = self.window
         page = window.pages["studentproc"]
         if page.processes:
+            window.logs.warning("课堂助手", "学生端已在运行，未启动", "先结束再启动")
             window._notify("学生端已在运行", "先结束再启动", "警告")
             page.set_busy(False)
             return
@@ -202,6 +213,9 @@ class StudentService:
             else list(snapshot or [])
         )
         if not processes:
+            window.logs.warning(
+                "课堂助手", "没有可结束的学生端进程", "列表每 2 秒自动刷新"
+            )
             page.set_busy(False)
             window._notify(
                 "没有可结束的进程", "列表每 2 秒自动刷新，稍等一下再试", "警告"
@@ -214,6 +228,11 @@ class StudentService:
             if item.get("genuine") or STUDENT_PORT in (item.get("ports") or [])
         ]
         if not targets:
+            window.logs.warning(
+                "课堂助手",
+                "没有可结束的学生端真身进程",
+                "候选进程：%s" % "、".join(str(item.get("pid")) for item in processes),
+            )
             page.set_busy(False)
             window._notify(
                 "没有可结束的真身进程",
@@ -292,6 +311,7 @@ class StudentService:
             "极域学生端 (StudentMain.exe StudentMain64.exe Student.exe);;可执行文件 (*.exe)",
         )
         if not path:
+            window.logs.info("课堂助手", "用户取消了选择学生端路径")
             return
         ok = student_service.save_executable(path)
         if not ok:
@@ -341,7 +361,13 @@ class StudentService:
         try:
             success = bool(student_service.kill_before_exit())
         except Exception as error:
-            self.window.logs.error("课堂助手", "退出前结束学生端失败", str(error))
+            import traceback
+
+            self.window.logs.error(
+                "课堂助手",
+                "退出前结束学生端失败",
+                "%s\n%s" % (error, traceback.format_exc().rstrip()),
+            )
             return False
         if not success:
             self.window.logs.warning(
@@ -359,12 +385,15 @@ class StudentService:
         if page.copy_text(port):
             window.logs.info("课堂助手", "已复制学生端端口", port)
             window._notify("已复制端口", "UDP %s" % port, "成功")
+        else:
+            window.logs.warning("课堂助手", "复制学生端端口失败", port)
 
     def copy_row_path(self, path):
         """把进程表格里的完整路径复制到剪贴板。"""
         window = self.window
         text = str(path or "").strip()
         if not text or text == "不可读（需要管理员权限）":
+            window.logs.warning("课堂助手", "复制学生端路径失败", "路径不可读或为空")
             window._notify("无法复制路径", "该进程路径不可读，需要管理员权限", "警告")
             return
         page = window.pages["studentproc"]

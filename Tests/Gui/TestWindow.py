@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """图形界面的离线测试：窗口装配、页面交互、日志与单实例行为。"""
 
 import base64
@@ -82,8 +83,8 @@ import NeoJiYuTrainerUI.Gui.Widgets.Page as page_widgets
 import NeoJiYuTrainerUI.Gui.Window.Data as gui_data
 from NeoJiYuTrainer.Shared.BuildInfo import version_text
 from NeoJiYuTrainer.Shared.Logs import Levels as levels
-from NeoJiYuTrainer.Start import Gui as startup
 from NeoJiYuTrainerUI.Features.Files.Gui import Service as files_service
+from NeoJiYuTrainerUI.Gui import Application as startup
 from NeoJiYuTrainerUI.Gui import Service as gui_service
 from NeoJiYuTrainerUI.Gui import Splash as splash
 from NeoJiYuTrainerUI.Gui import Theme as theme
@@ -122,6 +123,13 @@ class GuiTests(unittest.TestCase):
         )
         guard.start()
         self.addCleanup(guard.stop)
+        # 宿主会在 2 秒定时器里扫描并注入本机真实运行的极域；测试环境必须
+        # 屏蔽宿主启动，避免把测试用的临时配置注入到用户的学生端进程。
+        from NeoJiYuTrainer.Features.Classroom import Native as classroom_native
+
+        native_watch = patch.object(classroom_native, "watch", return_value=False)
+        native_watch.start()
+        self.addCleanup(native_watch.stop)
         # 用测试名而不是 id(self) 命名：CPython 会复用对象地址，id 命名会让
         # 不同测试共用同一临时目录，残留的 Runtime.log 干扰后续断言。
         self.temp_root = TEST_ROOT / self._testMethodName.replace("/", "_")
@@ -3222,6 +3230,45 @@ class GuiTests(unittest.TestCase):
         self.window._quit_requested = False
         self.window._student_service._student_probe_finished()
 
+    def test_auto_guard_failed_keeps_timer_for_student_restart(self):
+        self.window._auto_guard_pending_pid = 1234
+        self.window._auto_guard_timer.stop()
+        self.window._auto_guard_failed()
+        self.assertTrue(self.window._auto_guard_timer.isActive())
+        self.assertEqual(self.window._auto_guard_failed_pid, 1234)
+        self.assertGreater(self.window._auto_guard_retry_at, time.monotonic())
+
+    def test_auto_guard_waits_for_cooldown_on_same_pid(self):
+        self.window._auto_guard_failed_pid = 1234
+        self.window._auto_guard_retry_at = time.monotonic() + 60
+        self.window._auto_guard_timer.start()
+        with patch.object(self.window._classroom_service, "apply_guard") as apply_guard:
+            self.window._auto_guard_probe_done(1234)
+            apply_guard.assert_not_called()
+            self.assertTrue(self.window._auto_guard_timer.isActive())
+            self.window._auto_guard_retry_at = 0
+            self.window._auto_guard_probe_done(1234)
+        apply_guard.assert_called_once_with(classroom_data.DEFAULT_GUARD_FLAGS)
+        self.assertFalse(self.window._auto_guard_timer.isActive())
+        self.assertEqual(self.window._auto_guard_pending_pid, 1234)
+
+    def test_auto_guard_new_pid_bypasses_old_pid_cooldown(self):
+        self.window._auto_guard_failed_pid = 1234
+        self.window._auto_guard_retry_at = time.monotonic() + 60
+        with patch.object(self.window._classroom_service, "apply_guard") as apply_guard:
+            self.window._auto_guard_probe_done(5678)
+        apply_guard.assert_called_once_with(classroom_data.DEFAULT_GUARD_FLAGS)
+        self.assertEqual(self.window._auto_guard_pending_pid, 5678)
+
+    def test_auto_guard_succeeded_clears_failure_cooldown(self):
+        self.window._auto_guard_pending_pid = 1234
+        self.window._auto_guard_failed_pid = 1234
+        self.window._auto_guard_retry_at = time.monotonic() + 60
+        self.window._auto_guard_succeeded()
+        self.assertEqual(self.window._auto_guard_pending_pid, 0)
+        self.assertEqual(self.window._auto_guard_failed_pid, 0)
+        self.assertEqual(self.window._auto_guard_retry_at, 0.0)
+
     def test_auto_guard_switch_off_stops_the_timer(self):
         from NeoJiYuTrainer.Features.Classroom import Native as classroom_native
 
@@ -3839,6 +3886,30 @@ class SingleInstanceTests(unittest.TestCase):
             secondary.deleteLater()
             QCoreApplication.sendPostedEvents(primary, QEvent.Type.DeferredDelete)
             QCoreApplication.sendPostedEvents(secondary, QEvent.Type.DeferredDelete)
+            self.application.processEvents()
+
+    def test_elevated_secondary_warns_non_admin_primary(self):
+        key = "NeoJiYuTrainer-test-elevated-%d" % id(self)
+        primary = startup.SingleInstance(key)
+        try:
+            warnings = []
+            primary.elevatedActivation.connect(lambda: warnings.append(True))
+
+            class _Conn:
+                def readAll(self):
+                    return b"show:admin"
+
+            with patch.object(startup.Privileges, "is_admin", return_value=False):
+                primary._read_activation(_Conn())
+            self.assertEqual(warnings, [True])
+            self.assertTrue(primary.elevated_pending)
+
+            with patch.object(startup.Privileges, "is_admin", return_value=True):
+                primary._read_activation(_Conn())
+            self.assertEqual(warnings, [True])
+        finally:
+            primary.deleteLater()
+            QCoreApplication.sendPostedEvents(primary, QEvent.Type.DeferredDelete)
             self.application.processEvents()
 
     def test_single_instance_key_is_user_specific(self):

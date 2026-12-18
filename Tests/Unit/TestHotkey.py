@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """全局热键解析测试。"""
 
 import unittest

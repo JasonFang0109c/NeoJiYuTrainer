@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """学生端启动时自动加载防护：把 GuardX86.dll 安装为极域的 LibTDAjust.dll。
 
 对应上游 JiYuTrainerHooks 的“替换桩”机制：极域学生端启动时会加载自己目录
@@ -15,6 +16,7 @@ import os
 import shutil
 import struct
 import sys
+import traceback
 from contextlib import suppress
 from pathlib import Path
 
@@ -95,7 +97,8 @@ def _read_sidecar(path):
     """读取侧车 INI；文件不存在或格式错误时返回空字典。"""
     try:
         text = path.read_text(encoding="utf-16")
-    except OSError, UnicodeError:
+    except (OSError, UnicodeError) as error:
+        runtime.debug("课堂助手", "读取启动加载侧车失败", "%s：%s" % (path, error))
         return {}
     parser = configparser.ConfigParser()
     # 保留键名大小写，便于和 DLL 的 GetPrivateProfileStringW 对照。
@@ -127,7 +130,8 @@ def _running_students():
     """返回正在运行的学生端进程；查询失败按“没有运行”处理。"""
     try:
         return find_student_processes()
-    except OSError, RuntimeError:
+    except (OSError, RuntimeError) as error:
+        runtime.debug("课堂助手", "查询运行中的学生端失败", str(error))
         return []
 
 
@@ -212,12 +216,19 @@ def install(data_dir=None, student_exe=None, check_running=True):
     """
     exe = _student_executable(data_dir, student_exe)
     if exe is None or not exe.is_file():
+        runtime.warning("课堂助手", "启用启动时自动加载失败", "没有找到学生端程序")
         return {"ok": False, "message": "没有找到学生端程序，先启动或指定学生端路径"}
     if _pe_machine(exe) != PE_MACHINE_X86:
+        runtime.warning(
+            "课堂助手", "启用启动时自动加载失败", "只支持 32 位学生端：%s" % exe
+        )
         return {"ok": False, "message": "启动时自动加载目前只支持 32 位学生端"}
     source = _guard_dll()
     source_hash = _sha256(source)
     if not source.is_file() or not source_hash:
+        runtime.warning(
+            "课堂助手", "启用启动时自动加载失败", "缺少课堂防护 DLL：%s" % source
+        )
         return {"ok": False, "message": "缺少课堂防护 DLL：%s" % source}
 
     directory = exe.parent
@@ -230,6 +241,11 @@ def install(data_dir=None, student_exe=None, check_running=True):
         # 说明它就是极域原组件，先改名保存。若桩是本项目旧版本（owned），
         # 绝不能把它当成原组件备份，否则恢复时会把旧防护 DLL 装回去。
         if backup.exists() and state["stub_hash"] != state["backup_hash"]:
+            runtime.warning(
+                "课堂助手",
+                "启用启动时自动加载失败",
+                "极域目录里的 LibTDAjust.dll 已被其他程序修改：%s" % directory,
+            )
             return {
                 "ok": False,
                 "message": "极域目录里的 LibTDAjust.dll 已被其他程序修改，未覆盖",
@@ -239,10 +255,20 @@ def install(data_dir=None, student_exe=None, check_running=True):
                 stub.rename(backup)
             except OSError as error:
                 if check_running and _running_students():
+                    runtime.warning(
+                        "课堂助手",
+                        "启用启动时自动加载失败",
+                        "原组件被占用，请先结束学生端：%s" % error,
+                    )
                     return {
                         "ok": False,
                         "message": "请先结束极域学生端，再启用启动时自动加载",
                     }
+                runtime.warning(
+                    "课堂助手",
+                    "启用启动时自动加载失败",
+                    "备份原组件失败：%s；%s" % (error, directory),
+                )
                 return {"ok": False, "message": "备份原组件失败：%s" % error}
     temp = directory / (STUB_NAME + ".new")
     try:
@@ -256,16 +282,29 @@ def install(data_dir=None, student_exe=None, check_running=True):
             temp.unlink()
         _restore_original(backup, stub)
         if check_running and _running_students():
+            runtime.warning(
+                "课堂助手",
+                "启用启动时自动加载失败",
+                "写入防护 DLL 时学生端仍在运行：%s" % error,
+            )
             return {
                 "ok": False,
                 "message": "请先结束极域学生端，再启用启动时自动加载",
             }
+        runtime.warning(
+            "课堂助手",
+            "启用启动时自动加载失败",
+            "写入极域目录失败：%s；%s" % (error, directory),
+        )
         return {"ok": False, "message": "写入极域目录失败：%s" % error}
     if _sha256(stub) != state["source_hash"]:
         # 校验失败：恢复原组件，避免极域下次启动加载到损坏文件。
         with suppress(OSError):
             stub.unlink()
         _restore_original(backup, stub)
+        runtime.error(
+            "课堂助手", "启用启动时自动加载失败", "写入后的 DLL 校验失败：%s" % stub
+        )
         return {"ok": False, "message": "写入后的 DLL 校验失败，请重试"}
     ini_path = portable_settings(data_dir).file_name()
     try:
@@ -275,6 +314,11 @@ def install(data_dir=None, student_exe=None, check_running=True):
         with suppress(OSError):
             stub.unlink()
         _restore_original(backup, stub)
+        runtime.error(
+            "课堂助手",
+            "启用启动时自动加载失败",
+            "写入侧车配置失败：%s；%s" % (error, sidecar),
+        )
         return {"ok": False, "message": "写入侧车配置失败：%s" % error}
     runtime.info(
         "课堂助手",
@@ -295,6 +339,7 @@ def restore(data_dir=None, student_exe=None):
     """
     exe = _student_executable(data_dir, student_exe)
     if exe is None:
+        runtime.warning("课堂助手", "关闭启动时自动加载失败", "没有找到学生端程序")
         return {"ok": False, "message": "没有找到学生端程序"}
     state = _directory_state(exe.parent)
     stub = state["stub"]
@@ -305,6 +350,11 @@ def restore(data_dir=None, student_exe=None):
         # 旧版本安装的桩也能识别：哈希等于侧车记录的 InstalledHash 即视为
         # 本项目写入，程序升级后仍可正常关闭自加载。
         if not state["owned"]:
+            runtime.warning(
+                "课堂助手",
+                "关闭启动时自动加载失败",
+                "极域目录里的 LibTDAjust.dll 不是本项目安装的：%s" % stub,
+            )
             return {
                 "ok": False,
                 "message": "极域目录里的 LibTDAjust.dll 不是本项目安装的，未删除",
@@ -314,15 +364,30 @@ def restore(data_dir=None, student_exe=None):
             removed_stub = True
         except OSError as error:
             if _running_students():
+                runtime.warning(
+                    "课堂助手",
+                    "关闭启动时自动加载失败",
+                    "桩文件被占用，请先结束学生端：%s" % error,
+                )
                 return {
                     "ok": False,
                     "message": "请先结束极域学生端，再关闭启动时自动加载：%s" % error,
                 }
+            runtime.error(
+                "课堂助手",
+                "关闭启动时自动加载失败",
+                "删除桩文件失败：%s；%s" % (error, stub),
+            )
             return {"ok": False, "message": "删除桩文件失败：%s" % error}
     if backup.exists():
         try:
             os.replace(backup, stub)
         except OSError as error:
+            runtime.error(
+                "课堂助手",
+                "关闭启动时自动加载失败",
+                "恢复原组件失败：%s；%s" % (error, backup),
+            )
             return {"ok": False, "message": "恢复原组件失败：%s" % error}
     if sidecar.exists():
         with suppress(OSError):
@@ -350,8 +415,10 @@ def set_enabled(enabled, data_dir=None, student_exe=None, check_running=True):
         if not saved["ok"]:
             rollback = restore(data_dir, student_exe)
             message = saved["message"] or "保存设置失败"
+            runtime.error("课堂助手", "保存启动时自动加载设置失败", message)
             if not rollback["ok"]:
                 message += "；回滚安装失败：%s" % rollback["message"]
+                runtime.error("课堂助手", "回滚启动时自动加载失败", rollback["message"])
             return {"ok": False, "message": message, "enabled": False}
         return {"ok": True, "message": result["message"], "enabled": True}
     result = restore(data_dir, student_exe)
@@ -361,8 +428,10 @@ def set_enabled(enabled, data_dir=None, student_exe=None, check_running=True):
     if not saved["ok"]:
         rollback = install(data_dir, student_exe, check_running)
         message = saved["message"] or "保存设置失败"
+        runtime.error("课堂助手", "保存启动时自动加载设置失败", message)
         if not rollback["ok"]:
             message += "；回滚关闭失败：%s" % rollback["message"]
+            runtime.error("课堂助手", "回滚关闭启动时自动加载失败", rollback["message"])
         return {"ok": False, "message": message, "enabled": True}
     return {"ok": True, "message": result["message"], "enabled": False}
 
@@ -398,5 +467,9 @@ def ensure(data_dir=None):
             return result
         return {"ok": True, "message": "无需调整", "installed": state["installed"]}
     except Exception as error:
-        runtime.warning("课堂助手", "检查启动时自动加载防护失败", str(error))
+        runtime.warning(
+            "课堂助手",
+            "检查启动时自动加载防护失败",
+            "%s\n%s" % (error, traceback.format_exc().rstrip()),
+        )
         return {"ok": False, "message": str(error)}

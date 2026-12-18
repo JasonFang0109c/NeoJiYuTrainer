@@ -1,4 +1,5 @@
-﻿// JiyuGuard 驱动与用户态共用的 IOCTL 定义。
+﻿// SPDX-License-Identifier: MIT
+// JiyuGuard 驱动与用户态共用的 IOCTL 定义。
 //
 // 设备名、符号链接与 5 个功能码（0x800–0x804）由用户态与已签名产物依赖，
 // 名称与数值都不能改；结构一律按 1 字节对齐，与 ctypes 侧布局保持一致。

@@ -1,13 +1,11 @@
-﻿<div align="center">
+<div align="center">
 <h1>NeoJiYuTrainer</h1>
 <img src="NeoJiYuTrainer/Resources/Icons/App.svg" width="150" height="150" alt="NeoJiYuTrainer">
-<p></p>
 <p>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer"><img alt="GitHub stars" src="https://img.shields.io/github/stars/JasonFang0109c/NeoJiYuTrainer?label=Stars&style=flat&color=orange&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00xMiAxNy4yN0wxOC4xOCAyMWwtMS42NC03LjAzTDIyIDkuMjRsLTcuMTktLjYxTDEyIDIgOS4xOSA4LjYzIDIgOS4yNGw1LjQ2IDQuNzNMNS44MiAyMXonLz48L3N2Zz4="></a>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/JasonFang0109c/NeoJiYuTrainer?label=Forks&style=flat&color=blue&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J001IDUuMzcydi44NzhjMCAuNDE0LjMzNi43NS43NS43NWg0LjVhLjc1Ljc1IDAgMCAwIC43NS0uNzV2LS44NzhhMi4yNSAyLjI1IDAgMSAxIDEuNSAwdi44NzhhMi4yNSAyLjI1IDAgMCAxLTIuMjUgMi4yNWgtMS41djIuMTI4YTIuMjUxIDIuMjUxIDAgMSAxLTEuNSAwVjguNWgtMS41QTIuMjUgMi4yNSAwIDAgMSAzLjUgNi4yNXYtLjg3OGEyLjI1IDIuMjUgMCAxIDEgMS41IDBaTTUgMy4yNWEuNzUuNzUgMCAxIDAtMS41IDAgLjc1Ljc1IDAgMCAwIDEuNSAwWm02Ljc1Ljc1YS43NS43NSAwIDEgMCAwLTEuNS43NS43NSAwIDAgMCAwIDEuNVptLTMgOC43NWEuNzUuNzUgMCAxIDAtMS41IDAgLjc1Ljc1IDAgMCAwIDEuNSAwWicvPjwvc3ZnPg=="></a>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/JasonFang0109c/NeoJiYuTrainer?label=Release&style=flat&color=green&include_prereleases&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00xIDcuNzc1VjIuNzVDMSAxLjc4NCAxLjc4NCAxIDIuNzUgMWg1LjAyNWMuNDY0IDAgLjkxLjE4NCAxLjIzOC41MTNsNi4yNSA2LjI1YTEuNzUgMS43NSAwIDAgMSAwIDIuNDc0bC01LjAyNiA1LjAyNmExLjc1IDEuNzUgMCAwIDEtMi40NzQgMGwtNi4yNS02LjI1QTEuNzUyIDEuNzUyIDAgMCAxIDEgNy43NzVabTEuNSAwYzAgLjA2Ni4wMjYuMTMuMDczLjE3N2w2LjI1IDYuMjVhLjI1LjI1IDAgMCAwIC4zNTQgMGw1LjAyNS01LjAyNWEuMjUuMjUgMCAwIDAgMC0uMzU0bC02LjI1LTYuMjVhLjI1LjI1IDAgMCAwLS4xNzctLjA3M0gyLjc1YS4yNS4yNSAwIDAgMC0uMjUuMjVaTTYgNWExIDEgMCAxIDEgMCAyIDEgMSAwIDAgMSAwLTJaJy8+PC9zdmc+"></a>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly"><img alt="Nightly Build" src="https://img.shields.io/badge/Nightly-Build-purple?style=flat&logo=githubactions&logoColor=white"></a>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/JasonFang0109c/NeoJiYuTrainer?label=Issues&style=flat&color=red&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00xMiAyYTEwIDEwIDAgMSAwIDAgMjAgMTAgMTAgMCAwIDAgMC0yMHptMSAxNWgtMnYtMmgydjJ6bTAtNGgtMlY3aDJ2NnonLz48L3N2Zz4="></a>
+   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer"><img alt="GitHub stars" src="https://img.shields.io/github/stars/JasonFang0109c/NeoJiYuTrainer?style=flat&color=orange"></a>
+   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/JasonFang0109c/NeoJiYuTrainer?style=flat&color=green&include_prereleases"></a>
+   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly"><img alt="Nightly Build" src="https://img.shields.io/badge/Nightly-Build-purple?style=flat"></a>
+   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/JasonFang0109c/NeoJiYuTrainer?style=flat&color=red"></a>
 </p>
 <p>专门对抗极域电子教室的课堂工具：老师全屏广播时自动改成窗口，既能自由操作，也能继续看演示；还可以阻止远程控制、自动处理“黑屏安静”</p>
 <p>同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、局域网扫描、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE</p>
@@ -23,138 +21,66 @@
 > - 严禁将本工具用于恶意用途；恶意使用与本项目无关，作者不承担任何责任。
 > - 因使用本工具产生的一切后果由使用者自行承担。
 >
-> 首次启动图形界面时会弹出同一份声明，逐字输入确认语句后“同意并继续”才可用；确认过一次后不再弹出。
+> 首次启动图形界面时会弹出同一意旨的声明，输入确认语句后“同意并继续”才可用；确认过一次后不再弹出。
 
 ## 功能
 
-<div align="center">
-<table width="100%" style="border: none;">
-  <tr>
-    <td width="33%" valign="top" style="padding: 16px 16px 32px;">
-      <h3 style="margin: 0 0 10px 0;">🏠 首页</h3>
-      <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
-        <li>快捷入口与分组功能卡片</li>
-        <li>快速访问常用页面或项目仓库</li>
-      </ul>
-    </td>
-    <td width="33%" valign="top" style="padding: 16px 16px 32px;">
-      <h3 style="margin: 0 0 10px 0;">💬 消息与命令</h3>
-      <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
-        <li><b>文本消息</b>：多行编辑与分条发送</li>
-        <li><b>远程命令</b>：实时显示缓冲区容量</li>
-      </ul>
-    </td>
-    <td width="33%" valign="top" style="padding: 16px 16px 32px;">
-      <h3 style="margin: 0 0 10px 0;">🛡️ 课堂助手</h3>
-      <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
-        <li><b>启停学生端</b>：状态卡片 + 单按钮按状态启动或结束本机学生端，自动识别进程与程序位置，按需提权</li>
-        <li><b>端口占用</b>：结束被学生端独占的本机 4705 端口</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top" style="padding: 16px 16px 32px;">
-      <h3 style="margin: 0 0 10px 0;">📦 文件与设备</h3>
-      <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
-        <li><b>文件传送</b>：勾选文件树下载到桌面</li>
-        <li><b>设备操作</b>：重发固定的重启、关机报文，或经远程命令注销、蓝屏</li>
-        <li><b>设备备注</b>：IPv4 映射易读名称</li>
-        <li><b>局域网扫描</b>：ARP 扫一段地址，列出在线主机的 IP 与 MAC，可一键设为当前目标；并发在原生库里，与 UDP 批量发送同源</li>
-      </ul>
-    </td>
-    <td width="33%" valign="top" style="padding: 16px 16px 32px;">
-      <h3 style="margin: 0 0 10px 0;">🕳️ 反弹终端</h3>
-      <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
-        <li>本机监听，脚本经临时 HTTP 下发</li>
-        <li>目标连回后得到可交互命令行</li>
-      </ul>
-    </td>
-    <td width="33%" valign="top" style="padding: 16px 16px 32px;">
-      <h3 style="margin: 0 0 10px 0;">🛡️ 课堂助手与目标地址</h3>
-      <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
-        <li><b>课堂助手</b>：广播窗口化、假全屏、右键菜单与破解密码</li>
-        <li><b>课堂防护</b>：允许或禁止教师监视、控制，禁止极域关闭窗口与结束进程，监控极域运行进程，可按 BandAllRunOp 静默拒绝教师程序；注入端带日志、备用杀死与失联三选一，可爆破或强制卸载已经注入的防护 DLL，并可在用户态失败后调用可选内核驱动强杀学生端</li>
-        <li><b>目标地址</b>：IPv4、末段与 <code>/24</code></li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top" style="padding: 16px 16px 32px;">
-      <h3 style="margin: 0 0 10px 0;">📋 运行日志</h3>
-      <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
-        <li>按功能、级别与关键词筛选</li>
-        <li>勾选导出或删除选中记录</li>
-      </ul>
-    </td>
-    <td width="33%" valign="top" style="padding: 16px 16px 32px;">
-      <h3 style="margin: 0 0 10px 0;">⚙️ 设置、调试与关于</h3>
-      <ul style="margin: 14px 0 0; padding-left: 1.25em; list-style-position: outside;">
-        <li>切换主题、窗口材质与关闭行为</li>
-        <li>六张卡片分组：界面主题、程序配置、快捷键、内核驱动、软件高级配置（高级/调试两个标签页）、本地数据</li>
-        <li><b>调试</b>：复刻上游调试控制台，命令与应急操作集中在一页；学生端启停、读密码与 PID 强杀另有副本按钮</li>
-        <li>设置紧急全屏与显示窗口的热键，可在设置里关闭内核驱动自保护</li>
-        <li>确认后清除本地数据</li>
-        <li>查看作者、仓库与构建信息</li>
-      </ul>
-    </td>
-  </tr>
-</table>
-</div>
-
-目标地址与 UDP 端口会在文本消息、文件传送、设备操作、远程命令和反弹终端页面之间同步，局域网扫描页的“设为当前目标”也写这同一份地址。
+- **课堂助手**：广播窗口自动窗口化、黑屏窗口处理、假全屏（默认 `Ctrl+Alt+F`）与广播窗口右键菜单；读取/解密极域密码；本机学生端启停与 4705 端口管理。
+- **课堂防护**：按 8 个策略位允许或阻止教师监视、控制，阻止关闭窗口/结束进程，按需放行或静默拒绝教师程序；支持 32 位学生端启动时自动加载（可选内核驱动提供进程保护与内核强杀）。
+- **重放攻击**：文本消息（多行、超长分条）、远程命令（SYSTEM 执行，长度不受报文限制）、文件传送（传送文件或文件夹到目标桌面）、设备操作（重启、关机、注销、蓝屏）、局域网扫描（同网段 ARP 扫描并设为当前目标）。
+- **反弹终端**：本机监听、目标连回的交互式命令行会话。
+- **设备备注、运行日志、设置与调试**：IPv4 地址映射易读名称；日志按功能/等级/关键词筛选并导出或删除；主题材质、快捷键、驱动与高级配置；复刻上游调试控制台与应急操作。
+- **图形界面与命令行共用同一 EXE**：无参数启动打开 GUI，带参数在终端运行 CLI；目标地址与端口在相关页面间共享。
 
 ## 操作模式
 
-同一个 `NeoJiYuTrainer.exe` 同时包含 GUI 与 CLI，启动方式决定进入哪种模式：
-
 | 模式 | 启动方式 | 说明 |
 | --- | --- | --- |
-| GUI | 双击 EXE；源码 `python -m NeoJiYuTrainer` | 无参数启动，首次启动显示使用须知，确认后打开图形界面 |
-| CLI | `NeoJiYuTrainer.exe remote message -ip ...`；源码 `python -m NeoJiYuTrainer remote message -ip ...` | 带参数启动，在终端显示输出 |
+| GUI | 双击 EXE；源码 `python -m NeoJiYuTrainer` | 首次启动显示使用须知，确认后进入图形界面 |
+| CLI | `NeoJiYuTrainer-<显示版本>.exe <分组> <子命令> ...`；源码 `python -m NeoJiYuTrainer ...` | 在终端执行并按条目输出；分组为 `remote`、`classroom`、`names`、`logs`、`settings`、`debug` |
 
-命令行按图形界面的分组组织，一个页面一条子命令：`classroom`（课堂助手）、`remote`（重放攻击）、`names`（设备备注）、`logs`（运行日志）、`settings`（设置）、`debug`（调试），例如 `classroom student --start`、`remote message`、`classroom guard --status`、`debug fuljydrv`。`-ip` 也可以直接写设备备注名。旧的扁平写法已移除，请迁移到分组子命令。
-
-EXE 无需安装 Python；从源码运行 GUI 需按 `requirements.txt` 安装依赖，CLI 只依赖标准库。两者共用同一套报文实现，默认通信为 UDP，目标端口 `4705`。EXE 为窗口化程序，双击不会创建控制台窗口，带参数运行时把输出写回启动它的终端、不会另开窗口；由于它不占用控制台，提示符会立即返回——需要等命令执行完再继续时用 `start /wait NeoJiYuTrainer.exe ...`。PowerShell 中若 EXE 不在 `PATH`，需写成 `.\NeoJiYuTrainer.exe ...`；cmd 可直接运行。
+EXE 为窗口化程序：双击不创建控制台窗口；带参数运行时把输出写回启动它的终端而不另开窗口，提示符会立即返回，需要等待时使用 `start /wait`。PowerShell 需写 `.\` 前缀，cmd 可直接写文件名；详细参数与示例见 [CLI 使用说明](Docs/Usage/Cli.md) 与 [CLI 示例](Docs/Usage/CliExamples.md)。
 
 ## 下载
 
-目前只发布 nightly，正式版将在准备就绪后通过 `Release` 工作流手动发布：
+当前发布通道：
 
-| 通道 | 说明 | 下载 |
-| --- | --- | --- |
-| nightly | 发布版本形如 `0.1.0-nightly.YYYYMMDD`，EXE 文件名与界面显示版本为 `0.1.0-<7 位提交哈希>`，随 `main` 上影响产物的改动更新 | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
-| 正式版 | 版本号形如 `v0.1.0`，标记为 Latest；暂无发布 | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) |
+| 通道 | 触发 | 资产与版本 | 下载 |
+| --- | --- | --- | --- |
+| nightly | 推送到 `main` 且改动涉及构建路径时自动更新；纯文档不触发 | `NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe`；发布版本 `X.Y.Z-nightly.YYYYMMDD`，显示版本带 7 位提交哈希 | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
+| 正式版 | 在 Actions 页面手动运行 `Release`，当前暂无发布 | 固定名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Debug.exe`，另附带版本号副本；标签 `vX.Y.Z` | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) |
 
-- EXE：nightly 资产为 `NeoJiYuTrainer-<显示版本>.exe` 与 `NeoJiYuTrainer_Debug-<显示版本>.exe`，同一个文件支持 GUI 与 CLI，无需安装 Python；正式版发布后另提供固定名 `NeoJiYuTrainer.exe` / `NeoJiYuTrainer_Debug.exe`
-- CLI 不再单独发布脚本；需要从源码调试时使用 `python -m NeoJiYuTrainer ...`
-
-推送 `main` 且改动涉及 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt` 或工作流文件时，会自动构建并滚动更新 `nightly` 预发布版本；纯文档改动不触发构建。正式版需在 Actions 页面手动运行 `Release`，版本号规则见[版本规范](Docs/Dev/Versioning.md)。
+版本号与发布流程见[版本规范](Docs/Dev/Versioning.md)；工作流机制与触发路径见[工作流说明](Docs/Dev/Workflows.md)。
 
 ## 文档
 
-### 📖 使用文档
+### 使用文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [CLI 模式使用](Docs/Usage/Cli.md) | 命令行参数、目标地址格式、多行消息、使用示例与排查说明 |
-| [GUI 模式使用](Docs/Usage/Gui.md) | 源码启动、EXE 运行、界面操作与行为说明 |
+| [GUI 模式使用说明](Docs/Usage/Gui.md) | 首次启动、权限、页面操作、课堂助手、文件传送、反弹终端、扫描、托盘与退出 |
+| [GUI 设置与调试](Docs/Usage/GuiSettings.md) | 设置页六张卡片、内核驱动、软件高级配置、调试页、运行日志、运行数据与排障 |
+| [CLI 模式使用说明](Docs/Usage/Cli.md) | 运行环境、命令总表、参数参考、行为限制与问题排查 |
+| [CLI 示例](Docs/Usage/CliExamples.md) | 消息、命令、文件、设备、终端、扫描、学生端、防护、日志与设置示例 |
 
-### 🛠️ 开发文档
+### 开发文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [项目结构](Docs/Dev/Structure.md) | 目录布局与模块职责 |
-| [代码风格](Docs/Dev/Style.md) | ruff 格式化与 lint、Google Docstring 与中文注释规范 |
-| [EXE 构建](Docs/Dev/Build.md) | 环境准备、编译脚本、输出位置与验证步骤 |
-| [版本规范](Docs/Dev/Versioning.md) | 语义化版本号、nightly 与正式版通道、发布流程 |
-| [开发与提交规范](Docs/Dev/Contributing.md) | 开发环境、离线测试及中文提交规范 |
+| [开发与验证](Docs/Dev/Contributing.md) | 开发环境、验证范围与命令、截图、本机 IP 自测、运行日志 |
+| [项目结构](Docs/Dev/Structure.md) | 目录布局、模块职责、边界与新增功能步骤 |
+| [构建说明](Docs/Dev/Build.md) | 环境准备、源码运行、EXE 构建、输出与清理、体积控制、运行数据 |
+| [原生构建](Docs/Dev/Native.md) | 原生构建容器、四个原生项目构建、驱动签名与校验 |
+| [兼容性说明](Docs/Dev/Compatibility.md) | Windows 11 26H2 驱动策略、HVCI、Smart App Control、Administrator Protection、Qt 与内核特征码 |
+| [工作流说明](Docs/Dev/Workflows.md) | GitHub Actions 构建、nightly 与正式版发布机制 |
+| [版本规范](Docs/Dev/Versioning.md) | 版本号格式、递增规则、唯一来源、发布通道与发布步骤 |
+| [代码风格规范](Docs/Dev/Style.md) | 工具配置、命名、排版、Docstring、注释与 C/C++、Rust 约定 |
+| [界面规范](Docs/Dev/Interface.md) | 组件库资料与 WinUI 3 视觉常量（圆角、布局、颜色） |
+| [提交规范](Docs/Dev/Commits.md) | Conventional Commits 类型、项目作用域、格式、破坏性变更与本地 Git 配置 |
 
-## 开发环境
+## 开发快速开始
 
-开发和编译一共两套环境：
-
-- Python 3.14，界面使用 PySide6，EXE 构建使用 PyInstaller
-- Docker Desktop（Windows 容器模式），只用于编译四个原生项目（宿主、课堂防护、网络库与可选内核驱动）；不改原生源码（C/C++ 与 Rust）时不装也能开发和打包
+只需 Python 3.14 即可运行源码；构建 EXE 需要按 `requirements.txt` 安装依赖，编译原生项目另需 Docker Desktop（Windows 容器模式）。
 
 ```powershell
 py -3.14 -m venv .venv
@@ -163,46 +89,16 @@ python -m pip install -r requirements.txt
 python -m NeoJiYuTrainer
 ```
 
-`python -m NeoJiYuTrainer` 是无参数统一入口；源码运行 CLI 可用 `python -m NeoJiYuTrainer -h`。
-
-需要编译原生项目时，先构建一次编译器镜像，再启动容器：
-
-```powershell
-$env:DOCKER_BUILDKIT='0'
-docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Dockerfile.native .
-docker compose up -d
-```
-
-容器名固定为 `jiyu-native`，构建脚本按这个名字找它。镜像里没有 Python，Python 侧始终在宿主机跑；完整步骤、验证命令与改 Dockerfile 的注意事项见[EXE 构建](Docs/Dev/Build.md#原生构建容器)。
-
-原生项目一共四个，都只在这台容器里编译（C/C++ 与 Rust），产物进 `NeoJiYuTrainer/Resources/Native/`：`NeoJiYuTrainerHost/Build.ps1` 出无界面原生宿主 `NeoJiYuTrainerHostX64.dll`/`NeoJiYuTrainerHostX86.dll`（课堂窗口修复、假全屏与密码）和 32 位注入器 `NeoJiYuTrainerInject32.exe`，`NeoJiYuTrainerHooks/Build.ps1` 出课堂防护与广播窗口菜单 DLL `GuardX64.dll`/`GuardX86.dll`，`NeoJiYuTrainerNet/Build.ps1` 用 Rust 出 UDP 发送、ARP 扫描与临时服务用的 `NeoJiYuTrainerNetX64.dll`/`NeoJiYuTrainerNetX86.dll`，`NeoJiYuTrainerDriver/Build.ps1` 出可选的内核驱动。仓库里已经带了编译好的文件，只改 Python 与界面时不用跑它们。
-
-构建 EXE：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
-```
-
-没有第二台测试设备时，可用本机 IPv4 地址验证报文收发：
-
-```powershell
-.\.venv\Scripts\python.exe -B .\Scripts\TestLocalIp.py
-```
-
-脚本会自动选择本机局域网地址，在系统分配的空闲 UDP 端口上依次验证文本消息、远程命令、重启、关机、注销和连续发送，无需安装或运行学生端。`--target 127.0.0.1` 可改用回环地址，`--repeat` 可调整连续发送次数。
+完整环境、构建与验证命令见[构建说明](Docs/Dev/Build.md)与[开发与验证](Docs/Dev/Contributing.md)；修改前请阅读 [AGENTS.md](AGENTS.md)。
 
 ## 项目来源和第三方仓库
 
-### 项目来源
-
-- [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）<br>本项目的上游与主要功能参考：课堂助手的窗口识别与修复规则、假全屏尺寸、破解密码与 Knock1 解密算法；课堂防护的进程内 Hook 思路、远程命令确认流程、内核驱动自保护与强杀思路，以及 Mhook/disasm-lib 第三方源码。驱动按本项目接口重新实现为可选组件。原项目的自动更新没有引入；崩溃改成把未捕获异常写进本地日志并在下次启动提示（见 `NeoJiYuTrainer/Shared/Crash.py`），不外发任何报错信息。
-
-### 第三方仓库
-
-- [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)（GPL-3.0）<br>界面使用的 Fluent 风格窗口与控件库，提供侧边栏、卡片、对话框、主题切换等组件。
-- [Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)（由 ht0Ruial 大佬提供 UDP 攻击的原理代码）
-- [curl](https://github.com/curl/curl)（文件传送的下载脚本调用系统自带的 `curl.exe`）
-- [mhook](https://github.com/martona/mhook)（用于课堂防护 DLL，源码在 `NeoJiYuTrainerHooks/`）
+- [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）：上游与主要功能参考，包括课堂窗口识别修复、假全屏规则、Knock1 解密、课堂防护 Hook 思路、远程命令确认、内核驱动保护/强杀思路与 Mhook/disasm-lib 源码。本项目按自身接口重新实现为可选驱动，不引入自动更新与远程上报。
+- [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)（GPL-3.0）：界面使用的 Fluent 风格组件库，提供侧边栏、卡片、对话框与主题切换等。若用于商业分发，请核对上游授权条款。
+- [Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)：UDP 报文结构参考。
+- [curl](https://github.com/curl/curl)：文件传送在目标端调用系统自带 `curl.exe`。
+- [mhook](https://github.com/martona/mhook)：课堂防护 DLL 使用的第三方 Hook 库，源码位于 `NeoJiYuTrainerHooks/`。
+- [QFluentWidgets 文档](https://qfluentwidgets.com/)：组件库文档；界面与实现以安装的 PySide6 分支为准。
 
 当前仓库的具体行为以本项目代码和文档为准。
 
@@ -214,6 +110,21 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
 
 ## 许可证
 
-本项目使用 [GNU General Public License v3.0](LICENSE)（GPL-3.0-or-later）发布，允许使用、修改与再分发，衍生作品需以同一许可证开源。
+| 模块 | 协议 | 说明 |
+| --- | --- | --- |
+| `NeoJiYuTrainerUI` | [GPL-3.0-or-later](LICENSE) | PySide6 图形界面、GUI 启动入口及界面测试 |
+| `NeoJiYuTrainer` | [MIT](NeoJiYuTrainer/LICENSE) | Python 核心包、命令行与公共资源 |
+| `NeoJiYuTrainerHost` | [MIT](NeoJiYuTrainerHost/LICENSE) | 无界面原生宿主 |
+| `NeoJiYuTrainerHooks` | [MIT](NeoJiYuTrainerHooks/LICENSE) | 原生课堂防护与广播窗口菜单 |
+| `NeoJiYuTrainerNet` | [MIT](NeoJiYuTrainerNet/LICENSE) | 原生网络库 |
+| `NeoJiYuTrainerDriver` | [MIT](NeoJiYuTrainerDriver/LICENSE) | 可选内核驱动 |
+| `Pack` | [MIT](Pack/LICENSE) | 打包、构建与驱动签名脚本 |
+| `Scripts` | [MIT](Scripts/LICENSE) | 启动与人工冒烟脚本 |
+
+`Tests/Gui/` 随界面模块使用 GPL-3.0-or-later，其余测试文件随对应模块使用 MIT；文档、工作流与根目录配置默认沿用根目录 [GPL-3.0-or-later](LICENSE)。`NeoJiYuTrainerUI` 与核心包、原生组件一起打包进图形界面 EXE 时，整个 EXE 成品按 GPL-3.0-or-later 分发；单独使用、修改或再分发 `NeoJiYuTrainer`、原生项目、`Pack`、`Scripts` 等 MIT 模块时，按各自目录中的 MIT 许可证授权。源文件头的 SPDX 标识用于进一步明确文件所属许可。
+
+向本仓库提交 Pull Request 即视为同意按对应模块的许可证授权你的贡献。
+
+界面依赖的第三方组件（[PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6) 按 GPL-3.0、[PySide6](https://pypi.org/project/PySide6/) 按 LGPL-3.0/GPL/商业许可、[PySideSix-Frameless-Window](https://pypi.org/project/PySideSix-Frameless-Window/) 按 LGPLv3）与上游代码（[JiYuTrainer](https://github.com/imengyu/JiYuTrainer) 按 MIT、Mhook 按 MIT、DisasmLib 按上游 JiYuTrainer 的 MIT 声明分发）仍归各自权利人所有，并按其原始许可证分发，不因本仓库的分模块许可而改变；完整来源清单见[项目来源和第三方仓库](#项目来源和第三方仓库)。
 
 Copyright (C) 2026 JasonFang0109c

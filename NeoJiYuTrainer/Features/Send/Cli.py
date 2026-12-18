@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """远程发送的公共参数、组合发送与终端结果输出。"""
 
 from math import isfinite
@@ -87,7 +88,7 @@ def print_delivery(outcome):
             print(
                 "[成功] %s：%s（%d 个报文）" % (item.host, item.state.text, item.sent)
             )
-            log.info(
+            log.debug(
                 "目标送达未发现异常",
                 "发送",
                 "%s：%s（%d 个报文）" % (item.host, item.state.text, item.sent),
@@ -166,6 +167,12 @@ def run_send(arguments):
             ):
                 print("目标已取回蓝屏脚本")
             else:
+                log.warning(
+                    "等待目标取回蓝屏脚本超时",
+                    "发送",
+                    "目标数：%d；等待：%d 秒；请确认目标能访问本机临时端口"
+                    % (len(target_hosts), wait_seconds),
+                )
                 print("等待目标取回蓝屏脚本超时，请确认目标能访问本机的临时端口")
         if getattr(arguments, "c", ""):
             # 命令同样挂在临时服务上，退出前等目标取回脚本。
@@ -175,6 +182,12 @@ def run_send(arguments):
             ):
                 print("目标已取回计划任务脚本，执行输出在公共目录的 out.txt")
             else:
+                log.warning(
+                    "等待目标取回计划任务脚本超时",
+                    "发送",
+                    "目标数：%d；等待：%d 秒；请确认目标能访问本机临时端口"
+                    % (len(target_hosts), wait_seconds),
+                )
                 print("等待目标取回计划任务脚本超时，请确认目标能访问本机的临时端口")
     else:
         raise ValueError(

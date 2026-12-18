@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """模块边界与无界面导入约定的回归测试。"""
 
 import ast
@@ -11,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / "NeoJiYuTrainer"
 UI = ROOT / "NeoJiYuTrainerUI"
 
-QT_PREFIXES = ("PySide6", "qfluentwidgets", "NeoJiYuTrainerUI")
+QT_PREFIXES = ("PySide6", "qfluentwidgets", "qframelesswindow")
 
 
 def imported_names(path):
@@ -39,8 +40,7 @@ class ModuleLayoutTests(unittest.TestCase):
             "NeoJiYuTrainer.Features",
             "NeoJiYuTrainer.Start",
             "NeoJiYuTrainerUI",
-            "PySide6",
-            "qfluentwidgets",
+            *QT_PREFIXES,
         )
         for layer in ("Packets", "System", "Shared"):
             layer_root = CORE / layer
@@ -52,19 +52,37 @@ class ModuleLayoutTests(unittest.TestCase):
                         any(matches(name, prefixes) for name in imports), imports
                     )
 
-    def test_core_keeps_qt_out_of_everything_but_start(self):
-        # 只有 NeoJiYuTrainer/Start/ 这层装配入口能拉起 Qt 与界面项目,
-        # 业务、报文、系统适配与公共基础都必须能在没有 Qt 的环境里导入。
+    def test_core_has_no_qt_imports(self):
+        # 核心包整体按 MIT 许可独立发布，业务、报文、系统适配、公共基础与入口
+        # 都不能导入 Qt，在没有 PySide6 的环境里也能导入与运行命令行。
         offenders = {}
         for path in CORE.rglob("*.py"):
-            if path.relative_to(CORE).parts[0] == "Start":
-                continue
             imports = [
                 name for name in imported_names(path) if matches(name, QT_PREFIXES)
             ]
             if imports:
                 offenders[path.relative_to(ROOT).as_posix()] = imports
         self.assertEqual(offenders, {})
+
+    def test_core_only_reaches_ui_through_gui_launcher(self):
+        # 无参数启动时由 Start/Service.py 延迟导入 GPL 界面入口，其余核心模块
+        # 不得反向依赖界面项目，保证核心包可独立按 MIT 许可复用。
+        offenders = {}
+        for path in CORE.rglob("*.py"):
+            imports = [
+                name
+                for name in imported_names(path)
+                if matches(name, ("NeoJiYuTrainerUI",))
+            ]
+            if (
+                imports
+                and path.relative_to(ROOT).as_posix()
+                != "NeoJiYuTrainer/Start/Service.py"
+            ):
+                offenders[path.relative_to(ROOT).as_posix()] = imports
+        self.assertEqual(offenders, {})
+        service_imports = imported_names(CORE / "Start" / "Service.py")
+        self.assertIn("NeoJiYuTrainerUI.Gui.Application", service_imports)
 
     def test_runtime_imports_have_no_legacy_aggregation_layer(self):
         prefixes = (
@@ -90,7 +108,7 @@ class ModuleLayoutTests(unittest.TestCase):
             f"modules=json.loads({json.dumps(modules)!r}); "
             "[importlib.import_module(name) for name in modules]; "
             "bad=[name for name in sys.modules if "
-            "name.split('.')[0] in {'PySide6','qfluentwidgets'} "
+            "name.split('.')[0] in {'PySide6','qfluentwidgets','qframelesswindow'} "
             "or name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')]; "
             "assert not bad, bad"
         )

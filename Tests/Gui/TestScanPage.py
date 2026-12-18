@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """局域网扫描页的界面测试：范围输入、结果表格与目标回填。"""
 
 import os

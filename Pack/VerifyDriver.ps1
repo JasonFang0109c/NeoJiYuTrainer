@@ -1,4 +1,5 @@
 ﻿#requires -Version 5.1
+# SPDX-License-Identifier: MIT
 <#
 .SYNOPSIS
     打包前校验随包内核驱动。

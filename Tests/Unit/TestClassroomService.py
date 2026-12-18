@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """课堂助手业务层的离线回归测试：设置、进程选择与动作编排。"""
 
 import pathlib
@@ -173,26 +174,110 @@ class ClassroomServiceTests(OfflineCase):
         self.assertEqual(classroom.student_pid([]), 0)
         self.assertFalse(classroom._invalid_targets)
 
-    def test_start_guard_records_creation_time_for_rejected_target(self):
-        class RejectingSession:
+    def test_start_guard_requests_host_inject_and_attaches(self):
+        class FakeSession:
             def __init__(self, pid, dll_path, inject_mode=None):
                 self.pid = pid
+                self.dll_path = dll_path
+                self.inject_mode = inject_mode
+                self.inject_path = ""
+                self.attached = False
+                self.status_calls = 0
 
-            def start(self, flags, extend=0, main_exe=None, ini_path=None):
-                raise classroom.guard.InvalidGuardTarget("不是学生端")
+            def attach(self):
+                self.attached = True
+                return self
+
+            def status(self):
+                self.status_calls += 1
+                return {"hooked": 7, "failed": 0, "source_label": "INI"}
+
+        created = []
+
+        def factory(pid, dll_path, inject_mode=None):
+            session = FakeSession(pid, dll_path, inject_mode)
+            created.append(session)
+            return session
 
         with (
             patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=True),
+            patch.object(classroom.Native, "inject", return_value=True) as inject,
+            patch.object(classroom.Native, "locate", return_value=17600),
             patch.object(classroom, "_guard_dll", return_value="GuardX64.dll"),
-            patch.object(classroom.guard, "GuardSession", side_effect=RejectingSession),
-            patch.object(classroom.guard, "supported", return_value=True),
+            patch.object(classroom, "guard_status", return_value={"status": None}),
+            patch.object(classroom.guard, "GuardSession", side_effect=factory),
+        ):
+            result = classroom.start_guard(0xFF, self.data_dir)
+        inject.assert_called_once_with()
+        self.assertEqual(result["pid"], 17600)
+        self.assertEqual(result["flags"], 15)
+        self.assertEqual(result["inject_path"], "Host")
+        self.assertEqual(len(created), 1)
+        self.assertTrue(created[0].attached)
+        self.assertEqual(result["session"], created[0])
+
+    def test_start_guard_starts_host_when_none_running(self):
+        class FakeSession:
+            def __init__(self, pid, dll_path):
+                self.pid = pid
+                self.inject_mode = "Auto"
+
+            def attach(self):
+                return self
+
+            def status(self):
+                return {"hooked": 1, "failed": 0, "source_label": "INI"}
+
+        with (
+            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=False),
+            patch.object(classroom.Native, "watch", return_value=True) as watch,
+            patch.object(classroom.Native, "inject", return_value=True),
+            patch.object(classroom.Native, "locate", return_value=17600),
+            patch.object(classroom, "write_host_ini", return_value=True),
+            patch.object(classroom, "_guard_dll", return_value="GuardX64.dll"),
             patch.object(
-                classroom.process, "process_creation_time", return_value=98765
+                classroom.guard,
+                "GuardSession",
+                side_effect=lambda p, d: FakeSession(p, d),
             ),
-            self.assertRaisesRegex(RuntimeError, "已拉黑"),
+            patch.object(classroom, "guard_extend", return_value=0),
+        ):
+            result = classroom.start_guard(1, self.data_dir)
+        watch.assert_called_once()
+        self.assertEqual(result["flags"], 1)
+
+    def test_start_guard_reports_host_injection_failure(self):
+        with (
+            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=True),
+            patch.object(classroom.Native, "inject", return_value=False),
+            self.assertRaisesRegex(RuntimeError, "宿主未能注入"),
         ):
             classroom.start_guard(1, self.data_dir)
-        self.assertEqual(classroom._invalid_targets, {17600: 98765})
+
+    def test_start_guard_requires_student(self):
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom, "student_pid", return_value=0),
+            self.assertRaisesRegex(RuntimeError, "学生端未运行"),
+        ):
+            classroom.start_guard(1, self.data_dir)
+
+    def test_stop_guard_calls_session_stop(self):
+        class FakeSession:
+            stopped = False
+
+            def stop(self):
+                self.stopped = True
+
+        session = FakeSession()
+        classroom.stop_guard(session)
+        self.assertTrue(session.stopped)
 
     def test_fake_full_returns_the_host_toggle_state(self):
         with (
@@ -235,55 +320,6 @@ class ClassroomServiceTests(OfflineCase):
             result = classroom.uninstall_net_filter()
         self.assertFalse(result["ok"])
         self.assertTrue(result["message"])
-
-    def test_start_guard_requires_student(self):
-        with (
-            patch.object(classroom, "student_pid", return_value=0),
-            self.assertRaisesRegex(RuntimeError, "学生端未运行"),
-        ):
-            classroom.start_guard(1, self.data_dir)
-
-    def test_start_and_stop_guard_use_session(self):
-        class FakeSession:
-            def __init__(self, pid, dll_path, inject_mode=None):
-                self.pid = pid
-                self.dll_path = dll_path
-                self.inject_mode = inject_mode
-                self.inject_path = ""
-                self.flags = None
-                self.stopped = False
-
-            def status(self):
-                return None
-
-            def start(self, flags, extend=0, main_exe=None, ini_path=None):
-                self.flags = flags
-                self.extend = extend
-                self.main_exe = main_exe
-                self.ini_path = ini_path
-
-            def stop(self):
-                self.stopped = True
-
-        created = []
-
-        def factory(pid, dll_path, inject_mode=None):
-            session = FakeSession(pid, dll_path, inject_mode)
-            created.append(session)
-            return session
-
-        with (
-            patch.object(classroom, "student_pid", return_value=17600),
-            patch.object(classroom, "_guard_dll", return_value="GuardX64.dll"),
-            patch.object(classroom.guard, "GuardSession", side_effect=factory),
-            patch.object(classroom.guard, "supported", return_value=True),
-        ):
-            result = classroom.start_guard(0xFF, self.data_dir)
-            self.assertEqual(result["flags"], 15)
-            self.assertEqual(created[0].flags, 15)
-            self.assertEqual(created[0].inject_mode, settings_data.DEFAULT_INJECT_MODE)
-            classroom.stop_guard(result["session"])
-            self.assertTrue(created[0].stopped)
 
     def test_force_stop_guard_reports_counts(self):
         class FakeSession:

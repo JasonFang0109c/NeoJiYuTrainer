@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """启动遮罩：主窗口首次显示时用项目图标盖住界面，等首帧绘制完再移开。"""
 
 from PySide6.QtCore import QSize, QTimer

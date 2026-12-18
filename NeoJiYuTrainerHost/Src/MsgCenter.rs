@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: MIT
+//! 注入端与宿主之间的消息认证、隐藏窗口消息和窗口快照名单。
+
+use crate::string_hlp::to_wide_nul;
+use parking_lot::Mutex;
+use std::ffi::c_void;
+use std::sync::OnceLock;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows_sys::Win32::System::Memory::{
+    FILE_MAP_READ, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_NORMAL,
+    SendMessageTimeoutW, WM_COPYDATA,
+};
+
+const K_GUARD_COPYDATA_MAGIC: usize = 0x4A475544;
+const K_GUARD_AUTH_MAGIC: u32 = 0x3141554A;
+const K_GUARD_AUTH_VERSION: u32 = 1;
+const GUARD_STATUS_CLASS: &str = "JiyuGuardStatusWindow";
+const GUARD_STATUS_TITLE: &str = "NeoJiYuTrainer Guard Window";
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GuardAuthData {
+    magic: u32,
+    version: u32,
+    token: [u8; 32],
+}
+
+struct AuthChannel {
+    mapping: HANDLE,
+    data: *mut GuardAuthData,
+    pid: u32,
+}
+
+// SAFETY: 认证通道只在锁内读写；映射视图地址在进程地址空间内保持有效。
+unsafe impl Send for AuthChannel {}
+
+impl AuthChannel {
+    const fn empty() -> Self {
+        Self {
+            mapping: std::ptr::null_mut(),
+            data: std::ptr::null_mut(),
+            pid: 0,
+        }
+    }
+
+    fn close(&mut self) {
+        if !self.data.is_null() {
+            // SAFETY: 视图由 MapViewOfFile 创建且尚未解除映射。
+            unsafe {
+                UnmapViewOfFile(view_address(self.data as *mut c_void));
+            }
+            self.data = std::ptr::null_mut();
+        }
+        if !self.mapping.is_null() {
+            // SAFETY: mapping 由 OpenFileMappingW/CreateFileMappingW 返回。
+            unsafe {
+                CloseHandle(self.mapping);
+            }
+            self.mapping = std::ptr::null_mut();
+        }
+        self.pid = 0;
+    }
+}
+
+impl Drop for AuthChannel {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn view_address(
+    ptr: *mut c_void,
+) -> windows_sys::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS {
+    windows_sys::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS { Value: ptr }
+}
+
+fn auth_channel() -> &'static Mutex<AuthChannel> {
+    static AUTH: OnceLock<Mutex<AuthChannel>> = OnceLock::new();
+    AUTH.get_or_init(|| Mutex::new(AuthChannel::empty()))
+}
+
+fn hex_digit(value: u16) -> Option<u8> {
+    match value {
+        0x30..=0x39 => Some((value - 0x30) as u8),
+        0x61..=0x66 => Some((value - 0x61 + 10) as u8),
+        0x41..=0x46 => Some((value - 0x41 + 10) as u8),
+        _ => None,
+    }
+}
+
+fn build_auth_payload(token: &[u8; 32], text: &[u16]) -> Vec<u16> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut payload = Vec::with_capacity(65 + text.len() + 1);
+    for &byte in token {
+        payload.push(HEX[(byte >> 4) as usize] as u16);
+        payload.push(HEX[(byte & 0x0F) as usize] as u16);
+    }
+    payload.push(b':' as u16);
+    payload.extend_from_slice(text);
+    payload.push(0);
+    payload
+}
+
+fn parse_auth_payload(raw: &[u16], token: &[u8; 32], payload: &mut Vec<u16>) -> bool {
+    if raw.len() < 65 || raw[64] != b':' as u16 {
+        return false;
+    }
+    let mut diff = 0u8;
+    for index in 0..32 {
+        let Some(high) = hex_digit(raw[index * 2]) else {
+            return false;
+        };
+        let Some(low) = hex_digit(raw[index * 2 + 1]) else {
+            return false;
+        };
+        diff |= ((high << 4) | low) ^ token[index];
+    }
+    if diff != 0 {
+        return false;
+    }
+    *payload = raw[65..].to_vec();
+    true
+}
+
+/// 打开目标进程由 Guard 创建的消息认证令牌共享内存并缓存。
+pub fn ensure_guard_auth_channel(pid: u32) -> bool {
+    if pid <= 4 {
+        return false;
+    }
+    let mut auth = auth_channel().lock();
+    if !auth.data.is_null() && auth.pid == pid {
+        // SAFETY: data 是仍有效的只读映射视图。
+        let data = unsafe { &*auth.data };
+        if data.magic == K_GUARD_AUTH_MAGIC && data.version == K_GUARD_AUTH_VERSION {
+            return true;
+        }
+    }
+    auth.close();
+    let name = to_wide_nul(&format!("Local\\JiyuGuardAuth_{pid}"));
+    // SAFETY: name 为有效 NUL 结尾字符串。
+    let mapping = unsafe { OpenFileMappingW(FILE_MAP_READ, 0, name.as_ptr()) };
+    if mapping.is_null() {
+        return false;
+    }
+    // SAFETY: mapping 有效，请求只读视图。
+    let view = unsafe {
+        MapViewOfFile(
+            mapping,
+            FILE_MAP_READ,
+            0,
+            0,
+            std::mem::size_of::<GuardAuthData>(),
+        )
+    };
+    let data = view.Value as *mut GuardAuthData;
+    if data.is_null() {
+        // SAFETY: mapping 有效。
+        unsafe {
+            CloseHandle(mapping);
+        }
+        return false;
+    }
+    // SAFETY: 视图大小足以容纳 GuardAuthData，且由 Guard 写入。
+    let valid = unsafe {
+        (*data).magic == K_GUARD_AUTH_MAGIC && (*data).version == K_GUARD_AUTH_VERSION
+    };
+    if !valid {
+        // SAFETY: 视图由 MapViewOfFile 创建。
+        unsafe {
+            UnmapViewOfFile(view);
+            CloseHandle(mapping);
+        }
+        return false;
+    }
+    auth.mapping = mapping;
+    auth.data = data;
+    auth.pid = pid;
+    true
+}
+
+/// 校验带令牌前缀的消息，成功时把冒号后的载荷写入 `payload`。
+pub fn validate_guard_auth_message(
+    pid: u32,
+    text: &[u16],
+    payload: &mut Vec<u16>,
+) -> bool {
+    if !ensure_guard_auth_channel(pid) {
+        return false;
+    }
+    let mut token = [0u8; 32];
+    {
+        let auth = auth_channel().lock();
+        if auth.data.is_null() || auth.pid != pid {
+            return false;
+        }
+        // SAFETY: auth.data 是有效映射视图，长度固定为 32 字节。
+        let data = unsafe { &*auth.data };
+        token.copy_from_slice(&data.token);
+    }
+    parse_auth_payload(text, &token, payload)
+}
+
+/// 向注入端状态窗口发送带认证令牌的 `WM_COPYDATA`。
+pub fn send_to_virus(text: &[u16], form: HWND) -> bool {
+    let receive_window = {
+        let class = to_wide_nul(GUARD_STATUS_CLASS);
+        let title = to_wide_nul(GUARD_STATUS_TITLE);
+        // SAFETY: 类名与标题均为有效 NUL 结尾字符串。
+        unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) }
+    };
+    if receive_window.is_null() {
+        return false;
+    }
+    let mut guard_pid = 0u32;
+    // SAFETY: receive_window 是刚找到的有效窗口句柄。
+    if unsafe { GetWindowThreadProcessId(receive_window, &mut guard_pid) } == 0
+        || guard_pid == 0
+        || !ensure_guard_auth_channel(guard_pid)
+    {
+        return false;
+    }
+    let token = {
+        let auth = auth_channel().lock();
+        if auth.data.is_null() || auth.pid != guard_pid {
+            return false;
+        }
+        // SAFETY: auth.data 是有效映射视图。
+        unsafe { (*auth.data).token }
+    };
+    let payload = build_auth_payload(&token, text);
+    let mut copy_data = COPYDATASTRUCT {
+        dwData: K_GUARD_COPYDATA_MAGIC,
+        cbData: (payload.len() * std::mem::size_of::<u16>()) as u32,
+        lpData: payload.as_ptr() as *mut c_void,
+    };
+    let mut result: usize = 0;
+    // SAFETY: copy_data 与 payload 在 SendMessageTimeoutW 期间保持有效。
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            receive_window,
+            WM_COPYDATA,
+            form as WPARAM,
+            &mut copy_data as *mut COPYDATASTRUCT as LPARAM,
+            SMTO_ABORTIFHUNG | SMTO_NORMAL,
+            500,
+            &mut result,
+        )
+    };
+    sent != 0 && result != 0
+}
+
+static ILLEGAL_WINDOWS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// 把窗口加入下一次 `RunCk` 后要同步给注入端的名单。
+pub fn append_illegal_window(window: HWND) {
+    let mut windows = ILLEGAL_WINDOWS.lock();
+    if !windows.contains(&(window as usize)) {
+        windows.push(window as usize);
+    }
+}
+
+/// 把名单中的窗口逐个以 `hw:<十六进制>` 发给注入端并清空名单。
+pub fn send_hwnd_list(from_window: HWND) {
+    let windows: Vec<usize> = {
+        let mut guard = ILLEGAL_WINDOWS.lock();
+        std::mem::take(&mut *guard)
+    };
+    for raw in windows {
+        let window = raw as HWND;
+        let value = crate::string_hlp::format_pointer(window);
+        let message = crate::string_hlp::to_wide(&format!("hw:{value}"));
+        // send_to_virus 需要非 NUL 结尾的文本，payload 会自行补 NUL。
+        send_to_virus(&message, from_window);
+    }
+}
+
+/// 关闭认证共享内存映射并清空非法窗口名单。
+pub fn cleanup() {
+    auth_channel().lock().close();
+    ILLEGAL_WINDOWS.lock().clear();
+}

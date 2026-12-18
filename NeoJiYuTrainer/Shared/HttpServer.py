@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """临时 HTTP 服务的共用生命周期。
 
 蓝屏、提权、反弹终端与文件传送都需要一个只在本机运行几秒到几分钟的 HTTP
@@ -8,6 +9,8 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread, Timer
 from time import monotonic, sleep
+
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 
 __all__ = [
     "HostedHttpServer",
@@ -117,6 +120,11 @@ class HostedHttpServer:
         # BaseHTTPRequestHandler 通过 self.server.owner 找到真正的服务对象。
         self._httpd.owner = self
         self._httpd.daemon_threads = True
+        runtime.debug(
+            "网络",
+            "临时 HTTP 服务已绑定",
+            "地址：%s；端口：%d" % (bind_host, self.port),
+        )
 
     @property
     def port(self):
@@ -149,6 +157,9 @@ class HostedHttpServer:
         )
         self._thread.start()
         self._started = True
+        runtime.debug(
+            "网络", "临时 HTTP 服务已启动", "端口：%d；TTL：%s" % (self.port, self._ttl)
+        )
         if self._ttl is not None:
             timer = Timer(self._ttl, self.close)
             # 定时器也是线程，非守护的话界面退出会一直等它。
@@ -177,7 +188,12 @@ class HostedHttpServer:
         self._httpd.server_close()
         if self._thread is not None:
             self._thread.join(1)
+            if self._thread.is_alive():
+                runtime.warning(
+                    "网络", "临时 HTTP 服务线程未能及时退出", "端口：%d" % self.port
+                )
             self._thread = None
+        runtime.debug("网络", "临时 HTTP 服务已关闭", "端口：%d" % self.port)
 
 
 class ScriptHttpServer(HostedHttpServer):
@@ -213,8 +229,14 @@ class ScriptHttpServer(HostedHttpServer):
             from NeoJiYuTrainer.System.Net import Native as native
 
             self._native = native.script_server_start("0.0.0.0", self.body, path)
-        except OSError, AttributeError:
+        except (OSError, AttributeError) as error:
+            runtime.debug(
+                "网络", "原生脚本 HTTP 服务不可用，回退 Python 实现", str(error)
+            )
             self._native = None
+        else:
+            if self._native is None:
+                runtime.debug("网络", "原生脚本 HTTP 服务返回空句柄，回退 Python 实现")
         if self._native is not None:
             self._port = self._native.port
             return

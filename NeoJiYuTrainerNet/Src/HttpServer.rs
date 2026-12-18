@@ -1,16 +1,19 @@
+// SPDX-License-Identifier: MIT
 //! 临时脚本与文件 HTTP 服务。
 
+use parking_lot::Mutex;
 use std::ffi::{c_char, c_int, c_void};
 use std::fs::File;
 use std::io::Read;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use crate::JiyuFileServerStatus;
+use crate::logger;
 use crate::net_utils::{
     INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SockAddrIn, WsaSession, accept_client,
     clone_arc, close_socket, copy_c_string_bytes, copy_wide_string,
@@ -51,52 +54,24 @@ fn read_request(client: usize, buffer: &mut [u8; READ_BUFFER_SIZE]) {
     }
 }
 
-fn is_whitespace(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
-fn skip_whitespace(buffer: &[u8], end: usize, mut index: usize) -> usize {
-    while index < end && is_whitespace(buffer[index]) {
-        index += 1;
-    }
-    index
-}
-
-fn read_token(
-    buffer: &[u8],
-    end: usize,
-    start: usize,
-    width: usize,
-) -> Option<(&[u8], usize)> {
-    if start >= end {
-        return None;
-    }
-    let mut index = start;
-    let mut count = 0usize;
-    while index < end && count < width && !is_whitespace(buffer[index]) {
-        index += 1;
-        count += 1;
-    }
-    Some((&buffer[start..index], index))
-}
-
-/// 模拟上游 `sscanf("%7s %1023s", method, path)` 提取方法与请求路径。
-fn parse_request(buffer: &[u8; READ_BUFFER_SIZE]) -> Option<(&[u8], &[u8])> {
+/// 用 httparse 解析请求行与头部，取出方法与完整请求目标（含查询串）。
+fn parse_request(buffer: &[u8; READ_BUFFER_SIZE]) -> Option<(String, String)> {
     let end = buffer
         .iter()
         .position(|&byte| byte == 0)
         .unwrap_or(buffer.len());
-    let start = skip_whitespace(buffer, end, 0);
-    if start >= end {
-        return None;
+    let mut headers = [httparse::EMPTY_HEADER; 16];
+    let mut request = httparse::Request::new(&mut headers);
+    match request.parse(&buffer[..end]) {
+        Ok(httparse::Status::Complete(_)) => {}
+        _ => return None,
     }
-    let (method, next) = read_token(buffer, end, start, 7)?;
-    let next = skip_whitespace(buffer, end, next);
-    let (path, _) = read_token(buffer, end, next, 1023)?;
+    let method = request.method?;
+    let path = request.path?;
     if method.is_empty() || path.is_empty() {
         return None;
     }
-    Some((method, path))
+    Some((method.to_owned(), path.to_owned()))
 }
 
 /// 返回 (类型, 文件编号)：1 脚本，2 文件，0 不匹配。
@@ -166,10 +141,7 @@ struct ScriptServer {
 }
 
 fn prune_workers(server: &ScriptServer) {
-    let mut guard = server
-        .workers
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let mut guard = server.workers.lock();
     let mut active = Vec::with_capacity(guard.len());
     for handle in guard.drain(..) {
         if handle.is_finished() {
@@ -182,11 +154,7 @@ fn prune_workers(server: &ScriptServer) {
 }
 
 fn serve_script(server: &ScriptServer, client: usize) -> bool {
-    let body = server
-        .body
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .clone();
+    let body = server.body.lock().clone();
     let header = format!(
         "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\
 Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -205,15 +173,13 @@ fn script_client_thread(server: Arc<ScriptServer>, client: usize, client_ip: Str
     let mut request = [0u8; READ_BUFFER_SIZE];
     read_request(client, &mut request);
     let parsed = parse_request(&request);
-    let is_get = parsed.is_some_and(|(method, _)| method == b"GET");
-    let path_ok =
-        parsed.is_some_and(|(_, path)| script_path_matches(&server.path, path));
+    let is_get = parsed.as_ref().is_some_and(|(method, _)| method == "GET");
+    let path_ok = parsed
+        .as_ref()
+        .is_some_and(|(_, path)| script_path_matches(&server.path, path.as_bytes()));
     if is_get && path_ok {
         if serve_script(&server, client) {
-            let mut clients = server
-                .clients
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut clients = server.clients.lock();
             if !clients.iter().any(|known| known == &client_ip) {
                 clients.push(client_ip);
                 server.served_count.fetch_add(1, Ordering::SeqCst);
@@ -224,10 +190,7 @@ fn script_client_thread(server: Arc<ScriptServer>, client: usize, client_ip: Str
     }
     shutdown_socket(client);
     close_socket(client);
-    let mut sockets = server
-        .sockets
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let mut sockets = server.sockets.lock();
     if let Some(position) = sockets.iter().position(|&socket| socket == client) {
         sockets.remove(position);
     }
@@ -251,30 +214,19 @@ fn script_serve_thread(server: Arc<ScriptServer>) {
             .rsplit_once(':')
             .map(|(ip, _)| ip.to_string())
             .unwrap_or_default();
-        server
-            .sockets
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .push(client);
+        server.sockets.lock().push(client);
         let worker_server = Arc::clone(&server);
         match thread::Builder::new()
             .name("neojy-script-client".into())
             .spawn(move || script_client_thread(worker_server, client, client_ip))
         {
             Ok(handle) => {
-                server
-                    .workers
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .push(handle);
+                server.workers.lock().push(handle);
             }
             Err(_) => {
                 shutdown_socket(client);
                 close_socket(client);
-                let mut sockets = server
-                    .sockets
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
+                let mut sockets = server.sockets.lock();
                 if let Some(position) =
                     sockets.iter().position(|&socket| socket == client)
                 {
@@ -339,10 +291,7 @@ pub unsafe fn script_server_start_ex(
         .spawn(move || script_serve_thread(thread_server))
     {
         Ok(handle) => {
-            *server
-                .serve_thread
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()) = Some(handle);
+            *server.serve_thread.lock() = Some(handle);
         }
         Err(_) => {
             close_socket(listener);
@@ -414,10 +363,7 @@ pub unsafe fn script_server_set_body(
     } else {
         Vec::new()
     };
-    *server
-        .body
-        .lock()
-        .unwrap_or_else(|error| error.into_inner()) = bytes;
+    *server.body.lock() = bytes;
     1
 }
 
@@ -429,18 +375,11 @@ pub unsafe fn script_server_stop(handle: *mut c_void) {
     let server = unsafe { Arc::from_raw(handle as *const ScriptServer) };
     server.stop.store(true, Ordering::SeqCst);
     shutdown_socket(server.listener);
-    let serve_handle = server
-        .serve_thread
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .take();
+    let serve_handle = server.serve_thread.lock().take();
     let serve_joined = join_timeout(serve_handle, 5000);
     close_socket(server.listener);
     let workers = {
-        let mut guard = server
-            .workers
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut guard = server.workers.lock();
         std::mem::take(&mut *guard)
     };
     for handle in workers {
@@ -497,7 +436,14 @@ Content-Disposition: attachment\r\nConnection: close\r\n\r\n"
     let mut sent_total = 0i64;
     while !server.stop.load(Ordering::SeqCst) && sent_total < size {
         let want = (size - sent_total).min(buffer.len() as i64) as usize;
-        let read = source.read(&mut buffer[..want]).unwrap_or(0);
+        let read = match source.read(&mut buffer[..want]) {
+            Ok(value) => value,
+            Err(error) => {
+                logger::warn(format!("文件读取失败：index={index} error={error}"));
+                server.error_code.store(3, Ordering::SeqCst);
+                return;
+            }
+        };
         if read == 0 {
             break;
         }
@@ -539,8 +485,8 @@ fn file_serve_thread(server: Arc<FileServer>) {
         read_request(client, &mut request);
         let parsed = parse_request(&request);
         let matched = match parsed {
-            Some((method, path)) if method == b"GET" => {
-                let (kind, index) = match_request(path, &server.token);
+            Some((method, path)) if method == "GET" => {
+                let (kind, index) = match_request(path.as_bytes(), &server.token);
                 (kind, index)
             }
             _ => (0, 0),
@@ -553,11 +499,7 @@ fn file_serve_thread(server: Arc<FileServer>) {
                     Ordering::SeqCst,
                     Ordering::SeqCst,
                 );
-                let script = server
-                    .script
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .clone();
+                let script = server.script.lock().clone();
                 let header = format!(
                     "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\
 Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -674,10 +616,7 @@ pub unsafe fn file_server_set_script(
     } else {
         Vec::new()
     };
-    *server
-        .script
-        .lock()
-        .unwrap_or_else(|error| error.into_inner()) = bytes;
+    *server.script.lock() = bytes;
     1
 }
 
@@ -697,10 +636,7 @@ pub unsafe fn file_server_start(handle: *mut c_void) -> c_int {
     {
         Ok(thread) => {
             server.started.store(true, Ordering::SeqCst);
-            *server
-                .thread
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()) = Some(thread);
+            *server.thread.lock() = Some(thread);
             1
         }
         Err(_) => 0,
@@ -737,14 +673,37 @@ pub unsafe fn file_server_stop(handle: *mut c_void) {
     let server = unsafe { Arc::from_raw(handle as *const FileServer) };
     server.stop.store(true, Ordering::SeqCst);
     shutdown_socket(server.listener);
-    let thread = server
-        .thread
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .take();
+    let thread = server.thread.lock().take();
     if !join_timeout(thread, 5000) {
-        // 发送线程仍在读状态字段，保持服务存活，和 C++ 的保守处理一致。
+        // 发送线程仍在读状态字段，保持服务存活，和上游版本的保守处理一致。
         return;
     }
     close_socket(server.listener);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request_buffer(text: &str) -> [u8; READ_BUFFER_SIZE] {
+        let mut buffer = [0u8; READ_BUFFER_SIZE];
+        let bytes = text.as_bytes();
+        buffer[..bytes.len()].copy_from_slice(bytes);
+        buffer
+    }
+
+    #[test]
+    fn parses_request_line_and_query() {
+        let buffer = request_buffer("GET /b/token?x=1 HTTP/1.1\r\nHost: local\r\n\r\n");
+        assert_eq!(
+            parse_request(&buffer),
+            Some(("GET".to_owned(), "/b/token?x=1".to_owned()))
+        );
+    }
+
+    #[test]
+    fn rejects_incomplete_or_invalid_request() {
+        assert_eq!(parse_request(&request_buffer("GET")), None);
+        assert_eq!(parse_request(&request_buffer("\r\n\r\n")), None);
+    }
 }

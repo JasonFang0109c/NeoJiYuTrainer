@@ -1,15 +1,22 @@
 # 仓库协作规范
 
-适用于本仓库全部代码、测试、构建与文档修改。本文件放阅读入口、硬性约束、协作流程与文档索引；与 `Docs/` 重叠的规则以 `Docs/` 的完整版为准，子智能体数量、沟通说明与完成汇报等只在本文件维护的规则以本文件为准。
+适用于本仓库全部代码、测试、构建与文档修改。本文件集中维护 AI 协作规则、阅读入口与硬性约束；`Docs/Dev/` 放面向开发者的项目说明，`Docs/Usage/` 放面向用户的指南。本文与 `Docs/` 描述同一行为时，协作流程以本文为准，技术事实以源码和对应文档为准。
 
-| 主题 | 完整版 |
+## 文档索引
+
+| 主题 | 文档 |
 | --- | --- |
-| 代码风格、排版、Docstring、注释、组件库资料、界面视觉规范 | [代码风格规范](Docs/Dev/Style.md) |
-| 验证范围与命令、截图、残留清理、运行日志、提交信息与提交粒度 | [开发与提交规范](Docs/Dev/Contributing.md) |
-| 构建、打包、体积控制、运行数据、GitHub Actions 工作流 | [构建说明](Docs/Dev/Build.md) |
-| 模块职责、目录结构、新增功能接入 | [项目结构](Docs/Dev/Structure.md) |
-| 版本号与发布流程 | [版本规范](Docs/Dev/Versioning.md) |
-| 界面与命令行使用说明 | [GUI 模式](Docs/Usage/Gui.md) 丨 [命令行](Docs/Usage/Cli.md) |
+| 代码风格、排版、命名、Docstring 与注释 | [代码风格规范](Docs/Dev/Style.md) |
+| 组件库资料与界面视觉规范 | [界面规范](Docs/Dev/Interface.md) |
+| 开发环境、验证范围、截图与运行日志 | [开发与验证](Docs/Dev/Contributing.md) |
+| 提交类型、作用域、格式与本地 Git 配置 | [提交规范](Docs/Dev/Commits.md) |
+| 环境准备、源码运行、EXE 构建、体积控制、输出与清理、运行数据 | [构建说明](Docs/Dev/Build.md) |
+| 原生构建容器、四个原生项目构建与驱动签名 | [原生构建](Docs/Dev/Native.md) |
+| Windows 11 26H2 兼容性（驱动策略、HVCI、SAC/SMAA、Qt、内核特征码） | [兼容性说明](Docs/Dev/Compatibility.md) |
+| GitHub Actions 构建与发布工作流 | [工作流说明](Docs/Dev/Workflows.md) |
+| 版本号格式、递增规则、唯一来源与发布流程 | [版本规范](Docs/Dev/Versioning.md) |
+| 目录结构、模块职责与新增功能接入 | [项目结构](Docs/Dev/Structure.md) |
+| GUI 与 CLI 使用指南（面向用户） | [GUI](Docs/Usage/Gui.md) 丨 [GUI 设置与调试](Docs/Usage/GuiSettings.md) 丨 [CLI](Docs/Usage/Cli.md) 丨 [CLI 示例](Docs/Usage/CliExamples.md) |
 
 ## 阅读范围
 
@@ -17,14 +24,15 @@
 
 | 改动范围 | 需要阅读 |
 | --- | --- |
-| 改文档 | 被改文档，以及引用了同一行为的其他文档 |
-| 改命令行启动或 `NeoJiYuTrainer/Features/*/Cli.py` | `NeoJiYuTrainer/Start/Cli.py`、`NeoJiYuTrainer/Start/Parser.py`、对应功能的 `Cli.py` 与 `Service.py`（如有）、[CLI 文档](Docs/Usage/Cli.md) |
-| 改 `NeoJiYuTrainerUI/Gui/`、`NeoJiYuTrainer/Start/Gui.py` 或 `NeoJiYuTrainerUI/Features/*/Gui/` | [GUI 文档](Docs/Usage/Gui.md)、[项目结构](Docs/Dev/Structure.md)、[界面视觉规范](Docs/Dev/Style.md#界面视觉规范)、对应页面与服务、涉及的测试 |
+| 改文档 | 被改文档，以及引用同一行为的其他文档 |
+| 改命令行启动或 `NeoJiYuTrainer/Features/*/Cli.py` | `NeoJiYuTrainer/Start/Cli.py`、`NeoJiYuTrainer/Start/Parser.py`、对应功能的 `Cli.py` 与 `Service.py`（如有）、[CLI 文档](Docs/Usage/Cli.md)、涉及的测试 |
+| 改 `NeoJiYuTrainerUI/Gui/`（含 `Application.py` 启动入口）或 `NeoJiYuTrainerUI/Features/*/Gui/` | [GUI 文档](Docs/Usage/Gui.md)、[界面规范](Docs/Dev/Interface.md)、[项目结构](Docs/Dev/Structure.md)、对应页面与服务、涉及的测试 |
 | 改功能业务、报文、系统适配或公共基础 | [项目结构](Docs/Dev/Structure.md)、对应 `NeoJiYuTrainer/Features/`、`NeoJiYuTrainer/Packets/`、`NeoJiYuTrainer/System/`、`NeoJiYuTrainer/Shared/` 模块与调用方 |
-| 改构建、打包或工作流 | [构建说明](Docs/Dev/Build.md)、[项目结构](Docs/Dev/Structure.md) |
-| 改 `NeoJiYuTrainerHooks/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/` 或 `NeoJiYuTrainer/Resources/Native/` 产物 | [构建说明](Docs/Dev/Build.md)、对应原生项目 README 与源码、涉及的测试 |
+| 改构建、打包或工作流 | [构建说明](Docs/Dev/Build.md)、[原生构建](Docs/Dev/Native.md)、[工作流说明](Docs/Dev/Workflows.md)、[项目结构](Docs/Dev/Structure.md) |
+| 改 `NeoJiYuTrainerHooks/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/` 或 `NeoJiYuTrainer/Resources/Native/` 产物 | [原生构建](Docs/Dev/Native.md)、对应原生项目 README 与源码、涉及的测试 |
 | 改代码风格、注释或 Docstring | [代码风格规范](Docs/Dev/Style.md)、涉及的模块 |
-| 改提交或协作规范 | 本文件、[开发与提交规范](Docs/Dev/Contributing.md) |
+| 改版本或发布流程 | [版本规范](Docs/Dev/Versioning.md)、[工作流说明](Docs/Dev/Workflows.md) |
+| 改提交或协作规范 | 本文件、[提交规范](Docs/Dev/Commits.md) |
 
 只改文档时不需要读源码；只改某一模块时不需要读其他模块。确有必要时再扩大范围，例如改动涉及跨模块行为、或文档与代码不一致。
 
@@ -35,40 +43,85 @@
 | 改动范围 | 只动工作区内的文件；确有必要越界时先说明原因并取得确认，临时脚本与验证产物放 `Build/`（由 `.gitignore` 排除）并用完删除 |
 | 系统配置 | 不改网卡 IP、路由、DNS、防火墙全局策略、系统代理、环境变量与电源计划；验证网络行为优先在进程内构造数据或走回环地址，确需调整时先说明恢复办法 |
 | 依赖安装 | 一律装进仓库内 `.venv`，版本记入 `requirements.txt` 与 `requirements-dev.txt`，不装到全局环境 |
+| 第三方依赖 | 自写代码较多、易错或性能关键时主动联网评估成熟第三方库：能明显减少代码量、提高稳定性或性能就引入；核对维护状态、许可证、兼容性与打包体积，避免为少量代码引入重依赖或不受维护的库；依赖与锁文件变更后跑受影响测试并构建 EXE 冒烟，见[第三方依赖](#第三方依赖) |
 | 忽略文件 | `.gitignore` 排除的内容不进 Git、不写进提交信息；`git add` 不用 `-f`、`-A` |
-| 用户数据 | `Data/` 与 `Output/Data/`（分别为源码运行与 EXE 运行的数据目录）是用户的备注、设置与日志，任何时候都不删 |
-| 提交 | 一个任务一次提交，验证通过后立即提交，不集中到任务收尾时处理，见[提交粒度](Docs/Dev/Contributing.md#提交粒度) |
+| 用户数据 | `Data/` 与 `Output/Data/`（分别为源码运行与 EXE 运行的数据目录）保存用户的备注、设置与日志；人工操作任何时候不删，清理脚本只按[清理脚本](Docs/Dev/Build.md#清理脚本)删除其中的 `Log/` 并保留 `NeoJiYuTrainer.ini` 与备注 |
+| 提交 | 一个任务一次提交，验证通过后立即提交，不集中到任务收尾时处理，见[提交粒度](#协作流程) |
 | 构建时机 | 先提交再构建：EXE 文件名带的是构建那一刻 `HEAD` 的短哈希，提交前构建只会得到上一轮的版本号。顺序为改完 → 跑测试 → 提交 → 构建 → 冒烟；构建或冒烟发现问题就补一个提交再重新构建，见[EXE 构建](Docs/Dev/Build.md#构建-exe) |
-| 构建 | 改动 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/` 的逻辑、`Pack/`、`Scripts/` 或依赖清单时必须构建并冒烟，命令见[EXE 构建](Docs/Dev/Build.md#构建-exe)与[原生构建容器](Docs/Dev/Build.md#原生构建容器) |
+| 构建 | 改动 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/` 的逻辑、`Pack/`、`Scripts/` 或依赖清单时必须构建并冒烟，命令见[EXE 构建](Docs/Dev/Build.md#构建-exe)与[原生构建](Docs/Dev/Native.md#原生构建容器) |
 | 验证 | 只跑这次改动真正能打断的检查，见[验证](Docs/Dev/Contributing.md#验证) |
-| 联网查证 | 开发中遇到不确定或不清楚的内容（第三方库用法、Windows 接口行为、报错含义、版本兼容性等）随时自己联网搜索，不必等用户提醒或确认；优先使用会话已安装的检索工具：MCP（如 open-websearch 的 `search` / `fetchWebContent`）、agent 自带 `WebSearch` / `WebFetch` 或第三方插件，MCP 不可用时再退回 `WebSearch` / `WebFetch`。宁可多查几次，也不要凭印象写。结论以官方文档或源码为准，关键依据写进注释或文档，见[联网查证](Docs/Dev/Contributing.md#联网查证) |
-| 格式化 | 每改完一处 Python 立即执行 `ruff format` 与 `ruff check`；每改完一处 C/C++ 在 `jiyu-native` 容器内执行 `clang-format`；每改完一处 Rust 在容器内执行 `cargo fmt` 与 `cargo clippy`。提交前必须再跑 `ruff format --check .`、`ruff check .`、`clang-format --dry-run --Werror`、`cargo fmt --all -- --check` 与 `cargo clippy --locked --release --target x86_64-pc-windows-msvc -- -D warnings`，未通过不得提交；纯排版改动按 `style` 单独提交，见[每次写完代码跑格式化](Docs/Dev/Style.md#每次写完代码跑格式化)与[Rust 原生代码](Docs/Dev/Style.md#rust-原生代码) |
-| 收尾清理 | 汇报前执行 `Pack/CleanBuild.ps1 -KeepExecutables`：`Build/` 整个删掉，空的 `Data/` 一起删，`Output/` 里最近一轮 EXE 保留，见[残留清理](Docs/Dev/Build.md#残留清理) |
-| Docker 镜像清理 | 重建原生构建镜像后，删除本项目产生的无用旧镜像（旧版镜像与 `docker image ls` 中 `<none>` 的悬空中间镜像）；删除前核对镜像来源与容器引用，只清理确认属于本项目的镜像，不清理其他项目镜像或运行中容器正在使用的镜像，见[原生构建容器](Docs/Dev/Build.md#原生构建容器) |
-| 界面视觉 | 颜色、圆角与语义色从 `NeoJiYuTrainerUI/Gui/Theme.py` 取，侧边栏/标题栏布局常量从 `Gui/Window/Data.py` 取，不写字面量，见[界面视觉规范](Docs/Dev/Style.md#界面视觉规范) |
-| 组件库 | 以 PySide6 分支与本项目安装的 `PySide6-Fluent-Widgets` 为准，不套用 PyQt5/PyQt6 示例，见[组件库资料](Docs/Dev/Style.md#组件库资料) |
+| 联网查证 | 开发、排查与思考过程中遇到不确定或不清楚的内容就主动多联网搜索，不必等用户提醒或确认；工具优先级、`numResults: 15`、来源标注与汇报要求见[联网查证](#联网查证) |
+| 格式化 | 每改完一处 Python 立即执行 `ruff format` 与 `ruff check`；每改完一处 C/C++ 在 `jiyu-native` 容器内执行 `clang-format`；每改完一处 Rust 在容器内执行 `cargo fmt` 与 `cargo clippy`。提交前必须再跑 `ruff format --check .`、`ruff check .`、`clang-format --dry-run --Werror`、`cargo fmt --all -- --check` 与 `cargo clippy --locked --release --target x86_64-pc-windows-msvc -- -D warnings`，未通过不得提交；纯排版改动按 `style` 单独提交，见[格式化命令](Docs/Dev/Style.md#格式化命令) |
+| 收尾清理 | 汇报前执行 `Pack/CleanBuild.ps1 -KeepExecutables`：`Build/` 整个删掉，空的 `Data/` 一起删，`Output/` 里最近一轮 EXE 保留，见[清理](Docs/Dev/Build.md#清理脚本) |
+| Docker 镜像清理 | 重建原生构建镜像后，删除本项目产生的无用旧镜像（旧版镜像与 `docker image ls` 中 `<none>` 的悬空中间镜像）；删除前核对镜像来源与容器引用，只清理确认属于本项目的镜像，不清理其他项目镜像或运行中容器正在使用的镜像，见[原生构建容器](Docs/Dev/Native.md#原生构建容器) |
+| 界面视觉 | 颜色、圆角与语义色从 `NeoJiYuTrainerUI/Gui/Theme.py` 取，侧边栏/标题栏布局常量从 `Gui/Window/Data.py` 取，不写字面量，见[界面视觉规范](Docs/Dev/Interface.md#界面视觉规范) |
+| 组件库 | 以 PySide6 分支与本项目安装的 `PySide6-Fluent-Widgets` 为准，不套用 PyQt5/PyQt6 示例，见[组件库资料](Docs/Dev/Interface.md#组件库资料) |
+
+## 协作流程
+
+### 验证与报告
+
+- 验证范围按[验证](Docs/Dev/Contributing.md#验证)选择；只报告实际执行过的检查，未执行的检查说明为什么不需要。
+- 测试结果不稳定时先确认是否与本次改动相关；与改动无关的既有失败如实报告，不要反复重跑掩盖问题。
+- 改动行为时同步更新受影响的文档、测试与源码注释；不要把只能靠记忆理解的规则留在对话里。
+
+### 分支与提交位置
+
+默认在当前工作分支直接完成并提交任务。仓库默认分支为 `main`，当前已在 `main` 且用户未另行指定时直接在 `main` 提交；不要为单个任务自行创建、切换或保留临时分支。若开始时已在其他分支，默认继续在该分支提交，不擅自切回 `main`；只有用户明确要求切换/合并，或任务明确需要并行隔离时才使用其他分支。临时分支完成后按任务要求整合回目标分支，并在验证完成后删除。提交信息格式见[提交规范](Docs/Dev/Commits.md)。
+
+### 提交粒度
+
+**一个任务对应一次提交，不是一次对话对应一次提交。** “任务”指可独立完成、独立验证的改动目标，与对话轮次无关。一次对话包含多个任务时，每完成一个任务就验证并提交；一个任务只提交一次，不拆成多次，也不混入其他无关改动；只完成部分任务时，已完成部分各自提交，未完成部分保持未提交。
+
+提交前检查 `git status` 与 `git diff`，只暂存当前任务相关文件，不带入无关改动或忽略文件（忽略约束见[硬性约束](#硬性约束)）。
+
+### 遗留处理
+
+汇报前逐条检查所有“遗留”和未执行项：
+
+- 能在当前权限、工作区与安全边界内自行解决的（可复现缺陷、缺失日志/测试/文档、依赖升级、离线或回环验证、可逆清理等）立即解决并验证，不留给用户；循环处理直到没有可自行解决的遗留。
+- 只有必须由项目负责人决定或提供外部条件的事项才保留在“遗留”：破坏性或对外/系统范围操作、需要管理员授权并影响系统的操作（安装/加载驱动、关闭安全启动或测试签名、改系统策略）、真机/特定网络/硬件环境、账号与外部服务、产品取舍。每条写清不能自行解决的原因、需要用户做什么或确认什么、风险与恢复方式。
+- 未执行但可安全运行的检查（如离线测试、可逆冒烟）不能作为遗留保留。
+
+## 任务列表同步
+
+开始步骤即标“进行中”，完成步骤立即标“已完成”，禁止到最后批量勾选。每次工具调用或阶段切换前核对列表，发现滞后立即修正；跳过、合并或取消的步骤同步更新。
+
+## 联网查证
+
+只要存在不确定或不清楚的内容，就主动联网核验，不必等用户提醒或确认。触发范围包括但不限于：开发与排查中的未知项（第三方库接口与版本差异、Windows 接口行为、报错含义、构建/打包兼容性、上游项目行为）；思考与推理过程中自己拿不准的事实、规范依据或做法；写文档时涉及的外部规范、版本支持与系统行为。
+
+检索工具按以下顺序选择：
+
+1. **MCP**：opensearch MCP 的 `web_search` / `web_fetch`。调用 `web_search` 时显式传入 `numResults: 15`（允许的最大值，获取最多 15 条结果）；需要原文或细节时调用 `web_fetch` 抓取页面。
+2. **Agent 自带工具**：`WebSearch` / `WebFetch`，或会话已启用的第三方搜索/文档插件。
+3. MCP 不可用、超时或结果不完整时，退回 `WebSearch` / `WebFetch`。
+
+能查就尽量多查，宁可多查几次，也不要凭印象写。结论以官方文档或源码为准；与本地实测冲突时以本地实测为准，并在文档中注明差异。关键依据写进代码注释或文档，保留官方文档链接、仓库路径或版本号；输出文档在引用外部规范、系统行为、版本支持等事实处标注搜索资料来源，便于复核。
+
+最终汇报必须写明本次联网查证的搜索次数与实际获得的搜索结果总条数，并列出主要来源。
+
+## 第三方依赖
+
+编写或重构模块前先判断能否用成熟第三方库替代自写代码（协议解析、重试与超时、进程/端口枚举、文件锁、编码解码、并发与数据结构等）；能明显减少代码量、提高稳定性或性能就引入，不为“零依赖”而重复造轮子，也不为少量代码引入重依赖。
+
+- **选型与查证**：按[联网查证](#联网查证)搜索并核对候选库的官方文档、上游仓库活跃度、最近发布与安全公告、许可证（与 GPL-3.0 分发兼容，MIT/Apache/BSD/PSF 等优先）、Python 3.14/Rust 1.100/Windows 11 26H2 支持、是否可离线运行、是否需要额外系统配置或服务。
+- **采纳标准**：明显减少代码量或提高稳定性/性能；不显著增大 EXE/DLL 体积、不引入数百 MB 的传递依赖；已有依赖或标准库能解决时优先复用（如 `pywin32`、`windows-sys`、`parking_lot`）；引入后同步依赖清单、锁文件、许可证说明与相关文档，并在最终汇报说明选型理由与取舍。
+- **清理与升级**：移除未使用或过时的依赖与 feature；升级前核对 changelog/破坏性变更与最低工具链版本；Python 依赖锁定版本并装入 `.venv`（开发工具进 `requirements-dev.txt`），Rust 依赖写入 `Cargo.toml` 并在 `jiyu-native` 容器内更新 `Cargo.lock`；依赖或打包配置变化后按[验证](Docs/Dev/Contributing.md#验证)运行测试并构建 EXE 冒烟。
+- **不采纳的情形**：只为节省少量代码引入大体积原生依赖、已停止维护、存在未修复安全公告、需要修改系统网络/安全配置或联网运行时服务的库，改用现有能力或保留手写实现，并在汇报中说明原因。
 
 ## 子智能体数量限制
 
-- 默认并发子智能体上限：**6**。
-- 简单/聚焦任务：优先不启用子智能体，由主智能体直接完成。
-- 中等复杂度任务：按清晰边界拆分为 **2–3 个**子智能体，分工不重叠。
-- 大型并行/研究/审查任务：通常从 **3–6 个**开始。
-- 每个子智能体应负责同一模块/同一目标下的一组相关步骤，通常打包 **2–5 个工作项**。
-- 不要把“改一行代码、跑一次测试、查一个函数”这类微小动作拆成独立子智能体。
-- 若任务本身简单，允许一个子智能体只承担 1 个相关任务；重点是避免碎片化委派。
-- 超过 **6 个**并发子智能体默认不启用；如确需更多，必须先说明理由并评估 token 成本与协调开销。
-- 累计启动子智能体超过 **10 个**后，每新增一个之前，先在内部静默评估成本合理性，不向用户输出评估过程或逐条说明：
-  1. 剩余任务是否真正独立且必须并行；
-  2. 能否合并到已有子智能体，或由主智能体串行完成；
-  3. 预期收益是否明显大于新增的 token 与协调成本。
-- 仅当内部评估为“合理”时才新增子智能体；若不合理，则不新增，改为合并任务或由主智能体继续处理。
-- 默认不向用户解释该评估；仅在用户主动询问时，用一句话给出结论。
+- 默认并发上限 **6**：简单/聚焦任务直接由主智能体完成，必要时只用 1 个子智能体；中等复杂度拆 **2–3** 个；大型并行任务通常 **3–6** 个。
+- 每个子智能体负责同一模块/目标下的一组相关步骤（通常 2–5 项），不把微小动作拆成独立子智能体；分工不重叠。
+- 超过 6 个默认不启用；确需更多必须先说明理由，并评估 token 成本与协调开销。
+- 累计启动超过 10 个子智能体后，每新增一个前先静默评估：剩余任务是否真正独立且必须并行、能否合并或由主智能体串行完成、收益是否明显大于新增成本。仅当评估为合理时才新增；不向用户输出评估过程，仅在用户主动询问时用一句话给出结论。
 
 ## 文档规则
 
+- 文档按受众分层：AI 协作规则放本文件，项目事实与开发方法放 `Docs/Dev/`，用户操作说明放 `Docs/Usage/`；不要把 Agent 操作规则写进用户文档或开发事实文档。
 - 需要读者执行或定位的路径可以保留，例如构建产物、运行数据目录、验证截图位置；说明用途时按需写出具体路径。
-- 纯内部缓存（字节码、工具缓存、覆盖率）不在文档中列举，统一写“由 `.gitignore` 排除”；只有[残留清理](Docs/Dev/Build.md#残留清理)这类需要点名删除对象的段落才写出具体路径。
+- 纯内部缓存（字节码、工具缓存、覆盖率）不在文档中列举，统一写“由 `.gitignore` 排除”；只有[清理脚本](Docs/Dev/Build.md#清理脚本)这类需要点名删除对象的段落才写出具体路径。
 - 命令中的解释器路径（如 `.\.venv\Scripts\python.exe`）按原样书写。
 - 提交前用 `git status` 确认改动文件均已被 Git 跟踪或即将被跟踪；提交信息只描述源码、文档、测试与构建配置的改动，不描述被排除的产物或缓存。
 
@@ -94,4 +147,4 @@
 | 提交 | 按提交顺序编号列出，一行一个，格式 `第 N 个提交：<短哈希> <type(scope): 中文描述>`；一次任务可能包含多个提交，全部列出，并说明这是本次任务的第几个 |
 | 修改文件 | 逐个列出路径与一句话说明改了什么 |
 | 验证 | 实际执行过的检查及结果（命令、用例数、截图位置、构建产物名与冒烟输出）；未执行的检查说明为什么不需要 |
-| 遗留 | 没做完的事项、已知噪声（例如与改动无关的既有 flaky 用例）与下一步建议 |
+| 遗留 | 经[遗留处理](#遗留处理)判断后必须由项目负责人决定或提供条件的事项、已知噪声（例如与改动无关的既有 flaky 用例）与下一步建议 |

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """生成 PyInstaller 使用的 Windows 版本资源文件。
 
 由 Pack/Build.ps1 调用，使 EXE 属性中显示版本号。

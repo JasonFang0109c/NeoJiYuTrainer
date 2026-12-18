@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """TaskService 的界面协调逻辑。"""
 
 import time
@@ -65,6 +66,20 @@ class TaskService:
         worker.finished.connect(worker.deleteLater)
         window._set_busy(True)
         worker.start()
+        if not (worker.isRunning() or worker.isFinished()):
+            window.thread = None
+            window.worker = None
+            window.active_cancel = None
+            window.active_kind = ""
+            window.active_started_at = None
+            window.logs.error(
+                CATEGORIES.get(kind, "应用"),
+                "后台任务线程未能启动",
+                "线程类：%s" % type(worker).__name__,
+            )
+            window._set_busy(False)
+            window._notify("任务启动失败", "后台线程未能创建", "错误")
+            return
         window.logs.debug(
             CATEGORIES[kind],
             "后台任务已启动",
@@ -157,7 +172,12 @@ class TaskService:
         window.active_cancel = None
         window.active_started_at = None
         if window.close_after_task:
+            dropped = len(window._task_queue)
             window._task_queue.clear()
+            if dropped:
+                window.logs.warning(
+                    "应用", "退出时丢弃未开始的排队任务", "数量：%d" % dropped
+                )
             window._task_dispatch_timer.start(0)
         else:
             window._set_busy(False)

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Windows 进程枚举、路径读取与结束。
 
 进程枚举与结束直接调用 ``kernel32``，不拉起 ``tasklist`` 或 PowerShell：
@@ -10,10 +11,10 @@ import csv
 import ctypes
 import subprocess
 import sys
-from contextlib import suppress
 from ctypes import wintypes
 from pathlib import Path
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.System.Windows.Command import run_windows_command
 
 PROCESS_TERMINATE = 0x0001
@@ -130,6 +131,8 @@ def enable_debug_privilege():
 
     result = Privileges.enable_startup_privileges(("SeDebugPrivilege",))
     _DEBUG_PRIVILEGE = bool(result.get("SeDebugPrivilege"))
+    if not _DEBUG_PRIVILEGE:
+        runtime.debug("课堂助手", "启用 SeDebugPrivilege 失败，将按当前权限访问进程")
     return _DEBUG_PRIVILEGE
 
 
@@ -155,6 +158,11 @@ def process_path(pid):
     kernel32 = _kernel32()
     handle = _open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)
     if handle is None:
+        runtime.debug(
+            "课堂助手",
+            "打开进程读取路径失败",
+            "PID：%s；错误码：%s" % (pid, ctypes.get_last_error()),
+        )
         return ""
     try:
         size = wintypes.DWORD(32768)
@@ -181,6 +189,11 @@ def process_creation_time(pid):
     kernel32 = _kernel32()
     handle = _open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)
     if handle is None:
+        runtime.debug(
+            "课堂助手",
+            "打开进程读取创建时间失败",
+            "PID：%s；错误码：%s" % (pid, ctypes.get_last_error()),
+        )
         return None
     try:
         times = (wintypes.FILETIME * 4)()
@@ -322,6 +335,11 @@ def terminate_process(pid, creation=None, timeout=2.5, taskkill=True):
                 killed, output = _taskkill(pid, output)
                 if killed:
                     gone = not is_process_alive(pid, creation)
+                    runtime.debug(
+                        "课堂助手",
+                        "taskkill 回退结束进程",
+                        "PID：%s；已退出：%s；输出：%s" % (pid, gone, output),
+                    )
                     return {
                         "pid": pid,
                         "code": 0,
@@ -331,6 +349,11 @@ def terminate_process(pid, creation=None, timeout=2.5, taskkill=True):
                         "gone": gone,
                         "elevatable": False,
                     }
+        runtime.debug(
+            "课堂助手",
+            "打开进程准备结束失败",
+            "PID：%s；错误码：%s；结果：%s" % (pid, error, output),
+        )
         return {
             "pid": pid,
             "code": error,
@@ -343,6 +366,11 @@ def terminate_process(pid, creation=None, timeout=2.5, taskkill=True):
     try:
         if not kernel32.TerminateProcess(handle, 1):
             error = ctypes.get_last_error()
+            runtime.debug(
+                "课堂助手",
+                "TerminateProcess 失败",
+                "PID：%s；错误码：%s" % (pid, error),
+            )
             return {
                 "pid": pid,
                 "code": error,
@@ -356,6 +384,9 @@ def terminate_process(pid, creation=None, timeout=2.5, taskkill=True):
     finally:
         kernel32.CloseHandle(handle)
     gone = not is_process_alive(pid, creation)
+    runtime.debug(
+        "课堂助手", "TerminateProcess 已调用", "PID：%s；已退出：%s" % (pid, gone)
+    )
     return {
         "pid": pid,
         "code": 0,
@@ -413,6 +444,11 @@ def nt_terminate_process(pid, creation=None, exit_code=1, timeout=2.5):
         if status >= 0:
             break
     gone = not is_process_alive(pid, creation)
+    runtime.debug(
+        "课堂助手",
+        "NtTerminateProcess 调用结束",
+        "PID：%s；错误码：%s；已退出：%s" % (pid, int(error), gone),
+    )
     if gone:
         return {
             "pid": pid,
@@ -437,13 +473,17 @@ def nt_terminate_process(pid, creation=None, exit_code=1, timeout=2.5):
 
 def _taskkill(pid, fallback):
     """用 ``taskkill /F`` 再试一次，返回 (是否成功, 可读说明)。"""
-    with suppress(OSError, RuntimeError, subprocess.SubprocessError):
+    try:
         process = run_windows_command(["taskkill", "/PID", str(pid), "/F"])
         if process.returncode in (0, 128):
             return True, "已强制结束"
         text = (process.stderr or process.stdout).strip()
         if text:
             return False, text
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        runtime.debug(
+            "课堂助手", "taskkill 回退执行失败", "PID：%s；原因：%s" % (pid, error)
+        )
     return False, fallback
 
 

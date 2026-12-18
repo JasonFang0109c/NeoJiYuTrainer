@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """局域网扫描页的服务：跑后台扫描、填表、把结果设为当前目标。"""
 
 import threading
@@ -75,6 +76,7 @@ class ScanService(QObject):
         page = self.page
         window = self.window
         if self._worker is not None:
+            window.logs.warning(CATEGORY, "扫描请求被忽略", "上一轮扫描仍在进行")
             window._notify("扫描正在进行", "等这一轮结束，或先点取消", "警告")
             return
         if not start or not end:
@@ -124,6 +126,7 @@ class ScanService(QObject):
     def cancel_scan(self):
         """置位取消标志：已经发出去的请求跑完就停，不再继续下一批。"""
         if self._cancel is None:
+            self.window.logs.debug(CATEGORY, "取消扫描被忽略", "当前没有取消事件")
             return
         self._cancel.set()
         self.window.logs.info(CATEGORY, "已请求停止扫描", "")

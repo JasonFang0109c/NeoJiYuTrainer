@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """首页：仿 Fluent Gallery 的快捷入口与按功能分组的功能卡片。"""
 
 from PySide6.QtCore import Qt, Signal

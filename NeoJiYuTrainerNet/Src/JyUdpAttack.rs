@@ -1,17 +1,19 @@
+// SPDX-License-Identifier: MIT
 //! UDP 批量发送、逐目标送达判定与 ARP 并发扫描。
 
+use parking_lot::Mutex;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
 
+use crate::logger;
 use crate::net_utils::{
     self, AF_INET, FdSet, INVALID_SOCKET, SO_SNDTIMEO, SOCKET_ERROR, SockAddrIn,
-    WsaSession, close_socket, create_udp_socket, format_wsa_error, get_mac_by_ip,
-    icmp_close, icmp_echo_with_handle, icmp_open, is_canceled, is_port_unreachable,
-    last_wsa_error, parse_ipv4_a, parse_ipv4_w, read_arp_cache, recv_byte, select_read,
-    send_bytes, send_to, set_detail, set_send_buffer, set_socket_timeout, sleep_ms,
-    tick_count64,
+    WsaSession, close_socket, copy_c_string_bytes, create_udp_socket, format_wsa_error,
+    get_mac_by_ip, icmp_close, icmp_echo_with_handle, icmp_open, is_canceled,
+    is_port_unreachable, last_wsa_error, parse_ipv4_a, parse_ipv4_w, read_arp_cache,
+    recv_byte, select_read, send_bytes, send_to, set_detail, set_send_buffer,
+    set_socket_timeout, sleep_ms, tick_count64,
 };
 use crate::{
     JiyuNetDelivery, JiyuNetHost, JiyuNetPayload, JiyuNetProgress, JiyuNetRoundProgress,
@@ -32,6 +34,8 @@ struct TrackedHost {
     sock: usize,
     sent: i32,
     state: i32,
+    failed: u32,
+    last_error: c_int,
     detail: [u8; 128],
 }
 
@@ -42,9 +46,52 @@ impl TrackedHost {
             sock: INVALID_SOCKET,
             sent: 0,
             state: DELIVERY_DELIVERED,
+            failed: 0,
+            last_error: 0,
             detail: [0; 128],
         }
     }
+}
+
+#[derive(Clone, Copy, Default)]
+struct BatchFailure {
+    failed: u32,
+    last_error: c_int,
+    invalid: bool,
+    addr: u32,
+}
+
+fn ipv4_text(address: u32) -> String {
+    format!(
+        "{}.{}.{}.{}",
+        address & 0xFF,
+        (address >> 8) & 0xFF,
+        (address >> 16) & 0xFF,
+        (address >> 24) & 0xFF
+    )
+}
+
+fn detail_text(detail: &[u8; 128]) -> String {
+    let end = detail.iter().position(|&byte| byte == 0).unwrap_or(128);
+    String::from_utf8_lossy(&detail[..end]).into_owned()
+}
+
+fn wsa_error_text(code: c_int) -> String {
+    if code == 0 {
+        return "无".to_owned();
+    }
+    let mut detail = [0u8; 128];
+    format_wsa_error(code, &mut detail);
+    detail_text(&detail)
+}
+
+unsafe fn host_text(host: *const c_char) -> String {
+    if host.is_null() {
+        return "(null)".to_owned();
+    }
+    // SAFETY: host 是调用方传入的 NUL 结尾 IPv4 字符串；仅在失败路径复制。
+    let bytes = unsafe { copy_c_string_bytes(host) };
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn wait_with_cancel(interval_ms: i32, cancel_addr: usize) -> bool {
@@ -93,6 +140,7 @@ pub unsafe fn send_batch(
     set_send_buffer(sock, 1 << 20);
     let cancel_addr = cancel as usize;
 
+    let mut failures = vec![BatchFailure::default(); host_count as usize];
     let result = (|| -> c_int {
         let mut sent = 0i32;
         for round in 0..loops {
@@ -104,6 +152,7 @@ pub unsafe fn send_batch(
                 let host_ptr = unsafe { *hosts.add(host_index as usize) };
                 // SAFETY: host_ptr 是 NUL 结尾 IPv4 字符串或空指针。
                 let Some(addr) = (unsafe { parse_ipv4_a(host_ptr) }) else {
+                    failures[host_index as usize].invalid = true;
                     continue;
                 };
                 let dest = SockAddrIn {
@@ -132,6 +181,13 @@ pub unsafe fn send_batch(
                     let result = unsafe { send_to(sock, bytes, &dest) };
                     if result != SOCKET_ERROR {
                         sent += 1;
+                    } else {
+                        // 内层循环只累计失败次数与最后错误码，结束时按目标汇总写日志。
+                        let error = last_wsa_error();
+                        let failure = &mut failures[host_index as usize];
+                        failure.addr = addr;
+                        failure.failed = failure.failed.saturating_add(1);
+                        failure.last_error = error;
                     }
                 }
             }
@@ -145,6 +201,31 @@ pub unsafe fn send_batch(
         sent
     })();
 
+    for (index, failure) in failures.iter().enumerate() {
+        if !failure.invalid && failure.failed == 0 {
+            continue;
+        }
+        // SAFETY: hosts 至少有 host_count 个元素。
+        let host_ptr = unsafe { *hosts.add(index) };
+        if failure.invalid {
+            // SAFETY: host_ptr 指向调用方保证有效的 C 字符串，仅在失败路径读取。
+            let label = unsafe { host_text(host_ptr) };
+            logger::warn(format!("UDP 批量发送失败：目标={label} 原因=IPv4 地址无效"));
+        }
+        if failure.failed > 0 {
+            let label = if failure.addr != 0 {
+                ipv4_text(failure.addr)
+            } else {
+                // SAFETY: host_ptr 指向调用方保证有效的 C 字符串，仅在失败路径读取。
+                unsafe { host_text(host_ptr) }
+            };
+            logger::warn(format!(
+                "UDP 批量发送失败：目标={label} failed={} last_error={}",
+                failure.failed,
+                wsa_error_text(failure.last_error)
+            ));
+        }
+    }
     close_socket(sock);
     result
 }
@@ -296,7 +377,8 @@ pub unsafe fn send_tracked(
         let sock = create_udp_socket(true);
         if sock == INVALID_SOCKET {
             slot.state = DELIVERY_UNREACHABLE;
-            format_wsa_error(last_wsa_error(), &mut slot.detail);
+            slot.last_error = last_wsa_error();
+            format_wsa_error(slot.last_error, &mut slot.detail);
             continue;
         }
         slot.sock = sock;
@@ -308,6 +390,7 @@ pub unsafe fn send_tracked(
             close_socket(sock);
             slot.sock = INVALID_SOCKET;
             slot.state = DELIVERY_UNREACHABLE;
+            slot.last_error = error;
             format_wsa_error(error, &mut slot.detail);
         }
     }
@@ -351,6 +434,8 @@ pub unsafe fn send_tracked(
                     continue;
                 }
                 let error = last_wsa_error();
+                slot.failed = slot.failed.saturating_add(1);
+                slot.last_error = error;
                 if is_port_unreachable(error) {
                     if slot.state == DELIVERY_DELIVERED {
                         slot.state = DELIVERY_REJECTED;
@@ -431,6 +516,7 @@ pub unsafe fn send_tracked(
                             continue;
                         }
                         let error = last_wsa_error();
+                        state[index].last_error = error;
                         if is_port_unreachable(error) {
                             state[index].state = DELIVERY_REJECTED;
                         } else {
@@ -480,6 +566,31 @@ pub unsafe fn send_tracked(
             slot.sock = INVALID_SOCKET;
         }
     }
+    for (index, slot) in state.iter().enumerate() {
+        if slot.failed == 0 && slot.state == DELIVERY_DELIVERED {
+            continue;
+        }
+        // SAFETY: hosts 至少有 host_count 个元素。
+        let host_ptr = unsafe { *hosts.add(index) };
+        let target = if slot.dest.sin_addr != 0 {
+            ipv4_text(slot.dest.sin_addr)
+        } else {
+            // SAFETY: host_ptr 指向调用方保证有效的 C 字符串，仅在失败路径读取。
+            unsafe { host_text(host_ptr) }
+        };
+        let detail = detail_text(&slot.detail);
+        logger::warn(format!(
+            "UDP 发送失败：目标={target} state={} failed={} last_error={} detail={}",
+            slot.state,
+            slot.failed,
+            wsa_error_text(slot.last_error),
+            if detail.is_empty() {
+                "无"
+            } else {
+                detail.as_str()
+            }
+        ));
+    }
     total_sent
 }
 
@@ -506,7 +617,7 @@ unsafe fn scan_chunk(
         let mut mac = [0u8; 6];
         // SAFETY: ip 是 NUL 结尾宽字符串。
         if unsafe { get_mac_by_ip(ip.as_ptr(), local_value, &mut mac) } {
-            let mut found_guard = found.lock().unwrap_or_else(|err| err.into_inner());
+            let mut found_guard = found.lock();
             let index = *found_guard;
             if index < capacity {
                 // SAFETY: 写的是当前唯一索引，out 容量足够。
@@ -639,7 +750,26 @@ pub unsafe fn scan_network_ip(
         for handle in handles {
             let _ = handle.join();
         }
-        *found.lock().unwrap_or_else(|err| err.into_inner())
+        *found.lock()
     });
     found_count as c_int
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_network_order_ipv4() {
+        assert_eq!(ipv4_text(0x0100007F), "127.0.0.1");
+        assert_eq!(ipv4_text(0x0101A8C0), "192.168.1.1");
+    }
+
+    #[test]
+    fn trims_detail_at_nul_boundary() {
+        let mut detail = [0u8; 128];
+        detail[..7].copy_from_slice(b"timeout");
+        assert_eq!(detail_text(&detail), "timeout");
+        assert_eq!(wsa_error_text(0), "无");
+    }
 }

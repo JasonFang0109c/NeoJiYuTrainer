@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 未导出内核例程的定位与线程级强杀。
 #pragma once
 

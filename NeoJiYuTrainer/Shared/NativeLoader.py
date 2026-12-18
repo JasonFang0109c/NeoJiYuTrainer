@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """加载带 ``__stdcall`` 导出的本地 DLL，兼容 x86 的修饰名。"""
 
 from __future__ import annotations

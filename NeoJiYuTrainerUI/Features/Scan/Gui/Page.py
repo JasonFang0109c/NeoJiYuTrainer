@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """局域网扫描页：按地址段扫出在线主机与物理地址。"""
 
 from PySide6.QtCore import QSignalBlocker, Signal, Slot

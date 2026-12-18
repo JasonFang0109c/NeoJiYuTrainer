@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """IPv4 目标地址解析与数量统计。"""
 
 import ipaddress

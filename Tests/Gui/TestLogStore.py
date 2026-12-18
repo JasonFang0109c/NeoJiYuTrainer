@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """运行日志的并发写入、重写与信号顺序回归。"""
 
 import inspect

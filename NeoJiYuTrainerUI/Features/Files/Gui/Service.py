@@ -1,5 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """FileService 的界面协调逻辑。"""
 
+import traceback
 from threading import Event
 
 from PySide6.QtCore import QTimer
@@ -47,6 +49,11 @@ class FileService:
         """在后台展开路径，完成后回到主线程并入列表。"""
         window = self.window
         if self._add_worker is not None:
+            window.logs.warning(
+                CATEGORIES["file"],
+                "上一次目录展开尚未完成，本次选择被忽略",
+                "路径数：%d" % len(list(paths)),
+            )
             return
         paths = list(paths)
         worker = TaskWorker(
@@ -232,27 +239,40 @@ class FileService:
     def _file_finished(self, result):
         window = self.window
         page = window.pages["file"]
+        try:
+            label_value = result["name"]
+            size = int(result["size"])
+            target = result["target"]
+            file_count = int(result.get("file_count") or 1)
+        except (KeyError, TypeError, ValueError) as error:
+            details = traceback.format_exc()
+            window.logs.error(
+                CATEGORIES["file"],
+                "文件传送结果格式无效",
+                "%s\n%s" % (error, details.rstrip()),
+            )
+            self._file_failed("文件传送结果格式无效：%s" % error, details)
+            return
         page.set_progress(100)
-        targets = result.get("targets") or [result.get("target", "")]
-        file_count = int(result.get("file_count") or 1)
-        label = result["name"] if file_count == 1 else "%d 个文件" % file_count
+        targets = result.get("targets") or [target]
+        label = label_value if file_count == 1 else "%d 个文件" % file_count
         if len(targets) == 1:
             message = "文件已传送到目标桌面：%s（%s）" % (
                 label,
-                files_service.format_size(result["size"]),
+                files_service.format_size(size),
             )
         else:
             message = "文件已传送到 %d 个目标桌面：%s（%s）" % (
                 len(targets),
                 label,
-                files_service.format_size(result["size"]),
+                files_service.format_size(size),
             )
         page.footer.set_result(message)
         window.logs.info(
             CATEGORIES["file"],
             message,
             "目标：%s；目标数量：%d；文件：%s；文件数：%d；字节数：%s"
-            % (result["target"], len(targets), label, file_count, result["size"]),
+            % (target, len(targets), label, file_count, size),
         )
         window._notify("文件传送完成", message, "成功")
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """文件选择校验、临时下载服务与传送编排。"""
 
 import secrets
@@ -305,8 +306,14 @@ class FileTransferServer(HostedHttpServer):
                 [str(path) for path, _ in self.sources],
                 [size for _, _, size in self.items],
             )
-        except OSError, AttributeError:
+        except (OSError, AttributeError) as error:
+            runtime.debug(
+                "文件传送", "原生文件服务不可用，回退 Python 服务", str(error)
+            )
             self._native_file = None
+        else:
+            if self._native_file is None:
+                runtime.debug("文件传送", "原生文件服务返回空句柄，回退 Python 服务")
         if self._native_file is not None:
             self._port = self._native_file.port
             return
@@ -474,9 +481,12 @@ class FileTransferServer(HostedHttpServer):
                     self.report_progress(total + sent, None)
         except OSError as error:
             runtime.warning(
-                "文件传送", "目标下载中断", "文件：%s；原因：%s" % (source.name, error)
+                "文件传送",
+                "文件读取或目标下载中断",
+                "文件：%s；客户端：%s；原因：%s"
+                % (source.name, request.client_address[0], error),
             )
-            self.fail("目标下载中断：%s" % error)
+            self.fail("文件读取或目标下载中断：%s" % error)
             return
         if self._closed:
             # 取消/超时后停止继续发送，不再把剩余文件写完整。

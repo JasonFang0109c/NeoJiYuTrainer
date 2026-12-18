@@ -1,57 +1,67 @@
 @echo off
-rem Build JiYuTrainer.dll (kernel driver layer).
-rem Usage: Build.bat ^<x64^|x86^> [source dir] [output dir]
-setlocal enableextensions
-
+@REM SPDX-License-Identifier: MIT
+rem Build the Rust native host DLL and 32-bit injector inside a Windows container.
+rem Usage: Build.bat <x64|x86> [source dir] [output dir]
+setlocal
 if "%~1"=="" goto usage
 set "ARCH=%~1"
 set "SRC=%~2"
-if "%SRC%"=="" set "SRC=%CD%"
+if "%SRC%"=="" set "SRC=%~dp0"
 set "OUT=%~3"
-if "%OUT%"=="" set "OUT=%SRC%\..\Build\Native\JiYuTrainer"
+if "%OUT%"=="" set "OUT=%~dp0..\Build\Native\NeoJiYuTrainerHost"
 
 if /I "%ARCH%"=="x64" (
-    call "C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul
+    set "TARGET=x86_64-pc-windows-msvc"
+    set "DLL_NAME=NeoJiYuTrainerHostX64.dll"
+    call C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat >nul
 ) else if /I "%ARCH%"=="x86" (
-    call "C:\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" x86 >nul
+    set "TARGET=i686-pc-windows-msvc"
+    set "DLL_NAME=NeoJiYuTrainerHostX86.dll"
+    call C:\BuildTools\VC\Auxiliary\Build\vcvarsall.bat x86 >nul
 ) else (
     echo Unknown architecture: %ARCH%
     exit /b 2
 )
-if errorlevel 1 goto failed
+if errorlevel 1 exit /b 1
 
+set "RUSTUP_HOME=C:\Rust\rustup"
+set "CARGO_HOME=C:\Rust\cargo"
+set "CARGO=C:\Rust\cargo\bin\cargo.exe"
+if not exist "%CARGO%" (
+    echo MISSING_RUST "%CARGO%"
+    exit /b 1
+)
+set "TARGET_DIR=%SRC%\target"
 pushd "%SRC%"
-cl /nologo /LD /MT /O2 /EHsc /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE /DUNICODE /D_UNICODE /DJTEXPORT /utf-8 ^
-    App.cpp JiYuApi.cpp TrainerWorker.cpp Logger.cpp NtHlp.cpp RegHlp.cpp ^
-    StringHlp.cpp StringSplit.cpp PathHelper.cpp SysHlp.cpp SettingHlp.cpp MsgCenter.cpp ^
-    /Fe:JiYuTrainer.dll ^
-    /link Ntdll.lib Iphlpapi.lib Shlwapi.lib Shell32.lib Comdlg32.lib Comctl32.lib Advapi32.lib User32.lib Gdi32.lib
+if /I "%ARCH%"=="x86" (
+    "%CARGO%" build --locked --release --lib --bin neojy_inject32 --target %TARGET% --target-dir "%TARGET_DIR%"
+) else (
+    "%CARGO%" build --locked --release --lib --target %TARGET% --target-dir "%TARGET_DIR%"
+)
 if errorlevel 1 goto failed_pop
+popd
 
 if not exist "%OUT%" mkdir "%OUT%"
-if /I "%ARCH%"=="x86" (
-    copy /Y JiYuTrainer.dll "%OUT%\NeoJiYuTrainerHostX86.dll" >nul
-    cl /nologo /MT /O2 /EHsc /utf-8 /D_CRT_SECURE_NO_WARNINGS Inject32.cpp ^
-        /Fe:NeoJiYuTrainerInject32.exe kernel32.lib
-    if errorlevel 1 goto failed_pop
-    copy /Y NeoJiYuTrainerInject32.exe "%OUT%\NeoJiYuTrainerInject32.exe" >nul
-) else (
-    copy /Y JiYuTrainer.dll "%OUT%\NeoJiYuTrainerHostX64.dll" >nul
-)
+copy /Y "%TARGET_DIR%\%TARGET%\release\neojy_host.dll" "%OUT%\%DLL_NAME%" >nul
 if errorlevel 1 (
     echo COPY_FAILED %ARCH%
     exit /b 1
 )
-popd
+if /I "%ARCH%"=="x86" (
+    copy /Y "%TARGET_DIR%\%TARGET%\release\neojy_inject32.exe" "%OUT%\NeoJiYuTrainerInject32.exe" >nul
+    if errorlevel 1 (
+        echo COPY_FAILED Inject32
+        exit /b 1
+    )
+)
 echo BUILD_OK %ARCH%
 exit /b 0
 
 :failed_pop
 popd
-:failed
 echo BUILD_FAILED %ARCH%
 exit /b 1
 
 :usage
 echo Usage: Build.bat ^<x64^|x86^> [source dir] [output dir]
-exit /b 2
+exit /b 1

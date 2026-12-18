@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """运行日志命令行：查看、导出、删除与清空日志。
 
 对应图形界面“运行日志”页的查看、导出、删除选中与清空操作。删除和清空是
@@ -9,7 +10,6 @@ from __future__ import annotations
 
 import sys
 from collections import deque
-from contextlib import suppress
 from pathlib import Path
 
 from NeoJiYuTrainer.Features.Logs.Data import LOG_HEADER_RE
@@ -140,10 +140,18 @@ def _run_export(path, arguments):
     target = Path(arguments.file).expanduser()
     protected = {path.resolve(), *(item.resolve() for item in backup_paths(path))}
     if target.resolve() in protected:
+        cli_log.LOG.warning("导出日志目标受保护", CATEGORY, str(target))
         print("[-] 导出目标不能是源日志或它的备份文件：%s" % target)
         return 1
     target.parent.mkdir(parents=True, exist_ok=True)
-    _write_blocks(target, blocks)
+    try:
+        _write_blocks(target, blocks)
+    except OSError as error:
+        cli_log.LOG.error(
+            "导出日志失败", CATEGORY, "目标：%s；原因：%s" % (target, error)
+        )
+        print("[-] 导出日志失败：%s" % error)
+        return 1
     print("已导出 %d 条到 %s" % (len(blocks), target))
     cli_log.LOG.info("导出日志", CATEGORY, "目标：%s；条数：%d" % (target, len(blocks)))
     return 0
@@ -151,13 +159,19 @@ def _run_export(path, arguments):
 
 def _run_clear(path, arguments):
     if not arguments.yes:
+        cli_log.LOG.warning("清空日志未确认", CATEGORY, str(path))
         print("将清空日志文件：%s" % path)
         print("此操作不能撤销；确认请加 --yes")
         return 1
     _write_blocks(path, [])
     for backup in backup_paths(path):
-        with suppress(OSError):
+        try:
             backup.unlink(missing_ok=True)
+        except OSError as error:
+            cli_log.LOG.warning(
+                "删除日志备份失败", CATEGORY, "%s：%s" % (backup, error)
+            )
+    cli_log.LOG.info("清空日志", CATEGORY, str(path))
     print("已清空日志文件：%s" % path)
     return 0
 
@@ -184,6 +198,9 @@ def _delete_in_file(path, arguments):
 
 def _run_delete(path, arguments):
     if not any((arguments.level, arguments.category, arguments.grep)):
+        cli_log.LOG.warning(
+            "删除日志缺少过滤条件", CATEGORY, "需要 --level/--category/--grep 之一"
+        )
         print("logs delete 至少需要 --level、--category 或 --grep 之一")
         print("要清空全部日志请使用 logs clear --yes")
         return 1
@@ -211,8 +228,10 @@ def _run_delete(path, arguments):
         return 1
     removed = sum(_delete_in_file(candidate, arguments) for candidate in files)
     if not removed:
+        cli_log.LOG.debug("删除日志未命中记录", CATEGORY, "文件：%s" % path)
         print("没有匹配的日志记录")
         return 0
+    cli_log.LOG.info("删除日志", CATEGORY, "文件：%s；条数：%d" % (path, removed))
     print("已删除 %d 条日志记录：%s" % (removed, path))
     return 0
 
@@ -221,6 +240,7 @@ def run_command(arguments):
     """执行日志查看、导出、删除或清空。"""
     path = _log_path(arguments.source)
     if not path.is_file():
+        cli_log.LOG.warning("日志文件不存在", CATEGORY, str(path))
         print("[-] 日志文件不存在：%s" % path)
         return 1
     if arguments.command == "tail":
@@ -231,5 +251,6 @@ def run_command(arguments):
         return _run_clear(path, arguments)
     if arguments.command == "delete":
         return _run_delete(path, arguments)
+    cli_log.LOG.warning("未知日志命令", CATEGORY, str(arguments.command))
     print("[-] 未知日志命令：%s" % arguments.command, file=sys.stderr)
     return 1

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 远程命令逐条允许：DLL 与 Python 共用的共享内存布局。
 //
 // 学生端进程里的 CreateProcessW/A、WinExec 钩子把命令写入空闲槽位，状态置为

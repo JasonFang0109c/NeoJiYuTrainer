@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """主窗口组合根：页面接线、Qt 事件与跨功能退出协调。"""
 
 import contextlib
@@ -109,6 +110,8 @@ from NeoJiYuTrainerUI.Gui.Widgets.Page import TabbedPage
 from NeoJiYuTrainerUI.Gui.Window.Data import (
     APP_NAME,
     AUTO_GUARD_INTERVAL,
+    AUTO_GUARD_MAX_RETRIES,
+    AUTO_GUARD_RETRY_SECONDS,
     CAPTION_BUTTON_MARGIN,
     STUDENT_POLL_INTERVAL,
     TAB_GROUPS,
@@ -217,9 +220,12 @@ class MainWindow(FluentWindow):
         if not self.enable_tray:
             self.close_behavior = CLOSE_BEHAVIOR_QUIT
         self._settings_error = getattr(self, "_close_behavior_error", "")
-        # 配置文件整体读取失败时也要提示一次，否则用户只会看到设置全部回落到默认值。
-        if self.settings.message and not self._settings_error:
-            self._settings_error = self.settings.message
+        # 配置文件整体读取失败时也要提示一次；与关闭行为错误合并，避免互相覆盖。
+        if self.settings.message:
+            parts = [
+                item for item in (self._settings_error, self.settings.message) if item
+            ]
+            self._settings_error = "；".join(parts)
         self.first_close_prompt_shown = self._load_first_close_prompt_shown()
         self._quit_requested = False
         self._quit_finished = False
@@ -244,6 +250,12 @@ class MainWindow(FluentWindow):
         self._auto_guard_timer.setInterval(AUTO_GUARD_INTERVAL)
         self._auto_guard_timer.timeout.connect(self._auto_guard_tick)
         self._auto_guard_probe = None
+        # 自动启用防护失败时记录失效目标与冷却时间；同一 PID 冷却期内不再
+        # 重复注入，切换到新学生端 PID 后立即重试。
+        self._auto_guard_pending_pid = 0
+        self._auto_guard_failed_pid = 0
+        self._auto_guard_retry_at = 0.0
+        self._auto_guard_retry_count = 0
         # 进程枚举会拉起子进程，只在后台线程里跑，界面线程只取结果。
         self._student_probe_thread = None
         self._student_probe_queued = None
@@ -253,27 +265,36 @@ class MainWindow(FluentWindow):
         # 受控时先问三选一；后台工作都空闲时在本次关闭里立即执行，否则等
         # 这些工作收尾、重新走关闭流程时再执行，避免半清理状态。
         self._pending_exit_student_action = None
+        self._poll_errors = set()
         self.tray_icon = None
         self.tray_menu = None
         self.connection_state = ConnectionState(alias_store, parent=self)
         self.alias_store = self.connection_state.aliases
         self.alias_store.changed.connect(self._aliases_changed)
+        log_level_error = ""
+        saved_level = self.settings.value(LOG_LEVEL_SETTINGS_KEY, None)
         try:
-            saved_level = self.settings.value(LOG_LEVEL_SETTINGS_KEY, None)
             log_level = (
                 None if saved_level is None else normalize_log_level(saved_level)
             )
-        except ValueError:
+        except ValueError as error:
             log_level = None
+            log_level_error = "日志等级配置无效，使用默认等级：%s" % error
         if log_level is not None and log_level not in LOG_LEVELS:
             # 正常版设置文件里如果残留 DEBUG，按界面可选等级回落，不恢复低等级日志。
+            log_level_error = (
+                "日志等级配置不在当前版本可选范围内，已回落到默认等级：%s" % log_level
+            )
             log_level = None
         self.logs = LogStore(
             self,
             log_path=portable_log_path(self.data_dir),
             minimum_level=log_level,
         )
+        self.logs.storageError.connect(self._log_storage_changed)
         self._configure_file_logging()
+        if log_level_error:
+            self.logs.warning("设置", log_level_error)
         self.setWindowTitle(APP_NAME)
         # 组件库把三个窗口按钮顶对齐在 48 像素标题栏里，补上等分留白才居中。
         self.titleBar.buttonLayout.setContentsMargins(
@@ -377,6 +398,28 @@ class MainWindow(FluentWindow):
             self.logs.warning("设置", self._settings_error)
         self._start_auto_guard()
 
+    @Slot(str)
+    def _log_storage_changed(self, message):
+        """运行日志写盘异常或恢复时提示并记录状态变化。"""
+        if message:
+            self.logs.warning("运行日志", "运行日志文件写入异常", message)
+            self._notify("运行日志", message, "警告")
+        else:
+            self.logs.info("运行日志", "运行日志文件写入已恢复")
+
+    def _poll_failed(self, key, category, message, details=""):
+        """轮询失败按状态转换记录：首次 WARNING 带堆栈，重复失败降为 DEBUG。"""
+        if key in self._poll_errors:
+            self.logs.debug(category, message + "（持续失败）", details)
+            return
+        self._poll_errors.add(key)
+        self.logs.warning(category, message, details)
+
+    def _poll_ok(self, key, category, message, details=""):
+        if key in self._poll_errors:
+            self._poll_errors.discard(key)
+            self.logs.info(category, message, details)
+
     def start_background_tasks(self):
         """遮罩显示后再安装驱动自保护。
 
@@ -390,6 +433,10 @@ class MainWindow(FluentWindow):
         """按高级配置决定是否自动接管学生端；开关关掉时什么也不做。"""
         if not self.advanced.get("auto_guard"):
             return
+        # 手动重新打开自动看护或启动时，允许立即检查一次，不沿用上次冷却。
+        self._auto_guard_failed_pid = 0
+        self._auto_guard_retry_at = 0.0
+        self._auto_guard_retry_count = 0
         self._auto_guard_timer.start()
         self._auto_guard_tick()
 
@@ -404,23 +451,46 @@ class MainWindow(FluentWindow):
         if self._classroom_service.guard_active:
             self._auto_guard_timer.stop()
             return
+        if self._classroom_service.busy():
+            return
         if self._auto_guard_probe is not None:
             return
         worker = ProbeWorker(student_pid, logs=self.logs, category="课堂助手")
         worker.setObjectName("auto-guard-probe")
         worker.completed.connect(self._auto_guard_probe_done)
+        worker.failed.connect(self._auto_guard_probe_failed)
         worker.finished.connect(lambda w=worker: self._auto_guard_probe_finished(w))
         self._auto_guard_probe = worker
         worker.start()
 
+    def _auto_guard_probe_failed(self, message, details=""):
+        self._poll_failed(
+            "auto-guard",
+            "课堂助手",
+            "自动防护状态查询失败",
+            "%s\n%s" % (message, details),
+        )
+
     def _auto_guard_probe_done(self, pid):
         """后台枚举结束：确实有学生端时才启用防护。"""
+        self._poll_ok("auto-guard", "课堂助手", "自动防护状态查询已恢复")
         if self._quit_requested or not pid or self._classroom_service.guard_active:
             return
         if not self.advanced.get("auto_guard"):
             self._auto_guard_timer.stop()
             return
+        pid = int(pid)
+        # 同一学生端刚失败过时不立即重试；保留定时器继续探测新 PID，
+        # 冷却结束后再对同一 PID 重试。
+        if (
+            pid == self._auto_guard_failed_pid
+            and time.monotonic() < self._auto_guard_retry_at
+        ):
+            return
+        if pid != self._auto_guard_failed_pid:
+            self._auto_guard_retry_count = 0
         self._auto_guard_timer.stop()
+        self._auto_guard_pending_pid = pid
         saved = self._classroom_service.options.get("guard_flags")
         flags = DEFAULT_GUARD_FLAGS if saved is None else int(saved)
         self.logs.info(
@@ -429,6 +499,31 @@ class MainWindow(FluentWindow):
             details="拦截策略：%d" % flags,
         )
         self._classroom_service.apply_guard(flags)
+
+    def _auto_guard_failed(self):
+        """自动启用防护失败：进入冷却并保持定时器，继续等待学生端重启。"""
+        if not self.advanced.get("auto_guard"):
+            self._auto_guard_timer.stop()
+            return
+        self._auto_guard_retry_count += 1
+        if self._auto_guard_retry_count > AUTO_GUARD_MAX_RETRIES:
+            self._auto_guard_timer.stop()
+            self.logs.warning(
+                "课堂助手",
+                "自动启用课堂防护连续失败，停止自动重试",
+                "可在课堂防护页手动重试，或重启学生端；详情见运行日志与 Host.log",
+            )
+            return
+        self._auto_guard_failed_pid = int(self._auto_guard_pending_pid or 0)
+        self._auto_guard_retry_at = time.monotonic() + AUTO_GUARD_RETRY_SECONDS
+        self._auto_guard_timer.start()
+
+    def _auto_guard_succeeded(self):
+        """防护会话建立成功时清空失败冷却记录。"""
+        self._auto_guard_pending_pid = 0
+        self._auto_guard_failed_pid = 0
+        self._auto_guard_retry_at = 0.0
+        self._auto_guard_retry_count = 0
 
     def _auto_guard_probe_finished(self, worker):
         """释放探针线程；下一次定时器拍点会重新检查。"""
@@ -506,15 +601,18 @@ class MainWindow(FluentWindow):
             self.logs.warning(
                 "设置",
                 "快捷键保存失败",
-                "设置文件：%s；状态：%s"
-                % (self.settings.file_name(), self.settings.status()),
+                "设置文件：%s；原因：%s"
+                % (self.settings.file_name(), self.settings.message or "写入失败"),
             )
-            self._notify("设置保存失败", "无法写入设置文件", "错误")
+            self._notify(
+                "设置保存失败", self.settings.message or "无法写入设置文件", "错误"
+            )
             if kind == "show_hide":
                 self.show_hide_hotkey = previous
             else:
                 self.fake_full_hotkey = previous
             self.settings.set_value(setting_key, previous)
+        self.logs.info("设置", "快捷键已保存", "%s = %s" % (kind, text or "禁用"))
         self._register_hotkeys()
         self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
 
@@ -539,10 +637,12 @@ class MainWindow(FluentWindow):
     def _driver_action(self, action, pid=0):
         """处理设置页的内核驱动操作；sc.exe 与 IOCTL 放到后台线程执行。"""
         if self._driver_worker is not None:
+            self.logs.warning("驱动", "驱动操作被忽略", "已有驱动操作正在执行")
             self._notify("驱动操作进行中", "请等待当前驱动操作结束", "警告")
             return
         if action == "start":
             if self._driver_session is not None:
+                self.logs.info("驱动", "驱动已启用，跳过重复安装")
                 self.pages["settings"].set_driver_status(
                     "驱动已启用，无需重复安装", True
                 )
@@ -620,16 +720,21 @@ class MainWindow(FluentWindow):
                 True,
             )
         elif action == "stop":
+            self.logs.info("驱动", "已手动停止并卸载驱动服务")
             self.pages["settings"].set_driver_status("已停止并卸载驱动服务。", False)
         elif action == "kill":
             self.logs.info("驱动", "已确认结束进程", "PID：%d" % int(result))
+        if action in ("start", "stop"):
+            self.logs.info("驱动", "驱动操作完成", "动作：%s" % action)
 
-    def _driver_action_failed(self, message, _details):
-        """后台驱动操作失败：记录原因并提示。"""
+    def _driver_action_failed(self, message, details=""):
+        """后台驱动操作失败：记录原因、堆栈与策略说明并提示。"""
         note = driver_policy_note()
         detail = "%s（%s）" % (message, note) if note else str(message)
+        if details:
+            detail += "\n" + str(details)
         self.logs.error("驱动", "操作失败", detail)
-        self._notify("驱动操作失败", detail, "错误")
+        self._notify("驱动操作失败", str(message), "错误")
 
     def _start_self_protect(self):
         """按高级配置在后台安装驱动并保护本进程。
@@ -702,14 +807,21 @@ class MainWindow(FluentWindow):
         self.logs.info("驱动", "启动自保护已启用", "PID：%d" % os.getpid())
         self.pages["settings"].set_driver_status("已启用（启动自保护）", True)
 
-    def _self_protect_failed(self, message, _details):
+    def _self_protect_failed(self, message, details=""):
         """后台安装失败：记录原因，驱动策略说明一并写进日志。"""
         splash = getattr(self, "splash", None)
         if splash is not None:
             splash.release()
         note = driver_policy_note()
         self.logs.warning(
-            "驱动", "启动自保护失败", "%s%s" % (message, "；" + note if note else "")
+            "驱动",
+            "启动自保护失败",
+            "%s%s%s"
+            % (
+                message,
+                "；" + note if note else "",
+                ("\n" + str(details)) if details else "",
+            ),
         )
 
     def _self_protect_finished(self, worker):
@@ -1359,6 +1471,11 @@ class MainWindow(FluentWindow):
         数据，不在这里删除，确认框里明确说明。
         """
         if self.thread is not None:
+            self.logs.warning(
+                "设置",
+                "卸载被拒绝",
+                "当前有任务正在执行：%s" % (self.active_kind or "无"),
+            )
             self._notify("无法卸载", "请等待当前任务结束后再试", "警告")
             return
         if not self._confirm(
@@ -1367,21 +1484,28 @@ class MainWindow(FluentWindow):
             "Data 文件夹里的设备备注、设置与运行日志会保留；需要清理请另点“清除数据”。",
             "卸载软件",
         ):
+            self.logs.info("设置", "用户取消了卸载软件")
             return
         self.logs.info("设置", "开始卸载软件")
         if self._classroom_service.guard_active:
-            with contextlib.suppress(Exception):
+            try:
                 self._classroom_service.stop_guard(blocking=True)
+            except Exception as error:
+                self.logs.warning("设置", "卸载时停止课堂防护失败", str(error))
         if self._driver_session is not None:
-            with contextlib.suppress(Exception):
+            try:
                 self._driver_session.unprotect(os.getpid())
                 self._driver_session.close()
                 self._driver_session.uninstall()
+            except Exception as error:
+                self.logs.warning("设置", "卸载时停止驱动服务失败", str(error))
             self._driver_session = None
         else:
             # 本次没有持有会话时也要清理上次安装残留的 JiyuGuard 服务。
-            with contextlib.suppress(Exception):
+            try:
                 DriverSession().uninstall()
+            except Exception as error:
+                self.logs.warning("设置", "卸载时清理驱动服务失败", str(error))
         self._uninstalling = True
         self._uninstall_pending = True
         self._quit_requested = True
@@ -1529,6 +1653,7 @@ class MainWindow(FluentWindow):
             return
         # 查询线程也会回调页面；等 finished 被处理后再释放窗口与日志。
         if self._student_probe_thread is not None:
+            self.logs.warning("应用", "学生端状态查询线程仍在运行，延后退出")
             event.ignore()
             return
         if not self._scan_service.shutdown():
@@ -1552,13 +1677,16 @@ class MainWindow(FluentWindow):
             return
         if self._auto_guard_probe is not None:
             # 探针很快结束；finished 处理会重新触发关闭。
+            self.logs.warning("应用", "自动防护状态查询线程仍在运行，延后退出")
             event.ignore()
             return
         self._run_pending_exit_student_action()
         self._hotkeys.shutdown()
         if self._driver_session is not None:
-            with contextlib.suppress(OSError):
+            try:
                 self._driver_session.unprotect(os.getpid())
+            except OSError as error:
+                self.logs.warning("应用", "退出时取消驱动保护失败", str(error))
             self._driver_session.close()
             self._driver_session = None
         # 课堂助手自带查询/自动看护线程；退出流程可能因任务线程提前 return，

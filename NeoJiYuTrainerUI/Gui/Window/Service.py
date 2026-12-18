@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """WindowService 的界面协调逻辑。"""
 
 import base64
@@ -112,8 +113,16 @@ class WindowService:
 
     def _load_theme_accent(self):
         """读取主题色设置，配置缺失或无法识别时用默认蓝色。"""
-        raw = self.window.settings.value(THEME_ACCENT_SETTINGS_KEY, None)
-        return normalize_theme_accent(raw)
+        window = self.window
+        raw = window.settings.value(THEME_ACCENT_SETTINGS_KEY, None)
+        normalized = normalize_theme_accent(raw)
+        if raw is not None and str(raw).strip().casefold() != normalized:
+            window.logs.warning(
+                "设置",
+                "主题色配置无法识别，已回退默认",
+                "原值：%r；默认：%s" % (raw, normalized),
+            )
+        return normalized
 
     def prepare_theme_accent(self, accent):
         """在页面构造前应用主题色，避免页面建好后再逐个重绘。
@@ -163,8 +172,8 @@ class WindowService:
             window.logs.error(
                 "设置",
                 "主题色保存失败",
-                "设置文件：%s；状态：%s"
-                % (window.settings.file_name(), window.settings.status()),
+                "设置文件：%s；原因：%s"
+                % (window.settings.file_name(), window.settings.message or "写入失败"),
             )
             window.theme_accent = previous
             self.apply_theme_accent(previous)
@@ -223,9 +232,15 @@ class WindowService:
         # 库只在部分系统上把背景刷成透明，自己刷一遍，否则材质被底色盖住。
         window.setBackgroundColor(QColor(0, 0, 0, 0))
         if material == MATERIAL_ACRYLIC:
-            apply_acrylic(window, dark_theme)
+            applied = apply_acrylic(window, dark_theme)
         else:
-            apply_mica(window, dark_theme)
+            applied = apply_mica(window, dark_theme)
+        if applied is False:
+            window.logs.warning(
+                "设置",
+                "应用窗口材质失败，已保留纯色背景",
+                "材质：%s；深色：%s" % (material, dark_theme),
+            )
 
     def _restore_window_geometry(self):
         """恢复上次退出时的窗口位置与大小，越界时夹回当前屏幕。"""
@@ -329,8 +344,8 @@ class WindowService:
             window.logs.warning(
                 "设置",
                 "窗口位置保存失败",
-                "设置文件：%s；状态：%s"
-                % (window.settings.file_name(), window.settings.status()),
+                "设置文件：%s；原因：%s"
+                % (window.settings.file_name(), window.settings.message or "写入失败"),
             )
 
     def set_theme(self, theme):
@@ -355,6 +370,9 @@ class WindowService:
         window = self.window
         target = normalize_window_material(material)
         if target not in WINDOW_MATERIALS:
+            window.logs.warning(
+                "设置", "窗口材质值无效，已忽略改动", "输入：%r" % (material,)
+            )
             return
         if not window_material_available(target):
             window.logs.warning("设置", "当前系统不支持该窗口材质，已忽略改动")
@@ -369,8 +387,8 @@ class WindowService:
             window.logs.error(
                 "设置",
                 "窗口材质保存失败",
-                "设置文件：%s；状态：%s"
-                % (window.settings.file_name(), window.settings.status()),
+                "设置文件：%s；原因：%s"
+                % (window.settings.file_name(), window.settings.message or "写入失败"),
             )
             window.window_material = previous
             window.apply_window_material(previous)
@@ -406,8 +424,8 @@ class WindowService:
             window.logs.error(
                 "设置",
                 "关闭窗口行为保存失败",
-                "设置文件：%s；状态：%s"
-                % (window.settings.file_name(), window.settings.status()),
+                "设置文件：%s；原因：%s"
+                % (window.settings.file_name(), window.settings.message or "写入失败"),
             )
             window.close_behavior = previous
             window.pages["settings"].set_close_behavior(previous)

@@ -1,12 +1,15 @@
+// SPDX-License-Identifier: MIT
 //! 反弹终端的 TCP 会话：监听目标回连、收发字节并缓冲输出。
 
+use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_int};
 use std::ptr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
+use crate::logger;
 use crate::net_utils::{
     INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SockAddrIn, WSAETIMEDOUT, WSAEWOULDBLOCK,
     WsaSession, accept_client, close_socket, create_tcp_listener, format_peer_address,
@@ -62,10 +65,7 @@ fn reader_thread(server: Arc<ShellServer>, client: usize) {
         // SAFETY: client 来自 accept，buffer 可写。
         let read = unsafe { recv_into(client, &mut buffer) };
         if read > 0 {
-            let mut state = server
-                .state
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut state = server.state.lock();
             if state.client == client {
                 state.append_incoming(&buffer[..read as usize]);
             }
@@ -78,13 +78,11 @@ fn reader_thread(server: Arc<ShellServer>, client: usize) {
         if error == WSAETIMEDOUT || error == WSAEWOULDBLOCK {
             continue;
         }
+        logger::warn(format!("读取终端输出失败：error={error}"));
         break;
     }
     {
-        let mut state = server
-            .state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut state = server.state.lock();
         if state.client == client {
             state.client = INVALID_SOCKET;
             state.address.clear();
@@ -110,11 +108,9 @@ fn accept_thread(server: Arc<ShellServer>) {
         set_socket_timeout(client, SO_SNDTIMEO, 1000);
         set_socket_timeout(client, SO_RCVTIMEO, 500);
         let address = format_peer_address(&peer);
+        logger::info(format!("终端客户端已连接：{address}"));
         let previous = {
-            let mut state = server
-                .state
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut state = server.state.lock();
             let previous = state.client;
             state.client = client;
             state.address = address;
@@ -130,10 +126,7 @@ fn accept_thread(server: Arc<ShellServer>) {
             .spawn(move || reader_thread(reader_server, client))
         {
             Ok(reader) => {
-                let mut readers = server
-                    .readers
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
+                let mut readers = server.readers.lock();
                 let mut active = Vec::with_capacity(readers.len() + 1);
                 for handle in readers.drain(..) {
                     if handle.is_finished() {
@@ -146,10 +139,7 @@ fn accept_thread(server: Arc<ShellServer>) {
                 *readers = active;
             }
             Err(_) => {
-                let mut state = server
-                    .state
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
+                let mut state = server.state.lock();
                 if state.client == client {
                     state.client = INVALID_SOCKET;
                     state.address.clear();
@@ -194,10 +184,7 @@ pub unsafe fn shell_server_start(
         .spawn(move || accept_thread(accept_server))
     {
         Ok(handle) => {
-            *server
-                .accept_thread
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()) = Some(handle);
+            *server.accept_thread.lock() = Some(handle);
         }
         Err(_) => {
             close_socket(listener);
@@ -225,10 +212,7 @@ pub unsafe fn shell_server_connected(handle: *mut std::ffi::c_void) -> c_int {
     let Some(server) = (unsafe { borrow_shell(handle) }) else {
         return 0;
     };
-    let state = server
-        .state
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let state = server.state.lock();
     i32::from(state.client != INVALID_SOCKET)
 }
 
@@ -244,10 +228,7 @@ pub unsafe fn shell_server_address(
     let Some(server) = (unsafe { borrow_shell(handle) }) else {
         return 0;
     };
-    let state = server
-        .state
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let state = server.state.lock();
     if state.client == INVALID_SOCKET {
         // SAFETY: buffer 至少 1 字节。
         unsafe {
@@ -282,10 +263,7 @@ pub unsafe fn shell_server_poll(
     let Some(server) = (unsafe { borrow_shell(handle) }) else {
         return 0;
     };
-    let mut state = server
-        .state
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let mut state = server.state.lock();
     let copied = state.incoming.len().min(capacity as usize);
     if copied > 0 {
         // SAFETY: buffer 至少有 capacity 字节。
@@ -311,10 +289,7 @@ pub unsafe fn shell_server_send(
         return 0;
     };
     let client = {
-        let state = server
-            .state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let state = server.state.lock();
         state.client
     };
     if client == INVALID_SOCKET {
@@ -322,6 +297,12 @@ pub unsafe fn shell_server_send(
     }
     // SAFETY: text 至少有 length 字节，client 为当前连接句柄。
     let sent = unsafe { send_all_raw(client, text as *const u8, length) };
+    if !sent {
+        logger::warn(format!(
+            "终端发送失败：length={length} error={}",
+            last_wsa_error()
+        ));
+    }
     i32::from(sent)
 }
 
@@ -333,26 +314,16 @@ pub unsafe fn shell_server_stop(handle: *mut std::ffi::c_void) {
     let server = unsafe { Arc::from_raw(handle as *const ShellServer) };
     server.stop.store(true, Ordering::SeqCst);
     shutdown_socket(server.listener);
-    let accept_handle = server
-        .accept_thread
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .take();
+    let accept_handle = server.accept_thread.lock().take();
     let _ = join_timeout(accept_handle, 2000);
     close_socket(server.listener);
     let (client, readers) = {
-        let mut state = server
-            .state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut state = server.state.lock();
         let client = state.client;
         state.client = INVALID_SOCKET;
         state.address.clear();
         drop(state);
-        let mut guard = server
-            .readers
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut guard = server.readers.lock();
         let readers = std::mem::take(&mut *guard);
         (client, readers)
     };

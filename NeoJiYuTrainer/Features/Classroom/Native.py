@@ -1,8 +1,9 @@
+# SPDX-License-Identifier: MIT
 """课堂助手的原生实现：直接调用 ``NeoJiYuTrainerHostX64.dll``。
 
-上游 JiYuTrainer 把课堂助手写在 ``NeoJiYuTrainerHost/TrainerWorker.cpp`` 里，由主程序
-直接调用；本项目的主程序是 Python，所以同一份 ``TrainerWorker.cpp`` 被编进
-``NeoJiYuTrainerHostX64.dll``，这里只负责准备参数、切到 Windows 与转发结果。
+上游 JiYuTrainer 把课堂助手写在 ``TrainerWorker.cpp`` 里，由主程序直接调用；本项目
+主程序是 Python，所以对应的 Rust 实现 ``NeoJiYuTrainerHost/Src/TrainerWorker.rs``
+被编进 ``NeoJiYuTrainerHostX64.dll``，这里只负责准备参数、切到 Windows 与转发结果。
 
 DLL 缺失（例如没跑 ``NeoJiYuTrainerHost/Build.ps1``）时所有函数都返回空结果，
 课堂窗口修复与假全屏不可用，界面会提示缺少原生组件。
@@ -15,6 +16,7 @@ import sys
 import threading
 from pathlib import Path
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.NativeLoader import LibraryProxy
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
@@ -25,6 +27,9 @@ __all__ = [
     "close",
     "controlled",
     "detach",
+    "host_bye",
+    "init",
+    "inject",
     "kill",
     "locate",
     "missing_message",
@@ -68,6 +73,8 @@ def _declare(library) -> None:
     for name in (
         "JiyuClassroomStart",
         "JiyuClassroomControlled",
+        "JiyuClassroomHostBye",
+        "JiyuClassroomInject",
         "JiyuClassroomAttach",
         "JiyuClassroomAnnounce",
         "JiyuClassroomReloadSettings",
@@ -120,15 +127,25 @@ def _load():
             return None
         if sys.platform != "win32":
             _LOAD_FAILED = "课堂助手只支持 Windows"
+            runtime.warning("课堂助手", "原生课堂助手不可用", _LOAD_FAILED)
             return None
         name = _dll_name()
+        path = resource_path("Native", name)
         try:
-            library = LibraryProxy(ctypes.WinDLL(str(resource_path("Native", name))))
+            library = LibraryProxy(ctypes.WinDLL(str(path)))
             _declare(library)
         except (OSError, AttributeError) as error:
             _LOAD_FAILED = "缺少原生课堂助手 %s：%s" % (name, error)
+            runtime.error(
+                "课堂助手",
+                "加载原生课堂助手失败",
+                "DLL：%s；路径：%s；原因：%s" % (name, path, error),
+            )
             return None
         _LIBRARY = library
+        runtime.debug(
+            "课堂助手", "原生课堂助手已加载", "DLL：%s；路径：%s" % (name, path)
+        )
         return _LIBRARY
 
 
@@ -188,7 +205,7 @@ def controlled() -> bool:
 
 
 def attach(pid: int) -> bool:
-    """把已经注入的 PID 登记给宿主，避免宿主重复注入。"""
+    """把目标学生端 PID 登记给宿主，供命令行卸载/调试命令定位目标。"""
     library = _load()
     if library is None or int(pid) <= 0:
         return False
@@ -262,6 +279,24 @@ def rerun() -> bool:
     return bool(library.JiyuClassroomRerun())
 
 
+def init(data_dir=None, hooker=None) -> bool:
+    """初始化宿主线程但不启动扫描定时器，供命令行只做卸载/状态查询。"""
+    library = _load()
+    if library is None:
+        return False
+    data = str(Path(data_dir)) if data_dir else None
+    hook = str(Path(hooker)) if hooker else None
+    return bool(library.JiyuClassroomInit(data, hook))
+
+
+def host_bye() -> bool:
+    """通知注入端解除宿主托管但保留防护钩子，供一次性命令行注入退出前调用。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomHostBye())
+
+
 def watch(data_dir=None, hooker=None) -> bool:
     """启动上游窗口扫描；宿主会按位数自动注入 x64 或 32 位学生端。
 
@@ -276,6 +311,18 @@ def watch(data_dir=None, hooker=None) -> bool:
     if hooker:
         library.JiyuTrainerSetHookerPath(str(Path(hooker)))
     return bool(library.JiyuClassroomWatch())
+
+
+def inject() -> bool:
+    """请求宿主立即定位并注入当前学生端；课堂防护唯一注入入口。
+
+    需先通过 :func:`watch` 启动宿主。返回 ``True`` 表示宿主已确认防护自检
+    通过；失败原因写在 ``Host.log``。
+    """
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomInject())
 
 
 NOTIFY_CALLBACK = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)(

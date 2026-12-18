@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """远程命令页：编辑命令正文并实时统计字符数。"""
 
 from PySide6.QtGui import QFont

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """文本消息的命令行参数与报文适配。"""
 
 from NeoJiYuTrainer.Features.Message.Service import read_message

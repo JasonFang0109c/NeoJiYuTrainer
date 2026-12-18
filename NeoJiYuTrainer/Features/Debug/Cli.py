@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """调试命令行：与图形界面“调试”页共用同一套命令实现。
 
 对齐上游 JiYuTrainer 调试控制台的命令集，只有内核关机/重启
@@ -92,14 +93,18 @@ def _command_line(arguments):
 def run_command(arguments):
     """执行一条调试命令并打印结果。"""
     if arguments.command == "help":
+        cli_log.LOG.debug("查看调试命令帮助", CATEGORY)
         print(debug.help_text())
         return 0
     line = _command_line(arguments)
     result = debug.run_command(line)
     print(result["message"])
-    cli_log.LOG.info(
-        "执行调试命令",
-        CATEGORY,
-        "%s；成功：%s" % (arguments.command, result.get("ok")),
-    )
+    if result.get("ok"):
+        cli_log.LOG.info(
+            "执行调试命令", CATEGORY, "%s；%s" % (line, result.get("message") or "")
+        )
+    else:
+        cli_log.LOG.warning(
+            "执行调试命令失败", CATEGORY, "%s；%s" % (line, result.get("message") or "")
+        )
     return 0 if result.get("ok") else 1
