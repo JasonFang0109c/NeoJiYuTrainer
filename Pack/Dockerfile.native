@@ -1,7 +1,7 @@
 # escape=`
 # 课堂防护 DLL（GuardX86.dll / GuardX64.dll）、Rust 宿主/网络库与内核驱动（JiYuGuardDriver.sys）的原生构建环境。
 # 宿主机不安装 MSVC、Windows SDK 与 WDK，全部编译与签名都在这个容器里完成。
-# 构建、验证与排错方式见 Docs/Dev/Build.md「原生构建容器」。
+# 构建、验证与排错方式见 Docs/Dev/Native.md「原生构建容器」。
 FROM mcr.microsoft.com/windows/servercore:ltsc2022
 
 SHELL ["powershell", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';"]
