@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // JiyuGuard 驱动内部公共头：模块间共享的类型、未导出例程句柄与函数声明。
 //
 // 只保留 Windows 10/11（19041–26100）可用路径，不再带任何 XP/2003 适配。

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 32 位注入器：由 x64 宿主启动，在与学生端相同的位数下执行 LoadLibraryW
 //! 或 FreeLibrary。
 //!

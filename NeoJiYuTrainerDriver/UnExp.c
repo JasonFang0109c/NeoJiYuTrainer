@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 未导出内核例程定位与线程级强杀。
 //
 // 思路照搬上游 JiYuTrainerDriver 的 UnExp.c + KillProcess：先定位未导出的

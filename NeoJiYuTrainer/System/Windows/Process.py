@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Windows 进程枚举、路径读取与结束。
 
 进程枚举与结束直接调用 ``kernel32``，不拉起 ``tasklist`` 或 PowerShell：

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """局域网扫描：把地址段展开并逐个发 ARP 请求，列出在线主机。"""
 
 import threading

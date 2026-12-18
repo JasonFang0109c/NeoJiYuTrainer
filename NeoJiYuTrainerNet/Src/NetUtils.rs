@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Winsock、IP Helper 与错误文本封装；底层调用统一交给 windows-sys。
 
 use std::ffi::{c_char, c_int, c_void};

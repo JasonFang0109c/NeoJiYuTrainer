@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """本机 IPv4 地址校验与出口地址选择。"""
 
 import ipaddress

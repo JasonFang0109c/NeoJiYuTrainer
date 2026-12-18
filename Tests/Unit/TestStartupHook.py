@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """学生端启动时自动加载（LibTDAjust 替换桩）的离线测试。"""
 
 import struct

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """启动时请求上游同样的三项特权。
 
 上游 ``App.cpp`` 在进入主循环前调用 ``EnableDebugPrivilege``、

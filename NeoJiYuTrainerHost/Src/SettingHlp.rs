@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 项目 INI 设置读写：用 Win32 Profile API 保持与上游 `SettingHlp` 一致。
 
 use crate::string_hlp::{from_wide_buffer, str_to_bool, to_wide_nul, wtoi};

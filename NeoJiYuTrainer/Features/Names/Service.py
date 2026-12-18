@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """设备备注校验、持久化及变更通知，保持与界面框架无关。"""
 
 import ipaddress

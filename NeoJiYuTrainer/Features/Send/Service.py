@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """发送参数校验、报文组装与结果汇总。"""
 
 from math import isfinite

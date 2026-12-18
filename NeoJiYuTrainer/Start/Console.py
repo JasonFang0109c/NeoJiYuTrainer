@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """窗口化启动时恢复调用方的标准输入输出。"""
 
 import locale

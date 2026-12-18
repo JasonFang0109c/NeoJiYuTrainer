@@ -41,6 +41,7 @@ python -m pip install -r requirements-dev.txt
 - 4 空格缩进，双引号优先，两个顶层定义之间空两行，方法之间空一行。
 - 导入顺序为“标准库 / 第三方 / 本项目”，组间空一行；不使用通配符导入。
 - 不在一行写多条语句，不用行尾分号，不留行尾空白；不手工对齐 `=`、`:` 或续行括号。
+- 第一方源码文件首行写 `SPDX-License-Identifier` 标识：`NeoJiYuTrainer/`、原生项目、`Pack/`、`Scripts/` 与非界面测试用 `MIT`，`NeoJiYuTrainerUI/` 与 `Tests/Gui/` 用 `GPL-3.0-or-later`；第三方 `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` 保留原许可声明。模块许可说明见[许可证](../../README.md#许可证)。
 
 ## Docstring
 

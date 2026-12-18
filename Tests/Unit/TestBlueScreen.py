@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """蓝屏脚本托管与报文组装的离线回归测试。"""
 
 import urllib.request

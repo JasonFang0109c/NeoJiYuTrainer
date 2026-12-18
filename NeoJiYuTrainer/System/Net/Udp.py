@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """UDP 发送、轮次等待与网络反馈检查。"""
 
 import select

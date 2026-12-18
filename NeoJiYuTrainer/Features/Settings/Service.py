@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """GUI 设置工厂与高级配置读取；与命令行共享同一份 INI 存储。"""
 
 from pathlib import Path

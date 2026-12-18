@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """StudentService 的界面协调逻辑。"""
 
 from functools import partial

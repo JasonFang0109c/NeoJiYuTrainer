@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 注入端与宿主之间的消息认证、隐藏窗口消息和窗口快照名单。
 
 use crate::string_hlp::to_wide_nul;

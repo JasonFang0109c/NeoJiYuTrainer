@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """崩溃报告：把未捕获异常与硬崩溃写进数据目录下的 ``Log`` 文件夹。
 
 对应上游 ``GenerateCrashInfo``：进程异常结束时留下可读的报告，下次启动

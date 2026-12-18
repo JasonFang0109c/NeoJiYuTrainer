@@ -1,4 +1,5 @@
 @echo off
+@REM SPDX-License-Identifier: MIT
 rem Build the Rust native host DLL and 32-bit injector inside a Windows container.
 rem Usage: Build.bat <x64|x86> [source dir] [output dir]
 setlocal

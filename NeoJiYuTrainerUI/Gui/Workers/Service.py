@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """TaskService 的界面协调逻辑。"""
 
 import time

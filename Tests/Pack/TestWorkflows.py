@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """校验 nightly 与发布工作流的触发条件、产物与版本号来源。"""
 
 import re

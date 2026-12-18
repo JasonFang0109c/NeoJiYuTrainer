@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """日志等级：正常版本不记录 ``DEBUG``，调试版本固定全量记录。
 
 正常版本的下拉框只给 ``INFO``、``WARNING``、``ERROR``；调试版本强制从

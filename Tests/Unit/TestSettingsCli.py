@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """设置命令行新增子命令的离线测试。"""
 
 import io

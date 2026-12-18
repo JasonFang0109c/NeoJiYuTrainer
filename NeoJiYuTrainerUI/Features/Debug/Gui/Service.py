@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """调试页的界面协调：构造上下文、执行命令并回写输出。"""
 
 import traceback

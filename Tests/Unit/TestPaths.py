@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """运行数据目录迁移测试。"""
 
 import shutil

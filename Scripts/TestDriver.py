@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """真实内核驱动冒烟：安装、自保护、内核强杀、卸载。
 
 只在开启测试签名、关闭 Secure Boot 的隔离 Windows 机器上运行，需要管理员权限。

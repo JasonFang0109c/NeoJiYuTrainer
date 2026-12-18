@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """临时 HTTP 服务的共用生命周期。
 
 蓝屏、提权、反弹终端与文件传送都需要一个只在本机运行几秒到几分钟的 HTTP

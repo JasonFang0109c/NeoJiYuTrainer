@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """NavigationService 的界面协调逻辑。"""
 
 from PySide6.QtCore import (

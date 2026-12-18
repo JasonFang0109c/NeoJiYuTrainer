@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """学生端识别与启停的固定数据、设置键与规范化规则。"""
 
 import sys

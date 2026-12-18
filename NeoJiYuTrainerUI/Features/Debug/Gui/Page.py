@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """调试页：复刻上游调试控制台的输出区、命令输入与命令帮助。"""
 
 import html

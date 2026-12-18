@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """NeoJiYuTrainer.ini 的读写：上游 [JTSettings] 键名与本项目扩展分组。
 
 业务键写进与上游同名的 ``[JTSettings]`` 段，使用说明确认写

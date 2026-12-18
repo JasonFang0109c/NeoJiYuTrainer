@@ -2,7 +2,7 @@
 
 [返回首页](../../README.md) 丨 [构建说明](Build.md) 丨 [原生构建](Native.md) 丨 [版本规范](Versioning.md) 丨 [代码风格](Style.md) 丨 [界面规范](Interface.md)
 
-仓库按六个一级项目划分：Python 核心包 `NeoJiYuTrainer/`、原生宿主 `NeoJiYuTrainerHost/`、原生课堂防护 `NeoJiYuTrainerHooks/`、原生网络库 `NeoJiYuTrainerNet/`、可选内核驱动 `NeoJiYuTrainerDriver/`、PySide6 界面 `NeoJiYuTrainerUI/`；打包、测试与文档分别独立。核心包不依赖 Qt，界面只调用核心服务；核心包唯一的 Qt 装配入口是 `NeoJiYuTrainer/Start/Gui.py`。原生项目各自独立构建，详见[原生构建](Native.md)。
+仓库按六个一级项目划分：Python 核心包 `NeoJiYuTrainer/`、原生宿主 `NeoJiYuTrainerHost/`、原生课堂防护 `NeoJiYuTrainerHooks/`、原生网络库 `NeoJiYuTrainerNet/`、可选内核驱动 `NeoJiYuTrainerDriver/`、PySide6 界面 `NeoJiYuTrainerUI/`；打包、测试与文档分别独立。核心包不导入 Qt，界面只调用核心服务；无参数启动时由 `Start/Service.py` 延迟导入 `NeoJiYuTrainerUI/Gui/Application.py`，Qt 装配集中在界面项目。`NeoJiYuTrainerUI/` 与整体图形界面 EXE 按 GPL-3.0-or-later 分发，其余代码模块目录内带各自 MIT `LICENSE`，完整说明见首页[许可证](../../README.md#许可证)。原生项目各自独立构建，详见[原生构建](Native.md)。
 
 ## 目录与主要文件
 
@@ -16,7 +16,7 @@ NeoJiYuTrainer/
 |-- compose.yaml / .dockerignore / .clang-format
 |-- NeoJiYuTrainer/                    # Python 核心包：业务、报文、系统适配、公共基础
 |   |-- __main__.py                    # python -m NeoJiYuTrainer 与 PyInstaller 入口
-|   |-- Start/{Service,Parser,Cli,Console,Gui}.py   # 入口分流、解析器与命令分发、终端接管、Qt 装配
+|   |-- Start/{Service,Parser,Cli,Console}.py   # 入口分流、解析器与命令分发、终端接管
 |   |-- Features/                      # 按功能划分，不依赖 Qt，每个功能按需含 Data/Service/Cli/Native
 |   |   |-- About/、Home/              # 无业务逻辑，页面在界面项目
 |   |   |-- Classroom/                 # 窗口修复、课堂防护、密码（Native.py 调宿主）
@@ -47,7 +47,7 @@ NeoJiYuTrainer/
 |-- NeoJiYuTrainerUI/                  # PySide6 界面：只调用核心服务
 |   |-- Features/<功能>/Gui/            # Page.py，按需含 Service.py / Data.py；目录与核心包功能同名
 |   `-- Gui/
-|       |-- {Data,Service,Resources,Theme,Splash,WindowEffect,Hotkey}.py
+|       |-- {Application,Data,Service,Resources,Theme,Splash,WindowEffect,Hotkey}.py
 |       |-- Widgets/{Common,Page}.py    # 卡片、表单控件、页面基类、文件树与日志表格
 |       |-- Menu/{Sidebar,Service}.py   # 导航绘制、页面路由
 |       |-- Workers/{Tasks,Service}.py  # 后台线程、任务队列与取消
@@ -65,8 +65,8 @@ NeoJiYuTrainer/
 
 ### 入口与命令行
 
-- `__main__.py` 交给 `Start/Service.py` 分流：无参数延迟导入 `Start/Gui.py` 打开 GUI；带参数进入 `Start/Cli.py`，命令行路径不导入 Qt 或界面项目。`Start/Console.py` 把 CLI 标准流接回调用方终端或重定向目标，不新建控制台窗口。
-- `Start/Gui.py` 负责 QApplication、单实例、使用须知、主题与窗口材质、启动遮罩、异常日志与事件循环；主窗口与页面从 `NeoJiYuTrainerUI/` 取。该层外的核心包模块导入时不加载 Qt 与界面项目，由 `Tests/Integration/TestLayout.py` 断言。
+- `__main__.py` 交给 `Start/Service.py` 分流：无参数延迟导入 `NeoJiYuTrainerUI/Gui/Application.py` 打开 GUI；带参数进入 `Start/Cli.py`，命令行路径不导入 Qt 或界面项目。`Start/Console.py` 把 CLI 标准流接回调用方终端或重定向目标，不新建控制台窗口。
+- `NeoJiYuTrainerUI/Gui/Application.py` 负责 QApplication、单实例、使用须知、主题与窗口材质、启动遮罩、异常日志与事件循环；主窗口与页面从 `NeoJiYuTrainerUI/` 其他模块取。核心包全部模块不导入 Qt，也不反向依赖界面项目；唯一例外是 `Start/Service.py` 在无参数启动时延迟导入上述界面入口，由 `Tests/Integration/TestLayout.py` 断言。
 - `Start/Parser.py` 装配解析器与分组子命令，显式调用各功能 `Features/*/Cli.py` 的 `register()`；`Start/Cli.py` 管理解析、日志生命周期和分发。业务逻辑放 `Service.py`，不放进参数解析器。
 
 ### 业务与基础模块

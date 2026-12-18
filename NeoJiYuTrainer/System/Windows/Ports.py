@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Windows 端口到进程的映射，走 ``iphlpapi`` 而不解析 ``netstat`` 文本。
 
 学生端页面需要按秒轮询“谁在占用 4705”，拉起 ``netstat`` 子进程既慢又

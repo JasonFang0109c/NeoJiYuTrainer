@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 课堂窗口菜单与窗口钩子共用的内部接口。
 //
 // 窗口修复、假全屏与置顶全部由宿主 TrainerWorker 执行（与上游一致）；

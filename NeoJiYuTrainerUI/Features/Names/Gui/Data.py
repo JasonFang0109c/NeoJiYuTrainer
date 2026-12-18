@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """把设备备注服务的变更接入 Qt 信号。"""
 
 from PySide6.QtCore import QObject, Signal

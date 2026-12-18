@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 无界面原生宿主的 C ABI 导出层。
 //!
 //! 导出名、参数顺序与上游课堂助手接口保持一致，供 Python 侧通过 ctypes 调用。

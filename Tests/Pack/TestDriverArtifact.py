@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """随包内核驱动的打包前校验。
 
 CI 不重新编译驱动，``Pack/Build.ps1`` 在打包前调用 ``Pack/VerifyDriver.ps1``；

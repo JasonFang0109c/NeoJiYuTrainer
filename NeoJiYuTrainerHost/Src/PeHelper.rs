@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 从磁盘上的 PE 文件解析导出函数 RVA，供宿主远程调用防护导出使用。
 
 use std::ffi::OsString;

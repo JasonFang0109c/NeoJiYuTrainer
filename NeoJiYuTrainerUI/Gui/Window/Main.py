@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """主窗口组合根：页面接线、Qt 事件与跨功能退出协调。"""
 
 import contextlib

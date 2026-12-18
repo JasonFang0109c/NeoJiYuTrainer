@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """以 SYSTEM 计划任务执行远程命令的离线回归测试。"""
 
 import urllib.request

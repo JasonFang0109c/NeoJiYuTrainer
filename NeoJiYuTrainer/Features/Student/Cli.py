@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """学生端进程的命令行参数与交互输出。"""
 
 import sys

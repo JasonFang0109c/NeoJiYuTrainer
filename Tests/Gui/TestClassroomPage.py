@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """课堂助手三个标签页的界面回归测试：防护、窗口配置、密码与设置信号。"""
 
 import os

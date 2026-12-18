@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 进程自保护：ObRegisterCallbacks 回调注册与受保护 PID 表。
 #pragma once
 

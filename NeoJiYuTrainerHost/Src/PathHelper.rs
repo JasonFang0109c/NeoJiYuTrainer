@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 路径辅助：只保留定位学生端所需的取文件名与存在性判断。
 
 use crate::string_hlp::wide_trim;

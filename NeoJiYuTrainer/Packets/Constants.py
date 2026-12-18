@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """协议常量与报文字节模板。"""
 
 store = [

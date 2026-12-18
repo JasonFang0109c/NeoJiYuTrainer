@@ -1,4 +1,5 @@
 ﻿#requires -Version 5.1
+# SPDX-License-Identifier: MIT
 <#
 .SYNOPSIS
     在 Windows 容器内用 Rust 构建原生宿主 DLL 与 32 位注入辅助程序。

@@ -1,4 +1,5 @@
-﻿// JiyuGuard 可选内核驱动：设备与 IOCTL 分发、内核强杀、卸载清理。
+﻿// SPDX-License-Identifier: MIT
+// JiyuGuard 可选内核驱动：设备与 IOCTL 分发、内核强杀、卸载清理。
 //
 // 由用户态 DriverLoader 按高级配置安装为内核服务。设备名 \Device\JiyuGuard、
 // 符号链接 \??\JiyuGuard 与 5 个 IOCTL 功能码由用户态与已签名产物依赖，

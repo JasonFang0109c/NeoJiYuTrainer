@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """日志页索引、分类筛选与快照读取的回归测试。"""
 
 import os

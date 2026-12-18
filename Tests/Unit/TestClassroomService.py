@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """课堂助手业务层的离线回归测试：设置、进程选择与动作编排。"""
 
 import pathlib

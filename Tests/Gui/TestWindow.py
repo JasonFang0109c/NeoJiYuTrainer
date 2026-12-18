@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """图形界面的离线测试：窗口装配、页面交互、日志与单实例行为。"""
 
 import base64
@@ -82,8 +83,8 @@ import NeoJiYuTrainerUI.Gui.Widgets.Page as page_widgets
 import NeoJiYuTrainerUI.Gui.Window.Data as gui_data
 from NeoJiYuTrainer.Shared.BuildInfo import version_text
 from NeoJiYuTrainer.Shared.Logs import Levels as levels
-from NeoJiYuTrainer.Start import Gui as startup
 from NeoJiYuTrainerUI.Features.Files.Gui import Service as files_service
+from NeoJiYuTrainerUI.Gui import Application as startup
 from NeoJiYuTrainerUI.Gui import Service as gui_service
 from NeoJiYuTrainerUI.Gui import Splash as splash
 from NeoJiYuTrainerUI.Gui import Theme as theme

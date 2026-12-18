@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """命令行的解析、日志生命周期与功能分发。"""
 
 import sys

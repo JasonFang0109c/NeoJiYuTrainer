@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Windows 宽字符串与格式辅助：只保留宿主实际使用的转换与比较。
 
 /// 把 UTF-8 文本转成不以 NUL 结尾的 UTF-16 序列。

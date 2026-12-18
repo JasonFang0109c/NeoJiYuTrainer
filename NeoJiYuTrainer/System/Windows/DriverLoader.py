@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """JiyuGuard 可选内核驱动的用户态接口。"""
 
 from __future__ import annotations

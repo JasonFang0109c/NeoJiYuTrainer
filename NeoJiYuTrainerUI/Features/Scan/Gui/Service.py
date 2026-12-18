@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """局域网扫描页的服务：跑后台扫描、填表、把结果设为当前目标。"""
 
 import threading

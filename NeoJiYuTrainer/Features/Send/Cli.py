@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """远程发送的公共参数、组合发送与终端结果输出。"""
 
 from math import isfinite

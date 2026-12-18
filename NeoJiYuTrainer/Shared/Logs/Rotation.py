@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """日志文件轮转：单个文件超过上限后改名成 ``-old1.log``，旧备份依次后移。
 
 备份从新到旧命名为 ``-old1.log``、``-old2.log``……数字越大越旧，最多保留

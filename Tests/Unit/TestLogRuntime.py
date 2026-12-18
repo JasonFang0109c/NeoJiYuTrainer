@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """核心模块日志出口与等级规范化测试。"""
 
 import tempfile

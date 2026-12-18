@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """渲染图形界面并保存截图，供人工核对布局。"""
 
 import argparse
@@ -16,7 +17,7 @@ from qfluentwidgets import Theme, setTheme
 from NeoJiYuTrainer.Features.Settings.Data import FIRST_CLOSE_PROMPT_SETTINGS_KEY
 from NeoJiYuTrainer.Features.Settings.Service import portable_settings
 from NeoJiYuTrainer.Shared.Paths import DATA_DIRECTORY_NAME
-from NeoJiYuTrainer.Start import Gui as startup
+from NeoJiYuTrainerUI.Gui import Application as startup
 from NeoJiYuTrainerUI.Gui.Window import Main as gui
 
 

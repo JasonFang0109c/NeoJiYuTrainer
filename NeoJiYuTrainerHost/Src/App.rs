@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 无界面宿主：创建隐藏消息窗口、热键线程、通知回调与全局宿主状态。
 
 use crate::app_public::{

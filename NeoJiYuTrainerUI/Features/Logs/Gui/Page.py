@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """运行日志页：筛选、勾选、导出与删除运行日志。"""
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal, Slot

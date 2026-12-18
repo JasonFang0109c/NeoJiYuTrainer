@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """关于页：展示作者、仓库、版本与依赖组件信息。"""
 
 from importlib.metadata import PackageNotFoundError, version

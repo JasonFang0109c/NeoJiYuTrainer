@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 课堂助手宿主核心：定位学生端、窗口修复、假全屏、注入与密码读取。
 
 use crate::app;

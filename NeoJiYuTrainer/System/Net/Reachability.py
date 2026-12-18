@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """用系统 ICMP 接口探测目标主机是否在线。"""
 
 import ctypes

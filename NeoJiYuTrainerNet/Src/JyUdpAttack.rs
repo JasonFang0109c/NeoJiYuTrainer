@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! UDP 批量发送、逐目标送达判定与 ARP 并发扫描。
 
 use parking_lot::Mutex;

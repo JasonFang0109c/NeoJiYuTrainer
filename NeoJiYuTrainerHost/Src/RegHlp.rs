@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 注册表字符串读取：保留上游 64/32 位双路径读取与错误处理细节。
 
 use crate::sys_hlp::is_64_bit_os;

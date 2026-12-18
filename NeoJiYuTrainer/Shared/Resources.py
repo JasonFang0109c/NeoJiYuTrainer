@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """静态资源定位；源码目录与打包目录使用相同的相对路径。"""
 
 import sys

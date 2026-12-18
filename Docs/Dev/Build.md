@@ -23,7 +23,7 @@ python -m pip install -r requirements.txt
 | GUI | `python -m NeoJiYuTrainer` 或 `powershell -ExecutionPolicy Bypass -File .\Scripts\RunGui.ps1` |
 | CLI 帮助 | `python -m NeoJiYuTrainer -h` |
 
-`NeoJiYuTrainer/__main__.py` 由 `Start/Service.py` 分流：无参数进 `Start/Gui.py`，带参数进 `Start/Cli.py`（CLI 不导入 Qt）；模块划分见[项目结构](Structure.md)。EXE 本身不加要求管理员权限，需要权限的操作由用户以管理员身份运行。
+`NeoJiYuTrainer/__main__.py` 由 `Start/Service.py` 分流：无参数延迟导入 `NeoJiYuTrainerUI/Gui/Application.py` 打开 GUI，带参数进 `Start/Cli.py`（CLI 不导入 Qt 或界面项目）；模块划分见[项目结构](Structure.md)。EXE 本身不加要求管理员权限，需要权限的操作由用户以管理员身份运行。
 
 ## 构建 EXE
 

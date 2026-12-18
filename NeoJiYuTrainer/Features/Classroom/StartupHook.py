@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """学生端启动时自动加载防护：把 GuardX86.dll 安装为极域的 LibTDAjust.dll。
 
 对应上游 JiYuTrainerHooks 的“替换桩”机制：极域学生端启动时会加载自己目录

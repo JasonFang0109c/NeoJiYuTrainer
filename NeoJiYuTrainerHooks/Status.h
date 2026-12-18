@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 课堂防护 DLL 的运行状态快照：钩子安装结果与当前生效策略。
 // 由 DLL 写入命名共享内存，Python 侧只读打开，用于界面和命令行诊断。
 #pragma once

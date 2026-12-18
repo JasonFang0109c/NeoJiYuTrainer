@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """运行日志存储与 Qt 主线程通知适配。"""
 
 import inspect

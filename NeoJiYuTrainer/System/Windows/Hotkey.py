@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """桌面全局热键的 Win32 常量与文本解析。"""
 
 from __future__ import annotations

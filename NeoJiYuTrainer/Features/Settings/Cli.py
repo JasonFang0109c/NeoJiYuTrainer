@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """设置命令行：查看与修改 CLI 与 GUI 共用的配置。
 
 外观、快捷键、日志等级与驱动操作与图形界面使用同一份

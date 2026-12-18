@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """局域网扫描的命令行参数与交互输出。"""
 
 import signal

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """运行日志的等级、值对象与历史格式解析。"""
 
 import re

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """CLI 帮助、参数错误与日志句柄生命周期的离线测试。"""
 
 import io

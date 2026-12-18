@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """课堂防护命令行启停走宿主注入/卸载的回归测试。"""
 
 import io

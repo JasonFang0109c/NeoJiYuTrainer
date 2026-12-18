@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 临时脚本与文件 HTTP 服务。
 
 use parking_lot::Mutex;

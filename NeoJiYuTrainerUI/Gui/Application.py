@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """GUI 应用初始化、单实例、启动确认与事件循环。"""
 
 import contextlib
@@ -424,7 +425,7 @@ def _emergency_log(data_directory, message):
         path.parent.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
         line = (
-            "%s [%d] [%s] ERROR   NeoJiYuTrainer.Start.Gui._emergency_log:0 - [应用] %s\n"
+            "%s [%d] [%s] ERROR   NeoJiYuTrainerUI.Gui.Application._emergency_log:0 - [应用] %s\n"
             % (stamp, os.getpid(), threading.current_thread().name, text)
         )
         with path.open("a", encoding="utf-8", newline="\n") as handle:

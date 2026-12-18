@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Windows 端口表读取的边界条件测试。"""
 
 import ctypes

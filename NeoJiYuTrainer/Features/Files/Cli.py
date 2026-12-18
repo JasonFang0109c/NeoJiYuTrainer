@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """文件传送的命令行参数与结果输出。"""
 
 from pathlib import Path

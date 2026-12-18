@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """按模块组织的离线回归测试。"""
 
 import io

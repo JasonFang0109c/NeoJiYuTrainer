@@ -1,4 +1,5 @@
 ﻿#requires -Version 5.1
+# SPDX-License-Identifier: MIT
 <#
 .SYNOPSIS
     在 Windows 容器内构建课堂防护 DLL。

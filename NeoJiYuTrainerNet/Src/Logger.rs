@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 网络库文件日志：写入 `Log\Net.log`，按 5 MB 轮转并保留五份备份。
 
 use parking_lot::Mutex;

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """崩溃后按上游方式重新拉起主程序（``-r1`` 启动标志）。
 
 上游在主进程意外退出后会用 ``ShellExecute`` 再启动一份自己并带 ``-r1``；

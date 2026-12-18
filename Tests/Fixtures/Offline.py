@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """离线用例的网络隔离与临时目录夹具。"""
 
 import shutil

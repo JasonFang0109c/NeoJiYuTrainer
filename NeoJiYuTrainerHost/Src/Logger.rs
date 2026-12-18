@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 宿主日志：分级写入 OutputDebugStringW 或 `Log\Host.log`，文件按 5 MB 轮转。
 
 use crate::string_hlp::to_wide_nul;

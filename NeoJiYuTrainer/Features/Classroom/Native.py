@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """课堂助手的原生实现：直接调用 ``NeoJiYuTrainerHostX64.dll``。
 
 上游 JiYuTrainer 把课堂助手写在 ``TrainerWorker.cpp`` 里，由主程序直接调用；本项目

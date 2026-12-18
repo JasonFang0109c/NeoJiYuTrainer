@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """调试命令执行：GUI 控制台与命令行 `debug` 分组共用同一套实现。
 
 命令语义对齐上游 JiYuTrainer 的调试控制台，只有两条明确不实现：

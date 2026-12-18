@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! NeoJiYuTrainerNet：UDP 批量发送、送达判定、ARP 扫描与临时 HTTP/TCP 服务。
 //!
 //! 对外保持与旧 C++ 版本完全一致的 C ABI，Python 侧仍通过 ctypes 调用。

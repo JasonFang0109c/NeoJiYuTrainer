@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """窗口路由、显示名称与界面调度常量。"""
 
 from PySide6.QtWidgets import QSystemTrayIcon

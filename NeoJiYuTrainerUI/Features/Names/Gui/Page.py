@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """设备备注页：给常用目标起中文名字，后续直接按名字发送。"""
 
 from PySide6.QtCore import Qt

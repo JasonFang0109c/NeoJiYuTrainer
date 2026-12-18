@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """FileService 的界面协调逻辑。"""
 
 import traceback

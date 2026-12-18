@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """设备备注校验与 INI 往返测试。"""
 
 import tempfile

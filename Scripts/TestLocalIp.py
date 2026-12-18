@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """用本机 IPv4 地址验证报文发送与接收，无需第二台测试设备。"""
 
 from __future__ import annotations

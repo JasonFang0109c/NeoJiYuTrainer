@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """校验版本号在包、命令行与打包配置之间保持一致。"""
 
 import re

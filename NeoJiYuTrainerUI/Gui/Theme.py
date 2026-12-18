@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """界面视觉令牌：圆角、卡片填充与描边统一取 WinUI 3 的主题资源。
 
 数值来自 Windows 11 的 WinUI 3 主题资源，改动时请一并更新

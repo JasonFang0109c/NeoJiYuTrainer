@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """jiyu_udp_attack 的接口与报文格式回归测试。
 
 本项目整体是 Jiyu_udp_attack 的 Python 重写，课堂助手等新功能不得改变它

@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = "Stop"
+﻿# SPDX-License-Identifier: MIT
+$ErrorActionPreference = "Stop"
 $projectRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.FullName
 $pythonExe = Join-Path $projectRoot ".venv\Scripts\python.exe"
 

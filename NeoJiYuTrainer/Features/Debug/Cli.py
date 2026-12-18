@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """调试命令行：与图形界面“调试”页共用同一套命令实现。
 
 对齐上游 JiYuTrainer 调试控制台的命令集，只有内核关机/重启

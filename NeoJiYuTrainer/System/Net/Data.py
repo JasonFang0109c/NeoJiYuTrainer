@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """网络发送结果与送达状态。"""
 
 from dataclasses import dataclass

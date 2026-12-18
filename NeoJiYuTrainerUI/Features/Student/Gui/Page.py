@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """启停学生端页：自动识别本机极域学生端，按状态启动或结束。"""
 
 from PySide6.QtCore import Qt, Signal

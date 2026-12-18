@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 系统辅助：打开文件、格式化系统错误、系统位数与热键解析。
 
 use crate::string_hlp::to_wide_nul;

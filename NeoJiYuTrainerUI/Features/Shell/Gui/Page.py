@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """反弹终端页：本机监听，让目标主动连回来形成一条可交互的命令行。"""
 
 from contextlib import suppress

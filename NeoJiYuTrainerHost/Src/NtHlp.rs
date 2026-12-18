@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! NT 原生接口封装：进程打开/结束与进程镜像路径读取。
 
 use crate::logger;

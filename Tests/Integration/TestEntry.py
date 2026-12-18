@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """命令行入口、控制台恢复与打包入口的离线回归。"""
 
 import contextlib
@@ -6,7 +7,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 from NeoJiYuTrainer import __version__
@@ -61,7 +62,11 @@ class EntryTests(unittest.TestCase):
         program = """import sys
 import NeoJiYuTrainer
 from NeoJiYuTrainer.Start import Cli as cli, Parser
-assert not any(name.startswith(('PySide6', 'qfluentwidgets')) for name in sys.modules)
+assert not any(name.startswith(('PySide6', 'qfluentwidgets', 'qframelesswindow')) for name in sys.modules)
+assert not any(
+    name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
+    for name in sys.modules
+)
 for arguments in (['-h'], ['--version'], ['remote', 'message', '-h']):
     try:
         cli.main(arguments)
@@ -69,7 +74,11 @@ for arguments in (['-h'], ['--version'], ['remote', 'message', '-h']):
         assert error.code == 0, error.code
     else:
         raise AssertionError('Expected help/version exit')
-    assert not any(name.startswith(('PySide6', 'qfluentwidgets')) for name in sys.modules)
+    assert not any(name.startswith(('PySide6', 'qfluentwidgets', 'qframelesswindow')) for name in sys.modules)
+    assert not any(
+        name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
+        for name in sys.modules
+    )
 """
         result = subprocess.run(
             [sys.executable, "-X", "utf8", "-B", "-c", program],
@@ -83,11 +92,22 @@ for arguments in (['-h'], ['--version'], ['remote', 'message', '-h']):
 
     def test_gui_package_entry_dispatches_to_gui(self):
         # 启动分流只需要入口契约，避免为测试这个分支初始化 Qt。
+        application = SimpleNamespace(main=lambda: 7)
+        gui_package = ModuleType("NeoJiYuTrainerUI.Gui")
+        gui_package.__path__ = []
+        gui_package.Application = application
+        ui_package = ModuleType("NeoJiYuTrainerUI")
+        ui_package.__path__ = []
+        ui_package.Gui = gui_package
         with (
             patch("NeoJiYuTrainer.Start.Service._show_cli_console") as show,
             patch.dict(
                 sys.modules,
-                {"NeoJiYuTrainer.Start.Gui": SimpleNamespace(main=lambda: 7)},
+                {
+                    "NeoJiYuTrainerUI": ui_package,
+                    "NeoJiYuTrainerUI.Gui": gui_package,
+                    "NeoJiYuTrainerUI.Gui.Application": application,
+                },
             ),
         ):
             self.assertEqual(main([]), 7)
@@ -161,7 +181,11 @@ runpy.run_path('NeoJiYuTrainer/__main__.py', run_name='__main__')
         project_root = Path(__file__).resolve().parents[2]
         program = """import sys
 from NeoJiYuTrainer.__main__ import main
-assert 'NeoJiYuTrainer.Start.Gui' not in sys.modules
+assert 'NeoJiYuTrainerUI.Gui.Application' not in sys.modules
+assert not any(
+    name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
+    for name in sys.modules
+)
 assert not any(name.startswith(('PySide6', 'qfluentwidgets')) for name in sys.modules)
 for arguments in (['-h'], ['--version']):
     try:
@@ -170,7 +194,11 @@ for arguments in (['-h'], ['--version']):
         assert error.code == 0, error.code
     else:
         raise AssertionError('Expected help/version exit')
-    assert 'NeoJiYuTrainer.Start.Gui' not in sys.modules
+    assert 'NeoJiYuTrainerUI.Gui.Application' not in sys.modules
+    assert not any(
+        name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
+        for name in sys.modules
+    )
     assert not any(name.startswith(('PySide6', 'qfluentwidgets')) for name in sys.modules)
 """
         result = subprocess.run(

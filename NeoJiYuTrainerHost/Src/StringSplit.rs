@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 宽字符串按单个分隔符拆分，语义与上游 `StringSplit.cpp` 完全一致。
 
 /// 按 `delimiter` 拆分宽字符串。

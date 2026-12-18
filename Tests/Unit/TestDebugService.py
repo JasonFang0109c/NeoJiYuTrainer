@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """调试命令的离线测试：命令表、参数映射与危险操作的调用链。"""
 
 import unittest

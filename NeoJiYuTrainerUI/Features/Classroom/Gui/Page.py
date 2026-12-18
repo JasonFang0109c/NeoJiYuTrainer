@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """课堂助手的三个标签页：课堂防护、课堂窗口与破解密码。"""
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal

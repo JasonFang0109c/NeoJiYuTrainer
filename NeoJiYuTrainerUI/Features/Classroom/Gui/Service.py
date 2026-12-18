@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """课堂助手界面服务：后台任务、设置保存与剪贴板。
 
 页面只负责显示与发信号，所有可能拖慢界面的工作都走仓库现有的 QThread

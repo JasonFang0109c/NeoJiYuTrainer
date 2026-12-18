@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! 与上游 `AppPublic.h` 对应的宿主公共定义。
 //!
 //! Python 取代上游主程序后，宿主只保留课堂助手真正需要的路径编号与回调接口。

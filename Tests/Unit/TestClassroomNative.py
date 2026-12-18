@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """``Features/Classroom/Native.py`` 的单元测试。
 
 测试不去真的加载 DLL：``_load`` 在 ``_LIBRARY`` 被塞进假库后直接返回它，

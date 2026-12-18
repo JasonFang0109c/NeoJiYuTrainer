@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 对应上游 Monitor.c：用进程创建/退出回调维护保护表，
 // 免掉受保护进程退出后残留的 PID。该回调要求驱动带 /integritycheck
 // 并有有效签名，注册失败时只降级记录，不阻止驱动加载。

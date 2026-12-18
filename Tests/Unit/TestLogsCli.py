@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """命令行日志子命令的离线测试：多行记录、删除与清空。"""
 
 import io

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """课堂防护 DLL 的 Python 侧协议与生命周期测试（不加载真实 DLL）。"""
 
 import ctypes

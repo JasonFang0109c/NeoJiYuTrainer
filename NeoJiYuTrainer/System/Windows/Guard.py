@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """课堂防护 DLL 的注入、卸载与策略下发。
 
 DLL 源码在 ``NeoJiYuTrainerHooks``，做五类进程内拦截：屏幕监视、输入控制、

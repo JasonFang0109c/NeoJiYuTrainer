@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """命令行解析测试：分组子命令是唯一支持的调用语法。"""
 
 import unittest

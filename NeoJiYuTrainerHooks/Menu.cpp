@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 广播窗口子类化：右键菜单、显示时窗口化、ESC 退出假全屏与 TDDesk 布局，
 // 行为对应上游 JiYuTrainerHooks.cpp 的 VFixGuangBoWindow / JiYuWndProc /
 // JiYuTDDeskWndProc。菜单命令优先通过 hkb: 文本交给宿主执行，宿主不在时

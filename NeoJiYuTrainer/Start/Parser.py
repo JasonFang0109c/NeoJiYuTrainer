@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """装配各功能分组子命令。"""
 
 import argparse

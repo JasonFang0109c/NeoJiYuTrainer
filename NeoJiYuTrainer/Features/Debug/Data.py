@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """调试命令元数据：名称、参数、说明与危险标记。"""
 
 from dataclasses import dataclass

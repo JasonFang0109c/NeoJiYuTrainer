@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // 进程自保护：用 ObRegisterCallbacks 拦进程/线程句柄的危险权限。
 //
 // 受保护进程的普通句柄打开、句柄复制会被剥掉 PROCESS_TERMINATE /

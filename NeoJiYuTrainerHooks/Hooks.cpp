@@ -1,4 +1,5 @@
-﻿// 课堂防护：注入学生端后按上游 NeoJiYuTrainerHooks 的判定逻辑拦截监视、控制、
+﻿// SPDX-License-Identifier: MIT
+// 课堂防护：注入学生端后按上游 NeoJiYuTrainerHooks 的判定逻辑拦截监视、控制、
 // 关窗、关机与杀进程，并在被控进程内提供确认对话框与运行白名单。
 //
 // 上游参考：NeoJiYuTrainerHost/NeoJiYuTrainerHooks/NeoJiYuTrainerHooks.cpp（MIT）。

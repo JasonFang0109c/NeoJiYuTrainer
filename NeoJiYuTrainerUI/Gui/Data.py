@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """页面共享的连接会话状态。"""
 
 from types import MappingProxyType

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """文件选择校验、临时下载服务与传送编排。"""
 
 import secrets

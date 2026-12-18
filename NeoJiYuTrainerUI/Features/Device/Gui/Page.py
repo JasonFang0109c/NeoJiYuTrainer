@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """设备操作页：重启、关机、注销或蓝屏目标电脑。"""
 
 from PySide6.QtCore import Slot

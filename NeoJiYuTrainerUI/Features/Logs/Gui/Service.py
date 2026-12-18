@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """LogService 的界面协调逻辑。"""
 
 import threading
