@@ -21,7 +21,8 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateThread, GetCurrentProcessId, SetEvent, WaitForSingleObject,
+    CreateEventW, CreateThread, GetCurrentProcessId, SetEvent, Sleep,
+    WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey,
@@ -29,8 +30,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetMessageW,
     GetWindowTextW, GetWindowThreadProcessId, HWND_MESSAGE, IsWindow, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, TranslateMessage,
-    WM_APP, WM_COPYDATA, WM_HOTKEY, WNDCLASSEXW, WS_OVERLAPPED,
+    PostMessageW, PostQuitMessage, RegisterClassExW, SMTO_ABORTIFHUNG, SMTO_NORMAL,
+    SendMessageTimeoutW, SendMessageW, TranslateMessage, WM_APP, WM_COPYDATA,
+    WM_HOTKEY, WNDCLASSEXW, WS_OVERLAPPED,
 };
 
 const MAX_PATH: usize = 260;
@@ -159,6 +161,9 @@ pub fn create_host() {
 /// 销毁宿主全局状态与日志器。
 pub fn destroy_host() {
     *app_state().lock() = None;
+    HOST_CONTROLLED.store(false, Ordering::SeqCst);
+    HOST_PID.store(0, Ordering::SeqCst);
+    HOST_PASSWORD.lock().clear();
     logger::shutdown();
     msg_center::cleanup();
 }
@@ -416,6 +421,11 @@ unsafe extern "system" fn host_wnd_proc(
             if message == WM_APP + 10 {
                 return 0;
             }
+            if message == WM_APP + 11 {
+                // 卸载请求在注入进行中返回 2，调用方稍后重试；直接排队会被
+                // 紧随其后的退出消息截断，导致钩子留在目标进程。
+                return 2;
+            }
             // SAFETY: 同一窗口消息参数原样延后投递。
             unsafe {
                 PostMessageW(hwnd, message, wparam, lparam);
@@ -518,6 +528,21 @@ unsafe extern "system" fn host_wnd_proc(
         message if message == WM_APP + 20 => {
             with_worker((), |worker| worker.reload_settings());
             1
+        }
+        message if message == WM_APP + 21 => with_worker(0, |worker| {
+            if worker.is_injecting() {
+                2
+            } else if worker.request_inject() {
+                1
+            } else {
+                0
+            }
+        }),
+        message if message == WM_APP + 22 => {
+            with_worker(
+                0,
+                |worker| if worker.notify_guard_host_bye() { 1 } else { 0 },
+            )
         }
         WM_COPYDATA => {
             // SAFETY: lParam 按 WM_COPYDATA 约定指向 COPYDATASTRUCT。
@@ -683,15 +708,81 @@ pub fn start_host_worker() {
     HOST_READY_EVENT.store(0, Ordering::SeqCst);
 }
 
+/// 请求宿主卸载当前受控学生端的防护 DLL；宿主正在注入时短暂等待后重试。
+pub fn request_unload_virus() -> bool {
+    let window = host_window();
+    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    if window.is_null() || unsafe { IsWindow(window) == 0 } {
+        return false;
+    }
+    for _ in 0..650 {
+        let mut result = 0usize;
+        // SAFETY: 窗口有效，消息参数为空，result 可写。
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                window,
+                WM_APP + 11,
+                0,
+                0,
+                SMTO_ABORTIFHUNG | SMTO_NORMAL,
+                25000,
+                &mut result,
+            )
+        };
+        if sent == 0 {
+            // SAFETY: 读取窗口是否仍在；销毁说明宿主线程已退出。
+            return unsafe { IsWindow(window) == 0 };
+        }
+        if result == 2 {
+            // 注入尚未结束，等消息泵空出后重试，避免先发退出消息丢掉卸载。
+            // SAFETY: Sleep 只挂起当前调用线程。
+            unsafe {
+                Sleep(100);
+            }
+            continue;
+        }
+        return result == 1;
+    }
+    false
+}
+
+/// 请求宿主立即注入；正在注入时短暂等待再重试，直到拿到最终结果或超时。
+pub fn request_inject_sync() -> bool {
+    for _ in 0..300 {
+        if !host_ready() {
+            return false;
+        }
+        let result = host_call_custom(21, 0, 0);
+        if result == 2 {
+            // SAFETY: Sleep 只挂起当前调用线程。
+            unsafe {
+                Sleep(100);
+            }
+            continue;
+        }
+        return result == 1;
+    }
+    false
+}
+
 /// 停止宿主线程并等待退出，超时保留线程与宿主对象。
 pub fn stop_host_worker() -> bool {
     let window = host_window();
     // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
     if !window.is_null() && unsafe { IsWindow(window) != 0 } {
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        let _ = request_unload_virus();
+        let mut result = 0usize;
+        // SAFETY: 窗口有效，退出消息只触发宿主消息循环结束。
         unsafe {
-            SendMessageW(window, WM_APP + 11, 0, 0);
-            SendMessageW(window, WM_APP + 13, 0, 0);
+            SendMessageTimeoutW(
+                window,
+                WM_APP + 13,
+                0,
+                0,
+                SMTO_ABORTIFHUNG | SMTO_NORMAL,
+                5000,
+                &mut result,
+            );
         }
     }
     let thread = HOST_THREAD.load(Ordering::SeqCst) as HANDLE;

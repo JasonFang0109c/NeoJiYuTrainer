@@ -66,6 +66,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const TIMER_RESET_PID: usize = 40115;
 const TIMER_CK: usize = 40116;
 const TIMER_REJECT_UNLOAD: usize = 40117;
+const INJECT_RETRY_LIMIT: u32 = 6;
+const INJECT_RETRY_DELAY_MS: u64 = 2000;
 const WAIT_OBJECT_0: u32 = 0;
 const WAIT_TIMEOUT: u32 = 0x102;
 const WAIT_FAILED: u32 = u32::MAX;
@@ -76,7 +78,13 @@ type ThreadStartRoutine = Option<unsafe extern "system" fn(*mut c_void) -> u32>;
 static CURRENT_WORKER: AtomicPtr<TrainerWorker> = AtomicPtr::new(std::ptr::null_mut());
 static HOOKER_MODULE_NAME: OnceLock<Vec<u16>> = OnceLock::new();
 
-fn hooker_module_name() -> Vec<u16> {
+fn hooker_module_name(pid: u32) -> Vec<u16> {
+    // 32 位目标实际由 Inject32 加载 GuardX86.dll；桌面端传进来的
+    // PART_HOOKER 在 64 位 Python 下是 GuardX64.dll，卸载与日志必须按目标
+    // 位数取名。
+    if is_wow64_target(pid) {
+        return to_wide("GuardX86.dll");
+    }
     HOOKER_MODULE_NAME
         .get_or_init(|| {
             let full = app::part_path(PART_HOOKER);
@@ -217,11 +225,208 @@ fn run_inject32_process(pid: u32, hooker_path: &[u16]) -> bool {
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
     }
-    if waited != WAIT_OBJECT_0 || exit_code != 0 {
-        logger::error("32 位注入器未能加载 GuardX86.dll");
+    if waited != WAIT_OBJECT_0 {
+        logger::error("32 位注入器等待超时");
+        return false;
+    }
+    if exit_code != 0 {
+        logger::error(format!(
+            "32 位注入器未能加载 GuardX86.dll：{}（退出码 {exit_code}）",
+            describe_inject32_failure(exit_code)
+        ));
         return false;
     }
     true
+}
+
+/// 在当前已加载防护模块的 64 位目标里远程调用导出的 JiyuGuardInstall。
+fn call_guard_install_x64(pid: u32, dll_path: &[u16], module_name: &[u16]) -> bool {
+    let base = find_remote_module_base(pid, module_name);
+    if base == 0 {
+        logger::error(format!(
+            "重新安装防护钩子失败：目标未加载 {}",
+            wide_to_string(module_name)
+        ));
+        return false;
+    }
+    let Some(data) = crate::pe_helper::read_whole_file(dll_path) else {
+        logger::error("重新安装防护钩子失败：读取防护 DLL 失败");
+        return false;
+    };
+    let Some(rva) = crate::pe_helper::export_rva(&data, "JiyuGuardInstall") else {
+        logger::error("重新安装防护钩子失败：防护 DLL 缺少 JiyuGuardInstall 导出");
+        return false;
+    };
+    let process = match nt_hlp::open_process_nt(pid) {
+        Ok(handle) => handle,
+        Err(status) => {
+            logger::error2(format!(
+                "重新安装防护钩子失败：打开目标进程失败 0x{status:08X}"
+            ));
+            return false;
+        }
+    };
+    let Some(start_addr) = base.checked_add(rva as usize) else {
+        // SAFETY: process 句柄有效且尚未关闭。
+        unsafe {
+            CloseHandle(process);
+        }
+        return false;
+    };
+    let function: unsafe extern "system" fn(*mut c_void) -> u32 =
+        // SAFETY: start_addr 是目标模块内解析出的导出函数入口，无参数调用。
+        unsafe { std::mem::transmute(start_addr as *const c_void) };
+    let mut thread_id = 0u32;
+    // SAFETY: 进程句柄有效，函数地址位于目标模块，参数为空。
+    let thread = unsafe {
+        CreateRemoteThread(
+            process,
+            std::ptr::null(),
+            0,
+            Some(function),
+            std::ptr::null_mut(),
+            0,
+            &mut thread_id,
+        )
+    };
+    if thread.is_null() {
+        // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
+        let error = unsafe { GetLastError() };
+        logger::error2(format!(
+            "重新安装防护钩子失败：CreateRemoteThread 错误 {error}"
+        ));
+        // SAFETY: process 句柄有效且尚未关闭。
+        unsafe {
+            CloseHandle(process);
+        }
+        return false;
+    }
+    let waited = wait_with_sent_messages(thread, 30000);
+    let mut exit_code = 0u32;
+    if waited == WAIT_OBJECT_0 {
+        // SAFETY: thread 是有效远程线程句柄。
+        unsafe {
+            GetExitCodeThread(thread, &mut exit_code);
+        }
+    }
+    // SAFETY: 两个句柄由对应 API 返回且尚未关闭。
+    unsafe {
+        CloseHandle(thread);
+        CloseHandle(process);
+    }
+    if waited != WAIT_OBJECT_0 {
+        logger::error("重新安装防护钩子失败：等待远程导出调用超时");
+        return false;
+    }
+    if exit_code == 0 {
+        logger::error("重新安装防护钩子失败：JiyuGuardInstall 返回失败");
+        return false;
+    }
+    true
+}
+
+/// 通过 32 位注入器在已加载模块的目标进程里调用指定导出。
+fn run_call_export32_process(
+    pid: u32,
+    dll_path: &[u16],
+    module_name: &str,
+    export_name: &str,
+) -> bool {
+    let directory = directory_of(dll_path);
+    if directory.is_empty() {
+        logger::error("32 位导出调用失败：防护 DLL 路径无效");
+        return false;
+    }
+    let helper = join_wide(&directory, "NeoJiYuTrainerInject32.exe");
+    let dll = join_wide(&directory, module_name);
+    if !file_exists_wide(&helper) || !file_exists_wide(&dll) {
+        logger::error(format!(
+            "32 位导出调用失败：缺少 NeoJiYuTrainerInject32.exe 或 {module_name}"
+        ));
+        return false;
+    }
+    let helper_z = handle_from_wide_z(&helper);
+    let mut command = to_wide(&format!(
+        "\"{}\" --call {pid} \"{}\" \"{module_name}\" \"{export_name}\"",
+        wide_to_string(&helper),
+        wide_to_string(&dll)
+    ));
+    command.push(0);
+    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+    let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
+    startup.cb = size_of::<STARTUPINFOW>() as u32;
+    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+    let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: 应用与命令行均为有效宽字符串，结构体指针可写。
+    let created = unsafe {
+        CreateProcessW(
+            helper_z.as_ptr(),
+            command.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_NO_WINDOW,
+            std::ptr::null(),
+            std::ptr::null(),
+            &startup,
+            &mut process,
+        )
+    };
+    if created == 0 {
+        logger::error2(format!(
+            "32 位导出调用失败：启动注入器错误 {}",
+            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
+            unsafe { GetLastError() }
+        ));
+        return false;
+    }
+    let waited = wait_with_sent_messages(process.hProcess, 30000);
+    let mut exit_code = 1u32;
+    if waited == WAIT_OBJECT_0 {
+        // SAFETY: process.hProcess 为有效进程句柄。
+        unsafe {
+            GetExitCodeProcess(process.hProcess, &mut exit_code);
+        }
+    }
+    // SAFETY: 两个句柄由 CreateProcessW 返回且尚未关闭。
+    unsafe {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+    if waited != WAIT_OBJECT_0 {
+        logger::error("32 位导出调用等待超时");
+        return false;
+    }
+    if exit_code != 0 {
+        logger::error(format!(
+            "32 位导出调用失败：{}（退出码 {exit_code}）",
+            describe_inject32_failure(exit_code)
+        ));
+        return false;
+    }
+    true
+}
+
+/// 把 32 位注入器的退出码翻译成便于排查的原因。
+fn describe_inject32_failure(code: u32) -> &'static str {
+    match code {
+        2 => "命令行参数无效",
+        10 => "打开目标进程失败（权限不足或被安全软件拦截）",
+        12 => "写入目标进程内存失败",
+        15 => "等待远程 LoadLibraryW 超时",
+        17 => "LoadLibraryW 返回空（目标自检拒绝或依赖缺失）",
+        22 => "调用导出时打开目标进程失败",
+        24 => "等待远程导出调用超时",
+        25 => "FreeLibrary 返回失败",
+        26 => "目标进程未加载防护模块或模块卸载失败",
+        27 => "无法读取防护 DLL 或缺少导出表",
+        28 => "防护 DLL 中找不到 JiyuGuardInstall 导出",
+        29 => "JiyuGuardInstall 返回失败",
+        200..=255 => "VirtualAllocEx 失败",
+        300..=399 => "CreateRemoteThread 失败",
+        400..=499 => "远程线程调用失败",
+        _ => "未知错误",
+    }
 }
 
 fn is_wow64_target(pid: u32) -> bool {
@@ -504,6 +709,24 @@ fn find_guard_window_for_process(pid: u32) -> HWND {
     std::ptr::null_mut()
 }
 
+fn tick_now() -> u64 {
+    // SAFETY: GetTickCount64 无参数，只返回系统启动以来的毫秒数。
+    unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
+}
+
+fn wait_for_guard_status(pid: u32) -> bool {
+    for _ in 0..50 {
+        if is_guard_status_present(pid) {
+            return true;
+        }
+        // SAFETY: 注入发生在宿主消息线程，短暂等待目标完成 DllMain。
+        unsafe {
+            Sleep(20);
+        }
+    }
+    false
+}
+
 fn is_guard_status_present(pid: u32) -> bool {
     let name = to_wide_nul_simple(&format!("Local\\JiyuGuardStatus_{pid}"));
     // SAFETY: 名称有效。
@@ -749,6 +972,8 @@ struct WorkerState {
     rejected_pid: u32,
     injecting: bool,
     auto_inject_pending: bool,
+    inject_failures: u32,
+    inject_retry_at: u64,
     student_main_path: Vec<u16>,
     student_main_file_located: bool,
     student_main_file_located_by_process: bool,
@@ -799,6 +1024,8 @@ impl WorkerState {
             rejected_pid: 0,
             injecting: false,
             auto_inject_pending: false,
+            inject_failures: 0,
+            inject_retry_at: 0,
             student_main_path: Vec::new(),
             student_main_file_located: false,
             student_main_file_located_by_process: false,
@@ -1127,7 +1354,7 @@ impl TrainerWorker {
         }
     }
 
-    /// 登记 Python 侧已经注入的学生端 PID，避免宿主重复注入。
+    /// 登记目标学生端 PID（命令行卸载等路径），并清掉该 PID 的拒绝状态。
     pub fn attach_injected_student(&self, pid: u32) {
         if pid <= 4 {
             return;
@@ -1135,6 +1362,8 @@ impl TrainerWorker {
         if !msg_center::ensure_guard_auth_channel(pid) {
             logger::warn("打开防护消息认证通道失败，将按令牌校验回报");
         }
+        let hwnd;
+        let cleared_reject;
         {
             let mut state = self.state_mut();
             state.student_main_pid = pid;
@@ -1142,6 +1371,20 @@ impl TrainerWorker {
             state.virus_installed = true;
             state.auto_inject_pending = false;
             state.next_loop_get_ck_stat = true;
+            // 早期注入可能因学生端尚未加载 LibTDMaster.dll 被自检拒绝并回报
+            // hkb:wtf；随后桌面端重试成功后要撤销该 PID 的过滤与待卸载标记。
+            state.incorrect_pids.retain(|&value| value != pid);
+            cleared_reject = state.rejected_pid == pid;
+            if cleared_reject {
+                state.rejected_pid = 0;
+            }
+            hwnd = state.h_wnd_main;
+        }
+        if cleared_reject && !hwnd.is_null() {
+            // SAFETY: hwnd 有效，取消该 PID 尚未触发的拒绝卸载定时器。
+            unsafe {
+                KillTimer(hwnd, TIMER_REJECT_UNLOAD);
+            }
         }
         app::set_controlled_flag(true);
         self.update_student_main_info();
@@ -1172,6 +1415,14 @@ impl TrainerWorker {
         }
         if wide_eq_str(&parts[0], "hkb") {
             if wide_eq_str(&parts[1], "succ") {
+                {
+                    let mut state = self.state_mut();
+                    state.inject_failures = 0;
+                    state.inject_retry_at = 0;
+                    if state.student_main_pid > 4 {
+                        state.virus_installed = true;
+                    }
+                }
                 self.set_controlled(true);
                 logger::info("Receive ctl success message ");
                 let hwnd = self.state().h_wnd_main;
@@ -1215,32 +1466,43 @@ impl TrainerWorker {
                     ));
                     return;
                 }
-                self.add_filtered_pid(pid);
-                {
-                    let mut state = self.state_mut();
-                    state.rejected_pid = pid;
-                    if state.student_main_file_located_by_process {
-                        state.student_main_file_located = false;
+                let now = tick_now();
+                let current = self.state().student_main_pid == pid;
+                if current {
+                    // 刚启动的学生端可能尚未加载 LibTDMaster.dll，自检会
+                    // 暂时拒绝；不要永久拉黑当前 PID，卸载残留模块后重试。
+                    self.note_inject_failure(pid, now);
+                    {
+                        let mut state = self.state_mut();
+                        state.rejected_pid = pid;
+                        state.student_main_controlled = false;
+                        state.virus_installed = false;
+                        state.auto_inject_pending = false;
                     }
-                    state.student_main_pid = 0;
-                    state.student_main_controlled = false;
-                    state.virus_installed = false;
+                } else {
+                    self.add_filtered_pid(pid);
+                    self.state_mut().rejected_pid = pid;
                 }
                 app::set_controlled_flag(false);
                 let hwnd = self.state().h_wnd_main;
                 if !hwnd.is_null() {
-                    // SAFETY: 时间/系统信息结构体为栈上有效可写局部变量。
+                    // SAFETY: hwnd 有效，定时器回调为模块内静态函数。
                     unsafe {
                         SetTimer(hwnd, TIMER_REJECT_UNLOAD, 600, Some(timer_proc));
                     }
                 }
-                logger::text("插入了奇怪的 StudentMain.exe");
+                logger::text(format!(
+                    "StudentMain.exe [{pid}] 自检未通过，卸载残留模块后稍后重试"
+                ));
                 self.update_student_main_info();
             } else if wide_eq_str(&parts[1], "quit") {
                 {
                     let mut state = self.state_mut();
                     state.student_main_controlled = false;
                     state.virus_installed = false;
+                    state.auto_inject_pending = false;
+                    state.inject_failures = 0;
+                    state.inject_retry_at = 0;
                 }
                 app::set_controlled_flag(false);
             }
@@ -1424,6 +1686,11 @@ impl TrainerWorker {
         } else {
             logger::warn("注入端状态窗未就绪，日志目录未送达");
         }
+    }
+
+    /// 通知注入端解除宿主托管但保留防护钩子，供一次性命令行注入使用。
+    pub fn notify_guard_host_bye(&self) -> bool {
+        self.send_message_to_virus(&to_wide("hk:hostbye"))
     }
 
     /// 读取解锁密码；`force` 为真时跳过普通注册表值直接按 Knock1 解密。
@@ -1740,63 +2007,102 @@ impl TrainerWorker {
         }
         let mut new_pid = 0u32;
         if self.locate_student_main(&mut new_pid) {
-            let (old_pid, auto_pending) = {
+            let now = tick_now();
+            let (old_pid, auto_pending, installed_tracked) = {
                 let state = self.state();
-                (state.student_main_pid, state.auto_inject_pending)
+                (
+                    state.student_main_pid,
+                    state.auto_inject_pending,
+                    state.virus_installed,
+                )
             };
-            if old_pid != new_pid || auto_pending {
-                let pid_changed = old_pid != new_pid;
+            let pid_changed = old_pid != new_pid;
+            if pid_changed {
                 {
                     let mut state = self.state_mut();
                     state.student_main_pid = new_pid;
-                    if pid_changed {
-                        state.student_main_controlled = false;
-                        state.virus_installed = false;
-                    }
+                    state.student_main_controlled = false;
+                    state.virus_installed = false;
                     state.auto_inject_pending = false;
+                    state.inject_failures = 0;
+                    state.inject_retry_at = 0;
                 }
-                if pid_changed {
-                    app::set_controlled_flag(false);
-                }
-                let inject = self.state().auto_guard;
-                if !inject {
-                    logger::text(format!(
-                        "自动注入已关闭，跳过 StudentMain.exe [{new_pid}]"
-                    ));
+                app::set_controlled_flag(false);
+            }
+            let has_guard = is_guard_status_present(new_pid);
+            let retry_due = self.inject_retry_due(new_pid, now);
+            let should_attempt = pid_changed || auto_pending || retry_due;
+            if should_attempt || (pid_changed && has_guard) {
+                let auto_guard = self.state().auto_guard;
+                if has_guard {
+                    // 目标里已经有本项目防护模块（上一次宿主异常退出残留或
+                    // 刚刚由其他入口注入），直接接管而不是再次 LoadLibrary。
+                    {
+                        let mut state = self.state_mut();
+                        state.virus_installed = true;
+                        state.auto_inject_pending = false;
+                        state.inject_failures = 0;
+                        state.inject_retry_at = 0;
+                        state.next_loop_get_ck_stat = true;
+                    }
+                    let newly_adopted = pid_changed || !installed_tracked;
+                    if newly_adopted {
+                        self.announce_host_paths();
+                        logger::text(format!(
+                            "检测到 StudentMain.exe [{new_pid}] 已加载防护模块，直接接管"
+                        ));
+                        self.callbacks.on_simple_message(&to_wide(&format!(
+                            "inject_ok:{new_pid}"
+                        )));
+                    }
+                } else if !auto_guard && !auto_pending {
+                    if pid_changed {
+                        logger::text(format!(
+                            "自动注入已关闭，跳过 StudentMain.exe [{new_pid}]"
+                        ));
+                    }
+                    self.state_mut().auto_inject_pending = false;
                 } else {
+                    self.state_mut().auto_inject_pending = false;
                     self.state_mut().injecting = true;
                     let injected = self.install_virus();
                     let current_pid = self.state().student_main_pid;
-                    if injected {
-                        if current_pid == new_pid {
-                            {
-                                let mut state = self.state_mut();
-                                state.virus_installed = true;
-                                state.next_loop_get_ck_stat = true;
-                            }
-                            logger::text(format!(
-                                "向 StudentMain.exe [{new_pid}] 注入DLL成功"
-                            ));
-                            self.callbacks.on_simple_message(&to_wide(&format!(
-                                "inject_ok:{new_pid}"
-                            )));
-                        } else {
-                            logger::warn2(format!(
-                                "StudentMain.exe [{new_pid}] 的自检拒绝了防护注入"
-                            ));
+                    self.state_mut().injecting = false;
+                    if injected && current_pid == new_pid {
+                        {
+                            let mut state = self.state_mut();
+                            state.virus_installed = true;
+                            state.next_loop_get_ck_stat = true;
+                            state.inject_failures = 0;
+                            state.inject_retry_at = 0;
                         }
-                    } else {
+                        logger::text(format!(
+                            "向 StudentMain.exe [{new_pid}] 注入DLL成功"
+                        ));
+                        self.callbacks.on_simple_message(&to_wide(&format!(
+                            "inject_ok:{new_pid}"
+                        )));
+                    } else if current_pid == new_pid {
                         logger::error(format!(
                             "向 StudentMain.exe [{new_pid}] 注入DLL失败"
                         ));
+                        self.note_inject_failure(new_pid, now);
                         self.callbacks.on_simple_message(&to_wide(&format!(
                             "inject_failed:{new_pid}"
                         )));
+                        if self.state().inject_failures == INJECT_RETRY_LIMIT {
+                            logger::error(format!(
+                                "向 StudentMain.exe [{new_pid}] 自动注入已重试 {INJECT_RETRY_LIMIT} 次仍失败，等待手动重试或学生端重启"
+                            ));
+                        }
+                    } else {
+                        logger::warn2(format!(
+                            "StudentMain.exe [{new_pid}] 的自检拒绝了防护注入"
+                        ));
                     }
                     if self.state().student_main_pid == new_pid {
                         logger::text(format!("已锁定 StudentMain.exe [{new_pid}]"));
                     }
-                    self.state_mut().injecting = false;
                 }
                 self.update_student_main_info();
             }
@@ -1807,10 +2113,87 @@ impl TrainerWorker {
                 state.student_main_controlled = false;
                 state.virus_installed = false;
                 state.auto_inject_pending = false;
+                state.inject_failures = 0;
+                state.inject_retry_at = 0;
             }
             app::set_controlled_flag(false);
             logger::text("极域主进程 StudentMain.exe 已退出");
             self.update_student_main_info();
+        }
+    }
+
+    /// 手动触发一次宿主注入；课堂防护的唯一注入入口。
+    pub fn request_inject(&self) -> bool {
+        if self.state().injecting {
+            logger::warn("宿主正在注入课堂防护，忽略重复请求");
+            return false;
+        }
+        if !self.flush_process() {
+            return false;
+        }
+        let mut new_pid = 0u32;
+        if !self.locate_student_main(&mut new_pid) {
+            logger::error("启用课堂防护失败：未找到学生端进程 StudentMain.exe");
+            return false;
+        }
+        let old_pid = self.state().student_main_pid;
+        let pid_changed = old_pid != new_pid;
+        if pid_changed {
+            {
+                let mut state = self.state_mut();
+                state.student_main_pid = new_pid;
+                state.student_main_controlled = false;
+                state.virus_installed = false;
+                state.auto_inject_pending = false;
+                state.inject_failures = 0;
+                state.inject_retry_at = 0;
+            }
+            app::set_controlled_flag(false);
+        } else {
+            self.state_mut().auto_inject_pending = false;
+        }
+        if is_guard_status_present(new_pid) {
+            {
+                let mut state = self.state_mut();
+                state.virus_installed = true;
+                state.auto_inject_pending = false;
+                state.inject_failures = 0;
+                state.inject_retry_at = 0;
+                state.next_loop_get_ck_stat = true;
+            }
+            self.announce_host_paths();
+            self.callbacks
+                .on_simple_message(&to_wide(&format!("inject_ok:{new_pid}")));
+            self.update_student_main_info();
+            return true;
+        }
+        self.state_mut().injecting = true;
+        let injected = self.install_virus();
+        let current_pid = self.state().student_main_pid;
+        self.state_mut().injecting = false;
+        if injected && current_pid == new_pid {
+            {
+                let mut state = self.state_mut();
+                state.virus_installed = true;
+                state.next_loop_get_ck_stat = true;
+                state.inject_failures = 0;
+                state.inject_retry_at = 0;
+            }
+            logger::text(format!("向 StudentMain.exe [{new_pid}] 注入DLL成功"));
+            self.callbacks
+                .on_simple_message(&to_wide(&format!("inject_ok:{new_pid}")));
+            self.update_student_main_info();
+            true
+        } else {
+            if current_pid == new_pid {
+                let now = tick_now();
+                self.note_inject_failure(new_pid, now);
+                logger::error(format!("向 StudentMain.exe [{new_pid}] 注入DLL失败"));
+                self.callbacks
+                    .on_simple_message(&to_wide(&format!("inject_failed:{new_pid}")));
+            }
+            self.update_student_main_info();
+            false
         }
     }
 
@@ -1850,26 +2233,88 @@ impl TrainerWorker {
         let hooker = app::part_path(PART_HOOKER);
         // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
         let probe = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        let mut wow64 = false;
         if !probe.is_null() {
-            let mut wow64 = 0i32;
+            let mut value = 0i32;
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                IsWow64Process(probe, &mut wow64);
+                IsWow64Process(probe, &mut value);
                 CloseHandle(probe);
             }
-            if wow64 != 0 {
-                let injected = run_inject32_process(pid, &hooker);
-                if injected {
-                    self.announce_host_paths();
-                }
-                return injected;
+            wow64 = value != 0;
+        }
+        // 停止防护后模块映射仍保留在学生端，再次 LoadLibrary 不会重新执行
+        // DllMain；必须识别已加载模块并远程调用 JiyuGuardInstall。
+        let loaded = if wow64 {
+            let dll = join_wide(&directory_of(&hooker), "GuardX86.dll");
+            let module_name = to_wide("GuardX86.dll");
+            if find_remote_module_base(pid, &module_name) != 0 {
+                logger::text(
+                    "目标已加载 GuardX86.dll，调用 JiyuGuardInstall 重新安装钩子",
+                );
+                run_call_export32_process(pid, &dll, "GuardX86.dll", "JiyuGuardInstall")
+            } else {
+                run_inject32_process(pid, &hooker)
             }
+        } else {
+            let module_name = path_helper::get_file_name(&hooker);
+            if find_remote_module_base(pid, &module_name) != 0 {
+                logger::text(format!(
+                    "目标已加载 {}，调用 JiyuGuardInstall 重新安装钩子",
+                    wide_to_string(&module_name)
+                ));
+                call_guard_install_x64(pid, &hooker, &module_name)
+            } else {
+                inject_dll(pid, &hooker)
+            }
+        };
+        self.finish_injection_check(pid, loaded)
+    }
+
+    fn finish_injection_check(&self, pid: u32, loaded: bool) -> bool {
+        if !loaded {
+            return false;
         }
-        let injected = inject_dll(pid, &hooker);
-        if injected {
-            self.announce_host_paths();
+        if !wait_for_guard_status(pid) {
+            logger::error(format!(
+                "注入 StudentMain.exe [{pid}] 后自检未通过，稍后卸载残留模块并重试"
+            ));
+            {
+                let mut state = self.state_mut();
+                state.rejected_pid = pid;
+            }
+            let hwnd = self.state().h_wnd_main;
+            if !hwnd.is_null() {
+                // SAFETY: hwnd 有效，定时器回调为模块内静态函数。
+                unsafe {
+                    SetTimer(hwnd, TIMER_REJECT_UNLOAD, 600, Some(timer_proc));
+                }
+            }
+            return false;
         }
-        injected
+        self.announce_host_paths();
+        true
+    }
+
+    fn note_inject_failure(&self, pid: u32, now: u64) {
+        let mut state = self.state_mut();
+        if state.student_main_pid != pid {
+            return;
+        }
+        if state.inject_retry_at == 0 || now >= state.inject_retry_at {
+            state.inject_failures = state.inject_failures.saturating_add(1);
+        }
+        state.inject_retry_at = now.saturating_add(INJECT_RETRY_DELAY_MS);
+    }
+
+    fn inject_retry_due(&self, pid: u32, now: u64) -> bool {
+        let state = self.state();
+        state.student_main_pid == pid
+            && !state.virus_installed
+            && !state.student_main_controlled
+            && state.inject_failures > 0
+            && state.inject_failures <= INJECT_RETRY_LIMIT
+            && now >= state.inject_retry_at
     }
 
     fn request_virus_uninstall(
@@ -1905,11 +2350,9 @@ impl TrainerWorker {
             }
             return true;
         }
-        let mut guard_thread_id = 0u32;
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-        unsafe {
-            GetWindowThreadProcessId(window, &mut guard_thread_id);
-        }
+        // SAFETY: window 有效；第二参数传空只读取返回的状态窗线程号。
+        let guard_thread_id =
+            unsafe { GetWindowThreadProcessId(window, std::ptr::null_mut()) };
         let guard_thread = if guard_thread_id != 0 {
             // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
             unsafe { OpenThread(0x0010_0000u32, 0, guard_thread_id) }
@@ -2235,7 +2678,7 @@ impl TrainerWorker {
             return;
         }
         logger::text(format!("卸载被拒绝目标中的防护 DLL：PID {pid}"));
-        let module = hooker_module_name();
+        let module = hooker_module_name(pid);
         if !self.uninject_dll(pid, &module, true) {
             logger::error(format!("卸载被拒绝目标中的防护 DLL 失败：PID {pid}"));
         }
@@ -2246,7 +2689,7 @@ impl TrainerWorker {
         let pid = self.student_main_pid();
         let mut unloaded = false;
         if pid > 4 {
-            let module = hooker_module_name();
+            let module = hooker_module_name(pid);
             if self.uninject_dll(pid, &module, false) {
                 unloaded = true;
                 logger::text("已强制卸载 StudentMain 病毒");

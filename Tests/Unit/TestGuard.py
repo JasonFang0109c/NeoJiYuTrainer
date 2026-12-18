@@ -2,6 +2,7 @@
 
 import ctypes
 import struct
+import subprocess
 import sys
 import threading
 import unittest
@@ -275,7 +276,12 @@ class GuardSessionTests(unittest.TestCase):
 
     def test_failed_install_rolls_back(self):
         session, channel, process = self._session()
-        process.call_export = lambda module, dll_path, name: 0
+
+        def call(module, dll_path, name):
+            process.calls.append(("call", name))
+            return 0 if name == "JiyuGuardInstall" else 1
+
+        process.call_export = call
         with (
             patch.object(guard, "PolicyChannel", return_value=channel),
             patch.object(guard, "RemoteProcess", return_value=process),
@@ -284,6 +290,63 @@ class GuardSessionTests(unittest.TestCase):
             session.start(1)
         self.assertTrue(channel.closed)
         self.assertTrue(process.closed)
+        self.assertEqual(process.freed, [0x1000])
+
+    def test_failed_install_keeps_module_when_uninstall_unconfirmed(self):
+        session, channel, process = self._session()
+        process.call_export = lambda module, dll_path, name: 0
+        with (
+            patch.object(guard, "PolicyChannel", return_value=channel),
+            patch.object(guard, "RemoteProcess", return_value=process),
+            self.assertRaises(RuntimeError),
+        ):
+            session.start(1)
+        self.assertFalse(session.uninstall_confirmed)
+        self.assertEqual(process.freed, [])
+
+    def test_start_retries_install_after_student_loads_master_dll(self):
+        channel = FakeChannel(17600)
+        process = FakeProcess(17600)
+        results = [0xFFFFFFFE, 1]
+
+        def call(module, dll_path, name):
+            process.calls.append(("call", name))
+            if name == "JiyuGuardInstall":
+                return results.pop(0)
+            return 1
+
+        process.call_export = call
+        session = guard.GuardSession(
+            17600,
+            "C:/NeoJiYuTrainer/Resources/Native/GuardX64.dll",
+            role="student",
+        )
+        with (
+            patch.object(guard, "PolicyChannel", return_value=channel),
+            patch.object(guard, "RemoteProcess", return_value=process),
+            patch.object(session, "_wait_for_student_ready", return_value=True) as wait,
+        ):
+            session.start(1)
+        self.assertEqual(wait.call_count, 1)
+        installs = [
+            name
+            for kind, name in process.calls
+            if kind == "call" and name == "JiyuGuardInstall"
+        ]
+        self.assertEqual(len(installs), 2)
+        self.assertEqual(session.module, 0x1000)
+
+    def test_load_with_inject32_reports_helper_exit_code(self):
+        session = guard.GuardSession(
+            17600, "C:/NeoJiYuTrainer/Resources/Native/GuardX86.dll"
+        )
+        completed = subprocess.CompletedProcess([], 10)
+        with (
+            patch.object(guard, "resource_path", return_value=Path(__file__)),
+            patch.object(guard.subprocess, "run", return_value=completed),
+            self.assertRaisesRegex(RuntimeError, "权限不足.*退出码 10"),
+        ):
+            session._load_with_inject32()
 
     def test_update_before_start_is_rejected(self):
         session = guard.GuardSession(1, "x.dll")

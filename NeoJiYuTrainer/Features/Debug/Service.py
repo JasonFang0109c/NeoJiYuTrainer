@@ -274,7 +274,12 @@ def _ckend(_arguments, context):
     if not sessions:
         return _result(False, "没有可操作的注入端：%s" % (error or "未启用课堂防护"))
     try:
-        classroom.stop_guard(sessions)
+        if classroom.Native.available() and classroom.Native.running():
+            # 常驻宿主是注入与卸载的唯一所有者，调试命令也只发卸载请求。
+            if not classroom.Native.unload_virus():
+                return _result(False, "宿主未能确认卸载课堂防护，详情见 Host.log")
+        else:
+            classroom.stop_guard(sessions)
     finally:
         if attached:
             for session in sessions:

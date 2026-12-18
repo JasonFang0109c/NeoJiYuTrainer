@@ -3,6 +3,7 @@
 //!
 //! 用法：`NeoJiYuTrainerInject32.exe <pid> <dll>`
 //!       `NeoJiYuTrainerInject32.exe --unload <pid> <模块名>`
+//!       `NeoJiYuTrainerInject32.exe --call <pid> <dll> <模块名> <导出名>`
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -504,6 +505,79 @@ fn unload(pid: u32, module_name: &[u16]) -> i32 {
     26
 }
 
+fn call_export(
+    pid: u32,
+    dll_path: &[u16],
+    module_name: &[u16],
+    export_name: &str,
+) -> i32 {
+    let module_w = wide_trim(module_name).to_vec();
+    let base = find_module_base(pid, &module_w);
+    if base == 0 {
+        return 26;
+    }
+    let Some(data) = read_whole_file(dll_path) else {
+        return 27;
+    };
+    let mut rva = 0u32;
+    if !find_export_rva(&data, export_name, &mut rva) {
+        return 28;
+    }
+    let access = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION;
+    // SAFETY: pid 由命令行提供，API 允许失败返回空句柄。
+    let process = unsafe { OpenProcess(access, 0, pid) };
+    if process.is_null() {
+        return 10;
+    }
+    let start_addr = base.wrapping_add(rva as usize);
+    // SAFETY: start_addr 是目标模块内导出的可执行函数入口，参数为空。
+    let start: Option<unsafe extern "system" fn(*mut c_void) -> u32> = Some(unsafe {
+        std::mem::transmute::<
+            *const c_void,
+            unsafe extern "system" fn(*mut c_void) -> u32,
+        >(start_addr as *const c_void)
+    });
+    // SAFETY: 进程句柄与函数地址均有效，远程线程无参数。
+    let thread = unsafe {
+        CreateRemoteThread(
+            process,
+            std::ptr::null(),
+            0,
+            start,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if thread.is_null() {
+        // SAFETY: 进程句柄由 OpenProcess 返回且尚未关闭。
+        let error = unsafe { GetLastError() };
+        // SAFETY: 进程句柄有效且尚未关闭。
+        unsafe {
+            CloseHandle(process);
+        }
+        return 300 + (error & 0x7F) as i32;
+    }
+    // SAFETY: 线程句柄由 CreateRemoteThread 返回且有效。
+    let waited = unsafe { WaitForSingleObject(thread, 30000) };
+    let mut exit_code = 0u32;
+    if waited == WAIT_OBJECT_0 {
+        // SAFETY: 线程句柄有效，输出变量可写。
+        unsafe {
+            GetExitCodeThread(thread, &mut exit_code);
+        }
+    }
+    // SAFETY: 两个句柄由对应 API 返回且尚未关闭。
+    unsafe {
+        CloseHandle(thread);
+        CloseHandle(process);
+    }
+    if waited != WAIT_OBJECT_0 {
+        return 24;
+    }
+    if exit_code == 0 { 29 } else { 0 }
+}
+
 fn main() {
     let args: Vec<Vec<u16>> = std::env::args_os()
         .map(|arg| arg.as_os_str().encode_wide().collect())
@@ -513,6 +587,15 @@ fn main() {
     {
         match parse_pid(&args[2]) {
             Some(pid) if pid != 0 => unload(pid, &args[3]),
+            _ => 2,
+        }
+    } else if args.len() == 6 && wide_trim(&args[1]) == u16_string("--call").as_slice()
+    {
+        match parse_pid(&args[2]) {
+            Some(pid) if pid != 0 => {
+                let export = String::from_utf16_lossy(wide_trim(&args[5]));
+                call_export(pid, &args[3], &args[4], &export)
+            }
             _ => 2,
         }
     } else if args.len() == 3 {

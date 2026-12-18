@@ -84,6 +84,25 @@ APC_POLL_MS = 150
 APC_WAIT_MS = 5000
 
 
+def _inject32_failure_reason(code):
+    """把 32 位注入器退出码转成排查提示。"""
+    if code == 2:
+        return "命令行参数无效"
+    if code == 10:
+        return "打开目标进程失败（权限不足或被安全软件拦截）"
+    if code == 12:
+        return "写入目标进程内存失败"
+    if code == 15:
+        return "等待远程 LoadLibraryW 超时"
+    if code == 17:
+        return "LoadLibraryW 返回空（目标自检拒绝或依赖缺失）"
+    if 200 <= code <= 299:
+        return "VirtualAllocEx 失败"
+    if 300 <= code <= 427:
+        return "CreateRemoteThread 失败"
+    return "未知错误"
+
+
 def normalize_inject_mode(value):
     """把设置里的注入方式规范成 ``INJECT_MODES`` 之一（也接受显示名）。"""
     text = str(value or "").strip().casefold()
@@ -728,6 +747,69 @@ def _send_guard_message(hwnd, text):
     return bool(sent) and bool(result.value)
 
 
+class _SecurityAttributes(ctypes.Structure):
+    """给 CreateFileMappingW 传安全描述符的最小结构体。"""
+
+    _fields_ = [
+        ("nLength", wintypes.DWORD),
+        ("lpSecurityDescriptor", ctypes.c_void_p),
+        ("bInheritHandle", wintypes.BOOL),
+    ]
+
+
+_SHARED_MAPPING_SDDL = "S:(ML;;NW;;;ME)D:(A;;GA;;;WD)"
+
+
+def _create_shared_mapping(kernel32, size, name):
+    """按中等完整性创建共享内存，避免管理员进程抢先建高完整性映射。
+
+    高完整性进程创建的命名节默认带高完整性标签，中等完整性的学生端
+    无法以 FILE_MAP_ALL_ACCESS 打开远程命令区；这里显式给中等标签与
+    允许同用户访问的 DACL，管理员与普通权限下都能双向读写。
+    """
+    attributes = None
+    descriptor = ctypes.c_void_p()
+    advapi32 = None
+    converted = False
+    if sys.platform == "win32":
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+        convert.restype = wintypes.BOOL
+        convert.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(wintypes.ULONG),
+        )
+        converted = bool(
+            convert(_SHARED_MAPPING_SDDL, 1, ctypes.byref(descriptor), None)
+        )
+        if converted:
+            attributes = _SecurityAttributes()
+            attributes.nLength = ctypes.sizeof(_SecurityAttributes)
+            attributes.lpSecurityDescriptor = descriptor
+            attributes.bInheritHandle = False
+    try:
+        attributes_pointer = (
+            ctypes.cast(ctypes.byref(attributes), wintypes.LPVOID)
+            if attributes is not None
+            else None
+        )
+        return kernel32.CreateFileMappingW(
+            INVALID_HANDLE_VALUE,
+            attributes_pointer,
+            PAGE_READWRITE,
+            0,
+            size,
+            name,
+        )
+    finally:
+        if converted and descriptor:
+            kernel32.LocalFree.restype = ctypes.c_void_p
+            kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+            kernel32.LocalFree(descriptor)
+
+
 class PolicyChannel:
     """保持命名共享内存存活，DLL 每次 Refresh 时重新读取。"""
 
@@ -745,9 +827,7 @@ class PolicyChannel:
             wintypes.DWORD,
             wintypes.LPCWSTR,
         )
-        self.handle = kernel32.CreateFileMappingW(
-            INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, POLICY_SIZE, self.name
-        )
+        self.handle = _create_shared_mapping(kernel32, POLICY_SIZE, self.name)
         if not self.handle:
             raise ctypes.WinError(ctypes.get_last_error())
         kernel32.MapViewOfFile.restype = wintypes.LPVOID
@@ -837,9 +917,7 @@ class RemoteCommandChannel:
             wintypes.DWORD,
             wintypes.LPCWSTR,
         )
-        self.handle = kernel32.CreateFileMappingW(
-            INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, REMOTE_SIZE, self.name
-        )
+        self.handle = _create_shared_mapping(kernel32, REMOTE_SIZE, self.name)
         if not self.handle:
             raise ctypes.WinError(ctypes.get_last_error())
         kernel32.MapViewOfFile.restype = wintypes.LPVOID
@@ -1382,6 +1460,11 @@ class RemoteProcess:
             rva = export_rva(Path(dll_path).read_bytes(), name)
         return self._thread(module + rva, None)
 
+    def free_library(self, module):
+        """让目标进程调用 ``FreeLibrary`` 释放指定模块。"""
+        address = _kernel32_export_address(self.pid, "FreeLibrary")
+        return bool(self._thread(address, module))
+
 
 class InvalidGuardTarget(RuntimeError):
     """目标进程不是极域主程序/助手进程，或同目录缺少 LibTDMaster.dll。"""
@@ -1538,6 +1621,8 @@ class GuardSession:
         self.status_channel = None
         # 实际使用的注入路径：Auto 在 32 位目标上会落到 Inject32。
         self.inject_path = ""
+        # 最近一次 stop() 是否确认全部钩子/线程都已撤掉；确认前不能释放模块。
+        self.uninstall_confirmed = False
 
     def _loaded_module(self):
         """找进程里已有的本项目防护模块，避免重复加载第二个副本。
@@ -1604,11 +1689,10 @@ class GuardSession:
         return self
 
     def _load_with_inject32(self):
-        """32 位目标交给同位数注入器；文件缺失或执行失败时返回 0 供调用方回退。"""
+        """32 位目标交给同位数注入器加载防护 DLL，失败时抛出带原因的错误。"""
         helper = resource_path("Native", INJECT32_HELPER_NAME)
         if not helper.is_file():
-            runtime.warning("课堂防护", "缺少 32 位注入器，回退远程线程", str(helper))
-            return 0
+            raise RuntimeError("缺少 32 位注入器：%s" % helper)
         runtime.info("课堂防护", "使用 32 位注入器加载防护 DLL", "PID：%d" % self.pid)
         try:
             completed = subprocess.run(
@@ -1619,21 +1703,65 @@ class GuardSession:
                 timeout=INJECT32_TIMEOUT_MS / 1000.0,
                 check=False,
             )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            runtime.warning("课堂防护", "32 位注入器执行失败，回退远程线程", str(error))
-            return 0
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError("32 位注入器等待超时") from error
+        except OSError as error:
+            raise RuntimeError("无法启动 32 位注入器：%s" % error) from error
         if completed.returncode != 0:
-            runtime.warning(
-                "课堂防护",
-                "32 位注入器返回失败，回退远程线程",
-                "退出码：%d" % completed.returncode,
+            raise RuntimeError(
+                "32 位注入器加载防护 DLL 失败：%s（退出码 %d）"
+                % (_inject32_failure_reason(completed.returncode), completed.returncode)
             )
-            return 0
         try:
             return _module_base(self.pid, Path(self.dll_path).name)
         except (OSError, RuntimeError) as error:
-            runtime.warning("课堂防护", "32 位注入器已执行但未找到模块", str(error))
-            return 0
+            raise RuntimeError("32 位注入器已执行但目标中找不到防护模块") from error
+
+    def _wait_for_student_ready(self, timeout=8.0):
+        """等待真实学生端加载 ``LibTDMaster.dll`` 后再重试安装。
+
+        学生端刚启动时进程已经存在，但自身的 ``LibTDMaster.dll`` 可能还没
+        加载，此时 DLL 自检会拒绝安装；直接拉黑会让本次重启后的注入永远
+        失败。这里在超时内轮询模块表，加载完成即可重新安装。
+        """
+        if self.role != "student":
+            return False
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                if _module_base(self.pid, "LibTDMaster.dll"):
+                    return True
+            except OSError, RuntimeError:
+                pass
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.15)
+
+    def _release_loaded_module(self, module, module_name):
+        """注入后安装失败时释放刚加载的模块，避免在目标进程中留下残留。"""
+        if not module or sys.platform != "win32":
+            return
+        name = str(module_name)
+        if name.casefold().endswith("x86.dll"):
+            helper = resource_path("Native", INJECT32_HELPER_NAME)
+            if not helper.is_file():
+                return
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run(
+                    [str(helper), "--unload", str(self.pid), name],
+                    creationflags=CREATE_NO_WINDOW,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=20.0,
+                    check=False,
+                )
+            return
+        with contextlib.suppress(Exception):
+            process = RemoteProcess(self.pid, self.inject_mode)
+            try:
+                process.free_library(module)
+            finally:
+                process.close()
 
     def send_paths(self, main_exe=None, ini_path=None):
         """把主程序与 INI 路径送给注入端，DLL 据此读 INI 并写日志。"""
@@ -1686,6 +1814,8 @@ class GuardSession:
             "PID：%d；方式：%s；DLL：%s；策略位：%d；扩展位：%d"
             % (self.pid, self.inject_mode, Path(self.dll_path).name, flags, extend),
         )
+        loaded_here = False
+        loaded_name = Path(self.dll_path).name
         try:
             self.channel.update(flags, extend)
             # 上游没有“监控总开关”，CreateProcess 钩子始终生效；确认框
@@ -1702,23 +1832,30 @@ class GuardSession:
                 self.inject_path = "Attach:" + existing[0]
             else:
                 # Auto：32 位目标用同位数注入器，与宿主 RunInject32 一致；
-                # 64 位目标仍由同位数 Python 直接开远程线程。
-                module = (
-                    self._load_with_inject32()
-                    if self.inject_mode == INJECT_AUTO
-                    and Path(self.dll_path).name.casefold() == "guardx86.dll"
-                    else 0
-                )
-                if module:
-                    self.module = module
+                # 64 位目标仍由同位数 Python 直接开远程线程。32 位辅助进程
+                # 失败时不能退回 64 位远程线程，否则只会得到更模糊的错误。
+                if (
+                    self.inject_mode == INJECT_AUTO
+                    and loaded_name.casefold() == "guardx86.dll"
+                ):
+                    self.module = self._load_with_inject32()
                     self.inject_path = "Inject32"
                 else:
                     self.module = self.process.load_library(self.dll_path)
                     if self.inject_mode == INJECT_AUTO:
                         self.inject_path = "RemoteThread"
+                loaded_here = True
             result = self._call_lifecycle("JiyuGuardInstall")
-            # 线程出口码是 32 位无符号数；DLL 用 -2 表示宿主不是
-            # StudentMain.exe 或同目录缺少 LibTDMaster.dll。
+            # 线程出口码是 32 位无符号数：-2（0xFFFFFFFE）表示目标不是
+            # 学生端或同目录缺少 LibTDMaster.dll。刚启动的学生端可能先有
+            # 进程、后加载 LibTDMaster.dll，等待就绪后再重试一次，避免把有效
+            # 目标误拉黑。
+            if (
+                result == 0xFFFFFFFE
+                and self.role == "student"
+                and self._wait_for_student_ready()
+            ):
+                result = self._call_lifecycle("JiyuGuardInstall")
             if result != 1:
                 if result == 0xFFFFFFFE:
                     raise InvalidGuardTarget(
@@ -1737,7 +1874,19 @@ class GuardSession:
                 # 路径送到后立即刷新一次，首次安装就按 INI 生效。
                 self.process.call_export(self.module, self.dll_path, "JiyuGuardRefresh")
         except Exception:
-            self.stop()
+            module = self.module
+            try:
+                self.stop()
+            finally:
+                if loaded_here and module and self.uninstall_confirmed:
+                    self._release_loaded_module(module, loaded_name)
+                elif loaded_here and module:
+                    # 卸钩未确认时绝不能 FreeLibrary：仍可能有跳转指向 DLL。
+                    runtime.warning(
+                        "课堂防护",
+                        "安装失败后未能确认撤除钩子，保留模块映射",
+                        "PID：%d；模块基址：0x%X" % (self.pid, module),
+                    )
             raise
         status = self.status()
         runtime.info(
@@ -1875,10 +2024,12 @@ class GuardSession:
         if self.remote is not None:
             with contextlib.suppress(Exception):
                 self.remote.deny_all()
+        self.uninstall_confirmed = False
         if not cancelled and self.process is not None and self.module:
             uninstalled = False
             with contextlib.suppress(Exception):
                 uninstalled = bool(self._call_lifecycle("JiyuGuardUninstall"))
+            self.uninstall_confirmed = uninstalled
             if not uninstalled:
                 runtime.warning(
                     "课堂防护",

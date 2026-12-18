@@ -14,7 +14,7 @@
 
 策略优先读取 `NeoJiYuTrainer.ini` 的 `[JTSettings]`（与上游 `VInitSettings` 同一组键），读不到时才使用命名共享内存 `Local\JiyuGuardPolicy_<pid>`；`Status.h` 另外定义 `Local\JiyuGuardStatus_<pid>`，记录钩子安装位图与生效策略来源，Python 侧见 `NeoJiYuTrainer/System/Windows/Guard.py`。DLL 不安装驱动、不写注册表、不改系统设置。
 
-卸载时 `JiyuGuardUninstall` 逐位调用 `Mhook_Unhook`，只有确认撤掉的位才从安装位图清除；全部钩子撤掉、状态窗与确认线程退出后才发送卸载完成事件并返回 `1`，失败位保留给下一次重试。正常卸载**不调用 `FreeLibrary`**：钩子/窗口回调可能仍在学生端其它线程的栈上，释放映射会让返回地址落到已解除的代码；模块留到学生端进程退出时随进程回收，再次启用时 `JiyuGuardInstall` 复用同一实例。只有目标自检失败（返回 `-2`、从未安装钩子）的模块由宿主释放。
+卸载时 `JiyuGuardUninstall` 逐位调用 `Mhook_Unhook`，只有确认撤掉的位才从安装位图清除；全部钩子撤掉、状态窗与确认线程退出后才发送卸载完成事件并返回 `1`，失败位保留给下一次重试。正常卸载**不调用 `FreeLibrary`**：钩子/窗口回调可能仍在学生端其它线程的栈上，释放映射会让返回地址落到已解除的代码；模块留到学生端进程退出时随进程回收，再次启用时 `JiyuGuardInstall` 复用同一实例。只有目标自检失败（返回 `-2`、从未安装钩子）的模块由宿主释放；一次性命令行注入退出前可发送 `hk:hostbye` 解除托管，保留钩子但不再触发宿主失联处理。
 
 同一进程可能有启动桩（`LibTDAjust.dll`）和桌面端注入的 `GuardX86.dll` 两个副本。DLL 用命名互斥量 `Local\JiyuGuardInstance_<pid>` 选出唯一活动实例，后来的副本保持惰性、不装第二套钩子；身份共享内存 `Local\JiyuGuardModule_<pid>` 记录第一个活动副本的实际加载基址，桌面端只认这个基址对应的模块。极域自己也有一个常驻的 `LibTDAjust.dll`，不能只按文件名判断，否则会把原组件当成我们的启动桩并按 Guard 导出地址调用，导致学生端崩溃。
 

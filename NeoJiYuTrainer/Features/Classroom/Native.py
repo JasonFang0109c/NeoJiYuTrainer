@@ -25,6 +25,9 @@ __all__ = [
     "close",
     "controlled",
     "detach",
+    "host_bye",
+    "init",
+    "inject",
     "kill",
     "locate",
     "missing_message",
@@ -68,6 +71,8 @@ def _declare(library) -> None:
     for name in (
         "JiyuClassroomStart",
         "JiyuClassroomControlled",
+        "JiyuClassroomHostBye",
+        "JiyuClassroomInject",
         "JiyuClassroomAttach",
         "JiyuClassroomAnnounce",
         "JiyuClassroomReloadSettings",
@@ -188,7 +193,7 @@ def controlled() -> bool:
 
 
 def attach(pid: int) -> bool:
-    """把已经注入的 PID 登记给宿主，避免宿主重复注入。"""
+    """把目标学生端 PID 登记给宿主，供命令行卸载/调试命令定位目标。"""
     library = _load()
     if library is None or int(pid) <= 0:
         return False
@@ -262,6 +267,24 @@ def rerun() -> bool:
     return bool(library.JiyuClassroomRerun())
 
 
+def init(data_dir=None, hooker=None) -> bool:
+    """初始化宿主线程但不启动扫描定时器，供命令行只做卸载/状态查询。"""
+    library = _load()
+    if library is None:
+        return False
+    data = str(Path(data_dir)) if data_dir else None
+    hook = str(Path(hooker)) if hooker else None
+    return bool(library.JiyuClassroomInit(data, hook))
+
+
+def host_bye() -> bool:
+    """通知注入端解除宿主托管但保留防护钩子，供一次性命令行注入退出前调用。"""
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomHostBye())
+
+
 def watch(data_dir=None, hooker=None) -> bool:
     """启动上游窗口扫描；宿主会按位数自动注入 x64 或 32 位学生端。
 
@@ -276,6 +299,18 @@ def watch(data_dir=None, hooker=None) -> bool:
     if hooker:
         library.JiyuTrainerSetHookerPath(str(Path(hooker)))
     return bool(library.JiyuClassroomWatch())
+
+
+def inject() -> bool:
+    """请求宿主立即定位并注入当前学生端；课堂防护唯一注入入口。
+
+    需先通过 :func:`watch` 启动宿主。返回 ``True`` 表示宿主已确认防护自检
+    通过；失败原因写在 ``Host.log``。
+    """
+    library = _load()
+    if library is None:
+        return False
+    return bool(library.JiyuClassroomInject())
 
 
 NOTIFY_CALLBACK = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)(

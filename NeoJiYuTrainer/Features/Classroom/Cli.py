@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 from NeoJiYuTrainer.Features.Classroom import Service as classroom
 from NeoJiYuTrainer.Features.Classroom.Data import (
@@ -21,6 +22,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_HIDE_CONTROL_WINDOW,
 )
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
+from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.System.Windows import Guard as guard
 
 CATEGORY = "课堂助手"
@@ -99,6 +101,11 @@ def _extend_from_options(data_dir):
     return classroom.guard_extend(data_dir)
 
 
+def _host_hooker():
+    name = "GuardX86.dll" if sys.maxsize <= 2**32 else "GuardX64.dll"
+    return resource_path("Native", name)
+
+
 def _guard_command(arguments, data_dir):
     """课堂防护页的启停、策略、状态、爆破与网络控制。"""
     option_changed = _apply_policy_settings(arguments, data_dir)
@@ -151,24 +158,36 @@ def _guard_command(arguments, data_dir):
             print(result.get("message") or ("已启用" if enabled else "已关闭"))
         return 0 if result.get("ok") else 1
     if arguments.stop:
-        sessions = classroom.attach_guard_sessions(data_dir)
-        if not sessions:
+        pid = classroom.student_pid()
+        if not pid:
+            print("[-] 没有找到学生端进程")
+            return 1
+        if not classroom.guard_status(pid).get("loaded"):
             print("[-] 没有找到已注入的课堂防护")
             return 1
+        if not classroom.Native.available():
+            print(
+                "[-] %s"
+                % (classroom.Native.missing_message() or "原生课堂助手组件不可用")
+            )
+            return 1
+        hooker = _host_hooker()
+        classroom.write_host_ini(data_dir)
+        if not classroom.Native.init(data_dir, hooker):
+            print("[-] 无法初始化课堂助手宿主")
+            return 1
         try:
-            for session in sessions:
-                session.stop()
+            classroom.Native.attach(pid)
+            unloaded = classroom.Native.unload_virus()
         finally:
-            for session in sessions:
-                session.detach()
-        pid = next(
-            (item.pid for item in sessions if item.role == "student"),
-            sessions[0].pid,
-        )
+            classroom.Native.close()
+        if not unloaded:
+            print("[-] 宿主未能确认卸载课堂防护，详情见 Host.log")
+            return 1
         if arguments.json:
-            _print_json({"stopped": True, "pid": pid, "sessions": len(sessions)})
+            _print_json({"stopped": True, "pid": pid, "sessions": 1})
         else:
-            print("已停止课堂防护（PID %d，共 %d 个会话）" % (pid, len(sessions)))
+            print("已停止课堂防护（PID %d，共 1 个会话）" % pid)
         return 0
     if arguments.status:
         status = classroom.guard_status()
@@ -241,29 +260,41 @@ def _guard_command(arguments, data_dir):
         return 0 if boomed else 1
     if arguments.start:
         result = classroom.start_guard(flags, data_dir)
+        status = result.get("status") or {}
+        sessions = list(result.get("sessions") or ())
+        inject_mode = result.get("inject_mode")
+        inject_path = result.get("inject_path")
+        pid = result.get("pid")
+        for session in sessions:
+            if session is not None:
+                session.detach()
+        try:
+            classroom.Native.host_bye()
+            classroom.Native.stop()
+        except Exception:
+            pass
         if arguments.json:
             _print_json(
                 {
-                    "pid": result.get("pid"),
+                    "pid": pid,
                     "flags": result.get("flags"),
-                    "inject_mode": result.get("inject_mode"),
-                    "inject_path": result.get("inject_path"),
-                    "status": result.get("status"),
-                    "sessions": len(result.get("sessions") or ()),
+                    "inject_mode": inject_mode,
+                    "inject_path": inject_path,
+                    "status": status,
+                    "sessions": len(sessions),
                     "skipped": list(result.get("skipped") or ()),
                     "running": True,
                 }
             )
             return 0
-        status = result.get("status") or {}
         print(
             "课堂防护已启用：PID %s，策略位 %s，注入路径 %s，会话数 %s，"
             "钩子失败位 0x%X，策略来源 %s"
             % (
-                result.get("pid"),
+                pid,
                 result.get("flags"),
-                result.get("inject_path") or result.get("inject_mode"),
-                len(result.get("sessions") or ()),
+                inject_path or inject_mode,
+                len(sessions),
                 int(status.get("failed") or 0),
                 status.get("source_label") or "未知",
             )

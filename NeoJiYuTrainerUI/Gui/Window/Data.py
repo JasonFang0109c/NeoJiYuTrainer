@@ -24,6 +24,10 @@ STUDENT_POLL_INTERVAL = 2000
 # 自动接管学生端的重试节奏，与上游 TIMER_RESET_PID 的两秒一致：
 # 学生端可能比本程序晚启动，出现之前一直等。
 AUTO_GUARD_INTERVAL = 2000
+# 同一学生端注入失败后的重试冷却；新 PID 出现时立即重试，不受此限制。
+AUTO_GUARD_RETRY_SECONDS = 10.0
+# 自动看护请求注入失败后的最大重试次数；宿主自身还会按 2 秒间隔重试。
+AUTO_GUARD_MAX_RETRIES = 3
 
 # 标题栏三个窗口按钮高 32、标题栏高 48，补齐上下的等分留白才能居中。
 CAPTION_BUTTON_MARGIN = 8

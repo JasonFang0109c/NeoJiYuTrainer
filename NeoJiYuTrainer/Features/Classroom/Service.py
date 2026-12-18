@@ -7,7 +7,6 @@
 
 import sys
 import threading
-from contextlib import suppress
 
 from NeoJiYuTrainer.Features.Classroom import Native, StartupHook
 from NeoJiYuTrainer.Features.Classroom.Data import (
@@ -341,7 +340,7 @@ PROC_HELPER_NAME = "ProcHelper64.exe"
 
 
 def _helper_pids(names):
-    """按映像名找注入目标，返回 ``(pid, 映像名)``；失败时返回空列表。"""
+    """按映像名找助手进程，返回 ``(pid, 映像名)``；失败时返回空列表。"""
     try:
         rows = process.list_processes(include_path=False)
     except OSError:
@@ -383,7 +382,7 @@ def guard_extend(data_dir=None):
 
 
 def _inject_targets(data_dir=None, student=None):
-    """列出本轮要注入的进程号：学生端在前，可选的助手进程在后。"""
+    """列出命令行 attach 要连接的进程号：学生端在前，可选助手进程在后。"""
     targets = []
     pid = int(student or student_pid() or 0)
     if pid:
@@ -402,76 +401,61 @@ def _inject_targets(data_dir=None, student=None):
 
 
 def start_guard(flags, data_dir=None):
-    """向学生端（以及可选的助手进程）注入课堂防护 DLL。
+    """通过宿主注入课堂防护，并连接只读监控会话。
+
+    课堂防护的唯一注入方是宿主的 ``TrainerWorker``；这里只保存/读取设置、
+    启动宿主并请求注入，随后 ``attach`` 已有模块用于状态展示与远程命令确认，
+    不再从 Python 进程向目标加载任何 DLL。
 
     Args:
         flags: ``GUARD_ITEMS`` 中各项按位或出的防护位。
-        data_dir: 数据目录；用来读高级配置里的注入开关与看门狗设置。
+        data_dir: 数据目录；用来读取高级配置里的看门狗设置与宿主 INI。
 
     Returns:
         dict: ``pid`` 学生端进程号、``flags`` 防护位、``extend`` 扩展位、
-        ``session`` 学生端会话（供停止时使用）、``sessions`` 全部会话与
-        ``inject_mode`` 实际使用的注入方式。
-        助手进程注入失败只降级为不注入，不影响学生端那条会话。
+        ``session`` 监控会话与 ``status`` 状态快照。
     """
     if not guard.supported():
         raise RuntimeError("当前系统不支持课堂防护")
+    if not Native.available():
+        raise RuntimeError(Native.missing_message() or "原生课堂助手组件不可用")
     pid = student_pid()
     if not pid:
         raise RuntimeError("学生端未运行，无法启用课堂防护")
     masked = int(flags) & guard.GUARD_ALL
     extend = guard_extend(data_dir)
-    mode = advanced_options(data_dir).get("inject_mode")
-    # 目标列表不依赖注入结果，先算好；枚举失败时还没有任何会话，不会
-    # 出现“界面报失败、学生端里却已经装了防护”的泄漏状态。
-    targets = _inject_targets(data_dir, student=pid)
-    session = guard.GuardSession(pid, str(_guard_dll(pid)), mode)
-    # 注入后把主程序与 INI 路径送进目标进程，DLL 才能按 INI 读策略并把
-    # 钩子失败日志落到数据目录；源码运行时 sys.executable 是 python.exe，
-    # DLL 会改用 INI 所在目录作为白名单目录。
-    ini_path = portable_settings(data_dir).file_name()
-    try:
-        session.start(masked, extend, main_exe=sys.executable, ini_path=ini_path)
-    except guard.InvalidGuardTarget as error:
-        creation = None
-        with suppress(OSError, RuntimeError):
-            creation = process.process_creation_time(pid)
-        with _invalid_lock:
-            _invalid_targets[pid] = int(creation or 0)
+    if not Native.running():
+        write_host_ini(data_dir)
+        hooker = resource_path(
+            "Native",
+            "GuardX86.dll" if sys.maxsize <= 2**32 else "GuardX64.dll",
+        )
+        if not Native.watch(data_dir, hooker=hooker):
+            raise RuntimeError("无法启动课堂助手宿主")
+    if not Native.inject():
         raise RuntimeError(
-            "进程 %d 不是极域主程序（StudentMain.exe/StudentMain64.exe），"
-            "或同目录缺少 LibTDMaster.dll，已拉黑" % pid
-        ) from error
-    sessions = [session]
-    skipped = []
+            "宿主未能注入课堂防护：请确认学生端正在运行；若极域以管理员身份运行，"
+            "请先从托盘退出旧实例再以管理员身份重新运行本程序"
+        )
+    target = int(Native.locate() or pid)
     try:
-        for target_pid, label in targets:
-            if target_pid == pid:
-                continue
-            try:
-                extra = guard.GuardSession(
-                    target_pid, str(_guard_dll(target_pid)), mode, role="helper"
-                )
-                extra.start(masked, extend)
-            except Exception as error:
-                skipped.append("%s（进程 %d）：%s" % (label, target_pid, error))
-                continue
-            sessions.append(extra)
-    except BaseException:
-        for item in sessions:
-            with suppress(Exception):
-                item.stop()
-        raise
+        session = guard.GuardSession(target, str(_guard_dll(target)))
+        session.attach()
+    except Exception as error:
+        raise RuntimeError(
+            "宿主已注入课堂防护，但连接监控会话失败：%s" % error
+        ) from error
+    status = guard_status(target)
     return {
-        "pid": pid,
+        "pid": target,
         "flags": masked,
         "extend": extend,
         "session": session,
-        "sessions": sessions,
-        "skipped": skipped,
+        "sessions": [session],
+        "skipped": [],
         "inject_mode": session.inject_mode,
-        "inject_path": session.inject_path,
-        "status": session.status(),
+        "inject_path": "Host",
+        "status": status.get("status") or session.status(),
     }
 
 
@@ -525,9 +509,9 @@ def attach_guard(pid=None, data_dir=None):
 
 
 def attach_guard_sessions(data_dir=None):
-    """连接学生端与已注入助手的全部会话，供 CLI 停止/爆破使用。
+    """连接学生端与已注入助手的全部会话，供 CLI 状态/爆破/解锁使用。
 
-    目标按当前注入设置枚举；没有加载 Guard DLL 的目标会跳过，不报错。
+    目标按当前调试设置枚举；没有加载 Guard DLL 的目标会跳过，不报错。
     """
     sessions = []
     for target, label in _inject_targets(data_dir):

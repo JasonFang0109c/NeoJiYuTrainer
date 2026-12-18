@@ -107,6 +107,7 @@ class SingleInstance(QObject):
     """保证同一时间只运行一个 GUI 实例；再次启动会唤醒已有窗口。"""
 
     activationRequested = Signal()
+    elevatedActivation = Signal()
 
     def __init__(self, key=None, parent=None):
         super().__init__(parent)
@@ -114,6 +115,7 @@ class SingleInstance(QObject):
         self.server = None
         self.primary = False
         self.existing = False
+        self.elevated_pending = False
         # 日志存储由主窗口创建后回填；第二次启动拿不到主窗口，此时保持为空。
         self.logs = None
 
@@ -185,7 +187,10 @@ class SingleInstance(QObject):
             socket.connectToServer(self.key)
             if not socket.waitForConnected(500):
                 return False
-            socket.write(b"show")
+            # 管理员实例被旧实例接管时带上标记，已有非管理员实例可以提示
+            # 用户先退出托盘里的旧实例，避免误以为管理员权限已经生效。
+            payload = b"show:admin" if Privileges.is_admin() else b"show"
+            socket.write(payload)
             socket.flush()
             socket.waitForBytesWritten(500)
             socket.disconnectFromServer()
@@ -211,10 +216,18 @@ class SingleInstance(QObject):
 
     def _read_activation(self, connection):
         try:
-            connection.readAll()
+            data = bytes(connection.readAll())
         except RuntimeError:
             self._log("warning", "读取唤醒请求失败，连接可能已关闭")
             return
+        if data.strip() == b"show:admin" and not Privileges.is_admin():
+            self.elevated_pending = True
+            self._log(
+                "warning",
+                "收到管理员实例的启动请求，但当前实例不是管理员",
+                "请先退出旧实例，再以管理员身份重新运行本程序",
+            )
+            self.elevatedActivation.emit()
 
     def close(self):
         """关闭本地服务端并移除同名服务，避免下次启动被残留占用。
@@ -426,6 +439,23 @@ def main(notice=None, skip_single_instance=False):
     if instance is not None:
         instance.logs = window.logs
         instance.activationRequested.connect(window.show_from_tray)
+
+        def warn_elevated_activation():
+            instance.elevated_pending = False
+            window.logs.warning(
+                "应用",
+                "收到管理员实例的启动请求，但当前实例不是管理员",
+                "请先从托盘菜单退出旧实例，再以管理员身份重新运行",
+            )
+            window._notify(
+                "应用",
+                "已有实例未以管理员身份运行，管理员权限不会生效；请先从托盘退出旧实例后再重新运行。",
+                "警告",
+            )
+
+        instance.elevatedActivation.connect(warn_elevated_activation)
+        if getattr(instance, "elevated_pending", False) is True:
+            warn_elevated_activation()
     failed_privileges = [
         name for name, enabled in startup_privileges.items() if not enabled
     ]

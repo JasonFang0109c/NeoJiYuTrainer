@@ -208,38 +208,99 @@ class ClassroomPageTests(unittest.TestCase):
 
 
 class GuardTaskTests(unittest.TestCase):
-    """课堂防护后台动作的进度与取消路径。"""
+    """课堂防护后台动作：宿主注入/卸载与监控会话断开。"""
 
     class _Session:
         def __init__(self):
-            self.denied = 0
+            self.detached = 0
             self.stopped = 0
-
-        def deny_remote_all(self):
-            self.denied += 1
 
         def stop(self, cancel_event=None):
             self.stopped += 1
 
-    def test_stop_task_reports_progress_for_each_session(self):
+        def detach(self):
+            self.detached += 1
+
+    def test_stop_task_uses_host_unload_and_detaches_sessions(self):
         sessions = [self._Session(), self._Session()]
         messages = []
-        result = classroom_ui_service._guard_stop_task(sessions, report=messages.append)
+        with (
+            patch.object(
+                classroom_ui_service.classroom.Native, "available", return_value=True
+            ),
+            patch.object(
+                classroom_ui_service.classroom.Native, "running", return_value=True
+            ),
+            patch.object(
+                classroom_ui_service.classroom.Native,
+                "unload_virus",
+                return_value=True,
+            ) as unload_virus,
+        ):
+            result = classroom_ui_service._guard_stop_task(
+                sessions, report=messages.append
+            )
+        unload_virus.assert_called_once_with()
         self.assertTrue(result["guard_stopped"])
         self.assertFalse(result["cancelled"])
         self.assertEqual(result["done"], 2)
-        self.assertEqual([item.stopped for item in sessions], [1, 1])
-        self.assertIn("1/2", messages[0])
-        self.assertIn("2/2", messages[1])
+        self.assertEqual([item.detached for item in sessions], [1, 1])
+        self.assertEqual([item.stopped for item in sessions], [0, 0])
+        self.assertNotIn("host_unloaded", result)
+        self.assertIn("宿主卸载", messages[0])
 
-    def test_stop_task_stops_before_next_session_after_cancel(self):
+    def test_stop_task_fails_when_host_does_not_confirm_unload(self):
+        sessions = [self._Session()]
+        with (
+            patch.object(
+                classroom_ui_service.classroom.Native, "available", return_value=True
+            ),
+            patch.object(
+                classroom_ui_service.classroom.Native, "running", return_value=True
+            ),
+            patch.object(
+                classroom_ui_service.classroom.Native,
+                "unload_virus",
+                return_value=False,
+            ),
+            self.assertRaisesRegex(RuntimeError, "宿主未能确认卸载"),
+        ):
+            classroom_ui_service._guard_stop_task(sessions)
+        self.assertEqual(sessions[0].detached, 0)
+
+    def test_stop_task_cancel_before_host_unload(self):
         event = threading.Event()
         event.set()
         sessions = [self._Session(), self._Session()]
-        result = classroom_ui_service._guard_stop_task(sessions, cancel_event=event)
+        with patch.object(
+            classroom_ui_service.classroom.Native, "unload_virus"
+        ) as unload_virus:
+            result = classroom_ui_service._guard_stop_task(sessions, cancel_event=event)
+        unload_virus.assert_not_called()
         self.assertTrue(result["cancelled"])
         self.assertEqual(result["done"], 0)
-        self.assertEqual([item.stopped for item in sessions], [0, 0])
+        self.assertEqual([item.detached for item in sessions], [0, 0])
+
+    def test_start_task_delegates_to_host_backed_service(self):
+        expected = {
+            "pid": 4321,
+            "flags": 7,
+            "inject_path": "Host",
+            "session": object(),
+            "sessions": [],
+        }
+        messages = []
+        with patch.object(
+            classroom_ui_service.classroom,
+            "start_guard",
+            return_value=expected,
+        ) as start_guard:
+            result = classroom_ui_service._guard_start_task(
+                7, "D:/Data", report=messages.append
+            )
+        start_guard.assert_called_once_with(7, "D:/Data")
+        self.assertIs(result, expected)
+        self.assertIn("宿主注入", messages[0])
 
     def test_pid_probe_finished_accepts_zero_argument_signal(self):
         """QThread.finished 不带参数；槽必须通过默认参数捕获 worker。
@@ -278,6 +339,152 @@ class GuardTaskTests(unittest.TestCase):
         self.assertIsNotNone(worker)
         worker.finished.slots[0]()
         self.assertIsNone(service._guard_pid_probe)
+
+
+class HostGuardNoticeTests(unittest.TestCase):
+    """宿主回调驱动界面状态：只有宿主注入，Python 只连接监控会话。"""
+
+    class _Timer:
+        def __init__(self):
+            self.starts = 0
+            self.stops = 0
+
+        def start(self):
+            self.starts += 1
+
+        def stop(self):
+            self.stops += 1
+
+    class _Page:
+        def __init__(self):
+            self.guard_states = []
+            self.statuses = []
+            self.busy = False
+
+        def set_busy(self, value):
+            self.busy = bool(value)
+
+        def set_guard_state(self, *args):
+            self.guard_states.append(args)
+
+        def set_action_status(self, text):
+            self.statuses.append(text)
+
+    class _Logs:
+        def __init__(self):
+            self.entries = []
+
+        def _add(self, level, message, details=""):
+            self.entries.append((level, message, details))
+
+        def info(self, category, message, details=""):
+            self._add("info", message, details)
+
+        def warning(self, category, message, details=""):
+            self._add("warning", message, details)
+
+        def error(self, category, message, details=""):
+            self._add("error", message, details)
+
+    class _Window:
+        def __init__(self):
+            self.advanced = {"auto_guard": True, "disable_watchdog": False}
+            self.logs = HostGuardNoticeTests._Logs()
+            self.notices = []
+
+        def _notify(self, title, message, level="信息"):
+            self.notices.append((title, message, level))
+
+    class _Session:
+        def __init__(self, pid, dll_path):
+            self.pid = int(pid)
+            self.dll_path = dll_path
+            self.attach_calls = 0
+            self.detached = 0
+
+        def attach(self):
+            self.attach_calls += 1
+            return self
+
+        def status(self):
+            return {"hooked": 5, "failed": 0, "source_label": "INI"}
+
+        def heartbeat_state(self):
+            return None
+
+        def detach(self):
+            self.detached += 1
+
+    def _service(self):
+        service = object.__new__(classroom_ui_service.ClassroomService)
+        service._quit = False
+        service.page = self._Page()
+        service.window = self._Window()
+        service.options = {"guard_flags": 7, "allow_run_operations": False}
+        service._guard = None
+        service._guard_sessions = []
+        service._guard_missing_logged = False
+        service._host_failed_pid = 0
+        service._remote_allow_all = False
+        service._guard_pid_timer = self._Timer()
+        service._remote_timer = self._Timer()
+        service._heartbeat_timer = self._Timer()
+        return service
+
+    def test_inject_ok_attaches_monitor_and_updates_page(self):
+        service = self._service()
+        created = []
+
+        def factory(pid, dll_path):
+            session = self._Session(pid, dll_path)
+            created.append(session)
+            return session
+
+        with (
+            patch.object(
+                classroom_ui_service.classroom,
+                "_guard_dll",
+                return_value="C:/Native/GuardX64.dll",
+            ),
+            patch.object(
+                classroom_ui_service.guard, "GuardSession", side_effect=factory
+            ),
+        ):
+            service._host_notice("inject_ok:4321")
+            self.assertEqual(len(created), 1)
+            self.assertEqual(created[0].attach_calls, 1)
+            self.assertIs(service._guard, created[0])
+            state = service.page.guard_states[-1]
+            self.assertEqual(state[:3], (True, 7, 4321))
+            self.assertIn("钩子 2/39", state[3])
+            self.assertTrue(
+                any(
+                    entry[1] == "宿主已注入课堂防护"
+                    for entry in service.window.logs.entries
+                )
+            )
+            self.assertEqual(service.window.notices[-1][2], "成功")
+            # 同一 PID 的重复通知不重复 attach。
+            service._host_notice("inject_ok:4321")
+            self.assertEqual(len(created), 1)
+
+    def test_inject_failed_clears_monitor_without_spamming(self):
+        service = self._service()
+        session = self._Session(4321, "GuardX64.dll")
+        service._guard = session
+        service._guard_sessions = [session]
+        with patch.object(classroom_ui_service.classroom.Native, "detach") as detach:
+            service._host_notice("inject_failed:4321")
+            service._host_notice("inject_failed:4321")
+        detach.assert_called_once_with()
+        self.assertEqual(session.detached, 1)
+        self.assertIsNone(service._guard)
+        self.assertEqual(service.page.guard_states[-1], (False,))
+        warnings = [
+            entry for entry in service.window.logs.entries if entry[0] == "warning"
+        ]
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(len(service.window.notices), 1)
 
 
 if __name__ == "__main__":

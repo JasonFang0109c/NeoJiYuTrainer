@@ -17,6 +17,8 @@ mod msg_center;
 mod nt_hlp;
 #[path = "PathHelper.rs"]
 mod path_helper;
+#[path = "PeHelper.rs"]
+mod pe_helper;
 #[path = "RegHlp.rs"]
 mod reg_hlp;
 #[path = "SettingHlp.rs"]
@@ -140,7 +142,7 @@ pub unsafe extern "system" fn JiyuClassroomStart() -> c_int {
     classroom_running()
 }
 
-/// 登记已经由 Python 侧注入的学生端 PID。
+/// 把目标学生端 PID 登记到宿主状态，供命令行卸载/调试命令定位目标。
 ///
 /// # Safety
 /// 无指针参数；调用方通过 C ABI 传递有效进程号。
@@ -395,6 +397,36 @@ pub unsafe extern "system" fn JiyuClassroomSetInterval(ms: c_int) -> c_int {
     app::host_call_custom(15, 0, ms as isize) as c_int
 }
 
+/// 让宿主立即定位并注入当前学生端，作为课堂防护的唯一注入入口。
+///
+/// # Safety
+/// 无指针参数；需先通过 `JiyuClassroomInit`/`JiyuClassroomWatch` 启动宿主。
+#[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomInject@0"))]
+#[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
+pub unsafe extern "system" fn JiyuClassroomInject() -> c_int {
+    if !app::host_ready() {
+        return 0;
+    }
+    if app::request_inject_sync() { 1 } else { 0 }
+}
+
+/// 通知注入端解除宿主托管但保留钩子，供一次性命令行注入退出前调用。
+///
+/// # Safety
+/// 无指针参数；宿主未就绪时返回 0。
+#[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomHostBye@0"))]
+#[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
+pub unsafe extern "system" fn JiyuClassroomHostBye() -> c_int {
+    if !app::host_ready() {
+        return 0;
+    }
+    if app::host_call_custom(22, 0, 0) == 1 {
+        1
+    } else {
+        0
+    }
+}
+
 /// 手工指定学生端路径并写回配置。
 ///
 /// # Safety
@@ -419,11 +451,7 @@ pub unsafe extern "system" fn JiyuClassroomStudentPath(full_path: *const u16) ->
 )]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub unsafe extern "system" fn JiyuClassroomUnloadVirus() -> c_int {
-    if app::host_call_custom(11, 0, 0) != 0 {
-        1
-    } else {
-        0
-    }
+    if app::request_unload_virus() { 1 } else { 0 }
 }
 
 /// 停止并删除极域安装的 `TDNetFilter` 服务。

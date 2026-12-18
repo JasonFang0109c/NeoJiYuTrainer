@@ -109,6 +109,8 @@ from NeoJiYuTrainerUI.Gui.Widgets.Page import TabbedPage
 from NeoJiYuTrainerUI.Gui.Window.Data import (
     APP_NAME,
     AUTO_GUARD_INTERVAL,
+    AUTO_GUARD_MAX_RETRIES,
+    AUTO_GUARD_RETRY_SECONDS,
     CAPTION_BUTTON_MARGIN,
     STUDENT_POLL_INTERVAL,
     TAB_GROUPS,
@@ -244,6 +246,12 @@ class MainWindow(FluentWindow):
         self._auto_guard_timer.setInterval(AUTO_GUARD_INTERVAL)
         self._auto_guard_timer.timeout.connect(self._auto_guard_tick)
         self._auto_guard_probe = None
+        # 自动启用防护失败时记录失效目标与冷却时间；同一 PID 冷却期内不再
+        # 重复注入，切换到新学生端 PID 后立即重试。
+        self._auto_guard_pending_pid = 0
+        self._auto_guard_failed_pid = 0
+        self._auto_guard_retry_at = 0.0
+        self._auto_guard_retry_count = 0
         # 进程枚举会拉起子进程，只在后台线程里跑，界面线程只取结果。
         self._student_probe_thread = None
         self._student_probe_queued = None
@@ -390,6 +398,10 @@ class MainWindow(FluentWindow):
         """按高级配置决定是否自动接管学生端；开关关掉时什么也不做。"""
         if not self.advanced.get("auto_guard"):
             return
+        # 手动重新打开自动看护或启动时，允许立即检查一次，不沿用上次冷却。
+        self._auto_guard_failed_pid = 0
+        self._auto_guard_retry_at = 0.0
+        self._auto_guard_retry_count = 0
         self._auto_guard_timer.start()
         self._auto_guard_tick()
 
@@ -403,6 +415,8 @@ class MainWindow(FluentWindow):
             return
         if self._classroom_service.guard_active:
             self._auto_guard_timer.stop()
+            return
+        if self._classroom_service.busy():
             return
         if self._auto_guard_probe is not None:
             return
@@ -420,7 +434,18 @@ class MainWindow(FluentWindow):
         if not self.advanced.get("auto_guard"):
             self._auto_guard_timer.stop()
             return
+        pid = int(pid)
+        # 同一学生端刚失败过时不立即重试；保留定时器继续探测新 PID，
+        # 冷却结束后再对同一 PID 重试。
+        if (
+            pid == self._auto_guard_failed_pid
+            and time.monotonic() < self._auto_guard_retry_at
+        ):
+            return
+        if pid != self._auto_guard_failed_pid:
+            self._auto_guard_retry_count = 0
         self._auto_guard_timer.stop()
+        self._auto_guard_pending_pid = pid
         saved = self._classroom_service.options.get("guard_flags")
         flags = DEFAULT_GUARD_FLAGS if saved is None else int(saved)
         self.logs.info(
@@ -429,6 +454,31 @@ class MainWindow(FluentWindow):
             details="拦截策略：%d" % flags,
         )
         self._classroom_service.apply_guard(flags)
+
+    def _auto_guard_failed(self):
+        """自动启用防护失败：进入冷却并保持定时器，继续等待学生端重启。"""
+        if not self.advanced.get("auto_guard"):
+            self._auto_guard_timer.stop()
+            return
+        self._auto_guard_retry_count += 1
+        if self._auto_guard_retry_count > AUTO_GUARD_MAX_RETRIES:
+            self._auto_guard_timer.stop()
+            self.logs.warning(
+                "课堂助手",
+                "自动启用课堂防护连续失败，停止自动重试",
+                "可在课堂防护页手动重试，或重启学生端；详情见运行日志与 Host.log",
+            )
+            return
+        self._auto_guard_failed_pid = int(self._auto_guard_pending_pid or 0)
+        self._auto_guard_retry_at = time.monotonic() + AUTO_GUARD_RETRY_SECONDS
+        self._auto_guard_timer.start()
+
+    def _auto_guard_succeeded(self):
+        """防护会话建立成功时清空失败冷却记录。"""
+        self._auto_guard_pending_pid = 0
+        self._auto_guard_failed_pid = 0
+        self._auto_guard_retry_at = 0.0
+        self._auto_guard_retry_count = 0
 
     def _auto_guard_probe_finished(self, worker):
         """释放探针线程；下一次定时器拍点会重新检查。"""

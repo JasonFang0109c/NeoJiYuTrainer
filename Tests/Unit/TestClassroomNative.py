@@ -27,12 +27,14 @@ _EXPORTED_FUNCTIONS = {
     "JiyuClassroomClose",
     "JiyuClassroomDetach",
     "JiyuClassroomFakeFull",
+    "JiyuClassroomHostBye",
     "JiyuClassroomInit",
     "JiyuClassroomKill",
     "JiyuClassroomPassword",
     "JiyuClassroomReloadSettings",
     "JiyuClassroomRerun",
     "JiyuClassroomRunning",
+    "JiyuClassroomInject",
     "JiyuClassroomSetInterval",
     "JiyuClassroomSetNotifyCallback",
     "JiyuClassroomStart",
@@ -184,6 +186,25 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(
             self.library.calls[-1], ("JiyuClassroomSetNotifyCallback", None)
         )
+
+    def test_init_and_host_bye_forward(self):
+        self.assertTrue(Native.init("D:/data", "D:/data/GuardX64.dll"))
+        self.assertEqual(
+            self.library.calls[-1],
+            (
+                "JiyuClassroomInit",
+                "D:\\data",
+                "D:\\data\\GuardX64.dll",
+            ),
+        )
+        self.assertTrue(Native.host_bye())
+        self.assertEqual(self.library.calls[-1], ("JiyuClassroomHostBye",))
+
+    def test_inject_requests_host_injection(self):
+        self.assertTrue(Native.inject())
+        self.assertEqual(self.library.calls, [("JiyuClassroomInject",)])
+        self.library.action_result = 0
+        self.assertFalse(Native.inject())
 
     def test_set_interval_clamps_negative_values(self):
         self.assertTrue(Native.set_interval(4000))

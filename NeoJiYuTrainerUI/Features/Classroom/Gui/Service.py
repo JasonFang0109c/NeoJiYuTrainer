@@ -39,29 +39,10 @@ def _fake_full_task(data_dir, report=None):
 
 
 def _guard_start_task(flags, data_dir, report=None):
-    """后台任务包装：给学生端加载课堂防护。"""
+    """后台任务包装：请求宿主注入课堂防护并连接监控会话。"""
+    if report:
+        report("正在请求宿主注入课堂防护…")
     return classroom.start_guard(flags, data_dir)
-
-
-def _guard_restart_task(sessions, flags, data_dir, report=None):
-    """后台任务包装：学生端重启后先停旧会话，再按当前策略重新注入。"""
-    items = list(sessions) if isinstance(sessions, (list, tuple)) else [sessions]
-    for session in items:
-        with suppress(Exception):
-            session.stop()
-    return classroom.start_guard(flags, data_dir)
-
-
-def _guard_update_task(sessions, flags, data_dir, report=None):
-    """后台任务包装：把策略位下发给所有已注入的 DLL。
-
-    远程导出调用最长等待 15 秒，不能放在界面线程里执行；学生端与助手
-    进程各自一条会话，策略必须一起下发。
-    """
-    items = list(sessions) if isinstance(sessions, (list, tuple)) else [sessions]
-    for session in items:
-        session.update(flags, classroom.guard_extend(data_dir))
-    return {"guard_updated": True, "flags": flags}
 
 
 def _guard_progress(action, index, total, started):
@@ -77,11 +58,11 @@ def _guard_progress(action, index, total, started):
 
 
 def _guard_stop_task(sessions, report=None, cancel_event=None):
-    """后台任务包装：先让宿主卸载，再逐条停止 Python 会话。
+    """后台任务包装：由宿主卸载课堂防护，Python 只断开本地监控会话。
 
-    顺序不能反：宿主卸载协议靠状态窗找到注入端，Python 的会话先停会把
-    窗口销毁，宿主随后永远确认不了卸载。取消在每条会话停止前检查：宿主
-    已开始卸载时至少完成当前会话，再跳过剩余会话并把它们交回界面。
+    注入与卸载都归宿主所有；Python 不再调用 JiyuGuardUninstall，避免和宿主
+    的 hk:ckend 协议互相拆状态窗。取消只在卸载开始前生效，一旦向宿主发出
+    卸载请求就完整等待结果。
     """
     sessions = list(sessions)
     if cancel_event is not None and cancel_event.is_set():
@@ -91,35 +72,27 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
             "done": 0,
             "remaining": sessions,
         }
-    host_running = classroom.Native.running()
-    host_unloaded = True
-    if host_running:
-        # 宿主可能先注入并持有自己的 LoadLibrary 引用；趁状态窗还在，
-        # 让它走 hk:ckend 协议。失败不阻断后续 Python 导出卸载。
-        host_unloaded = classroom.Native.unload_virus()
-    total = len(sessions)
-    started = time.monotonic()
-    for index, item in enumerate(sessions, 1):
-        if (
-            cancel_event is not None
-            and cancel_event.is_set()
-            and (not host_running or index > 1)
-        ):
-            return {
-                "guard_stopped": False,
-                "cancelled": True,
-                "done": index - 1,
-                "remaining": sessions[index - 1 :],
-                "host_unloaded": host_unloaded,
-            }
-        if report:
-            report(_guard_progress("正在停止防护会话", index, total, started))
-        item.stop(cancel_event)
+    if report:
+        report("正在请求宿主卸载课堂防护…")
+    if not classroom.Native.available():
+        raise RuntimeError(
+            classroom.Native.missing_message() or "原生课堂助手组件不可用"
+        )
+    if classroom.Native.running() and not classroom.Native.unload_virus():
+        raise RuntimeError("宿主未能确认卸载课堂防护，详情见 Host.log")
+    if report:
+        report(
+            _guard_progress(
+                "正在断开本地监控会话", 1, max(1, len(sessions)), time.monotonic()
+            )
+        )
+    for item in sessions:
+        with suppress(Exception):
+            item.detach()
     return {
         "guard_stopped": True,
         "cancelled": False,
-        "done": total,
-        "host_unloaded": host_unloaded,
+        "done": len(sessions),
     }
 
 
@@ -146,7 +119,6 @@ class ClassroomService:
         self._password_probe = None
         self._action = None
         self._guard_cancel = None
-        self._pending_policy = False
         self._quit = False
         self._fake_full = False
         self._guard = None
@@ -163,14 +135,14 @@ class ClassroomService:
         self._heartbeat_timer = QTimer(window)
         self._heartbeat_timer.setInterval(HEARTBEAT_CHECK_MS)
         self._heartbeat_timer.timeout.connect(self._check_heartbeat)
-        # 学生端重启看护：上游控制器按 PID 变化重新注入；这里轮询当前学生端，
-        # PID 变了就停掉旧会话并按原策略重新注入，避免界面一直绑着已退出的进程。
+        # 学生端重启看护：注入与重试由宿主负责；这里只轮询 PID，发现重启或
+        # 退出时断开旧的监控句柄，等待宿主回调新的注入结果。
         self._guard_pid_timer = QTimer(window)
         self._guard_pid_timer.setInterval(2000)
         self._guard_pid_timer.timeout.connect(self._check_guard_pid)
         self._guard_pid_probe = None
         self._guard_missing_logged = False
-        self._guard_rebuild_at = 0.0
+        self._host_failed_pid = 0
         self._notice_callback = None
 
     # ---- 装配 -------------------------------------------------------------
@@ -238,13 +210,25 @@ class ClassroomService:
         if self._guard_sessions or self._guard is not None:
             sessions = self._guard_sessions or [self._guard]
             try:
-                # 先让宿主卸载（状态窗还在），再停 Python 会话。
-                classroom.Native.unload_virus()
-                classroom.stop_guard(sessions)
+                # 注入与卸载都由宿主负责；这里只请求宿主卸载并关闭本地监控句柄。
+                if classroom.Native.running() and not classroom.Native.unload_virus():
+                    self.window.logs.warning(
+                        CATEGORY, "停止课堂防护失败", "宿主未确认卸载，详情见 Host.log"
+                    )
+                for item in sessions:
+                    if item is not None:
+                        with suppress(Exception):
+                            item.detach()
+                classroom.Native.detach()
             except Exception as error:
                 self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
             self._guard = None
             self._guard_sessions = []
+        elif classroom.Native.controlled() and classroom.Native.running():
+            # 宿主控制但 Python 没有监控会话：仍由宿主卸载。
+            with suppress(Exception):
+                classroom.Native.unload_virus()
+            classroom.Native.detach()
         # 程序退出时再停宿主；停止防护不再影响窗口修复。
         self._stop_classroom_host()
         return True
@@ -277,9 +261,15 @@ class ClassroomService:
         )
 
     def _clear_guard_runtime(self):
-        """动作线程完成后清理本进程持有的防护会话与定时器。"""
+        """动作线程完成后清理本进程持有的监控会话与定时器。"""
+        sessions = self._guard_sessions or ([self._guard] if self._guard else [])
+        for item in sessions:
+            if item is not None:
+                with suppress(Exception):
+                    item.detach()
         self._guard = None
         self._guard_sessions = []
+        self._guard_pid_timer.stop()
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
         self._remote_allow_all = False
@@ -290,13 +280,6 @@ class ClassroomService:
     def _action_done(self, result):
         """动作完成：更新按钮状态、写日志并刷新列表。"""
         if self._quit or self.page is None:
-            return
-        if result.get("guard_updated"):
-            flags = int(result.get("flags") or 0)
-            self.page.set_busy(False)
-            self.page.set_guard_state(True, flags)
-            self._sync_remote_timer()
-            self.window.logs.debug(CATEGORY, "课堂防护策略已更新", "策略位：%d" % flags)
             return
         if result.get("cancelled") and not result.get("guard_stopped"):
             remaining = result.get("remaining") or []
@@ -320,17 +303,6 @@ class ClassroomService:
             self.window._notify("课堂助手", message, "信息")
             return
         if result.get("guard_stopped"):
-            if not result.get("host_unloaded", True):
-                # 宿主没有确认卸载不代表钩子还在：Python 已经直接调用导出
-                # 撤掉了钩子，这里只提示宿主侧状态可能需要重试同步。
-                self.window.logs.warning(
-                    CATEGORY,
-                    "宿主未确认卸载课堂防护",
-                    "钩子已由注入端直接卸载；宿主状态会在下一次通信时同步",
-                )
-                self.window._notify(
-                    "课堂助手", "课堂防护已停止（宿主回执异常）", "警告"
-                )
             self._clear_guard_runtime()
             message = "课堂防护已停止"
             if result.get("cancelled"):
@@ -373,10 +345,6 @@ class ClassroomService:
         if self._action is worker:
             self._action = None
             self._guard_cancel = None
-            if self._pending_policy:
-                self._pending_policy = False
-                if not getattr(self.window, "_quit_requested", False):
-                    self._push_guard_policy()
             if getattr(self.window, "_quit_requested", False):
                 QTimer.singleShot(0, self.window.close)
 
@@ -401,9 +369,18 @@ class ClassroomService:
         """启用课堂防护；已启用时只更新策略位。"""
         if self.page is None or self._quit:
             return
+        flags = int(flags) & guard.GUARD_ALL
+        saved = classroom.save_option(SETTINGS_GUARD_FLAGS, flags, self.window.data_dir)
+        if not saved.get("ok"):
+            self.window.logs.warning(
+                CATEGORY, "课堂防护策略保存失败", saved.get("message") or ""
+            )
+            self.window._notify(
+                "课堂助手", saved.get("message") or "课堂防护策略保存失败", "警告"
+            )
+            return
+        self.options["guard_flags"] = flags
         if self._guard is not None:
-            flags = int(flags)
-            self.options["guard_flags"] = flags
             self.page.set_guard_state(True, flags)
             self._sync_remote_timer()
             self._push_guard_policy()
@@ -431,11 +408,7 @@ class ClassroomService:
         worker.start()
 
     def _start_classroom_host(self):
-        """启动常驻宿主：按上游流程扫描窗口并自动注入 x64 学生端。
-
-        上游主窗口启动时就 ``Start`` 了 ``TrainerWorker``，窗口修复与注入是
-        同一条启动路径；32 位学生端由宿主启动 NeoJiYuTrainerInject32.exe 注入。
-        """
+        """启动常驻宿主：扫描并修复课堂窗口，同时作为课堂防护的唯一注入方。"""
         if not classroom.Native.available():
             return False
         classroom.write_host_ini(self.window.data_dir)
@@ -453,84 +426,186 @@ class ClassroomService:
         classroom.Native.stop()
         classroom.Native.close()
 
-    def _guard_started(self, result):
-        """防护加载成功：保存会话并更新状态。"""
-        if self._quit or self.page is None:
-            # 窗口在注入期间关闭时信号仍会到达，必须在这里卸掉已注入的 DLL。
-            try:
-                classroom.stop_guard(result.get("sessions") or result.get("session"))
-                classroom.Native.unload_virus()
-            except Exception as error:
-                self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
-            return
-        self._guard = result.get("session")
-        self._guard_sessions = list(result.get("sessions") or [self._guard])
-        # 把 Python 已注入的 PID 登记给宿主；宿主自己的注入与窗口扫描
-        # 走同一条上游路径，这里只避免同一 PID 再重复注入。
-        pid = int(result.get("pid") or 0)
-        if pid:
-            classroom.Native.attach(pid)
-        classroom.Native.announce()
-        self.page.set_busy(False)
-        status = result.get("status") or {}
+    @staticmethod
+    def _guard_detail(status):
+        """把状态通道读到的钩子/策略信息折叠成界面的一行说明。"""
+        if not status:
+            return ""
         hooked = int(status.get("hooked", 0))
         failed = int(status.get("failed", 0))
         source = status.get("source_label", "未知")
-        detail = ""
-        if status:
-            detail = "钩子 %d/%d · 策略 %s" % (
-                bin(hooked).count("1"),
-                guard.GUARD_HOOK_TOTAL,
-                source,
-            )
-            if failed:
-                detail += " · 失败 0x%X" % failed
-        self.page.set_guard_state(
-            True, result.get("flags", 0), result.get("pid", 0), detail
+        detail = "钩子 %d/%d · 策略 %s" % (
+            bin(hooked).count("1"),
+            guard.GUARD_HOOK_TOTAL,
+            source,
         )
         if failed:
+            detail += " · 失败 0x%X" % failed
+        return detail
+
+    def _log_guard_hook_failures(self, status):
+        """记录部分钩子安装失败的可定位提示。"""
+        failed = int((status or {}).get("failed", 0))
+        if not failed:
+            return
+        self.window.logs.warning(
+            CATEGORY, "部分防护钩子安装失败", "失败位：0x%X" % failed
+        )
+        if failed & (1 << 11):
             self.window.logs.warning(
-                CATEGORY, "部分防护钩子安装失败", "失败位：0x%X" % failed
+                CATEGORY,
+                "CreateProcessW 钩子未安装",
+                "拦截教师运行程序所需的钩子安装失败（失败位 0x800），请查看 Guard 日志",
             )
-            if failed & (1 << 11):
-                self.window.logs.warning(
-                    CATEGORY,
-                    "CreateProcessW 钩子未安装",
-                    "拦截教师运行程序所需的钩子安装失败（失败位 0x800），请查看 Guard 日志",
-                )
-            if failed & (1 << 37):
-                self.window.logs.warning(
-                    CATEGORY,
-                    "CreateProcessAsUserW 钩子未安装",
-                    "服务/跨会话启动路径将无法拦截（失败位 bit37），请查看 Guard 日志",
-                )
-            if failed & (1 << 38):
-                self.window.logs.warning(
-                    CATEGORY,
-                    "CreateProcessWithTokenW 钩子未安装",
-                    "令牌启动路径将无法拦截（失败位 bit38），请查看 Guard 日志",
-                )
-        self._guard_pid_timer.start()
+        if failed & (1 << 37):
+            self.window.logs.warning(
+                CATEGORY,
+                "CreateProcessAsUserW 钩子未安装",
+                "服务/跨会话启动路径将无法拦截（失败位 bit37），请查看 Guard 日志",
+            )
+        if failed & (1 << 38):
+            self.window.logs.warning(
+                CATEGORY,
+                "CreateProcessWithTokenW 钩子未安装",
+                "令牌启动路径将无法拦截（失败位 bit38），请查看 Guard 日志",
+            )
+
+    def _attach_guard_monitor(self, pid, notify=True):
+        """连接宿主已经注入的防护模块；只打开句柄，不加载或卸载 DLL。"""
+        if self._quit or self.page is None or pid <= 0:
+            return False
+        if self._guard is not None and int(self._guard.pid) == pid:
+            return True
+        old_sessions = self._guard_sessions or (
+            [self._guard] if self._guard is not None else []
+        )
+        try:
+            session = guard.GuardSession(pid, str(classroom._guard_dll(pid)))
+            session.attach()
+        except Exception as error:
+            self.window.logs.warning(
+                CATEGORY,
+                "连接已注入的课堂防护失败",
+                "PID：%d；%s" % (pid, error),
+            )
+            return False
+        for item in old_sessions:
+            if item is not None and item is not session:
+                with suppress(Exception):
+                    item.detach()
+        self._guard = session
+        self._guard_sessions = [session]
         self._guard_missing_logged = False
-        skipped = result.get("skipped") or []
-        if skipped:
-            self.window.logs.warning(
-                CATEGORY, "助手进程注入失败，已跳过", "；".join(skipped)
+        status = session.status() or {}
+        flags = int(self.options.get("guard_flags") or 0)
+        self.page.set_busy(False)
+        self._log_guard_hook_failures(status)
+        self.page.set_guard_state(True, flags, pid, self._guard_detail(status))
+        self._guard_pid_timer.start()
+        self._sync_remote_timer()
+        succeeded = getattr(self.window, "_auto_guard_succeeded", None)
+        if succeeded is not None:
+            succeeded()
+        self._host_failed_pid = 0
+        if notify:
+            self.window.logs.info(
+                CATEGORY,
+                "宿主已注入课堂防护",
+                "PID：%d；%s" % (pid, self._guard_detail(status) or "状态未知"),
             )
+            self.window._notify("课堂助手", "课堂防护已启用", "成功")
+        return True
+
+    def _on_host_injected(self, pid):
+        """宿主自动或手动注入成功：连接已有模块刷新界面。"""
+        if self._quit or self.page is None or pid <= 0:
+            return
+        if self._guard is not None and int(self._guard.pid) == pid:
+            return
+        self._attach_guard_monitor(pid, notify=True)
+
+    def _on_host_inject_failed(self, pid):
+        """宿主自动注入失败：清理失效监控会话并提示一次。"""
+        if self._quit or self.page is None:
+            return
+        if self._guard is not None and pid > 0 and int(self._guard.pid) != pid:
+            return
+        if self._guard is not None:
+            self._clear_guard_runtime()
+        if pid and pid == getattr(self, "_host_failed_pid", 0):
+            return
+        self._host_failed_pid = pid
+        self.window.logs.warning(
+            CATEGORY,
+            "宿主自动注入课堂防护失败",
+            "PID：%s；请确认以管理员身份运行（极域以管理员身份运行时必须），"
+            "或到课堂防护页手动重试；详细原因见 Host.log" % (pid or "-"),
+        )
+        self.window._notify(
+            "课堂助手",
+            "自动注入学生端失败，请检查权限或重启学生端；详见运行日志",
+            "警告",
+        )
+
+    def _guard_started(self, result):
+        """宿主注入成功并连接监控后刷新界面状态。"""
+        if self._quit or self.page is None:
+            session = result.get("session")
+            if session is not None:
+                with suppress(Exception):
+                    session.detach()
+            return
+        pid = int(result.get("pid") or 0)
+        flags = int(result.get("flags") or 0)
+        session = result.get("session")
+        if self._guard is not None and int(self._guard.pid) == pid:
+            if session is not None and session is not self._guard:
+                with suppress(Exception):
+                    session.detach()
+            self.page.set_busy(False)
+            self._guard_missing_logged = False
+            self._guard_pid_timer.start()
+            self._sync_remote_timer()
+            return
+        if session is None and pid > 0:
+            if not self._attach_guard_monitor(pid, notify=False):
+                self.page.set_busy(False)
+                self.window._notify("课堂助手", "连接已注入的课堂防护失败", "错误")
+                return
+            session = self._guard
+        old_sessions = self._guard_sessions
+        for item in old_sessions:
+            if item is not None and item is not session:
+                with suppress(Exception):
+                    item.detach()
+        self._guard = session
+        self._guard_sessions = [session] if session is not None else []
+        self._guard_missing_logged = False
+        status = result.get("status") or (
+            session.status() if session is not None else None
+        )
+        status = status or {}
+        self.page.set_busy(False)
+        self._log_guard_hook_failures(status)
+        self.page.set_guard_state(True, flags, pid, self._guard_detail(status))
+        self._guard_pid_timer.start()
         if not classroom.Native.running():
             self._start_classroom_host()
         self._sync_remote_timer()
         self._auto_guard_failures = 0
+        succeeded = getattr(self.window, "_auto_guard_succeeded", None)
+        if succeeded is not None:
+            succeeded()
+        self._host_failed_pid = 0
         self.window.logs.info(
             CATEGORY,
             "已启用课堂防护",
-            "学生端进程 %s，策略位 %s，注入路径 %s，钩子失败位 0x%X，策略来源 %s"
+            "学生端进程 %s，策略位 %s，注入路径 %s，%s"
             % (
-                result.get("pid"),
-                result.get("flags"),
+                pid,
+                flags,
                 result.get("inject_path") or result.get("inject_mode"),
-                failed,
-                source,
+                self._guard_detail(status) or "状态未知",
             ),
         )
         self.window._notify("课堂助手", "课堂防护已启用", "成功")
@@ -541,25 +616,26 @@ class ClassroomService:
             return
         self.page.set_busy(False)
         friendly = message
-        if "WinError 5" in message or "拒绝访问" in message:
+        if (
+            "WinError 5" in message
+            or "拒绝访问" in message
+            or "宿主未能注入" in message
+        ):
             friendly = (
-                "需要管理员权限才能向受保护的学生端注入防护；"
-                "请以管理员身份运行本程序，或先结束学生端再重试。"
+                "课堂防护注入失败：请确认学生端正在运行且本程序有足够权限；"
+                "如果极域以管理员身份运行，请先从托盘退出旧实例，"
+                "再以管理员身份重新运行本程序。"
             )
         self.window.logs.error(
             CATEGORY, "启用课堂防护失败", "%s\n%s" % (message, details)
         )
         self.window._notify("课堂助手", friendly, "错误")
-        # 自动看护在启动时只尝试一次；权限/占用导致的失败留两次退避重试，
-        # 避免用户以为 auto_guard 永远不工作。
+        # 自动看护开启时主窗口继续按时探测，后续请求仍全部交给宿主执行；
+        # 同一 PID 的失败由主窗口按冷却时间节流，不会频繁提示。
         if self.window.advanced.get("auto_guard") and not self._guard:
-            attempts = getattr(self, "_auto_guard_failures", 0) + 1
-            self._auto_guard_failures = attempts
-            if attempts <= 2:
-                QTimer.singleShot(5000, self.window._auto_guard_tick)
-        if self.window.advanced.get("auto_guard") and self._guard is not None:
-            # 重建失败时旧会话还在，继续看护 PID，等学生端就绪后再试。
-            self._guard_pid_timer.start()
+            failed = getattr(self.window, "_auto_guard_failed", None)
+            if failed is not None:
+                failed()
 
     def refresh_guard_policy(self):
         """高级配置变化后把扩展位重新下发给已注入的 DLL。"""
@@ -568,29 +644,10 @@ class ClassroomService:
         self._push_guard_policy()
 
     def _push_guard_policy(self):
-        """把当前策略位交给后台线程下发，避免远程调用冻结界面。
-
-        同一时刻只允许一个动作线程；正在停止/爆破时记下待办，等它结束后
-        再补发一次，用户连续切换开关不会被吞掉。
-        """
+        """让宿主重读 INI、重写策略共享内存并通知注入端刷新。"""
         if self._quit or self.page is None or self._guard is None:
             return
-        if self._action is not None:
-            self._pending_policy = True
-            return
-        self._pending_policy = False
-        flags_now = int(self.options.get("guard_flags") or 0)
-        sessions = list(self._guard_sessions) or [self._guard]
-        self._run_action(
-            TaskWorker(
-                _guard_update_task,
-                sessions,
-                flags_now,
-                self.window.data_dir,
-                logs=self.window.logs,
-                category=CATEGORY,
-            )
-        )
+        classroom.Native.reload_settings()
 
     def _sync_remote_timer(self):
         """按当前策略启停远程命令轮询，同时决定心跳看护是否开启。
@@ -654,30 +711,18 @@ class ClassroomService:
         self._handle_heartbeat_lost()
 
     def _handle_heartbeat_lost(self):
-        """心跳停了：记录诊断信息；自动看护开启时尝试重建防护。"""
+        """心跳停了：只记录诊断信息，由注入端/宿主按上游流程处理失联。"""
         self._heartbeat_timer.stop()
         self._heartbeat_last = None
         self.window.logs.warning(
             CATEGORY,
             "注入端心跳停止",
-            "连续 %d 秒没有收到心跳；失联处理由注入端按上游流程执行"
+            "连续 %d 秒没有收到心跳；失联处理由注入端与宿主按上游流程执行"
             % HEARTBEAT_STALE_SECONDS,
         )
-        if self.window.advanced.get("auto_guard") and self._guard is not None:
-            self._schedule_guard_rebuild("注入端心跳停止")
-
-    def _schedule_guard_rebuild(self, reason):
-        """按冷却时间安排一次重建，避免学生端启动过程中反复注入。"""
-        now = time.monotonic()
-        if now - self._guard_rebuild_at < 10:
-            return
-        self._guard_rebuild_at = now
-        self.window.logs.info(CATEGORY, "尝试重建课堂防护", reason)
-        self._guard_pid_timer.stop()
-        self._rebuild_guard()
 
     def _check_guard_pid(self):
-        """轮询学生端 PID；变化或退出时重建/等待，对应上游控制器。"""
+        """轮询学生端 PID；变化或退出时只断开本地监控，注入仍由宿主完成。"""
         if (
             self._quit
             or self._guard is None
@@ -712,54 +757,50 @@ class ClassroomService:
         if getattr(self.window, "_quit_requested", False):
             QTimer.singleShot(0, self.window.close)
 
+    def _detach_guard_monitor(self, message):
+        """断开本地监控会话；宿主注入的钩子不在这里卸载。"""
+        sessions = self._guard_sessions or (
+            [self._guard] if self._guard is not None else []
+        )
+        for item in sessions:
+            if item is not None:
+                with suppress(Exception):
+                    item.detach()
+        self._guard = None
+        self._guard_sessions = []
+        self._guard_pid_timer.stop()
+        self._remote_timer.stop()
+        self._heartbeat_timer.stop()
+        self._remote_allow_all = False
+        if self.page is not None:
+            self.page.set_guard_state(False)
+            self.page.set_action_status(message)
+
     def _guard_pid_checked(self, pid):
-        """PID 探测结果：重启则准备重建，退出则等待学生端回来。"""
+        """PID 探测结果：发现学生端重启/退出时等待宿主重新注入。"""
         if self._quit or self._guard is None or self.page is None:
             return
         current = int(self._guard.pid)
         new_pid = int(pid or 0)
-        if new_pid and new_pid != current:
-            self.window.logs.info(
-                CATEGORY,
-                "学生端已重启，准备重建课堂防护",
-                "旧 PID：%d；新 PID：%d" % (current, new_pid),
-            )
-            self._schedule_guard_rebuild("学生端 PID 变化")
+        if new_pid == current:
+            self._guard_missing_logged = False
             return
         if not new_pid:
             if not self._guard_missing_logged:
                 self.window.logs.info(
                     CATEGORY,
                     "学生端已退出",
-                    "等待学生端重新运行后自动补注入",
+                    "等待宿主检测到新进程后自动注入",
                 )
                 self._guard_missing_logged = True
-            self.page.set_action_status("学生端已退出，等待重新运行…")
+            self._detach_guard_monitor("学生端已退出，等待重新运行…")
             return
-        self._guard_missing_logged = False
-
-    def _rebuild_guard(self):
-        """学生端重启后停掉旧会话，按保存的策略重新注入。"""
-        if self._quit or self.page is None or self._action is not None:
-            return
-        sessions = list(self._guard_sessions) or ([self._guard] if self._guard else [])
-        flags = int(self.options.get("guard_flags") or 0)
-        self.page.set_busy(True)
-        worker = TaskWorker(
-            _guard_restart_task,
-            sessions,
-            flags,
-            self.window.data_dir,
-            logs=self.window.logs,
-            category=CATEGORY,
+        self.window.logs.info(
+            CATEGORY,
+            "学生端已重启，等待宿主重新注入",
+            "旧 PID：%d；新 PID：%d" % (current, new_pid),
         )
-        worker.setObjectName("classroom-guard-restart")
-        worker.completed.connect(self._guard_started)
-        worker.failed.connect(self._guard_failed)
-        worker.finished.connect(lambda w=worker: self._action_finished(w))
-        worker.finished.connect(worker.deleteLater)
-        self._action = worker
-        worker.start()
+        self._detach_guard_monitor("学生端已重启，等待宿主自动注入…")
 
     def _on_host_notify(self, text):
         """宿主线程回调：把文本排队到 Qt 主线程处理。"""
@@ -784,17 +825,19 @@ class ClassroomService:
                 "信息",
             )
         elif text.startswith("inject_failed:"):
-            pid = text.split(":", 1)[1]
-            self.window.logs.warning(
-                CATEGORY,
-                "宿主自动注入课堂防护失败",
-                "PID：%s；请确认以管理员身份运行，或在课堂防护页手动启用；"
-                "详细原因见 Host.log" % pid,
-            )
-            self.window._notify("课堂助手", "自动注入学生端失败，详见运行日志", "警告")
+            pid_text = text.split(":", 1)[1].strip()
+            try:
+                pid = int(pid_text)
+            except ValueError:
+                pid = 0
+            self._on_host_inject_failed(pid)
         elif text.startswith("inject_ok:"):
-            pid = text.split(":", 1)[1]
-            self.window.logs.info(CATEGORY, "宿主已自动注入课堂防护", "PID：%s" % pid)
+            pid_text = text.split(":", 1)[1].strip()
+            try:
+                pid = int(pid_text)
+            except ValueError:
+                pid = 0
+            self._on_host_injected(pid)
         elif text == "unlock_ok":
             self.window.logs.info(CATEGORY, "已解锁被极域锁定的键盘与鼠标")
         elif text == "unlock_failed":
@@ -868,55 +911,72 @@ class ClassroomService:
         finally:
             self._remote_dialog_open = False
 
+    def _unload_host_guard(self):
+        """请求宿主卸载课堂防护；没有宿主运行时视为无需卸载。"""
+        if not classroom.Native.running():
+            return True
+        if classroom.Native.unload_virus():
+            return True
+        self.window.logs.warning(
+            CATEGORY, "停止课堂防护失败", "宿主未确认卸载，详情见 Host.log"
+        )
+        return False
+
     def detach_guard(self):
         """只卸掉注入的课堂防护，保留学生端进程（退出前的“分离极域”）。"""
-        sessions = self._guard_sessions or ([self._guard] if self._guard else [])
+        sessions = self._guard_sessions or (
+            [self._guard] if self._guard is not None else []
+        )
         try:
-            # 宿主持有自己的模块引用，趁状态窗还在先让它走卸载协议；
-            # 反过来会因窗口已销毁而无法确认。
-            if classroom.Native.running():
-                classroom.Native.unload_virus()
-            if sessions:
-                classroom.stop_guard(sessions)
+            unloaded = self._unload_host_guard()
+            if not unloaded:
+                return False
+            for item in sessions:
+                if item is not None:
+                    with suppress(Exception):
+                        item.detach()
         except Exception as error:
             self.window.logs.warning(CATEGORY, "分离极域失败", str(error))
             return False
         self._guard = None
         self._guard_sessions = []
+        self._guard_pid_timer.stop()
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
+        self._remote_allow_all = False
         classroom.Native.detach()
         if self.page is not None:
             self.page.set_guard_state(False)
         return True
 
     def stop_guard(self, blocking=False):
-        """停止课堂防护并卸载 DLL；``blocking`` 供卸载流程同步使用。"""
+        """停止课堂防护；卸载由宿主完成，Python 只释放监控句柄。"""
         if self._guard is None or self._action is not None or self.page is None:
             return
-        sessions = self._guard_sessions or ([self._guard] if self._guard else [])
+        sessions = self._guard_sessions or (
+            [self._guard] if self._guard is not None else []
+        )
         if blocking:
             self._guard = None
             self._guard_sessions = []
+            self._guard_pid_timer.stop()
             self._remote_timer.stop()
             self._heartbeat_timer.stop()
-            self._guard_pid_timer.stop()
             self._remote_allow_all = False
             if self.page is not None:
                 self.page.set_guard_state(False)
             try:
-                # 与后台停止一致：宿主先卸，Python 会话后停。
-                if classroom.Native.running():
-                    classroom.Native.unload_virus()
-                classroom.stop_guard(sessions)
+                self._unload_host_guard()
+                for item in sessions:
+                    if item is not None:
+                        with suppress(Exception):
+                            item.detach()
             except Exception as error:
                 self.window.logs.error(CATEGORY, "停止课堂防护失败", str(error))
             classroom.Native.detach()
             return
-        # 非阻塞停止：会话状态等动作线程真正完成后再清，取消/失败时
-        # 页面仍显示防护存在，不会出现“显示已停止但实际还在跑”。
-        # 心跳/远程轮询也先停，避免后台 stop 关闭共享内存视图时轮询线程
-        # 还在读；取消分支会通过 _sync_remote_timer 重新启动。
+        # 非阻塞停止：会话状态等动作线程真正完成后再清，失败时页面仍显示
+        # 防护存在，不会出现“显示已停止但实际还在跑”。
         self._guard_pid_timer.stop()
         self._heartbeat_timer.stop()
         self._remote_timer.stop()
@@ -938,7 +998,14 @@ class ClassroomService:
         return [item for item in sessions if item is not None]
 
     def debug_clear_guard(self):
-        """调试命令结束防护后清掉窗口侧的会话状态。"""
+        """调试命令结束防护后清掉窗口侧的监控状态。"""
+        sessions = self._guard_sessions or (
+            [self._guard] if self._guard is not None else []
+        )
+        for item in sessions:
+            if item is not None:
+                with suppress(Exception):
+                    item.detach()
         self._guard = None
         self._guard_pid_timer.stop()
         self._guard_sessions = []

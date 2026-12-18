@@ -758,6 +758,16 @@ namespace
             SendHostMessage(L"hkb:succ");
             return;
         }
+        if (command == L"hostbye")
+        {
+            // 命令行等一次性注入方退出前主动解除托管：钩子与状态窗保留，
+            // 但不再把宿主窗口消失当成失联而弹窗或重启主程序。
+            g_host_hwnd = nullptr;
+            InterlockedExchange(&g_host_seen, 0);
+            InterlockedExchange(&g_disconnect_handled, 0);
+            GuardLog(L"宿主主动解除托管，保留防护钩子继续运行");
+            return;
+        }
         if (command == L"ckstat")
         {
             UnlockKeyboardWithLibTDMaster();
@@ -3171,10 +3181,8 @@ namespace
 
     bool RegisterGuardClass()
     {
-        if (g_guard_class_registered)
-        {
-            return true;
-        }
+        // 重新安装时状态窗线程会重建窗口；不能只信缓存的布尔值，若窗口类
+        // 已随旧窗口线程消失会报 1407，这里每次尝试注册并接受已存在。
         WNDCLASSEXW window_class = {};
         window_class.cbSize = sizeof(window_class);
         window_class.lpfnWndProc = GuardWindowProc;
@@ -3208,12 +3216,16 @@ namespace
         HWND window = CreateGuardWindowInstance();
         if (window == nullptr)
         {
+            const DWORD error = GetLastError();
             if (g_fake_desktop != nullptr)
             {
                 DestroyWindow(g_fake_desktop);
                 g_fake_desktop = nullptr;
             }
-            GuardLog(L"状态窗创建失败，防护以降级模式运行");
+            wchar_t message[96] = {};
+            swprintf_s(message, L"状态窗创建失败（错误 %lu），防护以降级模式运行",
+                       error);
+            GuardLog(message);
             return 0;
         }
         ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -5878,8 +5890,6 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
         return 1;
     }
     const bool was_installed = g_installed;
-    g_installed = false;
-    GuardLog(L"防护已卸载");
     StopGuardMenu();
     // 卸载通知要在状态窗销毁前发出，发送方窗口才有效；宿主收到后只
     // 清掉受控标记，随后继续撤钩子并拆窗。
@@ -5892,6 +5902,7 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     // 钩子函数可能仍在其它线程栈上；只有全部确认撤掉才允许调用方释放
     // DLL。失败位保留在 g_hooked 里，下次 Install 会先重试卸载。
     const bool unhooked = UnhookAll();
+    const bool uninstalled = guard_stopped && confirm_stopped && unhooked;
     CloseProtectedDeviceHandles();
     // LibTDMaster 的锁键钩子指向本 DLL 的回调；卸载前必须由这里主动解除，
     // 否则 FreeLibrary 后下一次输入事件会跳到已释放的代码。
@@ -5912,53 +5923,66 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     CloseHeartbeat();
     // 伪桌面由状态窗线程自己销毁（StopGuardWindow 已发停止消息）；
     // 这里不能跨线程 DestroyWindow，否则句柄会失效而窗口仍在。
-    if (g_window_lock_ready)
+    if (uninstalled)
     {
-        EnterCriticalSection(&g_window_lock);
-        g_windows.clear();
-        g_can_size_windows.clear();
-        LeaveCriticalSection(&g_window_lock);
+        if (g_window_lock_ready)
+        {
+            EnterCriticalSection(&g_window_lock);
+            g_windows.clear();
+            g_can_size_windows.clear();
+            LeaveCriticalSection(&g_window_lock);
+        }
+        InterlockedExchange(&g_locked, 0);
+        InterlockedExchange(&g_is_gb_founded, 0);
+        InterlockedExchange(&g_allow_all_session, 0);
+        // 确认框里勾过“拒绝极域继续运行任何程序”同样要复位，否则同一学生端
+        // 进程重新启用防护后仍会保持静默拒绝。
+        InterlockedExchange(&g_band_all_run_override, 0);
     }
-    InterlockedExchange(&g_locked, 0);
-    InterlockedExchange(&g_is_gb_founded, 0);
-    InterlockedExchange(&g_allow_all_session, 0);
-    // 确认框里勾过“拒绝极域继续运行任何程序”同样要复位，否则同一学生端
-    // 进程重新启用防护后仍会保持静默拒绝。
-    InterlockedExchange(&g_band_all_run_override, 0);
     CloseGuardStatusChannel();
     // 清理全部结束后再通知宿主；宿主收到后才释放模块，保证 FreeLibrary
     // 触发的 DLL_PROCESS_DETACH 里没有需要等待的线程。用命名事件而不是
     // WM_COPYDATA，是因为宿主等待期间不能处理窗口消息，发消息会互相等。
     // 钩子没有全部撤掉时绝不能置事件：调用方会 FreeLibrary，残留跳转
     // 会落到已释放的代码上。
-    const bool uninstalled = guard_stopped && confirm_stopped && unhooked;
     wchar_t summary[160] = {};
     swprintf_s(summary, L"卸载结果：状态窗=%d，确认线程=%d，钩子=%d，残留=0x%llX",
                guard_stopped ? 1 : 0, confirm_stopped ? 1 : 0, unhooked ? 1 : 0,
                static_cast<unsigned long long>(g_hooked));
     GuardLog(summary);
-    if (was_installed && !g_helper_mode && uninstalled)
+    if (uninstalled)
     {
-        wchar_t name[80] = {};
-        swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", g_current_pid);
-        HANDLE done = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
-        if (done != nullptr)
+        InterlockedExchange(&g_installed, 0);
+        GuardLog(L"防护已卸载");
+        if (was_installed && !g_helper_mode)
         {
-            SetEvent(done);
-            CloseHandle(done);
+            wchar_t name[80] = {};
+            swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", g_current_pid);
+            HANDLE done = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+            if (done != nullptr)
+            {
+                SetEvent(done);
+                CloseHandle(done);
+            }
+        }
+        // 兜底清掉策略位：卸载后钩子回调即使被在飞线程再进一次，也不会
+        // 按旧策略继续拦截。
+        InterlockedExchange(&g_flags, 0);
+        InterlockedExchange(&g_policy_reserved, 0);
+        InterlockedExchange(&g_policy_source, JIYU_GUARD_POLICY_SOURCE_NONE);
+        if (g_instance_mutex != nullptr)
+        {
+            // 只有全部钩子撤掉后才释放实例锁；残留钩子时保持占用，
+            // 防止另一个模块副本接手后在同一函数头上二次挂钩。
+            CloseHandle(g_instance_mutex);
+            g_instance_mutex = nullptr;
         }
     }
-    // 兜底清掉策略位：卸载后钩子回调即使被在飞线程再进一次，也不会
-    // 按旧策略继续拦截。
-    InterlockedExchange(&g_flags, 0);
-    InterlockedExchange(&g_policy_reserved, 0);
-    InterlockedExchange(&g_policy_source, JIYU_GUARD_POLICY_SOURCE_NONE);
-    if (uninstalled && g_instance_mutex != nullptr)
+    else
     {
-        // 只有全部钩子撤掉后才释放实例锁；残留钩子时保持占用，
-        // 防止另一个模块副本接手后在同一函数头上二次挂钩。
-        CloseHandle(g_instance_mutex);
-        g_instance_mutex = nullptr;
+        // 卸载不完整时保留策略位与实例锁：残留钩子仍按原策略工作，
+        // 调用方收到 0 后不会 FreeLibrary，下一次安装/卸载可继续重试。
+        GuardLog(L"防护卸载不完整，保留策略状态与模块映射等待重试");
     }
     return uninstalled ? 1 : 0;
 }
