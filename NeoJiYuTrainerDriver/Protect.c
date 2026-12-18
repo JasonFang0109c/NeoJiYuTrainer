@@ -232,7 +232,7 @@ JiyuGuardProtectInit(VOID)
     status = ObRegisterCallbacks(&registration, &g_JiyuGuardRegistration);
     if (!NT_SUCCESS(status))
     {
-        DbgPrint("JiyuGuard: ObRegisterCallbacks failed 0x%08X\n", status);
+        JIYU_LOG_ERROR("ObRegisterCallbacks failed 0x%08X\n", status);
         return status;
     }
     g_JiyuGuardProtect.CallbackActive = TRUE;

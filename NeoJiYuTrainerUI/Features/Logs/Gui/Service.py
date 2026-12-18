@@ -61,6 +61,18 @@ class LogService:
             )
             return
         removed = window.logs.remove_entries(uids)
+        if window.logs.storage_error:
+            window.logs.error(
+                "运行日志",
+                "删除选中日志后同步文件失败",
+                "删除记录数：%d；原因：%s" % (len(removed), window.logs.storage_error),
+            )
+            window._notify(
+                "运行日志",
+                "已从界面删除记录，但同步日志文件失败：%s" % window.logs.storage_error,
+                "错误",
+            )
+            return
         window.logs.info("运行日志", "已删除选中日志", "删除记录数：%d" % len(removed))
 
     def set_log_level(self, level):
@@ -68,17 +80,20 @@ class LogService:
         window = self.window
         previous = window.logs.minimum_level
         normalized = normalize_log_level(level)
-        window.logs.warning(
+        window.settings.set_value(LOG_LEVEL_SETTINGS_KEY, str(normalized))
+        window.settings.sync()
+        if window.settings.status() != STATUS_NO_ERROR:
+            # 先落盘再切换，写盘失败时保持原阈值，避免本次运行与下次启动不一致。
+            window.logs.error(
+                "运行日志",
+                "运行日志等级保存失败",
+                "原等级：%s；目标等级：%s；原因：%s"
+                % (previous, normalized, window.settings.message or "写入失败"),
+            )
+            return
+        window.logs.set_level(normalized)
+        window.logs.info(
             "运行日志",
             "运行日志等级已调整",
             "原等级：%s；新等级：%s" % (previous, normalized),
         )
-        window.logs.set_level(normalized)
-        window.settings.set_value(LOG_LEVEL_SETTINGS_KEY, str(normalized))
-        window.settings.sync()
-        if window.settings.status() != STATUS_NO_ERROR:
-            # 写盘失败时恢复内存阈值，避免本次运行与下次启动的日志等级不一致。
-            window.logs.set_level(previous)
-            window.logs.error(
-                "运行日志", "运行日志等级保存失败", str(window.settings.message)
-            )

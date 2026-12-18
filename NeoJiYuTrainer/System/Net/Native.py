@@ -11,6 +11,7 @@ import ctypes
 import threading
 from contextlib import suppress
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
 # 与 NeoJiYuTrainerNet/Src/JyUdpAttack.rs 的扫描容量上限一致。
@@ -99,6 +100,7 @@ def _resolve_export(library, name):
 
 _library = None
 _load_failed = False
+_load_error = ""
 _lock = threading.Lock()
 
 
@@ -113,11 +115,23 @@ def _dll_name():
 
 def _declare(library):
     """声明导出签名，只做一次。"""
+    if hasattr(library, "JiyuNetSetLogPath"):
+        library.JiyuNetSetLogPath.restype = ctypes.c_int
+        library.JiyuNetSetLogPath.argtypes = [ctypes.c_wchar_p]
+        try:
+            from NeoJiYuTrainer.Shared.Paths import portable_log_path
+
+            log_path = str(portable_log_path().with_name("Net.log"))
+            if not library.JiyuNetSetLogPath(log_path):
+                runtime.warning("网络", "原生网络库日志文件设置失败", log_path)
+        except Exception as error:
+            runtime.debug("网络", "设置原生网络库日志路径失败", str(error))
     # 把 x86 修饰名解析成无修饰属性，后续 hasattr/调用都按同一个名字走。
     for name in _EXPORT_STACK:
         try:
             function = _resolve_export(library, name)
         except AttributeError:
+            runtime.debug("网络", "原生网络库缺少导出，按回退能力处理", name)
             continue
         with suppress(AttributeError, TypeError):
             setattr(library, name, function)
@@ -255,7 +269,7 @@ def _declare(library):
 
 def _load():
     """加载原生库；缺失或加载失败时返回 None，由调用方给中文提示。"""
-    global _library, _load_failed
+    global _library, _load_failed, _load_error
     if _library is not None:
         return _library
     if _load_failed:
@@ -263,13 +277,24 @@ def _load():
     with _lock:
         if _library is not None:
             return _library
+        if _load_failed:
+            return None
+        name = _dll_name()
+        path = resource_path("Native", name)
         try:
-            library = ctypes.WinDLL(str(resource_path("Native", _dll_name())))
+            library = ctypes.WinDLL(str(path))
             _declare(library)
-        except OSError, AttributeError:
+        except (OSError, AttributeError) as error:
             _load_failed = True
+            _load_error = "%s：%s" % (type(error).__name__, error)
+            runtime.error(
+                "网络",
+                "加载原生网络库失败",
+                "DLL：%s；路径：%s；原因：%s" % (name, path, _load_error),
+            )
             return None
         _library = library
+        runtime.debug("网络", "原生网络库已加载", "DLL：%s；路径：%s" % (name, path))
         return _library
 
 
@@ -285,10 +310,11 @@ def version():
 
 
 def missing_message():
-    """原生库缺失时的统一说明。"""
+    """原生库缺失时的统一说明，包含实际加载失败原因。"""
+    reason = "；原因：%s" % _load_error if _load_error else ""
     return (
-        "缺少原生网络库 %s，请用 NeoJiYuTrainerNet/Build.ps1 重新构建，"
-        "或从仓库的 Resources/Native 目录补齐" % _dll_name()
+        "缺少原生网络库 %s%s，请用 NeoJiYuTrainerNet/Build.ps1 重新构建，"
+        "或从仓库的 Resources/Native 目录补齐" % (_dll_name(), reason)
     )
 
 
@@ -357,6 +383,11 @@ def send(payloads, hosts, port, cancel_event=None):
         if watcher is not None:
             watcher.join(timeout=1.0)
     if sent < 0:
+        runtime.warning(
+            "重放攻击",
+            "原生 UDP 发送失败",
+            "目标数：%d；报文数：%d；端口：%s" % (len(hosts), len(payloads), port),
+        )
         raise OSError("原生 UDP 发送失败")
     if cancel_event is not None and cancel_event.is_set():
         raise RuntimeError("操作已取消")
@@ -386,6 +417,10 @@ def send_tracked(
     """
     library = _load()
     if library is None or not hasattr(library, "JiyuNetSendTracked"):
+        if library is not None:
+            runtime.debug(
+                "重放攻击", "旧版原生网络库缺少 JiyuNetSendTracked，回落 Python 判定"
+            )
         return None
     if not payloads or not hosts:
         return 0, []
@@ -443,6 +478,11 @@ def send_tracked(
         if watcher is not None:
             watcher.join(timeout=1.0)
     if sent < 0:
+        runtime.warning(
+            "重放攻击",
+            "原生送达判定失败，回退 Python 实现",
+            "目标数：%d；报文数：%d；端口：%s" % (len(hosts), len(payloads), port),
+        )
         return None
     rows = [
         {

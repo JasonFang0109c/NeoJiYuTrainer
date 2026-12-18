@@ -414,8 +414,10 @@ def ensure_auth_channel(pid):
     try:
         pid = int(pid)
     except TypeError, ValueError:
+        runtime.debug("课堂防护", "认证通道 PID 无效", repr(pid))
         return None
     if pid <= 4:
+        runtime.debug("课堂防护", "认证通道 PID 无效", str(pid))
         return None
     with _AUTH_LOCK:
         cached = _AUTH_CHANNELS.get(pid)
@@ -427,18 +429,36 @@ def ensure_auth_channel(pid):
         # 导致中等完整性的学生端无法打开。
         handle = kernel32.OpenFileMappingW(FILE_MAP_READ, False, auth_name(pid))
         if not handle:
+            runtime.debug(
+                "课堂防护",
+                "打开认证通道失败（可能尚未创建）",
+                "PID：%d；错误码：%s" % (pid, ctypes.get_last_error()),
+            )
             return None
         view = kernel32.MapViewOfFile(handle, FILE_MAP_READ, 0, 0, AUTH_SIZE)
         if not view:
+            runtime.debug(
+                "课堂防护",
+                "映射认证通道失败",
+                "PID：%d；错误码：%s" % (pid, ctypes.get_last_error()),
+            )
             kernel32.CloseHandle(handle)
             return None
         try:
             magic, version = struct.unpack("<II", ctypes.string_at(view, 8))
-        except Exception:
+        except Exception as error:
+            runtime.debug(
+                "课堂防护", "读取认证通道失败", "PID：%d；原因：%s" % (pid, error)
+            )
             kernel32.UnmapViewOfFile(view)
             kernel32.CloseHandle(handle)
             return None
         if magic != AUTH_MAGIC or version != AUTH_VERSION:
+            runtime.debug(
+                "课堂防护",
+                "认证通道结构不匹配",
+                "PID：%d；魔数：0x%X；版本：%d" % (pid, magic, version),
+            )
             kernel32.UnmapViewOfFile(view)
             kernel32.CloseHandle(handle)
             return None
@@ -474,9 +494,11 @@ def guard_module_base(pid):
     )
     handle = kernel32.OpenFileMappingW(FILE_MAP_READ, False, module_name(pid))
     if not handle:
+        runtime.debug("课堂防护", "打开模块身份映射失败", "PID：%s" % pid)
         return 0
     view = kernel32.MapViewOfFile(handle, FILE_MAP_READ, 0, 0, MODULE_SIZE)
     if not view:
+        runtime.debug("课堂防护", "映射模块身份失败", "PID：%s" % pid)
         kernel32.CloseHandle(handle)
         return 0
     try:
@@ -487,6 +509,11 @@ def guard_module_base(pid):
         kernel32.UnmapViewOfFile(view)
         kernel32.CloseHandle(handle)
     if magic != MODULE_MAGIC or version != MODULE_VERSION or int(owner) != int(pid):
+        runtime.debug(
+            "课堂防护",
+            "模块身份结构不匹配",
+            "PID：%s；魔数：0x%X；版本：%s；所有者：%s" % (pid, magic, version, owner),
+        )
         return 0
     return int(low) | (int(high) << 32)
 
@@ -700,6 +727,7 @@ def _sender_window():
 def _send_guard_message(hwnd, text):
     """向注入端状态窗发一条 ``hk:`` 文本，返回是否送达。"""
     if not hwnd:
+        runtime.debug("课堂防护", "发送宿主消息失败", "状态窗口句柄为空")
         return False
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.GetWindowThreadProcessId.restype = wintypes.DWORD
@@ -711,12 +739,19 @@ def _send_guard_message(hwnd, text):
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id))
     channel = ensure_auth_channel(process_id.value)
     if channel is None:
+        runtime.debug(
+            "课堂防护", "发送宿主消息失败", "PID：%s；认证通道不可用" % process_id.value
+        )
         return False
     token = channel.token()
     if token is None:
+        runtime.debug(
+            "课堂防护", "发送宿主消息失败", "PID：%s；认证令牌不可用" % process_id.value
+        )
         return False
     sender = _sender_window()
     if not sender:
+        runtime.debug("课堂防护", "发送宿主消息失败", "发送方窗口不可用")
         return False
     payload = (build_auth_payload(token, text) + "\0").encode("utf-16-le")
     buffer = ctypes.create_string_buffer(payload)
@@ -744,7 +779,15 @@ def _send_guard_message(hwnd, text):
         1000,
         ctypes.byref(result),
     )
-    return bool(sent) and bool(result.value)
+    if not sent or not result.value:
+        runtime.warning(
+            "课堂防护",
+            "发送宿主消息失败",
+            "窗口句柄：%s；返回：%s；结果：%s；错误码：%s"
+            % (hwnd, sent, result.value, ctypes.get_last_error()),
+        )
+        return False
+    return True
 
 
 class _SecurityAttributes(ctypes.Structure):
@@ -1520,6 +1563,11 @@ class HeartbeatChannel:
             "<IIiI", ctypes.string_at(self.view, HEARTBEAT_SIZE)
         )
         if magic != HEARTBEAT_MAGIC or version != HEARTBEAT_VERSION:
+            runtime.debug(
+                "课堂防护",
+                "心跳映射结构不匹配",
+                "魔数：0x%X；版本：%d" % (magic, version),
+            )
             return None
         return int(counter), int(reserved)
 
@@ -1583,6 +1631,11 @@ class StatusChannel:
             source,
         ) = struct.unpack("<IIIIIIIII", ctypes.string_at(self.view, STATUS_SIZE))
         if magic != STATUS_MAGIC or version != STATUS_VERSION:
+            runtime.debug(
+                "课堂防护",
+                "状态映射结构不匹配",
+                "魔数：0x%X；版本：%d" % (magic, version),
+            )
             return None
         source = int(source)
         return {
@@ -1731,8 +1784,12 @@ class GuardSession:
             try:
                 if _module_base(self.pid, "LibTDMaster.dll"):
                     return True
-            except OSError, RuntimeError:
-                pass
+            except (OSError, RuntimeError) as error:
+                runtime.debug(
+                    "课堂防护",
+                    "等待 LibTDMaster.dll 加载时查询失败",
+                    "PID：%d；原因：%s" % (self.pid, error),
+                )
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.15)
@@ -1745,8 +1802,11 @@ class GuardSession:
         if name.casefold().endswith("x86.dll"):
             helper = resource_path("Native", INJECT32_HELPER_NAME)
             if not helper.is_file():
+                runtime.warning(
+                    "课堂防护", "释放残留模块失败", "缺少 32 位注入器：%s" % helper
+                )
                 return
-            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            try:
                 subprocess.run(
                     [str(helper), "--unload", str(self.pid), name],
                     creationflags=CREATE_NO_WINDOW,
@@ -1755,13 +1815,30 @@ class GuardSession:
                     timeout=20.0,
                     check=False,
                 )
+            except (OSError, subprocess.TimeoutExpired) as error:
+                runtime.warning(
+                    "课堂防护",
+                    "释放 32 位残留模块失败",
+                    "PID：%d；模块：%s；原因：%s" % (self.pid, name, error),
+                )
             return
-        with contextlib.suppress(Exception):
+        try:
             process = RemoteProcess(self.pid, self.inject_mode)
             try:
-                process.free_library(module)
+                if not process.free_library(module):
+                    runtime.warning(
+                        "课堂防护",
+                        "释放残留模块失败",
+                        "PID：%d；模块：%s；基址：0x%X" % (self.pid, name, module),
+                    )
             finally:
                 process.close()
+        except Exception as error:
+            runtime.warning(
+                "课堂防护",
+                "释放残留模块异常",
+                "PID：%d；模块：%s；原因：%s" % (self.pid, name, error),
+            )
 
     def send_paths(self, main_exe=None, ini_path=None):
         """把主程序与 INI 路径送给注入端，DLL 据此读 INI 并写日志。"""
@@ -1771,6 +1848,9 @@ class GuardSession:
         # 宿主稍后的 announce 还会再送一次，命令行场景则靠这次等待。
         hwnd = _find_guard_window(1.5)
         if not hwnd:
+            runtime.debug(
+                "课堂防护", "发送路径信息失败", "PID：%d；未找到状态窗口" % self.pid
+            )
             return False
         sent = False
         if main_exe:
@@ -1785,7 +1865,12 @@ class GuardSession:
         if self.status_channel is None:
             try:
                 self.status_channel = StatusChannel(self.pid)
-            except OSError, RuntimeError:
+            except (OSError, RuntimeError) as error:
+                runtime.debug(
+                    "课堂防护",
+                    "打开状态映射失败",
+                    "PID：%d；原因：%s" % (self.pid, error),
+                )
                 return None
         return self.status_channel.read()
 
@@ -1795,6 +1880,9 @@ class GuardSession:
             return False
         hwnd = _find_guard_window(1.0)
         if not hwnd:
+            runtime.debug(
+                "课堂防护", "请求解锁键鼠失败", "PID：%d；未找到状态窗口" % self.pid
+            )
             return False
         return _send_guard_message(hwnd, "ukt")
 
@@ -1820,8 +1908,14 @@ class GuardSession:
             self.channel.update(flags, extend)
             # 上游没有“监控总开关”，CreateProcess 钩子始终生效；确认框
             # 起不来时走共享内存兜底，所以这里总是准备一份备用通道。
-            with contextlib.suppress(OSError, RuntimeError):
+            try:
                 self.remote = RemoteCommandChannel(self.pid)
+            except (OSError, RuntimeError) as error:
+                runtime.debug(
+                    "课堂防护",
+                    "打开远程命令通道失败",
+                    "PID：%d；原因：%s" % (self.pid, error),
+                )
             self.process = RemoteProcess(self.pid, self.inject_mode)
             self.inject_path = self.inject_mode
             existing = self._loaded_module()
@@ -1864,10 +1958,22 @@ class GuardSession:
                 raise RuntimeError("课堂防护 DLL 安装钩子失败")
             # 心跳由 DLL 在安装时创建；拿不到只说明这个版本没有心跳，
             # 不影响防护本身，界面上的“心跳”一栏显示为未知。
-            with contextlib.suppress(OSError, RuntimeError):
+            try:
                 self.heartbeat = HeartbeatChannel(self.pid)
-            with contextlib.suppress(OSError, RuntimeError):
+            except (OSError, RuntimeError) as error:
+                runtime.debug(
+                    "课堂防护",
+                    "打开心跳映射失败",
+                    "PID：%d；原因：%s" % (self.pid, error),
+                )
+            try:
                 self.status_channel = StatusChannel(self.pid)
+            except (OSError, RuntimeError) as error:
+                runtime.debug(
+                    "课堂防护",
+                    "打开状态映射失败",
+                    "PID：%d；原因：%s" % (self.pid, error),
+                )
             if main_exe or ini_path:
                 self.send_paths(main_exe, ini_path)
                 # DLL 安装时还没有 INI 路径，先按共享内存或缺省值装好；
@@ -1918,8 +2024,14 @@ class GuardSession:
             except OSError as error:
                 raise RuntimeError("无法打开课堂防护策略区：%s" % error) from error
         if self.remote is None:
-            with contextlib.suppress(OSError, RuntimeError):
+            try:
                 self.remote = RemoteCommandChannel(self.pid)
+            except (OSError, RuntimeError) as error:
+                runtime.debug(
+                    "课堂防护",
+                    "打开远程命令通道失败",
+                    "PID：%d；原因：%s" % (self.pid, error),
+                )
         self.channel.update(flags, extend)
         self.process.call_export(self.module, self.dll_path, "JiyuGuardRefresh")
         runtime.debug(
@@ -1973,10 +2085,20 @@ class GuardSession:
         cancelled = cancel_event is not None and cancel_event.is_set()
         boomed = False
         if not cancelled and self.role != "helper":
-            with contextlib.suppress(Exception):
+            try:
                 boomed = self.boom(cancel_event)
-        with contextlib.suppress(Exception):
+            except Exception as error:
+                runtime.warning(
+                    "课堂防护",
+                    "爆破注入端异常",
+                    "PID：%d；原因：%s" % (self.pid, error),
+                )
+        try:
             self.stop(cancel_event)
+        except Exception as error:
+            runtime.warning(
+                "课堂防护", "强制停止防护异常", "PID：%d；原因：%s" % (self.pid, error)
+            )
         return boomed
 
     def poll_remote(self):
@@ -2022,13 +2144,27 @@ class GuardSession:
             self.status_channel.close()
             self.status_channel = None
         if self.remote is not None:
-            with contextlib.suppress(Exception):
+            try:
                 self.remote.deny_all()
+            except Exception as error:
+                runtime.debug(
+                    "课堂防护",
+                    "拒绝待确认远程命令失败",
+                    "PID：%d；原因：%s" % (self.pid, error),
+                )
         self.uninstall_confirmed = False
+        uninstalled = False
+        had_module = False
         if not cancelled and self.process is not None and self.module:
-            uninstalled = False
-            with contextlib.suppress(Exception):
+            had_module = True
+            try:
                 uninstalled = bool(self._call_lifecycle("JiyuGuardUninstall"))
+            except Exception as error:
+                runtime.warning(
+                    "课堂防护",
+                    "卸载防护钩子异常",
+                    "PID：%d；原因：%s" % (self.pid, error),
+                )
             self.uninstall_confirmed = uninstalled
             if not uninstalled:
                 runtime.warning(
@@ -2054,7 +2190,16 @@ class GuardSession:
         if self.channel is not None:
             self.channel.close()
             self.channel = None
-        runtime.info("课堂防护", "防护已停止", "PID：%d" % self.pid)
+        if uninstalled:
+            runtime.info("课堂防护", "防护已停止", "PID：%d" % self.pid)
+        elif cancelled:
+            runtime.info("课堂防护", "防护卸载请求已取消", "PID：%d" % self.pid)
+        elif had_module:
+            runtime.warning(
+                "课堂防护", "防护未完全停止", "PID：%d；模块映射保留" % self.pid
+            )
+        else:
+            runtime.debug("课堂防护", "防护会话已释放", "PID：%d" % self.pid)
 
     def __enter__(self):
         return self

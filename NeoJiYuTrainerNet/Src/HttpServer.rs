@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::thread::{self, JoinHandle};
 
 use crate::JiyuFileServerStatus;
+use crate::logger;
 use crate::net_utils::{
     INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SockAddrIn, WsaSession, accept_client,
     clone_arc, close_socket, copy_c_string_bytes, copy_wide_string,
@@ -52,52 +53,24 @@ fn read_request(client: usize, buffer: &mut [u8; READ_BUFFER_SIZE]) {
     }
 }
 
-fn is_whitespace(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
-fn skip_whitespace(buffer: &[u8], end: usize, mut index: usize) -> usize {
-    while index < end && is_whitespace(buffer[index]) {
-        index += 1;
-    }
-    index
-}
-
-fn read_token(
-    buffer: &[u8],
-    end: usize,
-    start: usize,
-    width: usize,
-) -> Option<(&[u8], usize)> {
-    if start >= end {
-        return None;
-    }
-    let mut index = start;
-    let mut count = 0usize;
-    while index < end && count < width && !is_whitespace(buffer[index]) {
-        index += 1;
-        count += 1;
-    }
-    Some((&buffer[start..index], index))
-}
-
-/// 模拟上游 `sscanf("%7s %1023s", method, path)` 提取方法与请求路径。
-fn parse_request(buffer: &[u8; READ_BUFFER_SIZE]) -> Option<(&[u8], &[u8])> {
+/// 用 httparse 解析请求行与头部，取出方法与完整请求目标（含查询串）。
+fn parse_request(buffer: &[u8; READ_BUFFER_SIZE]) -> Option<(String, String)> {
     let end = buffer
         .iter()
         .position(|&byte| byte == 0)
         .unwrap_or(buffer.len());
-    let start = skip_whitespace(buffer, end, 0);
-    if start >= end {
-        return None;
+    let mut headers = [httparse::EMPTY_HEADER; 16];
+    let mut request = httparse::Request::new(&mut headers);
+    match request.parse(&buffer[..end]) {
+        Ok(httparse::Status::Complete(_)) => {}
+        _ => return None,
     }
-    let (method, next) = read_token(buffer, end, start, 7)?;
-    let next = skip_whitespace(buffer, end, next);
-    let (path, _) = read_token(buffer, end, next, 1023)?;
+    let method = request.method?;
+    let path = request.path?;
     if method.is_empty() || path.is_empty() {
         return None;
     }
-    Some((method, path))
+    Some((method.to_owned(), path.to_owned()))
 }
 
 /// 返回 (类型, 文件编号)：1 脚本，2 文件，0 不匹配。
@@ -199,9 +172,10 @@ fn script_client_thread(server: Arc<ScriptServer>, client: usize, client_ip: Str
     let mut request = [0u8; READ_BUFFER_SIZE];
     read_request(client, &mut request);
     let parsed = parse_request(&request);
-    let is_get = parsed.is_some_and(|(method, _)| method == b"GET");
-    let path_ok =
-        parsed.is_some_and(|(_, path)| script_path_matches(&server.path, path));
+    let is_get = parsed.as_ref().is_some_and(|(method, _)| method == "GET");
+    let path_ok = parsed
+        .as_ref()
+        .is_some_and(|(_, path)| script_path_matches(&server.path, path.as_bytes()));
     if is_get && path_ok {
         if serve_script(&server, client) {
             let mut clients = server.clients.lock();
@@ -461,7 +435,14 @@ Content-Disposition: attachment\r\nConnection: close\r\n\r\n"
     let mut sent_total = 0i64;
     while !server.stop.load(Ordering::SeqCst) && sent_total < size {
         let want = (size - sent_total).min(buffer.len() as i64) as usize;
-        let read = source.read(&mut buffer[..want]).unwrap_or(0);
+        let read = match source.read(&mut buffer[..want]) {
+            Ok(value) => value,
+            Err(error) => {
+                logger::warn(format!("文件读取失败：index={index} error={error}"));
+                server.error_code.store(3, Ordering::SeqCst);
+                return;
+            }
+        };
         if read == 0 {
             break;
         }
@@ -503,8 +484,8 @@ fn file_serve_thread(server: Arc<FileServer>) {
         read_request(client, &mut request);
         let parsed = parse_request(&request);
         let matched = match parsed {
-            Some((method, path)) if method == b"GET" => {
-                let (kind, index) = match_request(path, &server.token);
+            Some((method, path)) if method == "GET" => {
+                let (kind, index) = match_request(path.as_bytes(), &server.token);
                 (kind, index)
             }
             _ => (0, 0),
@@ -697,4 +678,31 @@ pub unsafe fn file_server_stop(handle: *mut c_void) {
         return;
     }
     close_socket(server.listener);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request_buffer(text: &str) -> [u8; READ_BUFFER_SIZE] {
+        let mut buffer = [0u8; READ_BUFFER_SIZE];
+        let bytes = text.as_bytes();
+        buffer[..bytes.len()].copy_from_slice(bytes);
+        buffer
+    }
+
+    #[test]
+    fn parses_request_line_and_query() {
+        let buffer = request_buffer("GET /b/token?x=1 HTTP/1.1\r\nHost: local\r\n\r\n");
+        assert_eq!(
+            parse_request(&buffer),
+            Some(("GET".to_owned(), "/b/token?x=1".to_owned()))
+        );
+    }
+
+    #[test]
+    fn rejects_incomplete_or_invalid_request() {
+        assert_eq!(parse_request(&request_buffer("GET")), None);
+        assert_eq!(parse_request(&request_buffer("\r\n\r\n")), None);
+    }
 }

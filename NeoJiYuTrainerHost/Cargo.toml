@@ -14,7 +14,7 @@ name = "neojy_inject32"
 path = "Src/Inject32.rs"
 
 [dependencies]
-parking_lot = "0.12"
+parking_lot = "0.13"
 windows-sys = { version = "0.101.0", features = [
     "Wdk_Foundation",
     "Wdk_System_SystemInformation",

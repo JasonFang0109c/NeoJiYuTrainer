@@ -22,7 +22,7 @@ docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Dockerfile
 docker compose up -d
 ```
 
-访问 Rust 官方分发源较慢时可加 `--build-arg RUSTUP_DIST_SERVER=https://rsproxy.cn`。两个 Rust 工程由 `Cargo.lock` 锁定 `windows-sys` 与 `parking_lot`，各自 `.cargo/config.toml` 配置静态 CRT 与 rsproxy 稀疏镜像；如需官方 crates.io，删除其中的 `[source.crates-io]` 替换段即可，`--locked` 构建不变。
+访问 Rust 官方分发源较慢时可加 `--build-arg RUSTUP_DIST_SERVER=https://rsproxy.cn`。两个 Rust 工程由 `Cargo.lock` 锁定 [windows-sys](https://crates.io/crates/windows-sys)（0.101.0）与 [parking_lot](https://crates.io/crates/parking_lot)（0.13.0），网络库另用 [httparse](https://crates.io/crates/httparse)（1.10.1）解析 HTTP 请求；各自 `.cargo/config.toml` 配置静态 CRT 与 rsproxy 稀疏镜像；如需官方 crates.io，删除其中的 `[source.crates-io]` 替换段即可，`--locked` 构建不变。
 
 检查容器工具（应输出 `True` 或版本号）：
 
@@ -54,9 +54,9 @@ docker exec jiyu-native powershell -NoProfile -Command "& 'C:\Rust\cargo\bin\car
 ### 各项目要点
 
 - **课堂防护 `NeoJiYuTrainerHooks/`**：`Hooks.cpp` 负责注入自检、策略、39 个钩子、状态窗、失联处理与远程命令确认；`Menu.cpp` 负责广播窗口右键菜单与布局；`Policy.h`、`Status.h`、`Remote.h` 定义共享内存协议。状态窗线程异步创建，安装/卸载由生命周期锁串行；模块身份共享内存记录活动副本基址，避免把极域原版 `LibTDAjust.dll` 当成启动桩。`JiyuGuardInstall` 按映像名自检（`StudentMain.exe`/`StudentMain64.exe` 及可选 `MasterHelper.exe`/`ProcHelper64.exe`，同目录需有 `LibTDMaster.dll`，学生端还要求该模块已加载）。卸载正常不 `FreeLibrary`，部分失败时保留策略位与安装标记供重试；`LibTDAjust.dll` 替换桩由 `StartupHook.py` 安装/恢复。
-- **网络库 `NeoJiYuTrainerNet/`**：Rust 实现 UDP 批量发送、逐目标送达判定与 ARP 扫描（`Src/JyUdpAttack.rs`）、脚本/文件 HTTP 服务（`Src/HttpServer.rs`）、反弹终端 TCP 会话（`Src/ShellServer.rs`）、Winsock/IP Helper 封装（`Src/NetUtils.rs`），`Src/JiYuNetApi.rs` 做 C ABI 导出（`JiyuNetVersion`、`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP` 与 `JiyuScriptServer*`、`JiyuFileServer*`、`JiyuShellServer*`）。Python 通过 `System/Net/Native.py` 调用；缺 DLL 时消息/文件/脚本/终端有纯 Python 回退，普通 `Udp.send` 与 ARP 扫描没有回退会直接报错。x86 新构建导出无修饰，旧 DLL 的 `_Name@N` 自动回退解析。
-- **宿主 `NeoJiYuTrainerHost/`**：Rust 实现无界面宿主（`Src/App.rs`）、课堂助手状态机（`Src/TrainerWorker.rs`）、32 位注入/卸载/导出调用器（`Src/Inject32.rs`）、消息认证通道（`Src/MsgCenter.rs`）、导出解析（`Src/PeHelper.rs`）与 C ABI（`Src/JiYuApi.rs`）。宿主是课堂防护唯一注入方：64 位目标远程 `LoadLibraryW`，32 位交给 `Inject32.exe`；`JiyuClassroomInject` 手动注入，`JiyuClassroomUnloadVirus` 走 `hk:ckend` 卸载并保留模块映射，再次启用时远程调用 `JiyuGuardInstall`（`PeHelper` 解析 RVA / `Inject32 --call`）；`JiyuClassroomHostBye` 供一次性命令行解除托管。x86 保留 `_Name@N` 修饰导出；不再导出任何 `JiyuDriver*` / `JiyuKernelKill`。缺少 Host DLL 或 `Inject32.exe` 时课堂助手与 32 位防护注入不可用。
-- **可选驱动 `NeoJiYuTrainerDriver/`**：旧式内核驱动（`Driver.c`、`Protect.c`、`Monitor.c`、`UnExp.c`、`IoCtl.h`），只保留本项目 `0x800–0x804` 五个 IOCTL；保护表按“PID + 创建时间”匹配，只允许登记/移除自身进程；强杀先走最小权限句柄，被拒后逐线程终止，拒绝 PID 4 与关键系统进程。`Build.ps1` 编译后调用 `Pack/SignDriver.ps1` 签名并更新哈希清单；默认 `-SkipSign` 不更新清单。
+- **网络库 `NeoJiYuTrainerNet/`**：Rust 实现 UDP 批量发送、逐目标送达判定与 ARP 扫描（`Src/JyUdpAttack.rs`）、脚本/文件 HTTP 服务（`Src/HttpServer.rs`，请求行/头由 `httparse` 解析）、反弹终端 TCP 会话（`Src/ShellServer.rs`）、Winsock/IP Helper 封装（`Src/NetUtils.rs`）与文件日志（`Src/Logger.rs` → `Log/Net.log`，5 MB 轮转五份），`Src/JiYuNetApi.rs` 做 C ABI 导出（`JiyuNetVersion`、`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP`、`JiyuNetSetLogPath` 与 `JiyuScriptServer*`、`JiyuFileServer*`、`JiyuShellServer*`）。Python 通过 `System/Net/Native.py` 调用；缺 DLL 时消息/文件/脚本/终端有纯 Python 回退，普通 `Udp.send` 与 ARP 扫描没有回退会直接报错。x86 新构建导出无修饰，旧 DLL 的 `_Name@N` 自动回退解析。
+- **宿主 `NeoJiYuTrainerHost/`**：Rust 实现无界面宿主（`Src/App.rs`）、课堂助手状态机（`Src/TrainerWorker.rs`）、32 位注入/卸载/导出调用器（`Src/Inject32.rs`）、消息认证通道（`Src/MsgCenter.rs`）、导出解析（`Src/PeHelper.rs`）、分级文件日志（`Src/Logger.rs` → `Log/Host.log`，`[日期 时间] [D|I|W|E]`，5 MB 轮转五份）与 C ABI（`Src/JiYuApi.rs`）。宿主是课堂防护唯一注入方：64 位目标远程 `LoadLibraryW`，32 位交给 `Inject32.exe`；`JiyuClassroomInject` 手动注入，`JiyuClassroomUnloadVirus` 走 `hk:ckend` 卸载并保留模块映射，再次启用时远程调用 `JiyuGuardInstall`（`PeHelper` 解析 RVA / `Inject32 --call`）；`JiyuClassroomHostBye` 供一次性命令行解除托管。x86 保留 `_Name@N` 修饰导出；不再导出任何 `JiyuDriver*` / `JiyuKernelKill`。缺少 Host DLL 或 `Inject32.exe` 时课堂助手与 32 位防护注入不可用。
+- **可选驱动 `NeoJiYuTrainerDriver/`**：旧式内核驱动（`Driver.c`、`Protect.c`、`Monitor.c`、`UnExp.c`、`IoCtl.h`），日志通过 `DbgPrintEx(DPFLTR_IHVDRIVER_ID, ...)` 分 `[E]/[W]/[I]/[D]` 输出（默认只显示错误级，其余用 DebugView/WinDbg 配置 Debug Print Filter），只保留本项目 `0x800–0x804` 五个 IOCTL；保护表按“PID + 创建时间”匹配，只允许登记/移除自身进程；强杀先走最小权限句柄，被拒后逐线程终止，拒绝 PID 4 与关键系统进程。`Build.ps1` 编译后调用 `Pack/SignDriver.ps1` 签名并更新哈希清单；默认 `-SkipSign` 不更新清单。
 
 ### 驱动签名与校验
 

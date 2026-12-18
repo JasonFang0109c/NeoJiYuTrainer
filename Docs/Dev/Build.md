@@ -12,7 +12,7 @@ py -3.14 -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-已有 `.venv` 无需重建；依赖版本以 [requirements.txt](../../requirements.txt) 为准。除 PySide6 及其组件（Addons、Essentials、Pdf、WebEngine）、`PySideSix-Frameless-Window`、`pywin32` 与打包工具外，Fluent Widgets 只装 `PySide6-Fluent-Widgets` 基础包：窗口云母/亚克力由 `Gui/WindowEffect.py` 调用 `qframelesswindow` 的 `setMicaEffect`/`setAcrylicEffect` 实现，界面未使用 `AcrylicBrush`，因此不装 `[full]` 附带的 `scipy`、`numpy`、`Pillow`、`colorthief`；`Pack/NeoJiYuTrainer.spec` 排除 `qfluentwidgets.common.image_utils` 避免 PyInstaller 追踪这些模块。
+已有 `.venv` 无需重建；Python 依赖版本锁定在 [requirements.txt](../../requirements.txt)，本地开发工具在 [requirements-dev.txt](../../requirements-dev.txt)（当前 `ruff==0.17.8`）。PySide6 元包强制安装的 Addons/PDF/WebEngine 目前不会被界面导入或打包，保留精确 pin 用于锁定与确定性构建。除 PySide6 及其组件（Addons、Essentials、Pdf、WebEngine）、`PySideSix-Frameless-Window`、`pywin32` 与打包工具外，Fluent Widgets 只装 `PySide6-Fluent-Widgets` 基础包：窗口云母/亚克力由 `Gui/WindowEffect.py` 调用 `qframelesswindow` 的 `setMicaEffect`/`setAcrylicEffect` 实现，界面未使用 `AcrylicBrush`，因此不装 `[full]` 附带的 `scipy`、`numpy`、`Pillow`、`colorthief`；`Pack/NeoJiYuTrainer.spec` 排除 `qfluentwidgets.common.image_utils` 避免 PyInstaller 追踪这些模块。
 
 只改 Python 与界面时只需 Python 环境；编原生项目才需要 Docker。原生容器、四个项目构建与驱动签名见[原生构建](Native.md)。
 
@@ -69,11 +69,11 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 | `QT_UNUSED_PLUGINS` | `qdirect2d`、`qminimal`、`qoffscreen`、`qpdf`、`qtiff`、`qwebp`、`qicns`、`qtga`、`qgif`、触摸与虚拟键盘插件 | 使用 `qwindows` 与 `qico`/`qsvg`/`qjpeg` |
 | `ICU_UNUSED` | PATH 混入的 ICU DLL | PySide6 使用 Windows 自带 ICU |
 
-`_is_qt_translation` 另滤掉 `PySide6/translations/*.qm`（界面使用组件库中文资源，不加载 Qt 翻译）。改清单后用 `pyi-archive_viewer -l` / `-r -b` 核对，并启动打包版界面及 `-h`、`remote device -h`、`classroom student --list` 冒烟；当前 release 约 38 MB。
+`_is_qt_translation` 同时过滤 `a.binaries` 与 `a.datas` 里的 `PySide6/translations/*.qm`（界面使用组件库中文资源，不加载 Qt 翻译）。改清单后用 `pyi-archive_viewer -l` / `-r -b` 核对，并启动打包版界面及 `-h`、`remote device -h`、`classroom student --list` 冒烟；当前 release 约 38 MB。
 
 ## 运行数据与控制台
 
-- 便携数据目录为 EXE 所在目录的 `Data/`（源码运行时为项目根目录），保存 `NeoJiYuTrainer.ini` 与 `Log/`（`Runtime.log`、`Cli.log`、`Host.log`、崩溃报告等）；正常版默认 `WARNING`，调试版固定 `DEBUG`，两版本共用同一目录。完整格式与界面说明见 [GUI 设置与数据](../Usage/GuiSettings.md#运行数据)。
+- 便携数据目录为 EXE 所在目录的 `Data/`（源码运行时为项目根目录），保存 `NeoJiYuTrainer.ini` 与 `Log/`（`Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、崩溃报告等）；正常版默认 `WARNING`，调试版固定 `DEBUG`，两版本共用同一目录。完整格式与界面说明见 [GUI 设置与数据](../Usage/GuiSettings.md#运行数据)。
 - EXE 以窗口化子系统打包，双击不弹控制台；带参数时由 `Start/Console.py` 的 `_show_cli_console()` 把标准流接回调用方终端或重定向目标，不新建控制台窗口。拿不到终端时丢弃输出，命令照常执行；需要等待 CLI 结束时用 `start /wait`。
 - EXE 不强制请求管理员权限；启动学生端交给 `ShellExecute`，是否弹 UAC 由学生端程序清单决定。
 

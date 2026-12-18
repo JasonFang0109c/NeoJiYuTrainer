@@ -32,6 +32,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     normalize_kill_mode,
     normalize_switch,
 )
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir
 from NeoJiYuTrainer.Shared.Settings import SettingsStore
 
@@ -104,4 +105,12 @@ def save_advanced_option(key, value, data_dir=None):
     store = portable_settings(data_dir)
     store.set_value(key, value)
     store.sync()
-    return {"ok": store.status() == 0, "message": store.message}
+    ok = store.status() == 0
+    if not ok:
+        runtime.error(
+            "设置",
+            "高级配置保存失败",
+            "键：%s；值：%s；文件：%s；原因：%s"
+            % (key, value, store.file_name(), store.message or "写入失败"),
+        )
+    return {"ok": ok, "message": store.message}

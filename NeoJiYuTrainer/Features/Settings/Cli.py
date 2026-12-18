@@ -211,6 +211,11 @@ def _save_option(key, value):
     """保存一项设置并打印结果，返回是否成功。"""
     result = save_advanced_option(key, value)
     if not result["ok"]:
+        cli_log.LOG.error(
+            "修改设置失败",
+            CATEGORY,
+            "键：%s；值：%s；原因：%s" % (key, value, result["message"]),
+        )
         print("[-] %s：%s" % (key, result["message"]))
         return False
     cli_log.LOG.info("修改设置", CATEGORY, "%s = %s" % (key, value))
@@ -242,6 +247,7 @@ def _run_appearance(arguments):
     if arguments.top_most is not None:
         updates.append((TOP_MOST_SETTINGS_KEY, arguments.top_most == "on"))
     if not updates:
+        cli_log.LOG.warning("修改外观失败", CATEGORY, "未提供任何外观选项")
         print("settings appearance 至少需要一个外观选项")
         return 1
     for key, value in updates:
@@ -262,10 +268,12 @@ def _run_hotkey(arguments):
             continue
         text = str(text).strip()
         if text and parse_hotkey(text) is None:
+            cli_log.LOG.warning("快捷键格式无效", CATEGORY, "按键：%s" % text)
             print("[-] 快捷键格式无效：%s；示例：Ctrl+Alt+D" % text)
             return 1
         updates.append((key, text))
     if not updates:
+        cli_log.LOG.warning("修改快捷键失败", CATEGORY, "未提供任何快捷键选项")
         print("settings hotkey 至少需要 --show-hide 或 --fake-full")
         return 1
     for key, value in updates:
@@ -278,11 +286,15 @@ def _run_hotkey(arguments):
 def _run_log_level(arguments):
     """保存运行日志等级。"""
     if FORCED_LEVEL:
+        cli_log.LOG.warning(
+            "修改日志等级被拒绝", CATEGORY, "调试版固定为 %s" % FORCED_LEVEL
+        )
         print("调试版固定记录 %s 及以上，不能修改日志等级" % FORCED_LEVEL)
         return 1
     try:
         value = str(normalize_log_level(arguments.level))
     except ValueError as error:
+        cli_log.LOG.warning("日志等级无效", CATEGORY, str(error))
         print("[-] %s" % error)
         return 1
     if not _save_option(LOG_LEVEL_SETTINGS_KEY, value):
@@ -293,6 +305,15 @@ def _run_log_level(arguments):
 
 def _run_driver(arguments):
     """安装/停止驱动或执行内核强杀。"""
+    cli_log.LOG.debug(
+        "驱动操作开始",
+        CATEGORY,
+        "动作：%s；PID：%s"
+        % (
+            "start" if arguments.start else ("stop" if arguments.stop else "kill"),
+            getattr(arguments, "kill", None),
+        ),
+    )
     try:
         if arguments.start:
             path = default_driver_path()
@@ -304,6 +325,16 @@ def _run_driver(arguments):
             session.protect(os.getpid())
             status = session.status()
             session.close()
+            cli_log.LOG.info(
+                "驱动已启用",
+                CATEGORY,
+                "受保护进程：%d；回调：%s；清理：%s"
+                % (
+                    status.protected_count,
+                    status.callback_active,
+                    status.monitor_active,
+                ),
+            )
             print(
                 "已启用驱动：保护 %d 个进程，回调=%s，清理=%s"
                 % (
@@ -314,6 +345,7 @@ def _run_driver(arguments):
             )
         elif arguments.stop:
             DriverSession().uninstall()
+            cli_log.LOG.info("驱动已停止并卸载", CATEGORY)
             print("已停止并卸载驱动服务")
         else:
             pid = int(arguments.kill)
@@ -321,9 +353,15 @@ def _run_driver(arguments):
                 raise ValueError("PID 必须大于 0")
             if not kernel_kill(pid):
                 raise OSError("驱动未加载或进程仍在运行")
+            cli_log.LOG.info("内核强杀已确认", CATEGORY, "PID：%d" % pid)
             print("已确认结束 PID %d" % pid)
     except (OSError, ValueError) as error:
         note = driver_policy_note()
+        cli_log.LOG.error(
+            "驱动操作失败",
+            CATEGORY,
+            "%s%s" % (error, "；策略：" + note if note else ""),
+        )
         print("[-] %s%s" % (error, "（%s）" % note if note else ""))
         return 1
     return 0
@@ -333,13 +371,16 @@ def _run_clear_data(arguments):
     """删除本地 Data 目录里的用户数据，保留已安装的驱动副本。"""
     target = portable_data_dir()
     if not target.exists():
+        cli_log.LOG.debug("清除数据跳过", CATEGORY, "数据目录不存在：%s" % target)
         print("数据目录不存在：%s" % target)
         return 0
     resolved = target.resolve()
     if resolved == Path(resolved.anchor) or resolved == Path.cwd().resolve():
+        cli_log.LOG.error("拒绝删除非数据目录路径", CATEGORY, str(resolved))
         print("[-] 拒绝删除非数据目录路径：%s" % resolved)
         return 1
     if not arguments.yes:
+        cli_log.LOG.warning("清除数据未确认", CATEGORY, "目录：%s" % resolved)
         print("将删除数据目录：%s" % resolved)
         print("设备备注、设置与运行日志都会丢失，此操作不能撤销；确认请加 --yes")
         return 1
@@ -353,6 +394,9 @@ def _run_clear_data(arguments):
     try:
         clear_data_dir(resolved)
     except OSError as error:
+        cli_log.LOG.error(
+            "清除数据失败", CATEGORY, "目录：%s；原因：%s" % (resolved, error)
+        )
         print("[-] 清除数据失败：%s" % error)
         return 1
     cli_log.configure(None)
@@ -367,6 +411,7 @@ def _run_uninstall(arguments):
     frozen = bool(getattr(sys, "frozen", False))
     exe = Path(sys.executable).resolve() if frozen else None
     if not arguments.yes:
+        cli_log.LOG.warning("卸载软件未确认", CATEGORY, "EXE：%s" % exe)
         print("将停止课堂防护与 JiyuGuard 驱动服务")
         if exe is not None:
             print("并在本命令退出后删除：%s" % exe)
@@ -375,20 +420,27 @@ def _run_uninstall(arguments):
         print("Data 目录会保留；确认请加 --yes")
         return 1
     errors = []
+    cli_log.LOG.info("卸载软件开始", CATEGORY, "EXE：%s" % exe)
     try:
         status = classroom.guard_status()
         if status.get("loaded"):
             classroom.stop_guard_pid(status.get("pid"))
+            cli_log.LOG.info(
+                "卸载软件停止课堂防护", CATEGORY, "PID：%s" % status.get("pid")
+            )
             print("已停止课堂防护")
     except (OSError, RuntimeError) as error:
         errors.append("停止课堂防护失败：%s" % error)
     try:
         DriverSession().uninstall()
+        cli_log.LOG.info("卸载软件停止驱动服务", CATEGORY)
         print("已停止并卸载驱动服务")
     except OSError as error:
         errors.append("卸载驱动服务失败：%s" % error)
-    with suppress(Exception):
+    try:
         classroom.Native.close()
+    except Exception as error:
+        cli_log.LOG.debug("卸载软件关闭原生组件失败", CATEGORY, str(error))
     if exe is not None and exe.is_file():
         script = Path(tempfile.gettempdir()) / "NeoJiYuTrainer-uninstall.bat"
         lines = [
@@ -413,9 +465,11 @@ def _run_uninstall(arguments):
     elif not frozen:
         print("源码运行，不删除解释器")
     for message in errors:
+        cli_log.LOG.error("卸载软件失败项", CATEGORY, message)
         print("[-] %s" % message)
     if errors:
         return 1
+    cli_log.LOG.info("卸载软件完成", CATEGORY, "Data 目录已保留")
     print("卸载完成；Data 目录已保留")
     return 0
 
@@ -547,6 +601,11 @@ def run_command(arguments):
     for key, value in updates:
         result = save_advanced_option(key, value)
         if not result["ok"]:
+            cli_log.LOG.error(
+                "修改设置失败",
+                CATEGORY,
+                "键：%s；值：%s；原因：%s" % (key, value, result["message"]),
+            )
             print("[-] %s：%s" % (key, result["message"]))
             return 1
         cli_log.LOG.info("修改设置", CATEGORY, "%s = %s" % (key, value))

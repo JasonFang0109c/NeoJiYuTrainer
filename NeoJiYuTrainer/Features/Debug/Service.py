@@ -82,6 +82,9 @@ def _guard_sessions(context):
     try:
         session = classroom.attach_guard(data_dir=context.data_dir)
     except (OSError, RuntimeError, ValueError) as error:
+        runtime.debug(
+            "调试", "连接防护会话失败", "%s：%s" % (type(error).__name__, error)
+        )
         return [], False, str(error)
     return [session], True, ""
 
@@ -141,8 +144,12 @@ def _stop_delete_service(service_name: str) -> str:
     combined = " ".join(output for _action, _code, output in results)
     absent = "1060" in combined or "指定的服务未安装" in combined
     if absent:
-        with suppress(OSError):
+        try:
             driver_loader.force_delete_service_key(service_name)
+        except OSError as error:
+            runtime.debug(
+                "调试", "清理服务注册表失败", "%s：%s" % (service_name, error)
+            )
         return "没有找到 %s 服务" % service_name
     failed = [
         "%s（退出码 %d）" % (action, code)
@@ -156,8 +163,10 @@ def _stop_delete_service(service_name: str) -> str:
             "停止/删除 %s 失败：%s；详情：%s"
             % (service_name, "、".join(failed), combined.strip())
         )
-    with suppress(OSError):
+    try:
         driver_loader.force_delete_service_key(service_name)
+    except OSError as error:
+        runtime.debug("调试", "清理服务注册表失败", "%s：%s" % (service_name, error))
     return "已停止并删除 %s 服务" % service_name
 
 
@@ -503,22 +512,29 @@ def run_command(text, context=None):
     context = context or DebugContext()
     line = str(text or "").strip()
     if not line:
+        runtime.warning("调试", "调试命令为空", "未执行任何操作")
         return _result(False, "请输入调试命令；输入 help 查看全部命令")
     parts = line.split()
     name = parts[0].casefold()
     handler = _HANDLERS.get(name)
     if handler is None:
+        runtime.warning("调试", "未知调试命令", "命令：%s" % parts[0])
         return _result(False, "未知命令：%s；输入 help 查看全部命令" % parts[0])
     try:
         result = handler(parts[1:], context)
     except Exception as error:  # 调试命令不应因单条失败拖垮界面
-        runtime.error("调试", "调试命令执行失败", "%s：%s" % (name, error))
+        runtime.exception("调试", "调试命令执行失败", error, "命令：%s" % name)
         return _result(False, str(error))
-    runtime.info(
-        "调试",
-        "执行调试命令",
-        "%s；成功：%s" % (name, result.get("ok")),
-    )
+    if result.get("ok"):
+        runtime.info(
+            "调试", "执行调试命令", "%s；%s" % (name, result.get("message") or "")
+        )
+    else:
+        runtime.warning(
+            "调试",
+            "调试命令执行失败",
+            "%s；%s" % (name, result.get("message") or ""),
+        )
     if name in ("killst", "rerunst") and context.refresh_student is not None:
         with suppress(Exception):
             context.refresh_student()

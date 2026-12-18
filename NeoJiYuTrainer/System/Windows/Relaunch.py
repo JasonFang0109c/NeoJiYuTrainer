@@ -6,12 +6,13 @@
 通过 ``ShellExecute`` 启动，不经过这里；对应常量仅保留与启动参数表一致的名称。
 """
 
-import contextlib
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 
 # 新进程的启动方式，取值与 ``NeoJiYuTrainer/Start/Service.py`` 的键一致。
 NOTICE_CRASH = "-r1"
@@ -38,8 +39,10 @@ def _crash_guard_recent():
 
 def _mark_crash_relaunch():
     """记录本次崩溃重启的时间；写不进去也继续启动。"""
-    with contextlib.suppress(OSError):
+    try:
         _crash_guard_path().write_text(str(time.time()), encoding="ascii")
+    except OSError as error:
+        runtime.debug("应用", "写入崩溃重启节流文件失败", str(error))
 
 
 def command_line(notice=None):
@@ -74,6 +77,11 @@ def schedule_relaunch(notice=None, directory=None):
     # 崩溃重启在 10 秒内只允许一次：启动阶段再次崩溃时，旧逻辑会不断
     # 拉起新实例，表现为任务栏里堆满窗口与重复通知。
     if notice == NOTICE_CRASH and _crash_guard_recent():
+        runtime.warning(
+            "应用",
+            "崩溃重启被节流",
+            "%.0f 秒内已重新拉起过一次，本次不再启动新进程" % CRASH_GUARD_SECONDS,
+        )
         return False
     arguments = command_line(notice)
     working = directory
@@ -88,8 +96,12 @@ def schedule_relaunch(notice=None, directory=None):
             close_fds=True,
             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         )
-    except OSError:
+    except OSError as error:
+        runtime.exception(
+            "应用", "重新拉起主程序失败", error, "命令：%s" % " ".join(arguments)
+        )
         return False
     if notice == NOTICE_CRASH:
         _mark_crash_relaunch()
+    runtime.info("应用", "已重新拉起主程序", "参数：%s" % " ".join(arguments[1:]))
     return True

@@ -29,7 +29,7 @@ static BOOLEAN JiyuGuardIsCriticalProcess(_In_ PEPROCESS Process)
                                    KernelMode, &handle);
     if (!NT_SUCCESS(status))
     {
-        DbgPrint("JiyuGuard: critical query open failed 0x%08X\n", status);
+        JIYU_LOG_WARN("critical query open failed 0x%08X\n", status);
         return status == STATUS_ACCESS_DENIED;
     }
     status = ZwQueryInformationProcess(handle, ProcessBreakOnTermination, &critical,
@@ -37,7 +37,7 @@ static BOOLEAN JiyuGuardIsCriticalProcess(_In_ PEPROCESS Process)
     ZwClose(handle);
     if (!NT_SUCCESS(status))
     {
-        DbgPrint("JiyuGuard: critical query failed 0x%08X\n", status);
+        JIYU_LOG_WARN("critical query failed 0x%08X\n", status);
         return status == STATUS_ACCESS_DENIED;
     }
     return critical != 0;
@@ -76,36 +76,43 @@ static NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode,
 
     if (ProcessId == 0)
     {
+        JIYU_LOG_WARN("kill rejected: pid=0\n");
         return STATUS_INVALID_PARAMETER;
     }
     // System 进程（PID 4）只允许内核自己操作，用户请求一律拒绝；
     // 线程辅助函数里还有一道防御性检查。
     if (ProcessId == JIYU_GUARD_SYSTEM_PROCESS_ID)
     {
+        JIYU_LOG_WARN("kill rejected: system pid=%u\n", ProcessId);
         return STATUS_ACCESS_DENIED;
     }
 
     status = PsLookupProcessByProcessId(ULongToHandle(ProcessId), &process);
     if (!NT_SUCCESS(status))
     {
+        JIYU_LOG_WARN("kill lookup failed: pid=%u status=0x%08X\n", ProcessId, status);
         return status;
     }
 
     if (CreateTime != 0 &&
         (ULONGLONG)PsGetProcessCreateTimeQuadPart(process) != CreateTime)
     {
+        JIYU_LOG_WARN("kill create time mismatch: pid=%u expected=%llu actual=%llu\n",
+                      ProcessId, CreateTime,
+                      (unsigned long long)PsGetProcessCreateTimeQuadPart(process));
         ObDereferenceObject(process);
         return STATUS_INVALID_PARAMETER;
     }
     if (JiyuGuardIsProtected(process) &&
         HandleToULong(PsGetCurrentProcessId()) != ProcessId)
     {
+        JIYU_LOG_WARN("kill rejected: protected pid=%u\n", ProcessId);
         ObDereferenceObject(process);
         return STATUS_ACCESS_DENIED;
     }
     if (JiyuGuardIsCriticalProcess(process))
     {
-        DbgPrint("JiyuGuard: refusing to kill critical process %u\n", ProcessId);
+        JIYU_LOG_WARN("refusing to kill critical process %u\n", ProcessId);
         ObDereferenceObject(process);
         return STATUS_ACCESS_DENIED;
     }
@@ -113,7 +120,17 @@ static NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode,
     status = JiyuGuardKillProcessByHandle(process, ExitCode);
     if (status == STATUS_ACCESS_DENIED)
     {
+        JIYU_LOG_WARN("handle kill denied, fallback threads: pid=%u\n", ProcessId);
         status = JiyuGuardTerminateProcessThreads(process, ExitCode);
+    }
+    if (!NT_SUCCESS(status))
+    {
+        JIYU_LOG_WARN("kill failed: pid=%u status=0x%08X\n", ProcessId, status);
+    }
+    else
+    {
+        JIYU_LOG_INFO("kill requested: pid=%u handle_status=0x%08X\n", ProcessId,
+                      status);
     }
     ObDereferenceObject(process);
     return status;
@@ -164,6 +181,8 @@ static NTSTATUS JiyuGuardDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ PI
     // 这里仍显式判空，防止异常 IRP 让下面的解引用落到空指针。
     if ((input_length != 0 || output_length != 0) && buffer == NULL)
     {
+        JIYU_LOG_WARN("ioctl buffer null: code=0x%08X in=%lu out=%lu\n", code,
+                      input_length, output_length);
         status = STATUS_INVALID_PARAMETER;
         goto complete;
     }
@@ -214,6 +233,8 @@ static NTSTATUS JiyuGuardDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ PI
         break;
 
     default:
+        JIYU_LOG_WARN("unknown ioctl: code=0x%08X in=%lu out=%lu\n", code, input_length,
+                      output_length);
         status = STATUS_INVALID_DEVICE_REQUEST;
         break;
     }
@@ -289,7 +310,7 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
                                   &device_object);
     if (!NT_SUCCESS(status))
     {
-        DbgPrint("JiyuGuard: IoCreateDeviceSecure failed 0x%08X\n", status);
+        JIYU_LOG_ERROR("IoCreateDeviceSecure failed 0x%08X\n", status);
         JiyuGuardProtectUninit();
         return status;
     }
@@ -298,7 +319,7 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
     status = IoCreateSymbolicLink(&symlink, &device_name);
     if (!NT_SUCCESS(status))
     {
-        DbgPrint("JiyuGuard: IoCreateSymbolicLink failed 0x%08X\n", status);
+        JIYU_LOG_ERROR("IoCreateSymbolicLink failed 0x%08X\n", status);
         IoDeleteDevice(device_object);
         JiyuGuardProtectUninit();
         return status;
@@ -312,6 +333,7 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
     // 进程退出回调需要 /integritycheck 与有效签名，拿不到只记录；保护表
     // 按创建时间匹配，残留项不会再命中复用后的 PID。
     JiyuGuardMonitorInit();
+    JIYU_LOG_INFO("driver loaded: callback=%u\n", JiyuGuardCallbackActive() ? 1u : 0u);
 
     return STATUS_SUCCESS;
 }

@@ -88,13 +88,14 @@
 
 | 文件（位于 `Data/Log/`） | 来源 | 默认等级 |
 | --- | --- | --- |
-| `Runtime.log` | GUI 与核心模块 | 正常版默认 `WARNING`（设置可调 `INFO`/`WARNING`/`ERROR`），调试版 `DEBUG` |
+| `Runtime.log` | GUI 与核心模块 | 正常版默认 `WARNING`（设置可调 `INFO`/`WARNING`/`ERROR`），调试版 `DEBUG`；失败日志附带异常堆栈 |
 | `Cli.log` | 命令行模式 | 正常版 `WARNING`/`ERROR`，调试版 `DEBUG`；无等级开关 |
-| `Host.log` | 原生宿主（注入、卸载、窗口修复等） | 全等级记录 |
-| `Guard-<pid>.log` | 注入到学生端的防护 DLL | 安装/卸载、远程命令裁决、失联与状态窗排查 |
-| `CrashInfo-*.txt`、`Fatal.log` | 未捕获异常与硬崩溃报告 | 仅记录，不自动删除 |
+| `Host.log` | 原生宿主（注入、卸载、窗口修复等） | `[D|I|W|E]` 全等级记录，按 5 MB 轮转五份 |
+| `Net.log` | 原生网络库（UDP/扫描/临时 HTTP/终端服务） | `[D|I|W|E]` 记录加载、绑定、发送与文件读取失败，5 MB 轮转五份 |
+| `Guard-<pid>.log` | 注入到学生端的防护 DLL | `[D|I|W|E]` 等级；安装/卸载、远程命令裁决、失联与状态窗排查，4 MB 轮转五份 |
+| `CrashInfo-*.txt`、`Fatal.log` | 未捕获异常（含线程/未回收对象）与硬崩溃报告 | 仅记录，不自动删除；硬崩溃只写 `Fatal.log` |
 
-- 单个日志超过 5 MB 时轮转为 `-old1`～`-old5`（数字越大越旧），超过 5 份删除最旧；`Runtime.log` 在界面中载入最近 2000 条，筛选条件为功能分类、等级与关键词，多个条件同时生效。
+- `Runtime.log`、`Cli.log`、`Host.log`、`Net.log` 超过 5 MB 时轮转为 `-old1`～`-old5`（数字越大越旧），超过 5 份删除最旧；`Guard-<pid>.log` 超过 4 MB 同样轮转五份。`Runtime.log` 在界面中载入最近 2000 条，筛选条件为功能分类、等级与关键词，多个条件同时生效。日志写入失败会在界面提示（运行日志异常），C++/Rust 原生日志写入失败写入调试输出 `OutputDebugStringW`。内核驱动日志用 `DbgPrintEx` 分级输出到内核调试器，默认只显示错误级，其余级别需配置 Debug Print Filter。
 - 日志页每行带复选框，表头第一格可全选当前筛选结果；修改筛选后隐藏记录的勾选会被清除。导出与删除只作用于勾选记录，删除需确认；日志页的取消按钮用于取消发送任务。
 - 等价命令行操作见 [CLI 参数参考](Cli.md#logs运行日志) 与 [CLI 模式使用说明](Cli.md#行为与限制)。查看日志文件无需装 Python；分享前注意去除敏感路径或主机信息。
 
@@ -105,7 +106,7 @@
 | 源码运行：项目根目录 `Data/` | 开发与源码运行的数据目录 |
 | EXE 运行：EXE 所在目录 `Data/` | 便携数据目录，与 EXE 一起移动即可保留设置与备注 |
 | `Data/NeoJiYuTrainer.ini` | 配置：`[JTSettings]` 使用上游键名，`[JTArgeement]` 保存使用须知确认，`[Gui]` 保存主题材质、强调色、关闭行为与窗口位置，`[DeviceAliases]` 保存设备备注 |
-| `Data/Log/` | 运行日志、`Host.log`、`Guard-<pid>.log`、崩溃报告与待提示标记 `Pending.txt` |
+| `Data/Log/` | `Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、`Guard-<pid>.log`、崩溃报告与待提示标记 `Pending.txt` |
 | `Data/Driver/JiYuGuardDriver.sys` | EXE 运行时安装驱动使用的固定副本（仅 EXE 模式） |
 
 - `NeoJiYuTrainer.ini` 按 UTF-16 带 BOM 写入，可用系统接口或文本编辑器查看；GUI 与 CLI 可同时运行，保存时在锁内合并各自改动的键，`NeoJiYuTrainer.ini.lock` 会自动重建，无需手工处理。旧版 `settings.json` 不再读取，可手动删除。

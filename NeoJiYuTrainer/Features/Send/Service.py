@@ -6,6 +6,7 @@ from NeoJiYuTrainer.Packets.BlueScreen import blue_screen_packets
 from NeoJiYuTrainer.Packets.Codec import pkg_sendlist, split_message
 from NeoJiYuTrainer.Packets.Constants import LOGOFF_COMMAND, basicCMD
 from NeoJiYuTrainer.Packets.Elevated import elevated_packets
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.System.Net.Targets import count_targets, get_ip
 from NeoJiYuTrainer.System.Net.Udp import send_tracked
 
@@ -79,6 +80,19 @@ def execute_send_report(options, report=None):
     emit = report or (lambda message: None)
     packets = prepare_packets(options, emit)
     target_hosts = get_ip(options.target.strip())
+    runtime.debug(
+        "重放攻击",
+        "发送任务已准备",
+        "目标：%s；目标数：%d；报文数：%d；端口：%d；轮数：%d；间隔：%.3g 秒"
+        % (
+            options.target,
+            len(target_hosts),
+            len(packets),
+            options.port,
+            options.loops,
+            options.interval,
+        ),
+    )
     emit("目标数量：%d，报文数量：%d" % (len(target_hosts), len(packets)))
     outcome = send_tracked(
         packets,
@@ -90,6 +104,12 @@ def execute_send_report(options, report=None):
         options.cancel_event,
     )
     failed = outcome.failed
+    runtime.debug(
+        "重放攻击",
+        "发送结果汇总",
+        "已发送报文：%d；目标数：%d；失败目标：%d"
+        % (outcome.sent, len(outcome.deliveries), len(failed)),
+    )
     if failed:
         emit(
             "本机发送完成，共 %d 个报文；%d/%d 个目标失败：%s"

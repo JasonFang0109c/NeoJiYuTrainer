@@ -8,6 +8,7 @@
 
 import sys
 import threading
+import traceback
 from contextlib import suppress
 
 _sink = None
@@ -78,3 +79,28 @@ def warning(category, message, details=""):
 def error(category, message, details=""):
     """记录失败：任务异常结束。"""
     emit("ERROR", category, message, details, skip=2)
+
+
+def exception(category, message, error=None, details=""):
+    """记录失败并附带异常堆栈，便于仅凭日志定位异常类型与出错位置。
+
+    Args:
+        category: 功能分类。
+        message: 失败摘要。
+        error: 捕获到的异常对象；为空时取当前线程正在处理的异常。
+        details: 附加上下文，写在堆栈之前。
+    """
+    if error is None:
+        error = sys.exc_info()[1]
+    if error is not None:
+        trace = "".join(
+            traceback.format_exception(type(error), error, error.__traceback__)
+        ).rstrip()
+    else:
+        trace = traceback.format_exc().rstrip()
+        if trace == "NoneType: None":
+            trace = ""
+    text = str(details or "").rstrip()
+    if trace:
+        text = ("%s\n%s" % (text, trace)) if text else trace
+    emit("ERROR", category, message, text, skip=2)

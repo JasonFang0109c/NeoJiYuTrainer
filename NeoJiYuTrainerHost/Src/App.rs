@@ -16,7 +16,8 @@ use std::mem::size_of;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT,
+    WPARAM,
 };
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
@@ -60,6 +61,7 @@ impl AppState {
             )
         };
         let full_path = if length == 0 {
+            logger::error("读取宿主程序路径失败（GetModuleFileNameW 返回 0）");
             Vec::new()
         } else {
             crate::string_hlp::from_wide_buffer(&module[..length as usize])
@@ -99,19 +101,32 @@ impl AppState {
         }
         self.refresh_paths();
         let log_dir = join_path(&self.full_dir, "Log");
-        let mut log_dir_z = log_dir;
+        let mut log_dir_z = log_dir.clone();
         log_dir_z.push(0);
-        // SAFETY: 日志目录宽字符串有效；已存在时返回失败按上游忽略。
-        unsafe {
+        // SAFETY: 日志目录宽字符串有效。
+        let created = unsafe {
             windows_sys::Win32::Storage::FileSystem::CreateDirectoryW(
                 log_dir_z.as_ptr(),
                 std::ptr::null(),
-            );
+            )
+        };
+        if created == 0 {
+            // SAFETY: GetLastError 读取当前线程最后错误码。
+            let error = unsafe { GetLastError() };
+            if error != ERROR_ALREADY_EXISTS {
+                logger::warn(format!(
+                    "创建日志目录失败：目录={} error={error}",
+                    wide_to_string(&log_dir)
+                ));
+            }
         }
         self.settings = SettingHlp::new(&self.part_ini);
         let log_path = self.part_log.clone();
-        logger::set_output_file(&log_path);
-        logger::info(format!("原生日志已启用：{}", wide_to_string(&log_path)));
+        if logger::set_output_file(&log_path) {
+            logger::info(format!("原生日志已启用：{}", wide_to_string(&log_path)));
+        } else {
+            logger::error(format!("原生日志打开失败：{}", wide_to_string(&log_path)));
+        }
     }
 
     fn set_hooker_path(&mut self, path: Option<&[u16]>) {
@@ -601,8 +616,11 @@ unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
     window_class.hInstance = instance;
     window_class.lpszClassName = class_name.as_ptr();
     // SAFETY: 类结构、类名与标题均有效。
-    unsafe {
-        RegisterClassExW(&window_class);
+    let registered = unsafe { RegisterClassExW(&window_class) };
+    if registered == 0 {
+        // SAFETY: GetLastError 读取当前线程最后错误码。
+        let error = unsafe { GetLastError() };
+        logger::error(format!("注册宿主窗口类失败：error={error}"));
     }
     // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
     let window = unsafe {
@@ -621,6 +639,11 @@ unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
             std::ptr::null_mut(),
         )
     };
+    if window.is_null() {
+        // SAFETY: GetLastError 读取当前线程最后错误码。
+        let error = unsafe { GetLastError() };
+        logger::error(format!("创建宿主窗口失败：error={error}"));
+    }
     HOST_WINDOW.store(window, Ordering::SeqCst);
     let worker = Box::new(TrainerWorker::new(Box::new(HostCallbacks)));
     let worker = Box::into_raw(worker);
@@ -635,9 +658,19 @@ unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
     }
     // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
     let mut message: MSG = unsafe { std::mem::zeroed() };
-    // SAFETY: 标准线程消息循环。
-    unsafe {
-        while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+    loop {
+        // SAFETY: 标准线程消息循环。
+        let result = unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) };
+        if result <= 0 {
+            if result < 0 {
+                // SAFETY: GetLastError 读取当前线程最后错误码。
+                let error = unsafe { GetLastError() };
+                logger::error(format!("宿主消息循环 GetMessageW 失败：error={error}"));
+            }
+            break;
+        }
+        // SAFETY: message 由 GetMessageW 填充。
+        unsafe {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
@@ -678,6 +711,11 @@ pub fn start_host_worker() {
     }
     // SAFETY: 创建手动复位事件，名称与继承参数为空。
     let ready = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    if ready.is_null() {
+        // SAFETY: GetLastError 读取当前线程最后错误码。
+        let error = unsafe { GetLastError() };
+        logger::error(format!("创建宿主就绪事件失败：error={error}"));
+    }
     HOST_READY_EVENT.store(ready as usize, Ordering::SeqCst);
     // SAFETY: 线程入口与参数有效；句柄在创建后由全局槽保存。
     let thread = unsafe {
@@ -690,11 +728,16 @@ pub fn start_host_worker() {
             std::ptr::null_mut(),
         )
     };
-    if !thread.is_null() {
+    if thread.is_null() {
+        // SAFETY: GetLastError 读取当前线程最后错误码。
+        let error = unsafe { GetLastError() };
+        logger::error(format!("创建宿主线程失败：error={error}"));
+    } else {
         if !ready.is_null() {
             // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
-            unsafe {
-                WaitForSingleObject(ready, 5000);
+            let waited = unsafe { WaitForSingleObject(ready, 5000) };
+            if waited != windows_sys::Win32::Foundation::WAIT_OBJECT_0 {
+                logger::warn("等待宿主窗口就绪超时（5000 毫秒）");
             }
         }
         HOST_THREAD.store(thread as usize, Ordering::SeqCst);
@@ -867,6 +910,11 @@ unsafe extern "system" fn hotkey_thread(_param: *mut c_void) -> u32 {
             std::ptr::null_mut(),
         )
     };
+    if window.is_null() {
+        // SAFETY: GetLastError 读取当前线程最后错误码。
+        let error = unsafe { GetLastError() };
+        logger::error(format!("创建热键窗口失败：error={error}"));
+    }
     HOTKEY_WINDOW.store(window, Ordering::SeqCst);
     let ready = HOTKEY_READY_EVENT.load(Ordering::SeqCst) as HANDLE;
     if !ready.is_null() {
@@ -880,9 +928,19 @@ unsafe extern "system" fn hotkey_thread(_param: *mut c_void) -> u32 {
     }
     // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
     let mut message: MSG = unsafe { std::mem::zeroed() };
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
-    unsafe {
-        while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+    loop {
+        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        let result = unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) };
+        if result <= 0 {
+            if result < 0 {
+                // SAFETY: GetLastError 读取当前线程最后错误码。
+                let error = unsafe { GetLastError() };
+                logger::error(format!("热键消息循环 GetMessageW 失败：error={error}"));
+            }
+            break;
+        }
+        // SAFETY: message 已由 GetMessageW 填充。
+        unsafe {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
@@ -899,6 +957,9 @@ fn ensure_hotkey_window() -> bool {
         // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
         let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
         if event.is_null() {
+            // SAFETY: GetLastError 读取当前线程最后错误码。
+            let error = unsafe { GetLastError() };
+            logger::error(format!("创建热键就绪事件失败：error={error}"));
             return false;
         }
         HOTKEY_READY_EVENT.store(event as usize, Ordering::SeqCst);

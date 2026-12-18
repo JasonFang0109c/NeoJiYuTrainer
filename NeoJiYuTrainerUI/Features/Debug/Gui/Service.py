@@ -1,5 +1,7 @@
 """调试页的界面协调：构造上下文、执行命令并回写输出。"""
 
+import traceback
+
 from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 
@@ -36,7 +38,11 @@ class DebugGuiService(QObject):
         try:
             callback()
         except Exception as error:
-            self.window.logs.warning(CATEGORY, "调试命令界面回调失败", str(error))
+            self.window.logs.warning(
+                CATEGORY,
+                "调试命令界面回调失败",
+                "%s\n%s" % (error, traceback.format_exc().rstrip()),
+            )
 
     def _ui(self, callback):
         """把回调排到界面线程，供后台线程里的命令调用。"""
@@ -62,13 +68,16 @@ class DebugGuiService(QObject):
                 "即将执行调试命令：%s\n该命令可能存在危险，确定继续吗？" % title,
                 "执行",
             ):
+                window.logs.info(CATEGORY, "用户取消了危险调试命令", title)
                 return
         if self._worker is not None:
+            window.logs.warning(CATEGORY, "调试命令被忽略", "上一条命令仍在执行")
             page.append_output("warning", "上一条调试命令还在执行，请稍候")
             return
         if window._classroom_service.busy():
             # 课堂页的注入/停止/策略更新可能正在改同一批会话与共享内存；
             # 调试命令（ss/uj/ukt 等）不能并发插进来。
+            window.logs.warning(CATEGORY, "调试命令被忽略", "课堂助手正在执行操作")
             page.append_output("warning", "课堂助手正在执行操作，请等它完成后再试")
             return
         context = debug.DebugContext(
@@ -112,7 +121,11 @@ class DebugGuiService(QObject):
         if result.get("ok"):
             self.window.logs.info(CATEGORY, "调试命令执行完成", line)
         else:
-            self.window.logs.warning(CATEGORY, "调试命令执行失败", line)
+            self.window.logs.warning(
+                CATEGORY,
+                "调试命令执行失败",
+                "%s；%s" % (line, result.get("message") or "未知失败原因"),
+            )
         if result.get("action") == "exit":
             self.window.quit_application()
 

@@ -4,6 +4,8 @@ use std::ffi::{c_char, c_int, c_void};
 use std::mem::{self, MaybeUninit};
 use std::ptr;
 use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+
+use crate::logger;
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetIpNetTable, IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, MIB_IPNETTABLE,
     SendARP,
@@ -85,7 +87,12 @@ impl WsaSession {
         let mut data: WSADATA = unsafe { MaybeUninit::zeroed().assume_init() };
         // SAFETY: WSAStartup 参数版本与输出缓冲区均有效。
         let result = unsafe { WSAStartup(0x0202, &mut data) };
-        if result == 0 { Some(Self) } else { None }
+        if result == 0 {
+            Some(Self)
+        } else {
+            logger::error(format!("WSAStartup 失败：error={result}"));
+            None
+        }
     }
 }
 
@@ -143,6 +150,11 @@ pub fn send_all_bytes(socket: Socket, data: &[u8]) -> bool {
         // SAFETY: data 在本调用期间有效，偏移不超过长度。
         let result = unsafe { send(socket, data.as_ptr().add(sent), remaining, 0) };
         if result <= 0 {
+            logger::debug(format!(
+                "TCP 发送失败：sent={sent} total={} error={}",
+                data.len(),
+                last_wsa_error()
+            ));
             return false;
         }
         sent += result as usize;
@@ -190,14 +202,20 @@ pub unsafe fn parse_ipv4_w(host: *const u16) -> u32 {
 
 unsafe fn set_socket_option_i32(socket: Socket, name: c_int, value: i32) {
     // SAFETY: value 在调用期间有效，长度与 setsockopt 要求一致。
-    unsafe {
+    let result = unsafe {
         setsockopt(
             socket,
             SOL_SOCKET,
             name,
             &value as *const i32 as *const u8,
             mem::size_of::<i32>() as c_int,
-        );
+        )
+    };
+    if result == SOCKET_ERROR {
+        logger::debug(format!(
+            "setsockopt 失败：option={name} value={value} error={}",
+            last_wsa_error()
+        ));
     }
 }
 
@@ -248,6 +266,7 @@ pub unsafe fn create_tcp_listener(
     // SAFETY: 调用方已创建 WsaSession。
     let listener = unsafe { socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) };
     if listener == INVALID_SOCKET {
+        logger::error(format!("创建 TCP 套接字失败：error={}", last_wsa_error()));
         return None;
     }
     // SAFETY: listener 是刚创建的有效套接字。
@@ -263,6 +282,7 @@ pub unsafe fn create_tcp_listener(
     if !bind_host.is_null() {
         // SAFETY: bind_host 是调用方传入的 NUL 结尾字符串。
         let Some(parsed) = (unsafe { parse_ipv4_a(bind_host) }) else {
+            logger::error("TCP 监听地址无效");
             close_socket(listener);
             return None;
         };
@@ -278,11 +298,19 @@ pub unsafe fn create_tcp_listener(
         )
     };
     if bind_result == SOCKET_ERROR {
+        logger::error(format!(
+            "TCP 绑定失败：port={port} error={}",
+            last_wsa_error()
+        ));
         close_socket(listener);
         return None;
     }
     // SAFETY: 同上。
     if unsafe { listen(listener, 8) } == SOCKET_ERROR {
+        logger::error(format!(
+            "TCP 监听失败：port={port} error={}",
+            last_wsa_error()
+        ));
         close_socket(listener);
         return None;
     }
@@ -297,6 +325,7 @@ pub unsafe fn create_tcp_listener(
         )
     } == SOCKET_ERROR
     {
+        logger::error(format!("读取监听端口失败：error={}", last_wsa_error()));
         close_socket(listener);
         return None;
     }
@@ -408,6 +437,7 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
     let parsed =
         unsafe { InetPtonW(AF_INET, ip, &mut address as *mut u32 as *mut c_void) };
     if parsed != 1 {
+        logger::debug("SendARP 目标 IP 解析失败");
         return false;
     }
     let mut mac_words = [0u32; 2];
@@ -422,6 +452,7 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
         )
     };
     if result != 0 || length == 0 || length > 6 {
+        logger::debug(format!("SendARP 失败：result={result} length={length}"));
         return false;
     }
     // SAFETY: mac_words 是 8 字节数组，length 已确认在 1..=6 范围内。
@@ -430,6 +461,9 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
     };
     let all_zero = bytes.iter().all(|&byte| byte == 0);
     mac[..bytes.len()].copy_from_slice(bytes);
+    if all_zero {
+        logger::debug("SendARP 返回全零 MAC");
+    }
     !all_zero
 }
 
@@ -440,6 +474,7 @@ pub fn read_arp_cache() -> std::collections::HashSet<u32> {
     // SAFETY: 查询所需缓冲区大小。
     let first = unsafe { GetIpNetTable(ptr::null_mut(), &mut size, 0) };
     if first != ERROR_INSUFFICIENT_BUFFER || size == 0 {
+        logger::debug(format!("读取 ARP 缓存大小失败：code={first} size={size}"));
         return addresses;
     }
     let mut buffer = vec![0u8; size as usize];
@@ -448,6 +483,7 @@ pub fn read_arp_cache() -> std::collections::HashSet<u32> {
         GetIpNetTable(buffer.as_mut_ptr() as *mut MIB_IPNETTABLE, &mut size, 1)
     };
     if result != 0 {
+        logger::debug(format!("读取 ARP 缓存失败：code={result}"));
         return addresses;
     }
     let raw = buffer.as_slice();

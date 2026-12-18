@@ -28,10 +28,9 @@ def start_logging():
     log = cli_log.LOG
     # 核心模块（发送、扫描、文件、终端）通过这个出口写同一条命令行日志。
     runtime.set_sink(log.log)
+    log.debug("命令行日志已启用", "命令行", "文件：%s" % log.path)
     if log.storage_error:
         print("[-] %s" % log.storage_error)
-        return log
-    log.debug("命令行日志已启用", "命令行", "文件：%s" % log.path)
     return log
 
 
@@ -65,7 +64,10 @@ def _resolve_target_alias(arguments):
         return
     try:
         resolved = DeviceAliasService().resolve(target)
-    except OSError, ValueError, RuntimeError:
+    except (OSError, ValueError, RuntimeError) as error:
+        runtime.warning(
+            "命令行", "解析设备备注失败", "输入：%s；原因：%s" % (target, error)
+        )
         return
     if resolved != target:
         cli_log.LOG.debug(
@@ -78,10 +80,9 @@ def run_from_cmd(arguments):
     """校验参数并分发 CLI 请求。"""
     log_arguments(arguments)
     _resolve_target_alias(arguments)
-    log = cli_log.LOG
+    group = getattr(arguments, "group", "")
+    command = getattr(arguments, "command", "")
     try:
-        group = getattr(arguments, "group", "")
-        command = getattr(arguments, "command", "")
         if group == "classroom":
             if command in ("student", "endstudent"):
                 return student_cli.run_student_command(arguments)
@@ -101,9 +102,14 @@ def run_from_cmd(arguments):
         if command == "file":
             return files_cli.run_file_transfer(arguments)
         return send_cli.run_send(arguments)
-    except Exception as e:
-        print("[-] %s" % e)
-        log.error("命令执行失败", "命令行", "异常：%s" % e)
+    except Exception as error:
+        print("[-] %s" % error)
+        runtime.exception(
+            "命令行",
+            "命令执行失败",
+            error,
+            "分组：%s；子命令：%s" % (group, command),
+        )
         return 1
 
 
@@ -148,7 +154,7 @@ def main(argv=None):
         cli_log.LOG.info("命令行结束", "命令行", "退出码：%s" % code)
         return code
     finally:
-        runtime.set_sink(None)
+        runtime.clear_sink(cli_log.LOG.log)
         if cli_log.LOG.storage_error:
             print("[-] %s" % cli_log.LOG.storage_error, file=sys.stderr)
         cli_log.configure(None)

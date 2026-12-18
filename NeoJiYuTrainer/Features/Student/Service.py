@@ -58,6 +58,7 @@ from NeoJiYuTrainer.Features.Student.Data import (
     STUDENT_UNINSTALL_KEY,
     normalize_executable_path,
 )
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.System.Windows.Command import run_windows_command
 from NeoJiYuTrainer.System.Windows.DriverLoader import kernel_kill
 from NeoJiYuTrainer.System.Windows.Ports import listening_ports
@@ -93,14 +94,21 @@ def _rows():
     """
     try:
         return list_processes(include_path=False)
-    except OSError, RuntimeError:
-        pass
+    except (OSError, RuntimeError) as error:
+        runtime.warning("课堂助手", "直接枚举进程失败，回退 tasklist", str(error))
     try:
         process = run_windows_command(["tasklist", "/FO", "CSV", "/NH"])
     except (OSError, subprocess.SubprocessError) as error:
+        runtime.exception("课堂助手", "进程列表查询失败", error)
         raise RuntimeError("进程列表查询失败：%s" % error) from error
     if process.returncode:
-        raise RuntimeError(process.stderr.strip() or "进程列表查询失败")
+        message = process.stderr.strip() or "进程列表查询失败"
+        runtime.warning(
+            "课堂助手",
+            "tasklist 查询失败",
+            "退出码：%d；%s" % (process.returncode, message),
+        )
+        raise RuntimeError(message)
     return [
         {"pid": int(pid), "name": name, "path": ""}
         for name, pid in process_rows(process.stdout)
@@ -191,11 +199,13 @@ def operable_student_processes(processes=None):
 
 def _saved_executable(data_dir=None):
     """读取设置里记住的学生端路径，读取失败时返回空字符串。"""
-    with suppress(OSError, ValueError):
+    try:
         return normalize_executable_path(
             portable_settings(data_dir).value(STUDENT_EXE_SETTINGS_KEY, "")
         )
-    return ""
+    except (OSError, ValueError) as error:
+        runtime.debug("课堂助手", "读取记住的学生端路径失败", str(error))
+        return ""
 
 
 def save_executable(path):
@@ -203,7 +213,15 @@ def save_executable(path):
     settings = portable_settings()
     settings.set_value(STUDENT_EXE_SETTINGS_KEY, str(path or ""))
     settings.sync()
-    return settings.status() == 0
+    if settings.status() != 0:
+        runtime.warning(
+            "课堂助手",
+            "保存学生端路径失败",
+            "路径：%s；原因：%s" % (path, settings.message),
+        )
+        return False
+    runtime.debug("课堂助手", "已保存学生端路径", str(path))
+    return True
 
 
 def student_status(exe_path=None, data_dir=None):
@@ -264,11 +282,13 @@ def kill_mode():
     Returns:
         str: ``TerminateProcess``、``NtTerminateProcess`` 或 ``KernelMode``。
     """
-    with suppress(OSError, ValueError):
+    try:
         return normalize_kill_mode(
             portable_settings().value(KILL_MODE_SETTINGS_KEY, DEFAULT_KILL_MODE)
         )
-    return DEFAULT_KILL_MODE
+    except (OSError, ValueError) as error:
+        runtime.debug("课堂助手", "读取结束进程模式失败，使用默认值", str(error))
+        return DEFAULT_KILL_MODE
 
 
 def _kernel_outcome(pid, creation, report, fallback=None):
@@ -289,6 +309,11 @@ def _kernel_outcome(pid, creation, report, fallback=None):
         report("PID %d 改由内核驱动强制结束…" % pid)
     requested = kernel_kill(pid, creation=creation)
     gone = not is_process_alive(pid, creation)
+    runtime.debug(
+        "课堂助手",
+        "内核驱动强杀结果",
+        "PID：%d；请求成功：%s；进程已退出：%s" % (pid, requested, gone),
+    )
     if not requested and fallback is not None:
         # 驱动没装或没启动：保持原来用户态的失败结果。
         return fallback
@@ -338,10 +363,16 @@ def _native_kill_entry(entry):
         return False
     try:
         if not Native.kill():
+            runtime.debug("课堂助手", "宿主结束请求返回失败", "PID：%d" % pid)
             return False
-    except OSError:
+    except OSError as error:
+        runtime.debug(
+            "课堂助手", "宿主结束请求异常", "PID：%d；原因：%s" % (pid, error)
+        )
         return False
-    return _wait_gone(pid, 2.0, entry.get("creation"))
+    gone = _wait_gone(pid, 2.0, entry.get("creation"))
+    runtime.debug("课堂助手", "宿主结束请求结果", "PID：%d；已退出：%s" % (pid, gone))
+    return gone
 
 
 def _terminate(entry, report=None, allow_blast=True, allow_driver=True):
@@ -470,9 +501,21 @@ def kill_before_exit() -> bool:
         outcomes = stop_student_processes(
             [item["pid"] for item in targets], guardian=False
         )
-    except OSError, RuntimeError, ValueError:
+    except (OSError, RuntimeError, ValueError) as error:
+        runtime.exception("课堂助手", "退出前结束学生端失败", error)
         return False
-    return all(item.get("success") for item in outcomes)
+    failed = [item for item in outcomes if not item.get("success")]
+    if failed:
+        runtime.warning(
+            "课堂助手",
+            "退出前仍有学生端未结束",
+            "失败：%s"
+            % "；".join(
+                "PID %s：%s" % (item.get("pid"), item.get("output") or "结束失败")
+                for item in failed
+            ),
+        )
+    return not failed
 
 
 def stop_student_processes(
@@ -540,6 +583,17 @@ def stop_student_processes(
                 )
     if not targets and not missing_results:
         raise RuntimeError("本机没有正在运行的学生端进程")
+    runtime.debug(
+        "课堂助手",
+        "开始结束学生端进程",
+        "目标数：%d；PID：%s；爆破：%s；驱动强杀：%s"
+        % (
+            len(targets),
+            ",".join(str(item["pid"]) for item in targets) or "无",
+            allow_blast,
+            allow_driver,
+        ),
+    )
     if targets and report:
         report("正在结束 %d 个学生端进程…" % len(targets))
     # 结束前把真身进程的完整路径写进设置：进程消失后卸载信息/固定目录
@@ -557,6 +611,16 @@ def stop_student_processes(
     # 普通权限下结束失败就明确提示需要管理员权限或启用驱动，由用户自行
     # 提升程序权限。
     pending = [item for item in results if not item.get("success")]
+    if pending:
+        runtime.warning(
+            "课堂助手",
+            "结束学生端失败",
+            "失败进程：%s"
+            % "；".join(
+                "PID %s：%s" % (item.get("pid"), item.get("output") or "结束失败")
+                for item in pending
+            ),
+        )
     if pending and sys.platform == "win32":
         for item in pending:
             item["output"] = "%s；需要管理员权限才能结束受保护的学生端" % (
@@ -573,13 +637,31 @@ def stop_student_processes(
             item["success"] = True
             item.setdefault("output", "已结束")
     remaining = target_pids & alive
-    if remaining and report:
-        report("仍有 %d 个学生端进程未被结束" % len(remaining))
+    if remaining:
+        runtime.warning(
+            "课堂助手",
+            "仍有学生端进程未被结束",
+            "PID：%s" % ",".join(str(pid) for pid in sorted(remaining)),
+        )
+        if report:
+            report("仍有 %d 个学生端进程未被结束" % len(remaining))
     if guardian and not remaining:
-        with suppress(OSError, RuntimeError):
+        try:
             time.sleep(RESPAWN_WINDOW)
             # 以操作前的完整快照为基线，本就在运行的非目标进程不算重拉。
-            results.extend(_respawned({item["pid"] for item in everything}))
+            extra = _respawned({item["pid"] for item in everything})
+            if extra:
+                runtime.warning(
+                    "课堂助手",
+                    "学生端被守护服务重新拉起",
+                    "；".join(
+                        "PID %s：%s" % (item.get("pid"), item.get("output") or "")
+                        for item in extra
+                    ),
+                )
+            results.extend(extra)
+        except (OSError, RuntimeError) as error:
+            runtime.debug("课堂助手", "结束后复查学生端进程失败", str(error))
     return results
 
 
@@ -972,6 +1054,13 @@ def start_student_process(exe_path=None, report=None, remember=True):
             # 进程已经拉起但列表还没看到，按启动成功但未确认处理。
             item["output"] = "已请求启动，但没有检测到学生端进程"
     ok = any(item.get("success") for item in results)
+    if not ok:
+        runtime.warning(
+            "课堂助手",
+            "启动学生端失败",
+            "程序：%s；原因：%s"
+            % (resolved, "；".join(str(item.get("output") or "") for item in results)),
+        )
     if remember and ok:
         save_executable(resolved)
     if report:

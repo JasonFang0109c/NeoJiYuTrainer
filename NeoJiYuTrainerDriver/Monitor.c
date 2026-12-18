@@ -28,8 +28,7 @@ JiyuGuardMonitorInit(VOID)
     status = PsSetCreateProcessNotifyRoutineEx(JiyuGuardProcessNotify, FALSE);
     if (!NT_SUCCESS(status))
     {
-        DbgPrint("JiyuGuard: PsSetCreateProcessNotifyRoutineEx failed 0x%08X\n",
-                 status);
+        JIYU_LOG_WARN("PsSetCreateProcessNotifyRoutineEx failed 0x%08X\n", status);
         return status;
     }
 

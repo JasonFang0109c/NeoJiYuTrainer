@@ -113,8 +113,10 @@ def force_delete_service_key(service_name: str) -> None:
     except OSError as error:
         raise OSError(f"清理驱动服务注册表失败：{error}") from error
     # LEGACY 键可能本来就不存在，删除失败不影响服务卸载结果。
-    with contextlib.suppress(OSError):
+    try:
         _delete_registry_tree(legacy_service_key(service_name))
+    except OSError as error:
+        runtime.debug("驱动", "删除 LEGACY 服务键失败", str(error))
 
 
 @dataclass(frozen=True)
@@ -161,7 +163,8 @@ def driver_ready() -> bool:
         return False
     try:
         return DriverSession().service_state() == "running"
-    except OSError:
+    except OSError as error:
+        runtime.debug("驱动", "查询驱动服务状态失败", str(error))
         return False
 
 
@@ -189,13 +192,24 @@ def windows_driver_policy():
             check=False,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
-    except OSError, subprocess.SubprocessError:
+    except (OSError, subprocess.SubprocessError) as error:
+        runtime.debug("驱动", "查询 Windows Driver Policy 失败", str(error))
         return "unknown"
     if completed.returncode != 0:
+        runtime.debug(
+            "驱动",
+            "CiTool 查询策略返回非零",
+            "退出码：%d；输出：%s"
+            % (
+                completed.returncode,
+                (completed.stderr or completed.stdout or "").strip()[:200],
+            ),
+        )
         return "unknown"
     try:
         payload = json.loads((completed.stdout or "").lstrip("﻿"))
-    except ValueError:
+    except ValueError as error:
+        runtime.debug("驱动", "解析 Windows Driver Policy 输出失败", str(error))
         return "unknown"
     policies = payload.get("Policies") if isinstance(payload, dict) else None
     if not isinstance(policies, list):
@@ -267,7 +281,7 @@ class DriverSession:
             "驱动",
             "执行 sc.exe",
             "参数：%s；退出码：%d；输出：%s"
-            % (" ".join(args[:2]), code, output.strip()[:500]),
+            % (" ".join(args), code, output.strip()[:500]),
         )
         return code, output
 
@@ -275,6 +289,12 @@ class DriverSession:
         """返回 stopped/running/absent 之一。"""
         code, output = self._run_sc("query", SERVICE_NAME)
         if code != 0:
+            if str(ERROR_SERVICE_DOES_NOT_EXIST) not in output and "1060" not in output:
+                runtime.debug(
+                    "驱动",
+                    "查询驱动服务状态返回非零，按未安装处理",
+                    "退出码：%d；输出：%s" % (code, output.strip()[:200]),
+                )
             return "absent"
         if "RUNNING" in output.upper():
             return "running"
@@ -328,9 +348,19 @@ class DriverSession:
                 and target.stat().st_size == self.sys_path.stat().st_size
                 and target.read_bytes() == self.sys_path.read_bytes()
             )
-        except OSError:
+        except OSError as error:
+            runtime.debug(
+                "驱动",
+                "比较驱动安装副本失败，将重新复制",
+                "目标：%s；原因：%s" % (target, error),
+            )
             unchanged = False
         if not unchanged:
+            runtime.info(
+                "驱动",
+                "复制驱动到安装副本",
+                "来源：%s；目标：%s" % (self.sys_path, target),
+            )
             shutil.copyfile(self.sys_path, target)
         return target
 
@@ -361,7 +391,8 @@ class DriverSession:
                 winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
             ) as key:
                 value, _ = winreg.QueryValueEx(key, "ImagePath")
-        except OSError:
+        except OSError as error:
+            runtime.debug("驱动", "读取服务 ImagePath 失败", str(error))
             return None
         text = str(value).strip()
         if text.startswith('"') and text.endswith('"'):
@@ -581,10 +612,16 @@ def kernel_kill(pid: int, exit_code: int = 1, creation: int | None = None) -> bo
     try:
         session.open()
         session.kill(int(pid), int(exit_code), creation)
-    except OSError:
+    except OSError as error:
         # 目标可能在检查之后、IOCTL 之前退出：驱动找不到进程会返回错误，
         # 只要复核确认进程真的消失就按成功处理，避免误报“驱动不可用”。
-        return not is_process_alive(pid, creation)
+        gone = not is_process_alive(pid, creation)
+        runtime.debug(
+            "驱动",
+            "内核强杀请求失败",
+            "PID：%s；已退出：%s；原因：%s" % (pid, gone, error),
+        )
+        return gone
     finally:
         session.close()
     # 驱动返回成功只代表终止请求被接受；给进程一点退出时间，再以“真的
@@ -592,6 +629,8 @@ def kernel_kill(pid: int, exit_code: int = 1, creation: int | None = None) -> bo
     deadline = time.monotonic() + 1.0
     while is_process_alive(pid, creation):
         if time.monotonic() >= deadline:
+            runtime.warning("驱动", "内核强杀请求已发出但进程仍在运行", "PID：%s" % pid)
             return False
         time.sleep(0.05)
+    runtime.debug("驱动", "内核强杀确认进程已退出", "PID：%s" % pid)
     return True

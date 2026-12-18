@@ -26,6 +26,7 @@ from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.System.Windows import Guard as guard
 
 CATEGORY = "课堂助手"
+GUARD_CATEGORY = "课堂防护"
 
 
 def _print_json(data):
@@ -144,6 +145,14 @@ def _guard_command(arguments, data_dir):
                     session.detach()
     if arguments.unload_netfilter:
         result = classroom.uninstall_net_filter()
+        if result.get("ok"):
+            cli_log.LOG.info(
+                "解除极域网络控制", GUARD_CATEGORY, result.get("message") or ""
+            )
+        else:
+            cli_log.LOG.warning(
+                "解除极域网络控制失败", GUARD_CATEGORY, result.get("message") or ""
+            )
         if arguments.json:
             _print_json(result)
         else:
@@ -152,6 +161,13 @@ def _guard_command(arguments, data_dir):
     if arguments.startup_hook is not None:
         enabled = _on_off(arguments.startup_hook)
         result = classroom.set_startup_hook(enabled, data_dir)
+        level = "info" if result.get("ok") else "warning"
+        getattr(cli_log.LOG, level)(
+            "设置启动时自动加载防护",
+            GUARD_CATEGORY,
+            "%s；结果：%s"
+            % ("启用" if enabled else "关闭", result.get("message") or ""),
+        )
         if arguments.json:
             _print_json(result)
         else:
@@ -160,20 +176,28 @@ def _guard_command(arguments, data_dir):
     if arguments.stop:
         pid = classroom.student_pid()
         if not pid:
+            cli_log.LOG.warning(
+                "停止课堂防护失败", GUARD_CATEGORY, "没有找到学生端进程"
+            )
             print("[-] 没有找到学生端进程")
             return 1
         if not classroom.guard_status(pid).get("loaded"):
+            cli_log.LOG.warning(
+                "停止课堂防护失败", GUARD_CATEGORY, "学生端未加载防护；PID：%s" % pid
+            )
             print("[-] 没有找到已注入的课堂防护")
             return 1
         if not classroom.Native.available():
-            print(
-                "[-] %s"
-                % (classroom.Native.missing_message() or "原生课堂助手组件不可用")
-            )
+            message = classroom.Native.missing_message() or "原生课堂助手组件不可用"
+            cli_log.LOG.error("停止课堂防护失败", GUARD_CATEGORY, message)
+            print("[-] %s" % message)
             return 1
         hooker = _host_hooker()
         classroom.write_host_ini(data_dir)
         if not classroom.Native.init(data_dir, hooker):
+            cli_log.LOG.error(
+                "停止课堂防护失败", GUARD_CATEGORY, "无法初始化课堂助手宿主"
+            )
             print("[-] 无法初始化课堂助手宿主")
             return 1
         try:
@@ -182,8 +206,12 @@ def _guard_command(arguments, data_dir):
         finally:
             classroom.Native.close()
         if not unloaded:
+            cli_log.LOG.warning(
+                "停止课堂防护未确认", GUARD_CATEGORY, "宿主未能确认卸载；PID：%s" % pid
+            )
             print("[-] 宿主未能确认卸载课堂防护，详情见 Host.log")
             return 1
+        cli_log.LOG.info("已停止课堂防护", GUARD_CATEGORY, "PID：%s；会话：1" % pid)
         if arguments.json:
             _print_json({"stopped": True, "pid": pid, "sessions": 1})
         else:
@@ -191,6 +219,11 @@ def _guard_command(arguments, data_dir):
         return 0
     if arguments.status:
         status = classroom.guard_status()
+        cli_log.LOG.debug(
+            "查看课堂防护状态",
+            GUARD_CATEGORY,
+            "PID：%s；已加载：%s" % (status.get("pid"), status.get("loaded")),
+        )
         if arguments.json:
             _print_json(status)
         else:
@@ -214,6 +247,9 @@ def _guard_command(arguments, data_dir):
     if arguments.unlock_keyboard:
         sessions = classroom.attach_guard_sessions(data_dir)
         if not sessions:
+            cli_log.LOG.warning(
+                "解锁键盘失败", GUARD_CATEGORY, "没有找到已注入的课堂防护"
+            )
             print("[-] 没有找到已注入的课堂防护")
             return 1
         sent = 0
@@ -223,6 +259,16 @@ def _guard_command(arguments, data_dir):
         finally:
             for session in sessions:
                 session.detach()
+        if sent:
+            cli_log.LOG.info(
+                "已请求解锁键盘",
+                GUARD_CATEGORY,
+                "成功：%d；会话：%d" % (sent, len(sessions)),
+            )
+        else:
+            cli_log.LOG.warning(
+                "解锁键盘未响应", GUARD_CATEGORY, "会话：%d" % len(sessions)
+            )
         if arguments.json:
             _print_json({"unlock_requested": sent, "sessions": len(sessions)})
         else:
@@ -231,6 +277,9 @@ def _guard_command(arguments, data_dir):
     if arguments.boom or arguments.force_stop:
         sessions = classroom.attach_guard_sessions(data_dir)
         if not sessions:
+            cli_log.LOG.warning(
+                "爆破注入端失败", GUARD_CATEGORY, "没有找到已注入的课堂防护"
+            )
             print("[-] 没有找到已注入的课堂防护")
             return 1
         boomed = 0
@@ -243,6 +292,13 @@ def _guard_command(arguments, data_dir):
         finally:
             for session in sessions:
                 session.detach()
+        action = "爆破注入端" if arguments.boom else "强制停止注入端"
+        log = cli_log.LOG.info if boomed else cli_log.LOG.warning
+        log(
+            action + ("成功" if boomed else "未确认"),
+            GUARD_CATEGORY,
+            "成功：%d；会话：%d" % (boomed, len(sessions)),
+        )
         if arguments.json:
             _print_json(
                 {
@@ -271,8 +327,10 @@ def _guard_command(arguments, data_dir):
         try:
             classroom.Native.host_bye()
             classroom.Native.stop()
-        except Exception:
-            pass
+        except Exception as error:
+            cli_log.LOG.warning(
+                "解除宿主托管失败", GUARD_CATEGORY, "PID：%s；原因：%s" % (pid, error)
+            )
         if arguments.json:
             _print_json(
                 {
@@ -287,6 +345,19 @@ def _guard_command(arguments, data_dir):
                 }
             )
             return 0
+        cli_log.LOG.info(
+            "课堂防护已启用",
+            GUARD_CATEGORY,
+            "PID：%s；策略位：%s；注入路径：%s；会话：%d；失败位：0x%X；来源：%s"
+            % (
+                pid,
+                result.get("flags"),
+                inject_path or inject_mode,
+                len(sessions),
+                int(status.get("failed") or 0),
+                status.get("source_label") or "未知",
+            ),
+        )
         print(
             "课堂防护已启用：PID %s，策略位 %s，注入路径 %s，会话数 %s，"
             "钩子失败位 0x%X，策略来源 %s"
@@ -300,6 +371,7 @@ def _guard_command(arguments, data_dir):
             )
         )
         for item in result.get("skipped") or ():
+            cli_log.LOG.warning("助手进程注入失败", GUARD_CATEGORY, str(item))
             print("[-] 助手进程注入失败：%s" % item)
         print("CLI 退出后防护继续运行；用 classroom guard --stop 停止")
         return 0
@@ -314,7 +386,9 @@ def _password_command(arguments, data_dir):
         print(result["password"])
         cli_log.LOG.info("破解密码", CATEGORY, "来源：%s" % result.get("source"))
         return 0
-    print("[-] %s" % (result.get("error") or "没有读到解锁密码"))
+    message = result.get("error") or "没有读到解锁密码"
+    cli_log.LOG.warning("破解密码失败", CATEGORY, message)
+    print("[-] %s" % message)
     return 1
 
 

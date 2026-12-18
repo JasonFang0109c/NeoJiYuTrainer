@@ -30,7 +30,7 @@ python -m pip install -r requirements-dev.txt
 | `pyproject.toml`、`requirements*.txt`、`.gitignore`、`.gitattributes`、`.gitmessage`、`.clang-format`、`.dockerignore`、`compose.yaml`、`AGENTS.md`、`README.md`、`LICENSE`、`LICENSE-JiYuTrainer.txt` | 固定 | 工具配置、容器编排与平台/上游许可证识别 |
 | `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` | 原样 | 第三方裸源码，保持与本家一致便于升级对比 |
 | 构建产物 | 打包脚本决定 | `NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe` |
-| 运行数据文件 | 大驼峰 | `Log/Runtime.log`、`Cli.log`、`Host.log`、`Fatal.log`、`CrashInfo-<时间>.txt`、`Log/Pending.txt`、`NeoJiYuTrainer.ini` |
+| 运行数据文件 | 大驼峰 | `Log/Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、`Fatal.log`、`CrashInfo-<时间>.txt`、`Log/Pending.txt`、`NeoJiYuTrainer.ini` |
 | INI 键名 | 上游 PascalCase | `[JTSettings]` 的 `DisableDriver`、`AutoIncludeFullWindow` 等；代码内仍用 `core/...`、`gui/...` 路径键，映射在 `Shared/Settings.py` |
 
 新增文件直接按此命名；改名属于跨模块改动，必须同步更新导入、文档和测试断言，并通过 `ruff check` 与全量 unittest。

@@ -1,10 +1,13 @@
 """GUI 应用初始化、单实例、启动确认与事件循环。"""
 
+import contextlib
 import getpass
 import hashlib
 import os
 import sys
+import threading
 import traceback
+from datetime import datetime
 
 from PySide6.QtCore import (
     QCoreApplication,
@@ -35,7 +38,11 @@ from NeoJiYuTrainer.Features.Settings.Data import (
 )
 from NeoJiYuTrainer.Features.Settings.Service import portable_settings
 from NeoJiYuTrainer.Shared import Crash
-from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_data_dir
+from NeoJiYuTrainer.Shared.Paths import (
+    migrate_legacy_logs,
+    portable_data_dir,
+    portable_log_path,
+)
 from NeoJiYuTrainer.System.Windows import Privileges
 from NeoJiYuTrainerUI.Gui.Resources import app_icon
 from NeoJiYuTrainerUI.Gui.Splash import create_splash
@@ -116,14 +123,32 @@ class SingleInstance(QObject):
         self.primary = False
         self.existing = False
         self.elevated_pending = False
-        # 日志存储由主窗口创建后回填；第二次启动拿不到主窗口，此时保持为空。
-        self.logs = None
+        # 日志存储由主窗口创建后回填；就绪前的启动记录先暂存，回填后补写，
+        # 第二次启动拿不到主窗口时这些记录仍只留在内存里。
+        self._logs = None
+        self._pending_logs = []
+
+    @property
+    def logs(self):
+        """运行日志存储；启动阶段可能为 None。"""
+        return self._logs
+
+    @logs.setter
+    def logs(self, store):
+        self._logs = store
+        if store is None or not self._pending_logs:
+            return
+        pending, self._pending_logs = self._pending_logs, []
+        for level, message, details in pending:
+            getattr(store, level)("应用", message, details)
 
     def _log(self, level, message, details=""):
-        """写入单实例相关日志，日志存储尚未就绪时静默跳过。"""
-        if self.logs is None:
+        """写入单实例相关日志；存储尚未就绪时暂存，等待回填后补写。"""
+        if self._logs is None:
+            if len(self._pending_logs) < 50:
+                self._pending_logs.append((level, message, details))
             return
-        getattr(self.logs, level)("应用", message, details)
+        getattr(self._logs, level)("应用", message, details)
 
     def acquire(self):
         """尝试成为主实例，成功返回 True；已有实例时唤醒它并返回 False。"""
@@ -389,6 +414,25 @@ def confirm_usage_notice(settings=None, parent=None):
     return accepted
 
 
+def _emergency_log(data_directory, message):
+    """主窗口日志库尚未创建时的启动失败兜底：写 stderr 并追加一行 Runtime.log。"""
+    text = "%s；时间：%s" % (message, datetime.now().isoformat(" "))
+    with contextlib.suppress(Exception):
+        sys.__stderr__.write("[-] %s\n" % text)
+    try:
+        path = portable_log_path(data_directory)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        line = (
+            "%s [%d] [%s] ERROR   NeoJiYuTrainer.Start.Gui._emergency_log:0 - [应用] %s\n"
+            % (stamp, os.getpid(), threading.current_thread().name, text)
+        )
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(line)
+    except Exception:
+        pass
+
+
 def main(notice=None, skip_single_instance=False):
     """启动图形界面，返回进程退出码。
 
@@ -408,8 +452,8 @@ def main(notice=None, skip_single_instance=False):
     crash_error = None
     try:
         Crash.install(data_directory)
-    except OSError as error:
-        crash_error = str(error)
+    except Exception as error:
+        crash_error = "%s：%s" % (type(error).__name__, error)
     # 上游进入主循环前先尝试启用调试/关机/加载驱动三项特权；普通权限
     # 启动失败属于正常情况，只写日志，不阻止启动。
     startup_privileges = Privileges.enable_startup_privileges()
@@ -426,13 +470,22 @@ def main(notice=None, skip_single_instance=False):
         instance = SingleInstance(parent=application)
         if not instance.acquire():
             # 已有实例在跑属于正常退出；服务端起不来要留下失败退出码。
+            if not instance.existing:
+                _emergency_log(
+                    data_directory,
+                    "单实例服务启动失败，无法监听本地唤醒通道；单实例标识：%s"
+                    % instance.key,
+                )
             return 0 if instance.existing else 1
     # 单实例判定之后再询问：已被唤醒的第二次启动不该再弹一次声明。
     settings = portable_settings(data_directory)
-    if not usage_notice_accepted(settings) and not confirm_usage_notice(settings):
-        if instance is not None:
-            instance.close()
-        return 0
+    notice_saved_failed = False
+    if not usage_notice_accepted(settings):
+        if not confirm_usage_notice(settings):
+            if instance is not None:
+                instance.close()
+            return 0
+        notice_saved_failed = settings.status() != 0
     window = MainWindow()
     window.single_instance = instance
     # 单实例服务在主窗口之前创建，这里补上日志通道，唤醒记录才会进入运行日志。
@@ -468,16 +521,28 @@ def main(notice=None, skip_single_instance=False):
     else:
         window.logs.debug("应用", "启动特权已启用", "调试/关机/加载驱动")
     if crash_error is not None:
-        window.logs.warning("崩溃报告", "崩溃钩子初始化失败", crash_error)
+        window.logs.warning(
+            "崩溃报告",
+            "崩溃钩子初始化失败",
+            "%s；数据目录：%s" % (crash_error, data_directory),
+        )
+    if notice_saved_failed:
+        window.logs.warning(
+            "设置", "保存使用须知确认失败", settings.message or "写入失败"
+        )
     # 关闭清理完成后再退出事件循环：从托盘退出时窗口是隐藏的，
     # 仅靠 Qt 的“最后一个窗口关闭”规则不足以让 exec() 返回。
     window.quitRequested.connect(application.quit)
     install_exception_logging(window.logs, relaunch=window.restart_after_crash)
     report = Crash.pending_report(data_directory)
     if report is not None:
+        summary = Crash.summary(report)
+        window.logs.warning(
+            "崩溃报告", "上次运行异常结束", "%s；报告：%s" % (summary, report)
+        )
         window._notify(
             "崩溃报告",
-            "上次运行异常结束，%s\n报告位于 %s" % (Crash.summary(report), report),
+            "上次运行异常结束，%s\n报告位于 %s" % (summary, report),
             "警告",
         )
         Crash.clear_pending(data_directory)
@@ -501,7 +566,12 @@ def main(notice=None, skip_single_instance=False):
         text = startup_notice(notice)
         if text is not None:
             window._notify(text[0], text[1], "警告" if notice != "restart" else "信息")
-            window.logs.info("应用", "启动提示", text[1].replace("\n", " "))
+            log_level = "info" if notice == "restart" else "warning"
+            getattr(window.logs, log_level)(
+                "应用", "启动提示", "%s：%s" % (notice, text[1].replace("\n", " "))
+            )
+        else:
+            window.logs.debug("应用", "忽略未知启动提示", str(notice))
     result = application.exec()
     window.logs.info("应用", "事件循环已结束", "退出码：%s" % result)
     window.quit_application()
@@ -531,15 +601,55 @@ def install_exception_logging(store, relaunch=None):
         callable: 被替换下来的原始异常钩子。
     """
     previous_hook = sys.excepthook
+    previous_thread_hook = threading.excepthook
+    previous_unraisable_hook = sys.unraisablehook
 
     def handle_exception(exception_type, exception, tb):
         try:
             details = "".join(traceback.format_exception(exception_type, exception, tb))
-            store.error("应用", "未捕获异常：%s" % exception, details)
+            store.error(
+                "应用",
+                "未捕获异常：%s: %s" % (exception_type.__name__, exception),
+                details,
+            )
             if relaunch is not None:
                 relaunch()
         finally:
             previous_hook(exception_type, exception, tb)
 
+    def handle_thread_exception(args):
+        try:
+            details = "".join(
+                traceback.format_exception(
+                    args.exc_type, args.exc_value, args.exc_traceback
+                )
+            )
+            thread_name = getattr(args.thread, "name", "?")
+            store.error(
+                "应用",
+                "线程未捕获异常（%s）：%s: %s"
+                % (thread_name, args.exc_type.__name__, args.exc_value),
+                details,
+            )
+        finally:
+            previous_thread_hook(args)
+
+    def handle_unraisable(args):
+        try:
+            details = "".join(
+                traceback.format_exception(
+                    args.exc_type, args.exc_value, args.exc_traceback
+                )
+            )
+            store.error(
+                "应用",
+                "未释放对象异常：%s: %s" % (args.exc_type.__name__, args.exc_value),
+                details,
+            )
+        finally:
+            previous_unraisable_hook(args)
+
     sys.excepthook = handle_exception
+    threading.excepthook = handle_thread_exception
+    sys.unraisablehook = handle_unraisable
     return previous_hook

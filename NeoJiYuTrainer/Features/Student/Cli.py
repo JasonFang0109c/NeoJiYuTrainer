@@ -117,7 +117,15 @@ def _start_student(arguments):
             print("[-] 没有检测到学生端进程，可能被安全软件拦下，试试用管理员权限运行")
     failed = [item for item in results if not item["success"]]
     if failed:
-        log.error("启动学生端失败", CATEGORY, "程序：%s" % failed[0]["path"])
+        log.error(
+            "启动学生端失败",
+            CATEGORY,
+            "程序：%s；原因：%s"
+            % (
+                failed[0].get("path") or "未知",
+                "；".join(str(item.get("output") or "启动失败") for item in failed),
+            ),
+        )
         return 1
     return 0
 
@@ -129,7 +137,8 @@ def _interactive_choice(question, default=True):
         return default
     try:
         answer = input(question + (" [Y/n] " if default else " [y/N] ")).strip().lower()
-    except EOFError, OSError:
+    except (EOFError, OSError) as error:
+        cli_log.LOG.debug("交互输入读取失败，使用默认选项", CATEGORY, str(error))
         return default
     if not answer:
         return default
@@ -161,6 +170,9 @@ def _stop_student(pids, guardian=True):
     )
     for item in results:
         if item.get("respawned"):
+            log.warning(
+                "学生端被守护服务重新拉起", CATEGORY, str(item.get("output") or "")
+            )
             print("[-] %s" % item["output"])
             continue
         stage = "强制" if item.get("forced") else "正常"
@@ -172,7 +184,11 @@ def _stop_student(pids, guardian=True):
         log.error(
             "结束学生端失败",
             CATEGORY,
-            "失败进程：%s" % ", ".join(str(item["pid"]) for item in failed),
+            "失败进程：%s"
+            % "；".join(
+                "PID %s：%s" % (item.get("pid"), item.get("output") or "结束失败")
+                for item in failed
+            ),
         )
         return 1
     print("已结束 %d 个学生端进程" % len(results))
@@ -199,12 +215,19 @@ def run_student_command(arguments):
     view = bool(arguments.list or getattr(arguments, "student_path", False) or ports)
     change = bool(arguments.start_student or arguments.pid)
     if view and change:
+        log.warning(
+            "学生端参数错误",
+            CATEGORY,
+            "--list/--path/--ports 与 --start/--pid 同时使用",
+        )
         print("[-] --list/--path/--ports 不能与 --start/--pid 同时使用")
         return 2
     if set_exe and (view or change or arguments.no_guardian):
+        log.warning("学生端参数错误", CATEGORY, "--set-exe 与其它选项同时使用")
         print("[-] --set-exe 只能单独使用")
         return 2
     if arguments.student_exe and not arguments.start_student:
+        log.warning("学生端参数错误", CATEGORY, "--exe 未与 --start 一起使用")
         print("[-] --exe 必须与 --start 一起使用")
         return 2
     if arguments.no_guardian and (
@@ -214,17 +237,21 @@ def run_student_command(arguments):
         or ports
         or bool(set_exe)
     ):
+        log.warning("学生端参数错误", CATEGORY, "--no-guardian 与其它选项同时使用")
         print("[-] --no-guardian 只用于结束学生端")
         return 2
     if set_exe:
         if save_executable(set_exe):
+            log.info("已保存学生端路径", CATEGORY, str(set_exe))
             print("已保存学生端路径：%s" % set_exe)
             return 0
+        log.error("保存学生端路径失败", CATEGORY, str(set_exe))
         print("[-] 保存学生端路径失败")
         return 1
     if ports:
         processes = find_student_processes()
         if not processes:
+            log.debug("查询学生端回环端口", CATEGORY, "未发现学生端进程")
             print("本机没有正在运行的学生端进程")
             return 0
         mapping = loopback_listen_ports([item["pid"] for item in processes])
@@ -237,6 +264,11 @@ def run_student_command(arguments):
                     ", ".join(str(port) for port in values) or "没有回环监听",
                 )
             )
+        log.info(
+            "查询学生端回环端口",
+            CATEGORY,
+            "进程数：%d；监听进程数：%d" % (len(processes), len(mapping)),
+        )
         return 0
     if arguments.list:
         processes = find_student_processes()

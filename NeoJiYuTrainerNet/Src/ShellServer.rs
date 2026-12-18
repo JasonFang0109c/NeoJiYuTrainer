@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
+use crate::logger;
 use crate::net_utils::{
     INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SockAddrIn, WSAETIMEDOUT, WSAEWOULDBLOCK,
     WsaSession, accept_client, close_socket, create_tcp_listener, format_peer_address,
@@ -76,6 +77,7 @@ fn reader_thread(server: Arc<ShellServer>, client: usize) {
         if error == WSAETIMEDOUT || error == WSAEWOULDBLOCK {
             continue;
         }
+        logger::warn(format!("读取终端输出失败：error={error}"));
         break;
     }
     {
@@ -105,6 +107,7 @@ fn accept_thread(server: Arc<ShellServer>) {
         set_socket_timeout(client, SO_SNDTIMEO, 1000);
         set_socket_timeout(client, SO_RCVTIMEO, 500);
         let address = format_peer_address(&peer);
+        logger::info(format!("终端客户端已连接：{address}"));
         let previous = {
             let mut state = server.state.lock();
             let previous = state.client;
@@ -293,6 +296,12 @@ pub unsafe fn shell_server_send(
     }
     // SAFETY: text 至少有 length 字节，client 为当前连接句柄。
     let sent = unsafe { send_all_raw(client, text as *const u8, length) };
+    if !sent {
+        logger::warn(format!(
+            "终端发送失败：length={length} error={}",
+            last_wsa_error()
+        ));
+    }
     i32::from(sent)
 }
 

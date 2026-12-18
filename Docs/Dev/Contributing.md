@@ -57,12 +57,12 @@ python -m pip install -r requirements-dev.txt
 
 ## 运行日志
 
-仅在改动 GUI/CLI 日志行为、调用点时适用；日志格式统一为规范文本（毫秒级本地时间、线程 ID、线程名、级别、模块与行号、功能分类、消息、可选详情）。GUI 运行日志遵循 [日志规范](https://itliwei.github.io/technology/engineer/develop/logger.html)，等级为 `DEBUG`/`INFO`/`WARNING`/`ERROR`（`warn` 写作 `warning`）。
+仅在改动 GUI/CLI、业务、原生模块的日志行为或调用点时适用。所有文本日志采用统一格式“毫秒级本地时间、线程/进程标识、等级、模块与行号、功能分类、消息、可选详情”，多行与异常堆栈以缩进续行写入。等级语义：`DEBUG` 记录参数、进度、内部步骤、静默回退与已捕获异常堆栈；`INFO` 记录生命周期与成功节点；`WARNING` 记录可恢复问题、降级/回退与用户可见的失败；`ERROR` 记录操作失败与未捕获异常。发布版默认阈值 `WARNING`，因此所有失败分支至少写 `WARNING`/`ERROR`，debug 构建记录全部等级与 traceback。
 
-- 正常版默认 `WARNING`，设置页可切到 `INFO`/`ERROR`；调试版固定从 `DEBUG` 起全量记录，下拉框禁用。阈值只决定是否写入列表与 `Log/Runtime.log`。
-- 新增 GUI 日志优先调用 `LogStore.debug/info/warning/error`，关键节点带目标、端口、文件名、耗时等定位信息，异常附带堆栈；不记录密码、令牌等敏感信息。日志页功能/等级筛选、多选导出与删除的行为变更需同步 [GUI 设置与数据](../Usage/GuiSettings.md#运行日志) 与 `Tests/Gui/TestWindow.py`、`TestLogPage.py`、`TestLogStore.py`。
-- 日志文件超过 5 MB 时当前文件改名为 `-old1.log`，旧备份依次后移，最多保留五份（`-old1`～`-old5`，数字越大越旧）；内存与列表最多保留最近 2000 条。
-- 核心模块（UDP 发送与送达判定、本机出口地址、文件服务下载与重试、反弹终端连回/断开、扫描进度、课堂防护注入/卸载、驱动 `sc.exe` 返回码等）通过 `Shared/Logs/Runtime.py` 写同一份日志，不依赖 Qt 或由界面逐条转发；界面启动时接到 `LogStore`，CLI 接到 `CliLog`。
-- CLI 日志写 `Log/Cli.log`，规则在 `Shared/Paths.py` 与 `Shared/Logs/Cli.py` 的 `CliLog`（只依赖标准库，不允许导入 Qt/`LogStore`）：正常版 `WARNING`/`ERROR`，调试版 `DEBUG`；无等级开关。CLI 参数摘要不记录消息/命令正文；调试日志可能包含路径等元数据，分享前注意。
-- 仅查看帮助或版本（`-h`/`--help`/`-V`/`--version`，含子命令帮助）不创建数据目录、不写日志；`Start/Cli.py` 的 `main()` 用 `finally` 关闭日志句柄。
-- 驱动防护 DLL 日志在数据目录 `Log/Guard-<pid>.log`，4 MB 轮转，同样保留五份备份；格式附带 PID。
+- GUI 日志（`LogStore`）：正常版默认 `WARNING`，设置页可切到 `INFO`/`ERROR`；调试版固定从 `DEBUG` 起全量记录，下拉框禁用。写盘失败通过 `storageError` 信号提示并保留内存记录；关闭后不再重新打开文件，赋值新的 `log_path` 会重新启用。功能分类常量见 `Features/Logs/Data.py` 的 `LOG_CATEGORY_NAMES`，新增分类需同步日志页筛选与 [GUI 设置](../Usage/GuiSettings.md#运行日志)。
+- 核心模块通过 `Shared/Logs/Runtime.py` 的 `debug/info/warning/error/exception` 写日志，不依赖 Qt；`exception` 自动附带异常类型与 traceback。界面启动后接到 `LogStore`，CLI 接到 `CliLog`；接收方决定阈值。被捕获的失败分支优先用 `Runtime.exception` 或 `traceback.format_exc()` 记录堆栈，静默回退（原生库缺失、旧导出、探测失败等）至少在 `DEBUG` 留痕一次。
+- 未捕获异常：`Start/Gui.py` 包装 `sys.excepthook`、`threading.excepthook` 与 `sys.unraisablehook`，把异常类型、消息与完整堆栈写入运行日志；`Shared/Crash.py` 另写 `CrashInfo-<时间>.txt` 并在 `Runtime.log` 追加 ERROR 摘要，下次启动提示一次。`faulthandler` 硬崩溃只写 `Fatal.log`，需手动查看。`Start/Gui.py` 的单实例启动失败在日志库就绪前会缓存并在窗口创建后回放，无法回放时追加到 `Runtime.log` 并写 stderr。
+- CLI 日志写 `Log/Cli.log`（`Shared/Logs/Cli.py` 的 `CliLog`，只依赖标准库）：正常版 `WARNING`/`ERROR`，调试版 `DEBUG` 起；`Start/Cli.py` 顶层异常用 `Runtime.exception` 写 traceback，设备备注解析失败、设置/调试/日志/课堂防护命令的失败分支均写 `WARNING`/`ERROR`。仅查看帮助或版本（`-h`/`--help`/`-V`/`--version`）不创建数据目录、不写日志；`main()` 用 `finally` 清理日志 sink。CLI 参数摘要不记录消息/命令正文；调试日志可能包含路径等元数据，分享前注意。
+- 日志文件位于数据目录 `Log/`：`Runtime.log`、`Cli.log` 超过 5 MB 时轮转为 `-old1`～`-old5`（数字越大越旧）；`Runtime.log` 界面最多载入最近 2000 条。`Host.log`（原生宿主）采用 `[YYYY-MM-DD HH:MM:SS.mmm] [D|I|W|E]` 格式、全等级记录并按 5 MB 轮转五份；`Net.log`（原生网络库）格式相同、记录 `WSAStartup`/监听/发送/读取失败，由 `System/Net/Native.py` 设置路径；`Guard-<pid>.log`（注入防护 DLL）带 `[D|I|W|E]` 等级、4 MB 轮转五份，写入失败通过 `OutputDebugStringW` 输出诊断。原生日志打开/写入/轮转失败不得静默。
+- 内核驱动使用 `DbgPrintEx(DPFLTR_IHVDRIVER_ID, ...)` 按 `[E]`/`[W]`/`[I]`/`[D]` 输出到内核调试器：默认配置只显示 Error 级，其余等级需用 DebugView 或 WinDbg 配置 Debug Print Filter 后查看（参考 [Reading and Filtering Debugging Messages](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/reading-and-filtering-debugging-messages)）。
+- 日志字段约定：密码、令牌与消息/命令正文不写入日志（需要排查时只记录长度）；关键节点带目标、PID、端口、路径、文件数与耗时；轮询/心跳等高频失败用状态去重，首次记录 `WARNING`（含堆栈），持续失败降为 `DEBUG`，恢复时记录 `INFO`。改动日志筛选、导出、删除或展示行为时同步 [GUI 设置与数据](../Usage/GuiSettings.md#运行日志) 与 `Tests/Gui/TestWindow.py`、`TestLogPage.py`、`TestLogStore.py`、`Tests/Unit/TestLogRuntime.py`。

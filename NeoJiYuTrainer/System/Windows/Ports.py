@@ -5,10 +5,11 @@
 拿到全部表项，进程号与端口都是结构体字段。
 """
 
-import contextlib
 import ctypes
 import sys
 from ctypes import wintypes
+
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 
 AF_INET = 2
 UDP_TABLE_OWNER_PID = 1
@@ -166,7 +167,7 @@ def tcp_listen_endpoints():
         if int(row.dwState) == TCP_STATE_LISTEN
     ]
     # IPv6 表失败不该影响 IPv4 的结果，学生端的 IPv4 监听才是关键。
-    with contextlib.suppress(OSError):
+    try:
         entries.extend(
             (_port_of(row), int(row.dwOwningPid))
             for row in _read_rows(
@@ -177,6 +178,8 @@ def tcp_listen_endpoints():
             )
             if int(row.dwState) == TCP_STATE_LISTEN
         )
+    except OSError as error:
+        runtime.debug("网络", "读取 IPv6 监听端口表失败", str(error))
     return entries
 
 
@@ -201,7 +204,8 @@ def loopback_listen_ports(pids):
         rows = _read_rows(
             "GetExtendedTcpTable", TCP_TABLE_OWNER_PID_ALL, _MibTcpRowOwnerPid
         )
-    except OSError:
+    except OSError as error:
+        runtime.debug("网络", "读取 TCP 表查询回环监听失败", str(error))
         return {}
     ports = {}
     for row in rows:
@@ -231,7 +235,8 @@ def listening_ports(pids):
     for reader in (udp_endpoints, tcp_listen_endpoints):
         try:
             entries = reader()
-        except OSError:
+        except OSError as error:
+            runtime.debug("网络", "读取端口表失败", "%s：%s" % (reader.__name__, error))
             continue
         for port, pid in entries:
             if pid in wanted:

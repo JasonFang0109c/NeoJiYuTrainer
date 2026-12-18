@@ -7,12 +7,36 @@
 mod http_server;
 #[path = "JyUdpAttack.rs"]
 mod jy_udp_attack;
+#[path = "Logger.rs"]
+mod logger;
 #[path = "NetUtils.rs"]
 mod net_utils;
 #[path = "ShellServer.rs"]
 mod shell_server;
 
 use std::ffi::{c_char, c_int, c_void};
+
+/// 设置原生网络库日志文件路径；空指针或空路径返回 0。
+///
+/// # Safety
+/// `path` 必须是以 NUL 结尾的有效 UTF-16 字符串。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuNetSetLogPath(path: *const u16) -> c_int {
+    if path.is_null() {
+        return 0;
+    }
+    let mut len = 0usize;
+    // SAFETY: 调用方保证 path 为 NUL 结尾字符串。
+    while unsafe { *path.add(len) } != 0 {
+        len += 1;
+    }
+    if len == 0 {
+        return 0;
+    }
+    // SAFETY: 已确认长度，slice 仅在调用期间使用。
+    let slice = unsafe { std::slice::from_raw_parts(path, len) };
+    logger::set_output_file(slice) as c_int
+}
 
 /// 进度回调：参数为已完成项数、总项数与调用方传入的上下文指针。
 pub type JiyuNetProgress = Option<unsafe extern "system" fn(c_int, c_int, *mut c_void)>;

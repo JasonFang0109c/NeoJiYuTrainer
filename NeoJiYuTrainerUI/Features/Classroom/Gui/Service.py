@@ -7,6 +7,7 @@
 import ctypes
 import threading
 import time
+import traceback
 from contextlib import suppress
 from functools import partial
 
@@ -128,6 +129,8 @@ class ClassroomService:
         self._remote_timer.timeout.connect(self._poll_remote)
         self._remote_dialog_open = False
         self._remote_allow_all = False
+        self._remote_poll_error = False
+        self._remote_resolve_error = False
         # 心跳看护：DLL 每 6666 毫秒把计数加一；连续几个周期不动就按失联处理，
         # 对应上游“与病毒失去联系”的那条路径。
         self._heartbeat_last = None
@@ -168,7 +171,10 @@ class ClassroomService:
         # 与上游一样由宿主直接回调界面：注册一个进程内 C 回调，回调线程里
         # 通过队列信号切回 Qt 主线程。
         self._notice_callback = classroom.Native.NOTIFY_CALLBACK(self._on_host_notify)
-        classroom.Native.set_notify_callback(self._notice_callback)
+        if not classroom.Native.set_notify_callback(self._notice_callback):
+            self.window.logs.debug(
+                CATEGORY, "注册宿主通知回调失败", "原生宿主可能尚未就绪"
+            )
         # 上游主程序启动时就运行窗口修复定时器；这里同步改成程序启动即常驻，
         # 宿主会在 2 秒探测后自动注入 64 位学生端。
         self._start_classroom_host()
@@ -216,18 +222,31 @@ class ClassroomService:
                         CATEGORY, "停止课堂防护失败", "宿主未确认卸载，详情见 Host.log"
                     )
                 for item in sessions:
-                    if item is not None:
-                        with suppress(Exception):
-                            item.detach()
+                    if item is None:
+                        continue
+                    try:
+                        item.detach()
+                    except Exception as error:
+                        self.window.logs.warning(
+                            CATEGORY,
+                            "释放防护会话失败",
+                            "%s\n%s" % (error, traceback.format_exc().rstrip()),
+                        )
                 classroom.Native.detach()
             except Exception as error:
-                self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
+                self.window.logs.warning(
+                    CATEGORY,
+                    "停止课堂防护失败",
+                    "%s\n%s" % (error, traceback.format_exc().rstrip()),
+                )
             self._guard = None
             self._guard_sessions = []
         elif classroom.Native.controlled() and classroom.Native.running():
             # 宿主控制但 Python 没有监控会话：仍由宿主卸载。
-            with suppress(Exception):
+            try:
                 classroom.Native.unload_virus()
+            except Exception as error:
+                self.window.logs.warning(CATEGORY, "停止课堂防护失败", str(error))
             classroom.Native.detach()
         # 程序退出时再停宿主；停止防护不再影响窗口修复。
         self._stop_classroom_host()
@@ -264,9 +283,12 @@ class ClassroomService:
         """动作线程完成后清理本进程持有的监控会话与定时器。"""
         sessions = self._guard_sessions or ([self._guard] if self._guard else [])
         for item in sessions:
-            if item is not None:
-                with suppress(Exception):
-                    item.detach()
+            if item is None:
+                continue
+            try:
+                item.detach()
+            except Exception as error:
+                self.window.logs.warning(CATEGORY, "释放防护会话失败", str(error))
         self._guard = None
         self._guard_sessions = []
         self._guard_pid_timer.stop()
@@ -323,7 +345,10 @@ class ClassroomService:
             else:
                 message = "极域尚未锁屏/锁键，无法开启假全屏"
                 level = "警告"
-            self.window.logs.info(CATEGORY, message)
+            if level == "警告":
+                self.window.logs.warning(CATEGORY, message)
+            else:
+                self.window.logs.info(CATEGORY, message)
         else:
             message = "课堂助手操作完成"
             level = "信息"
@@ -410,13 +435,24 @@ class ClassroomService:
     def _start_classroom_host(self):
         """启动常驻宿主：扫描并修复课堂窗口，同时作为课堂防护的唯一注入方。"""
         if not classroom.Native.available():
+            self.window.logs.debug(
+                CATEGORY,
+                "原生课堂助手不可用，跳过启动宿主",
+                classroom.Native.missing_message(),
+            )
             return False
         classroom.write_host_ini(self.window.data_dir)
         name = "GuardX86.dll" if ctypes.sizeof(ctypes.c_void_p) == 4 else "GuardX64.dll"
         hooker = resource_path("Native", name)
         if not classroom.Native.watch(self.window.data_dir, hooker=hooker):
+            self.window.logs.warning(
+                CATEGORY,
+                "启动常驻宿主失败",
+                "宿主未接受窗口扫描请求；Hooker：%s" % hooker,
+            )
             return False
-        classroom.sync_repair_interval(self.window.data_dir)
+        if not classroom.sync_repair_interval(self.window.data_dir):
+            self.window.logs.warning(CATEGORY, "下推窗口扫描间隔失败")
         return True
 
     def _stop_classroom_host(self):
@@ -647,7 +683,8 @@ class ClassroomService:
         """让宿主重读 INI、重写策略共享内存并通知注入端刷新。"""
         if self._quit or self.page is None or self._guard is None:
             return
-        classroom.Native.reload_settings()
+        if not classroom.Native.reload_settings():
+            self.window.logs.warning(CATEGORY, "刷新防护策略失败", "宿主未确认重读设置")
 
     def _sync_remote_timer(self):
         """按当前策略启停远程命令轮询，同时决定心跳看护是否开启。
@@ -677,8 +714,14 @@ class ClassroomService:
             return
         try:
             state = self._guard.heartbeat_state()
-        except Exception:
-            state = None
+        except Exception as error:
+            self.window.logs.warning(
+                CATEGORY,
+                "读取心跳失败",
+                "%s\n%s" % (error, traceback.format_exc().rstrip()),
+            )
+            self._heartbeat_timer.stop()
+            return
         if state is None:
             self._heartbeat_timer.stop()
             return
@@ -694,7 +737,11 @@ class ClassroomService:
         try:
             state = self._guard.heartbeat_state()
         except Exception as error:
-            self.window.logs.warning(CATEGORY, "读取心跳失败", str(error))
+            self.window.logs.warning(
+                CATEGORY,
+                "读取心跳失败",
+                "%s\n%s" % (error, traceback.format_exc().rstrip()),
+            )
             self._heartbeat_timer.stop()
             return
         if state is None:
@@ -763,9 +810,12 @@ class ClassroomService:
             [self._guard] if self._guard is not None else []
         )
         for item in sessions:
-            if item is not None:
-                with suppress(Exception):
-                    item.detach()
+            if item is None:
+                continue
+            try:
+                item.detach()
+            except Exception as error:
+                self.window.logs.warning(CATEGORY, "释放防护会话失败", str(error))
         self._guard = None
         self._guard_sessions = []
         self._guard_pid_timer.stop()
@@ -819,6 +869,7 @@ class ClassroomService:
             return
         if text == "black":
             # 与上游 MainWindow::OnResolveBlackScreenWindow 的快速提示一致。
+            self.window.logs.info(CATEGORY, "已自动关闭极域黑屏窗口")
             self.window._notify(
                 "课堂助手",
                 "已关闭极域的黑屏窗口，您可以继续自己的工作了",
@@ -829,6 +880,9 @@ class ClassroomService:
             try:
                 pid = int(pid_text)
             except ValueError:
+                self.window.logs.warning(
+                    CATEGORY, "宿主注入失败通知 PID 无效", pid_text
+                )
                 pid = 0
             self._on_host_inject_failed(pid)
         elif text.startswith("inject_ok:"):
@@ -836,6 +890,9 @@ class ClassroomService:
             try:
                 pid = int(pid_text)
             except ValueError:
+                self.window.logs.warning(
+                    CATEGORY, "宿主注入成功通知 PID 无效", pid_text
+                )
                 pid = 0
             self._on_host_injected(pid)
         elif text == "unlock_ok":
@@ -847,8 +904,11 @@ class ClassroomService:
         elif text == "allow_top":
             # 右键菜单首次置顶时宿主会自动打开 AllowGbTop；同步课堂窗口页开关。
             self.options["allow_top"] = True
+            self.window.logs.info(CATEGORY, "宿主已开启广播窗口置顶")
             if self.page is not None:
                 self.page.window.set_options(self.options)
+        else:
+            self.window.logs.debug(CATEGORY, "忽略未知宿主通知", str(text)[:200])
 
     def _poll_remote(self):
         """轮询所有会话的待确认远程命令，一次只弹一个对话框。"""
@@ -858,22 +918,46 @@ class ClassroomService:
         for session in sessions:
             try:
                 requests = session.poll_remote()
+                self._remote_poll_error = False
             except Exception as error:
-                self.window.logs.warning(CATEGORY, "读取远程命令请求失败", str(error))
+                if self._remote_poll_error:
+                    self.window.logs.debug(
+                        CATEGORY, "读取远程命令请求持续失败", str(error)
+                    )
+                else:
+                    self.window.logs.warning(
+                        CATEGORY,
+                        "读取远程命令请求失败",
+                        "%s\n%s" % (error, traceback.format_exc().rstrip()),
+                    )
+                    self._remote_poll_error = True
                 continue
             for request in requests:
                 if self._remote_allow_all:
                     try:
                         session.resolve_remote(request.index, True, request.generation)
+                        self._remote_resolve_error = False
                     except Exception as error:
-                        self.window.logs.warning(
-                            CATEGORY, "自动放行远程命令失败", str(error)
-                        )
+                        if self._remote_resolve_error:
+                            self.window.logs.debug(
+                                CATEGORY, "自动放行远程命令持续失败", str(error)
+                            )
+                        else:
+                            self.window.logs.warning(
+                                CATEGORY,
+                                "自动放行远程命令失败",
+                                "%s\n%s" % (error, traceback.format_exc().rstrip()),
+                            )
+                            self._remote_resolve_error = True
                         continue
                     self.window.logs.info(
                         CATEGORY,
                         "远程命令已按“全部允许”自动放行",
-                        request.command,
+                        "PID：%s；命令长度：%d"
+                        % (
+                            getattr(request, "process_id", "未知"),
+                            len(request.command),
+                        ),
                     )
                     continue
                 self._show_remote_dialog(request, session)
@@ -901,10 +985,15 @@ class ClassroomService:
             self.window.logs.info(
                 CATEGORY,
                 "远程命令已允许" if allowed else "远程命令已拒绝",
-                request.command,
+                "PID：%s；命令长度：%d"
+                % (getattr(request, "process_id", "未知"), len(request.command)),
             )
         except Exception as error:
-            self.window.logs.error(CATEGORY, "处理远程命令请求失败", str(error))
+            self.window.logs.error(
+                CATEGORY,
+                "处理远程命令请求失败",
+                "%s\n%s" % (error, traceback.format_exc().rstrip()),
+            )
             if session is not None:
                 with suppress(Exception):
                     session.resolve_remote(request.index, False, request.generation)
@@ -968,11 +1057,20 @@ class ClassroomService:
             try:
                 self._unload_host_guard()
                 for item in sessions:
-                    if item is not None:
-                        with suppress(Exception):
-                            item.detach()
+                    if item is None:
+                        continue
+                    try:
+                        item.detach()
+                    except Exception as error:
+                        self.window.logs.warning(
+                            CATEGORY, "释放防护会话失败", str(error)
+                        )
             except Exception as error:
-                self.window.logs.error(CATEGORY, "停止课堂防护失败", str(error))
+                self.window.logs.error(
+                    CATEGORY,
+                    "停止课堂防护失败",
+                    "%s\n%s" % (error, traceback.format_exc().rstrip()),
+                )
             classroom.Native.detach()
             return
         # 非阻塞停止：会话状态等动作线程真正完成后再清，失败时页面仍显示
@@ -1003,9 +1101,12 @@ class ClassroomService:
             [self._guard] if self._guard is not None else []
         )
         for item in sessions:
-            if item is not None:
-                with suppress(Exception):
-                    item.detach()
+            if item is None:
+                continue
+            try:
+                item.detach()
+            except Exception as error:
+                self.window.logs.warning(CATEGORY, "释放防护会话失败", str(error))
         self._guard = None
         self._guard_pid_timer.stop()
         self._guard_sessions = []

@@ -11,6 +11,8 @@ import sys
 from ctypes import wintypes
 from functools import lru_cache
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
+
 __all__ = ["enable_startup_privileges", "is_admin"]
 
 TOKEN_ADJUST_PRIVILEGES = 0x0020
@@ -47,7 +49,8 @@ def is_admin():
         return False
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except AttributeError, OSError:
+    except (AttributeError, OSError) as error:
+        runtime.debug("应用", "检测管理员权限失败", str(error))
         return False
 
 
@@ -55,6 +58,11 @@ def _enable_one(advapi32, token, name):
     """启用一个命名特权，返回是否成功。"""
     luid = _Luid()
     if not advapi32.LookupPrivilegeValueW(None, name, ctypes.byref(luid)):
+        runtime.debug(
+            "应用",
+            "查找特权 LUID 失败",
+            "特权：%s；错误码：%s" % (name, ctypes.get_last_error()),
+        )
         return False
     privileges = _TokenPrivileges()
     privileges.PrivilegeCount = 1
@@ -64,9 +72,18 @@ def _enable_one(advapi32, token, name):
     if not advapi32.AdjustTokenPrivileges(
         token, False, ctypes.byref(privileges), 0, None, None
     ):
+        runtime.debug(
+            "应用",
+            "启用特权失败",
+            "特权：%s；错误码：%s" % (name, ctypes.get_last_error()),
+        )
         return False
     # AdjustTokenPrivileges 返回成功但可能什么都没改，必须看 LastError。
-    return ctypes.get_last_error() != ERROR_NOT_ALL_ASSIGNED
+    error = ctypes.get_last_error()
+    if error == ERROR_NOT_ALL_ASSIGNED:
+        runtime.debug("应用", "特权未分配", "特权：%s" % name)
+        return False
+    return True
 
 
 def enable_startup_privileges(names=STARTUP_PRIVILEGES):
@@ -111,6 +128,9 @@ def enable_startup_privileges(names=STARTUP_PRIVILEGES):
         TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
         ctypes.byref(token),
     ):
+        runtime.debug(
+            "应用", "打开进程令牌失败", "错误码：%s" % ctypes.get_last_error()
+        )
         return dict.fromkeys(names, False)
     try:
         return {name: bool(_enable_one(advapi32, token, name)) for name in names}

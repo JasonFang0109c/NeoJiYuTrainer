@@ -7,6 +7,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
+
 # 回显载荷只用于确认往返，内容本身没有含义。
 _ECHO_PAYLOAD = b"NeoJiYuTrainer"
 # 局域网内的回显通常几十毫秒返回，超过这个时间视为没有响应。
@@ -52,7 +54,8 @@ def _load_icmp_api():
         return None
     try:
         api = ctypes.WinDLL("iphlpapi.dll")
-    except OSError:
+    except OSError as error:
+        runtime.debug("网络", "加载 ICMP 探测接口失败", str(error))
         return None
     api.IcmpCreateFile.restype = wintypes.HANDLE
     api.IcmpCloseHandle.argtypes = [wintypes.HANDLE]
@@ -116,12 +119,16 @@ def _arp_addresses():
     if api is None:
         return set()
     size = wintypes.ULONG(0)
-    if api.GetIpNetTable(None, ctypes.byref(size), True) != _ERROR_INSUFFICIENT_BUFFER:
+    result = api.GetIpNetTable(None, ctypes.byref(size), True)
+    if result != _ERROR_INSUFFICIENT_BUFFER:
+        runtime.debug("网络", "读取 ARP 缓存大小失败", "返回码：%s" % result)
         return set()
     if not size.value:
         return set()
     buffer = ctypes.create_string_buffer(size.value)
-    if api.GetIpNetTable(buffer, ctypes.byref(size), True) != 0:
+    result = api.GetIpNetTable(buffer, ctypes.byref(size), True)
+    if result != 0:
+        runtime.debug("网络", "读取 ARP 缓存失败", "返回码：%s" % result)
         return set()
     raw = buffer.raw
     count = struct.unpack_from("<I", raw, 0)[0]
@@ -154,6 +161,7 @@ def ping_hosts(hosts, timeout_ms=_ECHO_TIMEOUT_MS):
     """
     api = _load_icmp_api()
     if api is None:
+        runtime.debug("网络", "ICMP 接口不可用，跳过主机可达性探测")
         return {}
     addresses = {}
     for host in hosts:
@@ -163,6 +171,7 @@ def ping_hosts(hosts, timeout_ms=_ECHO_TIMEOUT_MS):
                 ipaddress.IPv4Address(host).packed, "little"
             )
         except ValueError:
+            runtime.debug("网络", "可达性探测跳过非法地址", str(host))
             continue
     if not addresses:
         return {}

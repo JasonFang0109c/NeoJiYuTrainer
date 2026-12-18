@@ -762,9 +762,10 @@ fn write_host_policy(
     band_all_run: bool,
     disable_watch_dog: bool,
     auto_force_kill: bool,
-) {
+) -> bool {
     if mapping.is_null() {
-        return;
+        logger::error("写入课堂防护策略失败：共享内存映射句柄为空");
+        return false;
     }
     // SAFETY: mapping 是有效的共享内存句柄。
     let view = unsafe {
@@ -777,7 +778,10 @@ fn write_host_policy(
         )
     };
     if view.Value.is_null() {
-        return;
+        // SAFETY: GetLastError 读取当前线程最后错误码。
+        let error = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+        logger::error(format!("映射课堂防护策略共享内存失败：error={error}"));
+        return false;
     }
     let mut flags = 0u32;
     if !allow_monitor {
@@ -817,6 +821,7 @@ fn write_host_policy(
         *policy.add(3) = reserved;
         windows_sys::Win32::System::Memory::UnmapViewOfFile(view);
     }
+    true
 }
 
 #[expect(
@@ -848,9 +853,14 @@ fn create_host_policy(
         )
     };
     if mapping.is_null() {
+        // SAFETY: GetLastError 读取当前线程最后错误码。
+        let error = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+        logger::error(format!(
+            "创建课堂防护策略共享内存失败：pid={pid} error={error}"
+        ));
         return std::ptr::null_mut();
     }
-    write_host_policy(
+    if !write_host_policy(
         mapping,
         allow_monitor,
         allow_control,
@@ -861,7 +871,9 @@ fn create_host_policy(
         band_all_run,
         disable_watch_dog,
         auto_force_kill,
-    );
+    ) {
+        logger::warn(format!("初始化课堂防护策略共享内存失败：pid={pid}"));
+    }
     mapping
 }
 
@@ -1266,13 +1278,17 @@ impl TrainerWorker {
             )
         };
         if mapping.is_null() {
+            logger::debug("跳过刷新课堂防护策略：尚未创建共享内存");
             return;
         }
-        write_host_policy(
+        if write_host_policy(
             mapping, settings.0, settings.1, settings.2, settings.3, settings.4,
             settings.5, settings.6, settings.7, settings.8,
-        );
-        logger::info("已按当前设置重写课堂防护策略共享内存");
+        ) {
+            logger::info("已按当前设置重写课堂防护策略共享内存");
+        } else {
+            logger::error("重写课堂防护策略共享内存失败");
+        }
     }
 
     /// 启动定时器并更新运行标记。

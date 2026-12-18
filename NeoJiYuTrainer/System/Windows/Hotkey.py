@@ -5,6 +5,8 @@ from __future__ import annotations
 import ctypes
 from dataclasses import dataclass
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
+
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
@@ -143,9 +145,10 @@ def _host_library():
         library.JiyuHotkeyUnregister.restype = ctypes.c_int
         library.JiyuHotkeyTake.argtypes = []
         library.JiyuHotkeyTake.restype = ctypes.c_int
-    except OSError, AttributeError:
+    except (OSError, AttributeError) as error:
         # 旧 DLL 或没有 x86 修饰名时退回 user32 热键，不阻止界面启动。
         _HOST_FAILED = True
+        runtime.warning("热键", "加载宿主热键接口失败，回退 user32 注册", str(error))
         return None
     _HOST_LIBRARY = library
     return library

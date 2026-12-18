@@ -35,6 +35,7 @@ class LogStore(QObject):
     removed = Signal(object)
     cleared = Signal()
     levelChanged = Signal(str)
+    storageError = Signal(str)
     _notificationReady = Signal()
 
     def __init__(self, parent=None, limit=2000, log_path=None, minimum_level=None):
@@ -48,8 +49,9 @@ class LogStore(QObject):
         self._draining_notifications = False
         self._notificationReady.connect(self._drain_notifications)
         self._lines_since_rotate = 0
+        self._closed = False
+        self._storage_error = ""
         self.log_path = log_path
-        self.storage_error = ""
         self.entries = deque(maxlen=limit)
         # 调试版本固定记录全部等级，传入的等级与设置文件里的默认值都不作数；
         # 正常版本用默认等级，显式传入只供测试验证更低等级的记录格式。
@@ -63,6 +65,19 @@ class LogStore(QObject):
         self._load()
         # 核心模块通过 Shared.Logs.Runtime 写日志，这里接上界面日志库。
         runtime.set_sink(self.log)
+
+    @property
+    def storage_error(self):
+        """最近一次日志读写失败原因；成功恢复后清空。"""
+        return self._storage_error
+
+    @storage_error.setter
+    def storage_error(self, value):
+        text = str(value or "")
+        if text == self._storage_error:
+            return
+        self._storage_error = text
+        self.storageError.emit(text)
 
     @property
     def minimum_level(self):
@@ -81,9 +96,12 @@ class LogStore(QObject):
         with self._lock:
             self._close_file()
             self._log_path = Path(value) if value is not None else None
+            if self._log_path is not None:
+                self._closed = False
 
     def close(self):
-        """关闭日志文件句柄并释放文件占用。"""
+        """关闭日志文件句柄并释放文件占用；关闭后不再重开文件。"""
+        self._closed = True
         runtime.clear_sink(self.log)
         with self._lock:
             self._close_file()
@@ -186,7 +204,7 @@ class LogStore(QObject):
         句柄操作另用可重入锁保护，写入失败时释放句柄，供后续追加重试。
         """
         with self._file_lock:
-            if self._log_path is None:
+            if self._log_path is None or self._closed:
                 return
             try:
                 handle = self._file_handle
@@ -196,6 +214,8 @@ class LogStore(QObject):
                     self._file_handle = handle
                 handle.write(entry.as_text() + "\n")
                 handle.flush()
+                if self._storage_error:
+                    self.storage_error = ""
                 # 每 100 条检查一次大小，避免每条日志都 stat；超过上限后
                 # 关闭句柄按 Runtime-oldN.log 轮转，下一条记录自动写新文件。
                 self._lines_since_rotate += 1
@@ -426,7 +446,6 @@ class LogStore(QObject):
         """清空全部记录，``persist`` 为真时同步清空日志文件。"""
         with self._lock:
             self.entries.clear()
-            self.storage_error = ""
             if persist:
                 self._rewrite_file()
                 if self._log_path is not None:

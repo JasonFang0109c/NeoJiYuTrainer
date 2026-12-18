@@ -33,7 +33,7 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 ## Qt 与界面
 
 - 界面使用 PySide6 6.x 与 PySide6-Fluent-Widgets 1.11.3；26H2 尚未进入 Qt 官方 CI 矩阵。发布前在 26H2 实机冒烟：启动、切换全部页面、三种窗口材质、深浅主题、最大化/还原、多显示器与 150% 缩放。
-- 亚克力由 `WindowEffect.py` 调用 qframelesswindow 的 `setAcrylicEffect`（`SetWindowCompositionAttribute` / `ACCENT_ENABLE_ACRYLICBLURBEHIND`）并配合玻璃区域实现；系统版本不满足时按设置回退纯色。运行期应用材质失败时函数返回 `False`，由调用方决定是否保持纯色，不额外写日志。
+- 亚克力由 `WindowEffect.py` 调用 qframelesswindow 的 `setAcrylicEffect`（`SetWindowCompositionAttribute` / `ACCENT_ENABLE_ACRYLICBLURBEHIND`）并配合玻璃区域实现；系统版本不满足时按设置回退纯色。运行期应用材质失败时函数返回 `False`，`WindowService` 记录 `WARNING` 并保持纯色背景。
 
 ## 内核特征码
 

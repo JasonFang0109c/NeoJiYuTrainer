@@ -15,6 +15,7 @@ import sys
 import threading
 from pathlib import Path
 
+from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.NativeLoader import LibraryProxy
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
@@ -125,15 +126,25 @@ def _load():
             return None
         if sys.platform != "win32":
             _LOAD_FAILED = "课堂助手只支持 Windows"
+            runtime.warning("课堂助手", "原生课堂助手不可用", _LOAD_FAILED)
             return None
         name = _dll_name()
+        path = resource_path("Native", name)
         try:
-            library = LibraryProxy(ctypes.WinDLL(str(resource_path("Native", name))))
+            library = LibraryProxy(ctypes.WinDLL(str(path)))
             _declare(library)
         except (OSError, AttributeError) as error:
             _LOAD_FAILED = "缺少原生课堂助手 %s：%s" % (name, error)
+            runtime.error(
+                "课堂助手",
+                "加载原生课堂助手失败",
+                "DLL：%s；路径：%s；原因：%s" % (name, path, error),
+            )
             return None
         _LIBRARY = library
+        runtime.debug(
+            "课堂助手", "原生课堂助手已加载", "DLL：%s；路径：%s" % (name, path)
+        )
         return _LIBRARY
 
 

@@ -124,6 +124,7 @@ class ShellPage(Page):
             return
         host, error = self._single_target()
         if error:
+            self.logs.warning("反弹终端", "无法开始监听", error)
             self.status.setText(error)
             return
         server = shell_service.ShellServer(port=0, local_ip=None, target=host or None)
@@ -170,10 +171,12 @@ class ShellPage(Page):
     def send_connect_command(self):
         """把下载并执行反弹脚本的命令发给目标。"""
         if self.server is None:
+            self.logs.warning("反弹终端", "发送连接命令失败", "尚未开始监听")
             self.status.setText("请先开始监听")
             return
         host, error = self._single_target()
         if error:
+            self.logs.warning("反弹终端", "发送连接命令失败", error)
             self.targets.target_input.setError(True)
             self.targets.target_input.segments[-1].setFocus()
             self.status.setText(error)
@@ -183,6 +186,7 @@ class ShellPage(Page):
         try:
             command = self.server.command()
         except ValueError as error:
+            self.logs.warning("反弹终端", "生成连接命令失败", str(error))
             self.status.setText(str(error))
             return
         try:
@@ -210,12 +214,15 @@ class ShellPage(Page):
         if not text.strip():
             return
         if not self.server.send(text):
+            self.logs.warning("反弹终端", "命令未发送", "目标尚未连回或发送失败")
             self.status.setText("目标尚未连回，命令没有发出")
             return
         self._append("PS> %s\n" % text)
         self.command_input.clear()
         self.logs.debug(
-            "反弹终端", "发送命令", "目标：%s；命令：%s" % (self.server.address, text)
+            "反弹终端",
+            "发送命令",
+            "地址：%s；命令长度：%d" % (self.server.address, len(text)),
         )
 
     def _callback_host(self):
