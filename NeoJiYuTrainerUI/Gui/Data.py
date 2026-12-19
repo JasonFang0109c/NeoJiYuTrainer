@@ -6,7 +6,7 @@ from types import MappingProxyType
 from PySide6.QtCore import QObject, Signal
 
 import NeoJiYuTrainer.Features.Send.Data as send_data
-from NeoJiYuTrainerUI.Features.Names.Gui.Data import DeviceAliasStore
+from NeoJiYuTrainerUI.Features.Names.Data import DeviceAliasStore
 
 
 class ConnectionState(QObject):

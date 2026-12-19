@@ -35,7 +35,7 @@ try {
     }
 
     # CI 不重编原生组件；打包前确认随包驱动是 x64、签名有效且与哈希清单一致。
-    & (Join-Path $PSScriptRoot "VerifyDriver.ps1")
+    & (Join-Path $PSScriptRoot "Driver\VerifyDriver.ps1")
 
     if (-not $Version) {
         $Version = (& $pythonExe -X utf8 -c "import NeoJiYuTrainer; print(NeoJiYuTrainer.__version__)").Trim()
@@ -101,7 +101,7 @@ try {
     }
 
     # 生成 PyInstaller 的 Windows 版本资源，使 EXE 属性中显示版本号。
-    & $pythonExe -X utf8 (Join-Path $PSScriptRoot "GenVersionInfo.py") $displayVersion (Join-Path $buildRoot "Assets\version_info.txt")
+    & $pythonExe -X utf8 (Join-Path $PSScriptRoot "Packaging\GenVersionInfo.py") $displayVersion (Join-Path $buildRoot "Assets\version_info.txt")
     if ($LASTEXITCODE -ne 0) {
         throw "版本资源生成失败，退出码：$LASTEXITCODE"
     }
@@ -124,7 +124,7 @@ try {
         if ($Clean) {
             $buildArguments += "--clean"
         }
-        $buildArguments += (Join-Path $PSScriptRoot "NeoJiYuTrainer.spec")
+        $buildArguments += (Join-Path $PSScriptRoot "Packaging\NeoJiYuTrainer.spec")
         & $pythonExe @buildArguments
         if ($LASTEXITCODE -ne 0) {
             throw ("PyInstaller 构建 " + $target.Variant + " 版本失败，退出码：" + $LASTEXITCODE)

@@ -57,7 +57,7 @@ if ($SkipSign) {
     return
 }
 
-& (Join-Path $repo "Pack\SignDriver.ps1") -Container $Container
+& (Join-Path $repo "Pack\Driver\SignDriver.ps1") -Container $Container
 if ($LASTEXITCODE -ne 0) {
     throw "驱动签名失败：$LASTEXITCODE"
 }

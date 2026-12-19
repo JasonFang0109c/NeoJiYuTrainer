@@ -31,7 +31,7 @@ from NeoJiYuTrainer.System.Windows.DriverLoader import (  # noqa: E402
     default_driver_path,
     kernel_kill,
 )
-from NeoJiYuTrainer.System.Windows.Process import (  # noqa: E402
+from NeoJiYuTrainer.System.Windows.Process.Process import (  # noqa: E402
     is_process_alive,
     process_creation_time,
 )

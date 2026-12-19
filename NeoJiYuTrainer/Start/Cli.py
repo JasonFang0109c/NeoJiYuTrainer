@@ -18,7 +18,7 @@ from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_cli_log_path
 from NeoJiYuTrainer.Start.Parser import build_group_parser
-from NeoJiYuTrainer.System.Windows import Privileges
+from NeoJiYuTrainer.System.Windows.Process import Privileges
 
 
 def start_logging():

@@ -128,8 +128,8 @@ jobs:
       - name: Run offline checks
         shell: pwsh
         run: |
-          .\.venv\Scripts\python.exe -B -m unittest discover -s Tests -t . -v
-          .\.venv\Scripts\python.exe -X utf8 -m compileall -q NeoJiYuTrainer Tests
+          .\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerTests -t . -v
+          .\.venv\Scripts\python.exe -X utf8 -m compileall -q NeoJiYuTrainer NeoJiYuTrainerTests
 
       - name: Build EXE
         shell: pwsh

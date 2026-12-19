@@ -22,8 +22,8 @@ from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir
 from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.System.Windows import Native
-from NeoJiYuTrainer.System.Windows.Privileges import is_admin
-from NeoJiYuTrainer.System.Windows.Process import (
+from NeoJiYuTrainer.System.Windows.Process.Privileges import is_admin
+from NeoJiYuTrainer.System.Windows.Process.Process import (
     is_process_alive,
     process_creation_time,
 )

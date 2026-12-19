@@ -41,7 +41,7 @@ python -m pip install -r requirements-dev.txt
 - 4 空格缩进，双引号优先，两个顶层定义之间空两行，方法之间空一行。
 - 导入顺序为“标准库 / 第三方 / 本项目”，组间空一行；不使用通配符导入。
 - 不在一行写多条语句，不用行尾分号，不留行尾空白；不手工对齐 `=`、`:` 或续行括号。
-- 第一方源码文件首行写 `SPDX-License-Identifier` 标识：`NeoJiYuTrainer/`、原生项目、`Pack/`、`Scripts/` 与非界面测试用 `MIT`，`NeoJiYuTrainerUI/` 与 `Tests/Gui/` 用 `GPL-3.0-or-later`；第三方 `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` 保留原许可声明。模块许可说明见[许可证](../../README.md#许可证)。
+- 第一方源码文件首行写 `SPDX-License-Identifier` 标识：`NeoJiYuTrainer/`、原生项目、`Pack/`、`Scripts/` 与非界面测试用 `MIT`，`NeoJiYuTrainerUI/` 与 `NeoJiYuTrainerTests/Gui/` 用 `GPL-3.0-or-later`；第三方 `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` 保留原许可声明。模块许可说明见[许可证](../../README.md#许可证)。
 
 ## Docstring
 
@@ -151,8 +151,8 @@ pub unsafe extern "system" fn JiyuShellServerConnected(handle: *mut c_void) -> c
 .\.venv\Scripts\python.exe -m ruff check .
 
 # C/C++（容器内格式化单个文件；提交前用 --dry-run --Werror 全量校验）
-docker exec jiyu-native clang-format -i C:\src\NeoJiYuTrainerHooks\Hooks.cpp
-docker exec jiyu-native cmd /c "clang-format --dry-run --Werror C:\src\NeoJiYuTrainerHooks\*.cpp C:\src\NeoJiYuTrainerHooks\*.h"
+docker exec jiyu-native clang-format -i C:\src\NeoJiYuTrainerHooks\Src\Hooks.cpp
+docker exec jiyu-native cmd /c "clang-format --dry-run --Werror C:\src\NeoJiYuTrainerHooks\Src\*.cpp C:\src\NeoJiYuTrainerHooks\Src\*.h C:\src\NeoJiYuTrainerDriver\Src\*.c C:\src\NeoJiYuTrainerDriver\Src\*.h"
 
 # Rust（Host 示例；Net 同样执行 fmt/clippy，clippy 不用 --bin）
 docker exec jiyu-native powershell -NoProfile -Command "Set-Location C:\src\NeoJiYuTrainerHost; & 'C:\Rust\cargo\bin\cargo.exe' fmt --all"

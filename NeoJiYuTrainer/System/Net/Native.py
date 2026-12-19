@@ -15,7 +15,7 @@ from contextlib import suppress
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
-# 与 NeoJiYuTrainerNet/Src/JyUdpAttack.rs 的扫描容量上限一致。
+# 与 NeoJiYuTrainerNet/Src/Network/JyUdpAttack.rs 的扫描容量上限一致。
 HOST_LIMIT = 4096
 HOST_IP_LENGTH = 16
 HOST_MAC_LENGTH = 18

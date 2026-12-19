@@ -23,10 +23,10 @@ python -m pip install -r requirements-dev.txt
 | --- | --- | --- |
 | 只改 Markdown、注释、Docstring | 通读并确认示例命令、路径与链接有效 | 测试、`compileall`、构建、截图 |
 | 只改测试文件 | 运行被改测试文件 | 全量测试、`compileall`、构建 |
-| 改 `NeoJiYuTrainer/Features/` 非界面业务、`Packets/`、`System/`、`Shared/` | 对应 `Tests/Unit`、`Tests/Integration`；跨模块或报文布局改动跑全量 | 截图、构建 |
-| 改命令行启动或 `Features/*/Cli.py` | `Tests.Unit.TestCliParser` 及对应 `Tests.Integration.TestCliCommands`、`TestCliLifecycle`、`TestEntry` | 截图、构建 |
-| 改 `NeoJiYuTrainerUI/Gui/`（含 `Application.py` 启动入口）或 `NeoJiYuTrainerUI/Features/*/Gui/` 逻辑（线程、任务、信号） | `Tests.Gui.TestWindow` 与对应界面/业务测试 | 截图（外观也变时除外） |
-| 改 GUI 外观、布局、文案或交互 | `Tests.Gui.TestWindow` 与对应界面测试，并按需截图 | 全量测试 |
+| 改 `NeoJiYuTrainer/Features/` 非界面业务、`Packets/`、`System/`、`Shared/` | 对应 `NeoJiYuTrainerTests/Unit`、`NeoJiYuTrainerTests/Integration`；跨模块或报文布局改动跑全量 | 截图、构建 |
+| 改命令行启动或 `Features/*/Cli.py` | `NeoJiYuTrainerTests.Unit.TestCliParser` 及对应 `NeoJiYuTrainerTests.Integration.TestCliCommands`、`TestCliLifecycle`、`TestEntry` | 截图、构建 |
+| 改 `NeoJiYuTrainerUI/Gui/`（含 `Application.py` 启动入口）或 `NeoJiYuTrainerUI/Features/*/` 逻辑（线程、任务、信号） | `NeoJiYuTrainerTests.Gui.TestWindow` 与对应界面/业务测试 | 截图（外观也变时除外） |
+| 改 GUI 外观、布局、文案或交互 | `NeoJiYuTrainerTests.Gui.TestWindow` 与对应界面测试，并按需截图 | 全量测试 |
 | 改 `Pack/`、`Scripts/`、依赖清单、构建配置 | 实际执行[构建](Build.md#构建-exe)并用产出 EXE 冒烟 | 全量测试（除非同时改 Python/界面/原生） |
 | 改原生项目逻辑 | 容器内对应 `Build.ps1` 重建并同步 `Resources/Native/`，再构建 EXE 并冒烟 | 全量测试（除非同时改 Python/界面） |
 | 只改 C/C++ 排版或 Doxygen 注释 | 容器内执行 `clang-format --dry-run --Werror <文件>` 等，完整命令见[格式化命令](Style.md#格式化命令)；纯排版不重建产物 | 全量测试、截图 |
@@ -35,13 +35,13 @@ python -m pip install -r requirements-dev.txt
 
 ```powershell
 # 单个测试文件
-.\.venv\Scripts\python.exe -B -m unittest Tests.Unit.TestCliParser -v
+.\.venv\Scripts\python.exe -B -m unittest NeoJiYuTrainerTests.Unit.TestCliParser -v
 # 全量
-.\.venv\Scripts\python.exe -B -m unittest discover -s Tests -t . -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerTests -t . -v
 ```
 
-- `Tests/Unit/` 覆盖报文、业务、配置与系统辅助；`Tests/Integration/` 覆盖入口、CLI 生命周期与跨模块协作；`Tests/Gui/` 覆盖窗口、页面与日志；`Tests/Pack/` 覆盖版本、工作流与打包配置。共用离线替身在 `Tests/Fixtures/Offline.py`。
-- 截图命令：`.\.venv\Scripts\python.exe -B -m Tests.Gui.VerifyGui --page <页面> --screenshot <路径>`，深色主题加 `--theme dark`。验证数据固定在 `Build/VerifyGuiData`，测试临时目录在 `Build/TestData`，不碰 `Output/Data`；测试截图结束由 `Pack/CleanBuild.ps1` 清理。
+- `NeoJiYuTrainerTests/Unit/` 覆盖报文、业务、配置与系统辅助；`NeoJiYuTrainerTests/Integration/` 覆盖入口、CLI 生命周期与跨模块协作；`NeoJiYuTrainerTests/Gui/` 覆盖窗口、页面与日志；`NeoJiYuTrainerTests/Pack/` 覆盖版本、工作流与打包配置。共用离线替身在 `NeoJiYuTrainerTests/Fixtures/Offline.py`。
+- 截图命令：`.\.venv\Scripts\python.exe -B -m NeoJiYuTrainerTests.Gui.VerifyGui --page <页面> --screenshot <路径>`，深色主题加 `--theme dark`。验证数据固定在 `Build/VerifyGuiData`，测试临时目录在 `Build/TestData`，不碰 `Output/Data`；测试截图结束由 `Pack/CleanBuild.ps1` 清理。
 - `compileall` 只在无法运行测试时使用（例如入口脚本或打包钩子）；测试能跑起来就不必单独执行。
 - 测试不稳定时先确认是否与本次改动相关；无关失败如实报告，不反复重跑掩盖。
 
@@ -65,4 +65,4 @@ python -m pip install -r requirements-dev.txt
 - CLI 日志写 `Log/Cli.log`（`Shared/Logs/Cli.py` 的 `CliLog`，只依赖标准库）：正常版 `WARNING`/`ERROR`，调试版 `DEBUG` 起；`Start/Cli.py` 顶层异常用 `Runtime.exception` 写 traceback，设备备注解析失败、设置/调试/日志/课堂防护命令的失败分支均写 `WARNING`/`ERROR`。仅查看帮助或版本（`-h`/`--help`/`-V`/`--version`）不创建数据目录、不写日志；`main()` 用 `finally` 清理日志 sink。CLI 参数摘要不记录消息/命令正文；调试日志可能包含路径等元数据，分享前注意。
 - 日志文件位于数据目录 `Log/`：`Runtime.log`、`Cli.log` 超过 5 MB 时轮转为 `-old1`～`-old5`（数字越大越旧）；`Runtime.log` 界面最多载入最近 2000 条。`Host.log`（原生宿主）采用 `[YYYY-MM-DD HH:MM:SS.mmm] [D|I|W|E]` 格式、全等级记录并按 5 MB 轮转五份；`Net.log`（原生网络库）格式相同、记录 `WSAStartup`/监听/发送/读取失败，UDP 批量与跟踪发送按目标聚合失败次数与错误码，由 `System/Net/Native.py` 设置路径；`Guard-<pid>.log`（注入防护 DLL）带 `[D|I|W|E]` 等级、4 MB 轮转五份，写入失败通过 `OutputDebugStringW` 输出诊断。原生日志打开/写入/轮转失败不得静默。
 - 内核驱动使用 `DbgPrintEx(DPFLTR_IHVDRIVER_ID, ...)` 按 `[E]`/`[W]`/`[I]`/`[D]` 输出到内核调试器：默认配置只显示 Error 级，其余等级需用 DebugView 或 WinDbg 配置 Debug Print Filter 后查看（参考 [Reading and Filtering Debugging Messages](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/reading-and-filtering-debugging-messages)）。
-- 日志字段约定：密码、令牌与消息/命令正文不写入日志（需要排查时只记录长度）；关键节点带目标、PID、端口、路径、文件数与耗时；轮询/心跳等高频失败用状态去重，首次记录 `WARNING`（含堆栈），持续失败降为 `DEBUG`，恢复时记录 `INFO`。改动日志筛选、导出、删除或展示行为时同步 [GUI 设置与数据](../Usage/GuiSettings.md#运行日志) 与 `Tests/Gui/TestWindow.py`、`TestLogPage.py`、`TestLogStore.py`、`Tests/Unit/TestLogRuntime.py`。
+- 日志字段约定：密码、令牌与消息/命令正文不写入日志（需要排查时只记录长度）；关键节点带目标、PID、端口、路径、文件数与耗时；轮询/心跳等高频失败用状态去重，首次记录 `WARNING`（含堆栈），持续失败降为 `DEBUG`，恢复时记录 `INFO`。改动日志筛选、导出、删除或展示行为时同步 [GUI 设置与数据](../Usage/GuiSettings.md#运行日志) 与 `NeoJiYuTrainerTests/Gui/TestWindow.py`、`TestLogPage.py`、`TestLogStore.py`、`NeoJiYuTrainerTests/Unit/TestLogRuntime.py`。

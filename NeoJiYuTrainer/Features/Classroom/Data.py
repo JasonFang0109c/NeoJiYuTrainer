@@ -33,7 +33,7 @@ DEFAULT_HIDE_CONTROL_WINDOW = True
 DEFAULT_ALLOW_RUN = False
 # 上游 Hook 侧 BandAllRunOp 默认 TRUE：不弹框，直接拒绝教师启动的程序。
 DEFAULT_BAND_ALL_RUN = True
-# 课堂防护位与 NeoJiYuTrainerHooks/Policy.h 的 JIYU_GUARD_* 一一对应。
+# 课堂防护位与 NeoJiYuTrainerHooks/Src/Policy.h 的 JIYU_GUARD_* 一一对应。
 # 默认值与上游「程序配置」一致：允许屏幕监视，阻止远程控制，禁止关闭窗口
 # 与结束进程。远程命令没有独立防护位：CreateProcess 钩子始终生效，
 # 由 allow_run_operations（AllowAllRunOp）与 band_all_run_operations

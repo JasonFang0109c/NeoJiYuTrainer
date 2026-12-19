@@ -38,7 +38,7 @@ if ($enforced.IsEnforced -and $enforced.IsAuthorized) { "enforced" } elseif ($ev
 ## 内核特征码
 
 - 未导出例程定位只验证了 19041–26100 的 `ntoskrnl` 形态；26H2 为 26300，若序言变化，`PspTerminateThreadByPointer` 解析可能失败。强杀仍先走进程句柄，只有句柄被拒绝时才依赖线程路径；线程路径不可用或漏扫时以失败结束，Python 侧 `kernel_kill` 得到失败结果。排查用 DebugView 或 WinDbg 查看 `JiyuGuard:` 开头的输出。
-- 新增系统版本时先在虚拟机确认特征码解析成功，再更新 `UnExp.c` 注释与测试矩阵。
+- 新增系统版本时先在虚拟机确认特征码解析成功，再更新 `NeoJiYuTrainerDriver/Src/UnExp.c` 注释与测试矩阵。
 
 ## 验证命令
 
