@@ -99,13 +99,15 @@ uv run python -m NeoJiYuTrainer
 ### 项目来源
 
 - [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）：上游与主要功能参考，包括课堂窗口识别修复、假全屏规则、Knock1 解密、课堂防护 Hook 思路、远程命令确认、内核驱动保护/强杀思路与 Mhook/disasm-lib 源码。本项目按自身接口重新实现为可选驱动，不引入自动更新与远程上报。
+- [Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)：UDP 报文结构参考。
 
 ### 第三方仓库
 
 - [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)（GPL-3.0）：界面使用的 Fluent 风格组件库，提供侧边栏、卡片、对话框与主题切换等。若用于商业分发，请核对上游授权条款。
-- [Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)：UDP 报文结构参考。
 - [curl](https://github.com/curl/curl)：文件传送在目标端调用系统自带 `curl.exe`。
 - [mhook](https://github.com/martona/mhook)：课堂防护 DLL 使用的第三方 Hook 库，源码位于 `NeoJiYuTrainerHooks/`。
+- [DisasmLib](https://github.com/martona/mhook/tree/master/disasm-lib)：随 mhook 引入的反汇编库（Copyright 2004 Matt Conover），源码位于 `NeoJiYuTrainerHooks/DisasmLib/`。
+- Rust 原生依赖：[windows-sys](https://crates.io/crates/windows-sys)（0.101.0）、[parking_lot](https://crates.io/crates/parking_lot)（0.13.0）与 [httparse](https://crates.io/crates/httparse)（1.10.1）：编译进 `NeoJiYuTrainerHost` 与 `NeoJiYuTrainerNet` 的原生 DLL。
 
 当前仓库的具体行为以本项目代码和文档为准。
 
