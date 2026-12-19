@@ -1,2 +1,2 @@
 # SPDX-License-Identifier: MIT
-"""无窗口 Windows 命令运行与输出解码。"""
+"""Windows 进程控制、课堂防护、驱动加载与输入适配。"""

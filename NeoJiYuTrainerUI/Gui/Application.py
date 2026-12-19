@@ -44,7 +44,7 @@ from NeoJiYuTrainer.Shared.Paths import (
     portable_data_dir,
     portable_log_path,
 )
-from NeoJiYuTrainer.System.Windows import Privileges
+from NeoJiYuTrainer.System.Windows.Process import Privileges
 from NeoJiYuTrainerUI.Gui.Resources import app_icon
 from NeoJiYuTrainerUI.Gui.Splash import create_splash
 from NeoJiYuTrainerUI.Gui.Theme import accent_color

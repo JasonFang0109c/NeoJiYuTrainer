@@ -121,7 +121,7 @@ python -m NeoJiYuTrainer
 | `Pack` | [MIT](Pack/LICENSE) | 打包、构建与驱动签名脚本 |
 | `Scripts` | [MIT](Scripts/LICENSE) | 启动与人工冒烟脚本 |
 
-`Tests/Gui/` 随界面模块使用 GPL-3.0-or-later，其余测试文件随对应模块使用 MIT；文档、工作流与根目录配置默认沿用根目录 [GPL-3.0-or-later](LICENSE)。`NeoJiYuTrainerUI` 与核心包、原生组件一起打包进图形界面 EXE 时，整个 EXE 成品按 GPL-3.0-or-later 分发；单独使用、修改或再分发 `NeoJiYuTrainer`、原生项目、`Pack`、`Scripts` 等 MIT 模块时，按各自目录中的 MIT 许可证授权。源文件头的 SPDX 标识用于进一步明确文件所属许可。
+`NeoJiYuTrainerTests/Gui/` 随界面模块使用 GPL-3.0-or-later，其余测试文件随对应模块使用 MIT；文档、工作流与根目录配置默认沿用根目录 [GPL-3.0-or-later](LICENSE)。`NeoJiYuTrainerUI` 与核心包、原生组件一起打包进图形界面 EXE 时，整个 EXE 成品按 GPL-3.0-or-later 分发；单独使用、修改或再分发 `NeoJiYuTrainer`、原生项目、`Pack`、`Scripts` 等 MIT 模块时，按各自目录中的 MIT 许可证授权。源文件头的 SPDX 标识用于进一步明确文件所属许可。
 
 向本仓库提交 Pull Request 即视为同意按对应模块的许可证授权你的贡献。
 

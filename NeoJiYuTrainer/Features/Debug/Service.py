@@ -27,10 +27,10 @@ from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir, project_root
 from NeoJiYuTrainer.Shared.Version import runtime_version
-from NeoJiYuTrainer.System.Windows import Command as windows_command
 from NeoJiYuTrainer.System.Windows import DriverLoader as driver_loader
-from NeoJiYuTrainer.System.Windows import Privileges
-from NeoJiYuTrainer.System.Windows import Process as process
+from NeoJiYuTrainer.System.Windows.Process import Command as windows_command
+from NeoJiYuTrainer.System.Windows.Process import Privileges
+from NeoJiYuTrainer.System.Windows.Process import Process as process
 
 JIYU_PROTECT_DRIVER = "TDFileFilter"
 EWX_SHUTDOWN = 0x00000001

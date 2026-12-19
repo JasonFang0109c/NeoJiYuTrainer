@@ -17,7 +17,7 @@
 - `Build.yml` 可被 `workflow_call` 调用，输入 `channel`（`stable` / `nightly`，默认 `stable`）与 `variants`（`both` / `release` / `debug`，默认 `both`）。
 - **构建提交回查**（仅 nightly）：在本次推送范围 `before..HEAD`（无有效 `before` 时取当前提交）中逆序查找最后一次改动构建路径的提交并 `git checkout` 它。匹配 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt`、`.github/workflows/`。纯文档 tip 不会成为构建内容。
 - **版本解析**：基础版本号取自 `NeoJiYuTrainer/Shared/Version.py` 的 `__version__`。nightly 的发布版本追加 `-nightly.YYYYMMDD`（UTC 日期），显示版本为“基础版本号-7 位构建提交哈希”；stable 的发布版本与显示版本都是基础版本号。`Pack/Build.ps1` 接收基础版本号与提交哈希（stable 传 `-Commit ""` 关闭哈希）。
-- **检查与构建**：在 `windows-latest` 安装 Python 3.14 与 `requirements.txt`，运行 `unittest discover -s Tests -t . -v` 与 `compileall -q NeoJiYuTrainer Tests`，再执行 `Pack/Build.ps1 -Variant <variants> -Version <基础版本> -Commit <提交哈希>`。
+- **检查与构建**：在 `windows-latest` 安装 Python 3.14 与 `requirements.txt`，运行 `unittest discover -s NeoJiYuTrainerTests -t . -v` 与 `compileall -q NeoJiYuTrainer NeoJiYuTrainerTests`，再执行 `Pack/Build.ps1 -Variant <variants> -Version <基础版本> -Commit <提交哈希>`。
 - **资产整理**：构建脚本只产出 `Output/<名称>-<显示版本>.exe`；工作流把它复制到 `dist/<名称>.exe` 和 `dist/<名称>-<显示版本>.exe`（`名称` 为 `NeoJiYuTrainer` 或 `NeoJiYuTrainer_Debug`），并以 artifact `NeoJiYuTrainer-build` 上传，保留 7 天。
 
 ## NightlyBuild

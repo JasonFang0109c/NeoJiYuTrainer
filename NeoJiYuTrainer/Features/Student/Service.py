@@ -60,10 +60,10 @@ from NeoJiYuTrainer.Features.Student.Data import (
     normalize_executable_path,
 )
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
-from NeoJiYuTrainer.System.Windows.Command import run_windows_command
 from NeoJiYuTrainer.System.Windows.DriverLoader import kernel_kill
 from NeoJiYuTrainer.System.Windows.Ports import listening_ports
-from NeoJiYuTrainer.System.Windows.Process import (
+from NeoJiYuTrainer.System.Windows.Process.Command import run_windows_command
+from NeoJiYuTrainer.System.Windows.Process.Process import (
     close_main_windows,
     is_process_alive,
     list_processes,

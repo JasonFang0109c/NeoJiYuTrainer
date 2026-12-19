@@ -12,7 +12,7 @@ py -3.14 -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-已有 `.venv` 无需重建；Python 依赖版本锁定在 [requirements.txt](../../requirements.txt)，本地开发工具在 [requirements-dev.txt](../../requirements-dev.txt)（当前 `ruff==0.17.8`）。PySide6 元包强制安装的 Addons/PDF/WebEngine 目前不会被界面导入或打包，保留精确 pin 用于锁定与确定性构建。除 PySide6 及其组件（Addons、Essentials、Pdf、WebEngine）、`PySideSix-Frameless-Window`、`pywin32` 与打包工具外，Fluent Widgets 只装 `PySide6-Fluent-Widgets` 基础包：窗口云母/亚克力由 `Gui/WindowEffect.py` 调用 `qframelesswindow` 的 `setMicaEffect`/`setAcrylicEffect` 实现，界面未使用 `AcrylicBrush`，因此不装 `[full]` 附带的 `scipy`、`numpy`、`Pillow`、`colorthief`；`Pack/NeoJiYuTrainer.spec` 排除 `qfluentwidgets.common.image_utils` 避免 PyInstaller 追踪这些模块。
+已有 `.venv` 无需重建；Python 依赖版本锁定在 [requirements.txt](../../requirements.txt)，本地开发工具在 [requirements-dev.txt](../../requirements-dev.txt)（当前 `ruff==0.17.8`）。PySide6 元包强制安装的 Addons/PDF/WebEngine 目前不会被界面导入或打包，保留精确 pin 用于锁定与确定性构建。除 PySide6 及其组件（Addons、Essentials、Pdf、WebEngine）、`PySideSix-Frameless-Window`、`pywin32` 与打包工具外，Fluent Widgets 只装 `PySide6-Fluent-Widgets` 基础包：窗口云母/亚克力由 `Gui/WindowEffect.py` 调用 `qframelesswindow` 的 `setMicaEffect`/`setAcrylicEffect` 实现，界面未使用 `AcrylicBrush`，因此不装 `[full]` 附带的 `scipy`、`numpy`、`Pillow`、`colorthief`；`Pack/Packaging/NeoJiYuTrainer.spec` 排除 `qfluentwidgets.common.image_utils` 避免 PyInstaller 追踪这些模块。
 
 只改 Python 与界面时只需 Python 环境；编原生项目才需要 Docker。原生容器、四个项目构建与驱动签名见[原生构建](Native.md)。
 
@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Version 0.1.1 -Commit
 - `Build.ps1` 参数：`-Python` 指定解释器（默认 `.\.venv\Scripts\python.exe`）；`-Variant` 取 `both`/`release`/`debug`（默认 `both`）；`-Version` 覆盖版本号（默认读 `Shared/Version.py` 的 `__version__`，须符合 SemVer）；`-Commit` 覆盖提交哈希（省略时自动取当前 `HEAD` 前 7 位，空字符串表示不追加哈希，正式版发布用）；`-Clean` 让 PyInstaller 额外清自身缓存。
 - `-Variant both` 一次产出正常版 `Output/NeoJiYuTrainer-<显示版本>.exe` 与调试版 `Output/NeoJiYuTrainer_Debug-<显示版本>.exe`；两份代码相同，只差默认日志等级。两个变体使用独立 PyInstaller `--workpath`（`Build/Release`、`Build/Debug`）。显示版本为“基础版本号-7 位提交哈希”；不再产出固定名 `NeoJiYuTrainer.exe`。
 - 构建前自动运行 `CleanBuild.ps1` 清理旧产物；`Output/` 只保留最近一轮所选变体的 EXE。脚本按自身路径定位项目根目录，可从任意目录用绝对路径调用。
-- 构建读取 `Pack/NeoJiYuTrainer.spec`；版本号写入 `Build/Assets/version.txt` 与 `version_info.txt`；“关于”页显示构建时间，源码运行时显示“源码运行”。
+- 构建读取 `Pack/Packaging/NeoJiYuTrainer.spec`；版本号写入 `Build/Assets/version.txt` 与 `version_info.txt`；“关于”页显示构建时间，源码运行时显示“源码运行”。
 
 ## 输出、清理与数据
 
@@ -57,11 +57,11 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -WhatIf
 powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 ```
 
-清理固定目标：`Output/NeoJiYuTrainer*.exe`（不带 `-KeepExecutables` 时，运行中会报错中止）、整个 `Build/`、`Data/Log/` 与 `Output/Data/Log/`、`.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/`，以及 `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`Tests/` 下的 `__pycache__/`。脚本不递归清理 `Output/` 其他内容，保留 `NeoJiYuTrainer.ini` 与备注；若需保留 `Data/Log` 用户日志，应在运行清理前自行备份。`Build/Signing/` 中的证书导出文件可删除，证书仍在证书库。
+清理固定目标：`Output/NeoJiYuTrainer*.exe`（不带 `-KeepExecutables` 时，运行中会报错中止）、整个 `Build/`、`Data/Log/` 与 `Output/Data/Log/`、`.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/`，以及 `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`NeoJiYuTrainerTests/` 下的 `__pycache__/`。脚本不递归清理 `Output/` 其他内容，保留 `NeoJiYuTrainer.ini` 与备注；若需保留 `Data/Log` 用户日志，应在运行清理前自行备份。`Build/Signing/` 中的证书导出文件可删除，证书仍在证书库。
 
 ### 体积控制
 
-`Pack/NeoJiYuTrainer.spec` 过滤 `a.binaries`：
+`Pack/Packaging/NeoJiYuTrainer.spec` 过滤 `a.binaries`：
 
 | 集合 | 去掉的内容 | 原因 |
 | --- | --- | --- |

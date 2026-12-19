@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: MIT
 """本机 IPv4 地址校验与出口地址选择。"""
 
-import ipaddress
-import socket
-
-from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
-from NeoJiYuTrainer.System.Net.Targets import get_ip
+from NeoJiYuTrainer.System.Net import Native
 
 
 def validate_listen_ip(value):
@@ -22,44 +18,14 @@ def validate_listen_ip(value):
     """
     if value is None or not str(value).strip():
         return None
-    try:
-        return str(ipaddress.IPv4Address(str(value).strip()))
-    except ValueError as error:
-        raise ValueError("发送端 IP 格式无效") from error
-
-
-def _address_penalty(value):
-    """TUN/Docker/WSL 常用网段的地址排在真实局域网之后。"""
-    try:
-        address = ipaddress.IPv4Address(value)
-    except ValueError:
-        return 2
-    if address in ipaddress.IPv4Network("172.16.0.0/12"):
-        return 1
-    if address in ipaddress.IPv4Network("100.64.0.0/10"):
-        return 1
-    return 0
-
-
-def _is_usable_local_address(value, target=None):
-    try:
-        address = ipaddress.IPv4Address(str(value).strip())
-    except ValueError:
-        return False
-    if address.is_unspecified or address.is_loopback or address.is_link_local:
-        return bool(target and ipaddress.IPv4Address(target).is_loopback)
-    if address.is_multicast or address.is_reserved:
-        return False
-    # 198.18.0.0/15 是网络基准测试保留网段，Mihomo 等 TUN 虚拟网卡
-    # 常把它作为本地地址返回，但目标电脑无法通过该地址回连。
-    return address not in ipaddress.IPv4Network("198.18.0.0/15")
+    normalized = Native.normalize_listen_ip(str(value).strip())
+    if normalized is None:
+        raise ValueError("发送端 IP 格式无效")
+    return normalized
 
 
 def detect_local_ip(target=None):
     """检测目标电脑可以回连的本机 IPv4 地址。
-
-    先探测到目标的默认路由出口地址；TUN/VPN 让出口地址不可用时，再从主机名
-    解析结果里挑真实局域网地址，并优先选择与目标同 /16 网段的候选。
 
     Args:
         target: 目标地址，可以为 None 表示只做通用探测。
@@ -67,76 +33,4 @@ def detect_local_ip(target=None):
     Returns:
         str: 本机 IPv4 地址，全部探测失败时返回 ``127.0.0.1``。
     """
-    probes = []
-    # 目标地址非法时 `get_ip` 会抛 ValueError，这里先给空列表兜底：
-    # 后面的候选地址排序仍要读 `hosts`，不能只依赖 try 里的赋值。
-    hosts = []
-    try:
-        hosts = get_ip(target) if target else []
-        if hosts:
-            probes.append((hosts[0], 9))
-    except ValueError as error:
-        runtime.debug(
-            "网络", "本机地址探测的目标无效", "目标：%s；原因：%s" % (target, error)
-        )
-    if not probes:
-        probes.append(("8.8.8.8", 80))
-    route_local = None
-    for address, port in probes:
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-                probe.connect((address, port))
-                local = probe.getsockname()[0]
-        except OSError as error:
-            runtime.debug(
-                "网络", "出口地址探测失败", "目标：%s；原因：%s" % (address, error)
-            )
-            continue
-        if local:
-            route_local = local
-        if _is_usable_local_address(local, address):
-            runtime.debug(
-                "网络", "出口地址探测成功", "目标：%s；本机：%s" % (address, local)
-            )
-            return local
-
-    # TUN/VPN 会改变系统默认路由，socket 的出口地址可能是虚拟网卡地址。
-    # 如果出口地址不可用，则从主机名解析出的地址中选择真实局域网地址，
-    # 并优先选择与目标地址处于同一 /16 网段的候选。
-    candidates = []
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            address = info[4][0]
-            if address and address not in candidates:
-                candidates.append(address)
-    except OSError as error:
-        runtime.debug("网络", "读取主机名地址失败", str(error))
-    target_host = hosts[0] if hosts else None
-    usable = [
-        value for value in candidates if _is_usable_local_address(value, target_host)
-    ]
-    if usable:
-        target_prefix = None
-        if target_host and not ipaddress.IPv4Address(target_host).is_loopback:
-            target_prefix = ipaddress.IPv4Address(target_host).packed[:2]
-        # 每个候选地址只解析一次 IPv4Address，排序 key 里直接复用解析结果。
-        # 没有目标时也必须排序：getaddrinfo 的第一个地址常是 TUN/Docker 网卡。
-        parsed = [(value, ipaddress.IPv4Address(value)) for value in usable]
-        parsed.sort(
-            key=lambda item: (
-                0 if target_prefix and item[1].packed[:2] == target_prefix else 1,
-                _address_penalty(item[0]),
-                0 if item[1].is_private else 1,
-                item[0],
-            )
-        )
-        return parsed[0][0]
-    if route_local:
-        runtime.warning(
-            "网络",
-            "本机地址回退到出口地址",
-            "候选：%s；出口：%s" % (candidates or "无", route_local),
-        )
-        return route_local
-    runtime.warning("网络", "本机地址探测失败，回退到回环地址")
-    return "127.0.0.1"
+    return Native.detect_local_ip(target)

@@ -33,6 +33,27 @@ mod sys_hlp;
 #[path = "TrainerWorker.rs"]
 mod trainer_worker;
 
+#[path = "DriverHlp.rs"]
+mod driver_hlp;
+#[path = "GuardChannel.rs"]
+mod guard_channel;
+#[path = "GuardMessage.rs"]
+mod guard_message;
+#[path = "GuardPe.rs"]
+mod guard_pe;
+#[path = "GuardRemote.rs"]
+mod guard_remote;
+#[path = "PortsHlp.rs"]
+mod ports_hlp;
+#[path = "PrivilegeHlp.rs"]
+mod privilege_hlp;
+#[path = "ProcessHlp.rs"]
+mod process_hlp;
+#[path = "JiYuSystemApi.rs"]
+mod system_api;
+#[path = "SystemHlp.rs"]
+mod system_hlp;
+
 use crate::string_hlp::from_wide_ptr;
 use std::ffi::c_void;
 use std::os::raw::{c_int, c_long};

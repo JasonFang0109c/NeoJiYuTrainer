@@ -39,7 +39,7 @@ from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
 from NeoJiYuTrainer.System.Windows import Guard as guard
-from NeoJiYuTrainer.System.Windows import Process as process
+from NeoJiYuTrainer.System.Windows.Process import Process as process
 
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "no", "off"}

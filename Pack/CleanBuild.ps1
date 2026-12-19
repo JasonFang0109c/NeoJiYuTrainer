@@ -101,7 +101,7 @@ foreach ($relativePath in @(
 )) {
     Remove-CleanupTarget -LiteralPath (Join-Path $root $relativePath)
 }
-foreach ($sourceDirectory in @("NeoJiYuTrainer", "Pack", "Scripts", "Tests")) {
+foreach ($sourceDirectory in @("NeoJiYuTrainer", "Pack", "Scripts", "NeoJiYuTrainerTests")) {
     $sourceRoot = Join-Path $root $sourceDirectory
     if (-not (Test-Path -LiteralPath $sourceRoot -PathType Container)) {
         continue

@@ -15,7 +15,7 @@ from contextlib import suppress
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
-# 与 NeoJiYuTrainerNet/Src/JyUdpAttack.rs 的扫描容量上限一致。
+# 与 NeoJiYuTrainerNet/Src/Network/JyUdpAttack.rs 的扫描容量上限一致。
 HOST_LIMIT = 4096
 HOST_IP_LENGTH = 16
 HOST_MAC_LENGTH = 18
@@ -112,6 +112,11 @@ def _dll_name():
         if ctypes.sizeof(ctypes.c_void_p) == 8
         else "NeoJiYuTrainerNetX86.dll"
     )
+
+
+_NET_STRING_CB = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)(
+    None, ctypes.c_void_p, ctypes.c_void_p
+)
 
 
 def _declare(library):
@@ -266,6 +271,44 @@ def _declare(library):
         ]
         library.JiyuShellServerStop.restype = None
         library.JiyuShellServerStop.argtypes = [ctypes.c_void_p]
+    if hasattr(library, "JiyuNetNormalizeListenIpv4"):
+        library.JiyuNetNormalizeListenIpv4.restype = ctypes.c_int
+        library.JiyuNetNormalizeListenIpv4.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        library.JiyuNetTargetCount.restype = ctypes.c_int
+        library.JiyuNetTargetCount.argtypes = [
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        library.JiyuNetTargetEnumerate.restype = ctypes.c_int
+        library.JiyuNetTargetEnumerate.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
+        library.JiyuNetExpandRange.restype = ctypes.c_int
+        library.JiyuNetExpandRange.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
+        library.JiyuNetDetectLocalIp.restype = ctypes.c_int
+        library.JiyuNetDetectLocalIp.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        library.JiyuNetPingHosts.restype = ctypes.c_int
+        library.JiyuNetPingHosts.argtypes = [
+            ctypes.POINTER(ctypes.c_char_p),
+            ctypes.c_int,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_byte),
+        ]
 
 
 def _load():
@@ -836,3 +879,116 @@ def scan(hosts, local_ip=None, progress=None, cancel=None):
     ]
     result.sort(key=lambda item: tuple(int(part) for part in item["ip"].split(".")))
     return result
+
+
+def _require_aux(name):
+    """加载新增辅助导出；缺失时抛出带说明的 OSError。"""
+    library = _load()
+    if library is None:
+        raise OSError(missing_message())
+    if not hasattr(library, name):
+        raise OSError(
+            "原生网络库缺少 %s 导出，请用 NeoJiYuTrainerNet/Build.ps1 重新构建" % name
+        )
+    return library
+
+
+def normalize_listen_ip(value):
+    """校验并规范化 IPv4 输入；无效时返回 None。"""
+    library = _require_aux("JiyuNetNormalizeListenIpv4")
+    buffer = ctypes.create_string_buffer(64)
+    ok = library.JiyuNetNormalizeListenIpv4(
+        str(value).strip().encode("utf-8"),
+        ctypes.cast(buffer, ctypes.c_void_p),
+        len(buffer),
+    )
+    if not ok:
+        return None
+    return buffer.value.decode("ascii")
+
+
+def target_count(ip):
+    """统计目标地址数量，返回 `(状态码, 数量)`。"""
+    library = _require_aux("JiyuNetTargetCount")
+    count = ctypes.c_int(0)
+    code = library.JiyuNetTargetCount(
+        str(ip).strip().encode("utf-8"), ctypes.byref(count)
+    )
+    return int(code), int(count.value)
+
+
+def enumerate_targets(ip):
+    """展开目标地址，返回 `(状态码, 地址列表)`。"""
+    library = _require_aux("JiyuNetTargetEnumerate")
+    addresses = []
+
+    def on_target(text_ptr, _context):
+        if text_ptr:
+            addresses.append(ctypes.string_at(text_ptr).decode("ascii"))
+
+    callback = _NET_STRING_CB(on_target)
+    code = library.JiyuNetTargetEnumerate(
+        str(ip).strip().encode("utf-8"),
+        ctypes.cast(callback, ctypes.c_void_p),
+        None,
+    )
+    return int(code), addresses
+
+
+def expand_range(start, end):
+    """展开扫描范围，返回 `(状态码, 地址列表)`。"""
+    library = _require_aux("JiyuNetExpandRange")
+    addresses = []
+
+    def on_target(text_ptr, _context):
+        if text_ptr:
+            addresses.append(ctypes.string_at(text_ptr).decode("ascii"))
+
+    callback = _NET_STRING_CB(on_target)
+    code = library.JiyuNetExpandRange(
+        str(start).strip().encode("utf-8"),
+        str(end).strip().encode("utf-8"),
+        ctypes.cast(callback, ctypes.c_void_p),
+        None,
+    )
+    return int(code), addresses
+
+
+def detect_local_ip(target=None):
+    """探测目标电脑可回连的本机 IPv4。"""
+    library = _require_aux("JiyuNetDetectLocalIp")
+    buffer = ctypes.create_string_buffer(64)
+    encoded = None if target is None else str(target).strip().encode("utf-8")
+    ok = library.JiyuNetDetectLocalIp(
+        encoded,
+        ctypes.cast(buffer, ctypes.c_void_p),
+        len(buffer),
+    )
+    if not ok:
+        return "127.0.0.1"
+    return buffer.value.decode("ascii")
+
+
+def ping_hosts(hosts, timeout_ms=400):
+    """批量探测主机 ICMP 可达性，返回地址到是否响应的映射。"""
+    host_list = list(hosts)
+    if not host_list:
+        return {}
+    library = _load()
+    if library is None or not hasattr(library, "JiyuNetPingHosts"):
+        runtime.debug("网络", "原生网络库缺少 ICMP 导出，跳过主机可达性探测")
+        return {}
+    unique = list(dict.fromkeys(str(host) for host in host_list))
+    encoded = [host.encode("utf-8") for host in unique]
+    host_array = (ctypes.c_char_p * len(encoded))(*encoded)
+    results = (ctypes.c_byte * len(unique))()
+    rc = library.JiyuNetPingHosts(host_array, len(unique), int(timeout_ms), results)
+    if rc < 0:
+        runtime.debug("网络", "ICMP 探测接口不可用，跳过主机可达性探测")
+        return {}
+    alive = {}
+    for host, value in zip(unique, results, strict=True):
+        code = int(value)
+        if code >= 0:
+            alive[host] = bool(code)
+    return alive

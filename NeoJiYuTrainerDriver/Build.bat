@@ -15,7 +15,7 @@ if errorlevel 1 (
     echo MKDIR_FAILED "%OUT%"
     exit /b 1
 )
-set "SRC=Driver.c Protect.c UnExp.c Monitor.c"
+set "SRC=Src\Driver.c Src\Protect.c Src\UnExp.c Src\Monitor.c"
 pushd "%WORK%"
 cl /nologo /kernel /GS- /W4 /O2 /utf-8 /D_AMD64_ /DAMD64 /DWIN32=100 /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A000000 /I"%WDK%\Include\10.0.26100.0\km" /I"%WDK%\Include\10.0.26100.0\shared" /c %SRC%
 if errorlevel 1 goto :fail

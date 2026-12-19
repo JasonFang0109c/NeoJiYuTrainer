@@ -65,41 +65,41 @@ from NeoJiYuTrainer.Shared.Paths import (
     portable_data_dir,
     portable_log_path,
 )
-from NeoJiYuTrainer.System.Windows import Relaunch
 from NeoJiYuTrainer.System.Windows.DriverLoader import (
     DriverSession,
     driver_policy_note,
     kernel_kill,
 )
-from NeoJiYuTrainer.System.Windows.Privileges import is_admin
-from NeoJiYuTrainerUI.Features.About.Gui.Page import AboutPage
-from NeoJiYuTrainerUI.Features.Classroom.Gui.Page import (
+from NeoJiYuTrainer.System.Windows.Process import Relaunch
+from NeoJiYuTrainer.System.Windows.Process.Privileges import is_admin
+from NeoJiYuTrainerUI.Features.About.Page import AboutPage
+from NeoJiYuTrainerUI.Features.Classroom.Page import (
     ClassroomGuardPage,
     ClassroomPasswordPage,
     ClassroomViews,
     ClassroomWindowConfigPage,
 )
-from NeoJiYuTrainerUI.Features.Classroom.Gui.Service import ClassroomService
-from NeoJiYuTrainerUI.Features.Command.Gui.Page import CommandPage
-from NeoJiYuTrainerUI.Features.Debug.Gui.Page import DebugPage
-from NeoJiYuTrainerUI.Features.Debug.Gui.Service import DebugGuiService
-from NeoJiYuTrainerUI.Features.Device.Gui.Page import DevicePage
-from NeoJiYuTrainerUI.Features.Files.Gui.Page import FilePage
-from NeoJiYuTrainerUI.Features.Files.Gui.Service import FileService
-from NeoJiYuTrainerUI.Features.Home.Gui.Page import HomePage
-from NeoJiYuTrainerUI.Features.Logs.Gui.Data import LogStore
-from NeoJiYuTrainerUI.Features.Logs.Gui.Page import LogPage
-from NeoJiYuTrainerUI.Features.Logs.Gui.Service import LogService
-from NeoJiYuTrainerUI.Features.Message.Gui.Page import MessagePage
-from NeoJiYuTrainerUI.Features.Message.Gui.Service import MessageService
-from NeoJiYuTrainerUI.Features.Names.Gui.Data import DeviceAliasStore
-from NeoJiYuTrainerUI.Features.Names.Gui.Page import AliasPage
-from NeoJiYuTrainerUI.Features.Scan.Gui.Page import ScanPage
-from NeoJiYuTrainerUI.Features.Scan.Gui.Service import ScanService
-from NeoJiYuTrainerUI.Features.Settings.Gui.Page import SettingsPage
-from NeoJiYuTrainerUI.Features.Shell.Gui.Page import ShellPage
-from NeoJiYuTrainerUI.Features.Student.Gui.Page import StudentProcessPage
-from NeoJiYuTrainerUI.Features.Student.Gui.Service import StudentService
+from NeoJiYuTrainerUI.Features.Classroom.Service import ClassroomService
+from NeoJiYuTrainerUI.Features.Command.Page import CommandPage
+from NeoJiYuTrainerUI.Features.Debug.Page import DebugPage
+from NeoJiYuTrainerUI.Features.Debug.Service import DebugGuiService
+from NeoJiYuTrainerUI.Features.Device.Page import DevicePage
+from NeoJiYuTrainerUI.Features.Files.Page import FilePage
+from NeoJiYuTrainerUI.Features.Files.Service import FileService
+from NeoJiYuTrainerUI.Features.Home.Page import HomePage
+from NeoJiYuTrainerUI.Features.Logs.Data import LogStore
+from NeoJiYuTrainerUI.Features.Logs.Page import LogPage
+from NeoJiYuTrainerUI.Features.Logs.Service import LogService
+from NeoJiYuTrainerUI.Features.Message.Page import MessagePage
+from NeoJiYuTrainerUI.Features.Message.Service import MessageService
+from NeoJiYuTrainerUI.Features.Names.Data import DeviceAliasStore
+from NeoJiYuTrainerUI.Features.Names.Page import AliasPage
+from NeoJiYuTrainerUI.Features.Scan.Page import ScanPage
+from NeoJiYuTrainerUI.Features.Scan.Service import ScanService
+from NeoJiYuTrainerUI.Features.Settings.Page import SettingsPage
+from NeoJiYuTrainerUI.Features.Shell.Page import ShellPage
+from NeoJiYuTrainerUI.Features.Student.Page import StudentProcessPage
+from NeoJiYuTrainerUI.Features.Student.Service import StudentService
 from NeoJiYuTrainerUI.Gui.Data import ConnectionState
 from NeoJiYuTrainerUI.Gui.Hotkey import HotkeyManager
 from NeoJiYuTrainerUI.Gui.Menu.Service import NavigationService

@@ -37,7 +37,7 @@
 | `NeoJiYuTrainer/__init__.py` | 重新导出 `__version__` |
 | `Build/Assets/version.txt` | 构建时写入并打包进 EXE，供界面与命令行显示 |
 
-`Shared/Version.py` 提供 `display_version` 拼接函数（测试与工具使用）和 `runtime_version`（读取打包内显示版本，`Shared/BuildInfo.py` 转调）；`Pack/Build.ps1` 与 `.github/workflows/Build.yml` 在构建时各自按同一规则拼接产物显示版本。`Tests/Pack/TestVersioning.py` 校验版本格式、包导出与 `--version`；`Pack/Build.ps1` 拒绝非法 SemVer，`Release.yml` 拒绝与源码不一致或标签已存在的版本。
+`Shared/Version.py` 提供 `display_version` 拼接函数（测试与工具使用）和 `runtime_version`（读取打包内显示版本，`Shared/BuildInfo.py` 转调）；`Pack/Build.ps1` 与 `.github/workflows/Build.yml` 在构建时各自按同一规则拼接产物显示版本。`NeoJiYuTrainerTests/Pack/TestVersioning.py` 校验版本格式、包导出与 `--version`；`Pack/Build.ps1` 拒绝非法 SemVer，`Release.yml` 拒绝与源码不一致或标签已存在的版本。
 
 ## 发布通道
 
