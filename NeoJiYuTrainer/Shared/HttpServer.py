@@ -7,7 +7,7 @@
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Event, Thread, Timer
+from threading import Event, RLock, Thread, Timer
 from time import monotonic, sleep
 
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
@@ -54,6 +54,17 @@ def get_hosted_server(registry, lock, match, factory):
         registry[:] = [item for item in registry if not item.closed]
         for item in registry:
             if match(item):
+                touch = getattr(item, "touch", None)
+                if touch is not None:
+                    touch()
+                # 续期期间定时器可能刚好把服务关闭，此时不能返回已关闭句柄。
+                if getattr(item, "closed", False):
+                    registry.remove(item)
+                    continue
+                # 复用的服务移到末尾，wait_for_hosted_server 才能等到实际被
+                # 下发给目标的那一个，而不是恰好最后创建的旧服务。
+                registry.remove(item)
+                registry.append(item)
                 return item
         server = factory()
         server.start()
@@ -116,6 +127,7 @@ class HostedHttpServer:
         self._thread = None
         self._timer = None
         self._started = False
+        self._lifecycle_lock = RLock()
         self._httpd = ThreadingHTTPServer((bind_host, port), _RequestHandler)
         # BaseHTTPRequestHandler 通过 self.server.owner 找到真正的服务对象。
         self._httpd.owner = self
@@ -146,27 +158,42 @@ class HostedHttpServer:
 
     def start(self):
         """启动响应线程；重复调用无副作用。"""
-        if self._closed:
-            raise RuntimeError("HTTP 服务已关闭")
-        if self._thread is not None:
+        with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeError("HTTP 服务已关闭")
+            if self._thread is not None:
+                return self
+            self._thread = Thread(
+                target=self._httpd.serve_forever,
+                kwargs={"poll_interval": 0.1},
+                daemon=True,
+            )
+            self._thread.start()
+            self._started = True
+            runtime.debug(
+                "网络",
+                "临时 HTTP 服务已启动",
+                "端口：%d；TTL：%s" % (self.port, self._ttl),
+            )
+            if self._ttl is not None:
+                self._start_timer()
             return self
-        self._thread = Thread(
-            target=self._httpd.serve_forever,
-            kwargs={"poll_interval": 0.1},
-            daemon=True,
-        )
-        self._thread.start()
-        self._started = True
-        runtime.debug(
-            "网络", "临时 HTTP 服务已启动", "端口：%d；TTL：%s" % (self.port, self._ttl)
-        )
-        if self._ttl is not None:
-            timer = Timer(self._ttl, self.close)
-            # 定时器也是线程，非守护的话界面退出会一直等它。
-            timer.daemon = True
-            timer.start()
-            self._timer = timer
-        return self
+
+    def _start_timer(self):
+        """启动或重启自动关闭定时器。"""
+        if self._timer is not None:
+            self._timer.cancel()
+        timer = Timer(self._ttl, self.close)
+        # 定时器也是线程，非守护的话界面退出会一直等它。
+        timer.daemon = True
+        timer.start()
+        self._timer = timer
+
+    def touch(self):
+        """复用服务时续期 TTL；已关闭或无 TTL 时无副作用。"""
+        with self._lifecycle_lock:
+            if not self._closed and self._ttl is not None:
+                self._start_timer()
 
     def handle(self, request):
         """把请求交给构造时传入的回调；没有回调时返回 404。"""
@@ -177,23 +204,26 @@ class HostedHttpServer:
 
     def close(self):
         """停止监听并等线程退出，可重复调用。"""
-        if self._closed:
-            return
-        self._closed = True
-        if self._timer is not None:
-            self._timer.cancel()
-            self._timer = None
-        if self._started:
-            self._httpd.shutdown()
-        self._httpd.server_close()
-        if self._thread is not None:
-            self._thread.join(1)
-            if self._thread.is_alive():
-                runtime.warning(
-                    "网络", "临时 HTTP 服务线程未能及时退出", "端口：%d" % self.port
-                )
-            self._thread = None
-        runtime.debug("网络", "临时 HTTP 服务已关闭", "端口：%d" % self.port)
+        with self._lifecycle_lock:
+            if self._closed:
+                return
+            self._closed = True
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            if self._started:
+                self._httpd.shutdown()
+            self._httpd.server_close()
+            if self._thread is not None:
+                self._thread.join(1)
+                if self._thread.is_alive():
+                    runtime.warning(
+                        "网络",
+                        "临时 HTTP 服务线程未能及时退出",
+                        "端口：%d" % self.port,
+                    )
+                self._thread = None
+            runtime.debug("网络", "临时 HTTP 服务已关闭", "端口：%d" % self.port)
 
 
 class ScriptHttpServer(HostedHttpServer):
@@ -225,6 +255,7 @@ class ScriptHttpServer(HostedHttpServer):
         self._started = False
         self._timer = None
         self._native_ttl = ttl
+        self._lifecycle_lock = RLock()
         try:
             from NeoJiYuTrainer.System.Net import Native as native
 
@@ -254,17 +285,37 @@ class ScriptHttpServer(HostedHttpServer):
 
     def start(self):
         """启动服务；原生路径在构造时已经开始监听。"""
-        if self._started:
-            return self
-        if self._native is not None:
-            self._started = True
-            if self._native_ttl is not None:
-                timer = Timer(self._native_ttl, self.close)
-                timer.daemon = True
-                timer.start()
-                self._timer = timer
-            return self
+        with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeError("HTTP 服务已关闭")
+            if self._started:
+                return self
+            if self._native is not None:
+                self._started = True
+                if self._native_ttl is not None:
+                    timer = Timer(self._native_ttl, self.close)
+                    timer.daemon = True
+                    timer.start()
+                    self._timer = timer
+                return self
         return super().start()
+
+    def touch(self):
+        """复用脚本服务时续期 TTL。"""
+        with self._lifecycle_lock:
+            if self._closed:
+                return
+            if self._native is None:
+                super().touch()
+                return
+            if self._native_ttl is None:
+                return
+            if self._timer is not None:
+                self._timer.cancel()
+            timer = Timer(self._native_ttl, self.close)
+            timer.daemon = True
+            timer.start()
+            self._timer = timer
 
     def handle(self, request):
         """校验请求路径后返回脚本文本并记一次“已被取走”。
@@ -315,19 +366,20 @@ class ScriptHttpServer(HostedHttpServer):
 
     def close(self):
         """停止监听并释放句柄，可重复调用。"""
-        if self._closed:
-            return
-        if self._native is not None:
-            # 原生路径没有基类的 HTTP 服务对象；基类 close 会先看 _closed
-            # 直接返回，所以这里自己置位并释放。
-            self._closed = True
-            if self._timer is not None:
-                self._timer.cancel()
-                self._timer = None
-            native = self._native
-            self._native = None
-            native.close()
-            return
+        with self._lifecycle_lock:
+            if self._closed:
+                return
+            if self._native is not None:
+                # 原生路径没有基类的 HTTP 服务对象；基类 close 会先看 _closed
+                # 直接返回，所以这里自己置位并释放。
+                self._closed = True
+                if self._timer is not None:
+                    self._timer.cancel()
+                    self._timer = None
+                native = self._native
+                self._native = None
+                native.close()
+                return
         # 回退路径交给基类关闭监听套接字；不能在调用前先把 _closed 置位，
         # 否则基类会直接返回，socket 不会被释放。
         super().close()

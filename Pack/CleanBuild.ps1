@@ -41,30 +41,29 @@ function Remove-CleanupTarget {
     }
 }
 
-# Check old executables before removing them so a running build cannot be deleted.
+# Check all old executables before removing any of them, so six-product builds
+# cannot be left half cleaned when one of them is still running.
 if (-not $KeepExecutables -and (Test-Path -LiteralPath $outputRoot -PathType Container)) {
     $oldExecutables = @(
         Get-ChildItem -LiteralPath $outputRoot -File -Filter "NeoJiYuTrainer*.exe"
     )
-    foreach ($executable in $oldExecutables) {
-        $running = $false
-        foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
-            try {
-                if ([string]::Equals(
-                        $process.Path,
-                        $executable.FullName,
-                        [System.StringComparison]::OrdinalIgnoreCase
-                    )) {
-                    $running = $true
-                    break
-                }
-            } catch {
-                # Some system processes deny access to Path; they are skipped.
+    $runningPaths = @{}
+    foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
+        try {
+            if ($process.Path) {
+                $runningPaths[$process.Path] = $true
             }
+        } catch {
+            # Some system processes deny access to Path; they are skipped.
         }
-        if ($running) {
-            throw ("Close the running executable first: " + $executable.FullName)
-        }
+    }
+    $runningExecutables = @(
+        $oldExecutables | Where-Object { $runningPaths.ContainsKey($_.FullName) }
+    )
+    if ($runningExecutables.Count -gt 0) {
+        throw ("Close the running executable first: " + (($runningExecutables | ForEach-Object { $_.FullName }) -join ", "))
+    }
+    foreach ($executable in $oldExecutables) {
         Remove-CleanupTarget -LiteralPath $executable.FullName
     }
 }
@@ -101,7 +100,7 @@ foreach ($relativePath in @(
 )) {
     Remove-CleanupTarget -LiteralPath (Join-Path $root $relativePath)
 }
-foreach ($sourceDirectory in @("NeoJiYuTrainer", "Pack", "Scripts", "NeoJiYuTrainerTests")) {
+foreach ($sourceDirectory in @("NeoJiYuTrainer", "NeoJiYuTrainerUI", "Pack", "Scripts", "NeoJiYuTrainerTests")) {
     $sourceRoot = Join-Path $root $sourceDirectory
     if (-not (Test-Path -LiteralPath $sourceRoot -PathType Container)) {
         continue

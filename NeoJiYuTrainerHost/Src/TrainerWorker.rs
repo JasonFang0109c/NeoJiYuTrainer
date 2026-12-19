@@ -45,10 +45,10 @@ use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, EnumDesktopWindows, HDESK, OpenDesktopW,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CreateEventW, CreateProcessW, CreateRemoteThread,
-    GetCurrentThreadId, GetExitCodeProcess, GetExitCodeThread, IsWow64Process,
-    OpenProcess, OpenThread, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
-    STARTUPINFOW, Sleep, WaitForSingleObject,
+    CREATE_NO_WINDOW, CreateProcessW, CreateRemoteThread, GetCurrentThreadId,
+    GetExitCodeProcess, GetExitCodeThread, IsWow64Process, OpenProcess, OpenThread,
+    PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW, Sleep,
+    WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::PathRemoveFileSpecW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -841,18 +841,8 @@ fn create_host_policy(
     disable_watch_dog: bool,
     auto_force_kill: bool,
 ) -> HANDLE {
-    let name = to_wide_nul_simple(&format!("Local\\JiyuGuardPolicy_{pid}"));
-    // SAFETY: 名称有效，映射属性合法。
-    let mapping = unsafe {
-        windows_sys::Win32::System::Memory::CreateFileMappingW(
-            windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE,
-            std::ptr::null(),
-            PAGE_READWRITE,
-            0,
-            16,
-            name.as_ptr(),
-        )
-    };
+    let name = format!("Local\\JiyuGuardPolicy_{pid}");
+    let mapping = crate::guard_channel::create_medium_mapping_handle(&name, 16);
     if mapping.is_null() {
         // SAFETY: GetLastError 读取当前线程最后错误码。
         let error = unsafe { windows_sys::Win32::Foundation::GetLastError() };
@@ -2057,11 +2047,13 @@ impl TrainerWorker {
                     {
                         let mut state = self.state_mut();
                         state.virus_installed = true;
+                        state.student_main_controlled = true;
                         state.auto_inject_pending = false;
                         state.inject_failures = 0;
                         state.inject_retry_at = 0;
                         state.next_loop_get_ck_stat = true;
                     }
+                    app::set_controlled_flag(true);
                     let newly_adopted = pid_changed || !installed_tracked;
                     if newly_adopted {
                         self.announce_host_paths();
@@ -2173,11 +2165,13 @@ impl TrainerWorker {
             {
                 let mut state = self.state_mut();
                 state.virus_installed = true;
+                state.student_main_controlled = true;
                 state.auto_inject_pending = false;
                 state.inject_failures = 0;
                 state.inject_retry_at = 0;
                 state.next_loop_get_ck_stat = true;
             }
+            app::set_controlled_flag(true);
             self.announce_host_paths();
             self.callbacks
                 .on_simple_message(&to_wide(&format!("inject_ok:{new_pid}")));
@@ -2380,10 +2374,9 @@ impl TrainerWorker {
             logger::error("无法打开注入端状态窗线程，保留 DLL");
             return false;
         }
-        let event_name =
-            to_wide_nul_simple(&format!("Local\\JiyuGuardUnloadDone_{pid}"));
-        // SAFETY: 名称有效，创建自动复位事件。
-        let done = unsafe { CreateEventW(std::ptr::null(), 0, 0, event_name.as_ptr()) };
+        let done = crate::guard_channel::create_medium_event(&format!(
+            "Local\\JiyuGuardUnloadDone_{pid}"
+        ));
         if done.is_null() {
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {

@@ -70,6 +70,7 @@ from NeoJiYuTrainer.System.Windows.DriverLoader import (
     driver_policy_note,
     kernel_kill,
 )
+from NeoJiYuTrainer.System.Windows.Hotkey import parse_hotkey
 from NeoJiYuTrainer.System.Windows.Process import Relaunch
 from NeoJiYuTrainer.System.Windows.Process.Privileges import is_admin
 from NeoJiYuTrainerUI.Features.About.Page import AboutPage
@@ -588,13 +589,26 @@ class MainWindow(FluentWindow):
         if kind == "show_hide":
             previous = self.show_hide_hotkey
             setting_key = HOTKEY_SHOW_HIDE_SETTINGS_KEY
-            self.show_hide_hotkey = text
         elif kind == "fake_full":
             previous = self.fake_full_hotkey
             setting_key = HOTKEY_FAKE_FULL_SETTINGS_KEY
-            self.fake_full_hotkey = text
         else:
             return
+        if text == previous:
+            return
+        if text and parse_hotkey(text) is None:
+            self.logs.warning("设置", "快捷键格式无效", "%s = %s" % (kind, text))
+            self._notify(
+                "快捷键格式无效", "请使用 Ctrl+Alt+字母 等格式，留空可禁用", "警告"
+            )
+            self.pages["settings"].set_hotkeys(
+                self.show_hide_hotkey, self.fake_full_hotkey
+            )
+            return
+        if kind == "show_hide":
+            self.show_hide_hotkey = text
+        else:
+            self.fake_full_hotkey = text
         self.settings.set_value(setting_key, text)
         self.settings.sync()
         if self.settings.status() != 0:
@@ -612,6 +626,10 @@ class MainWindow(FluentWindow):
             else:
                 self.fake_full_hotkey = previous
             self.settings.set_value(setting_key, previous)
+            self.pages["settings"].set_hotkeys(
+                self.show_hide_hotkey, self.fake_full_hotkey
+            )
+            return
         self.logs.info("设置", "快捷键已保存", "%s = %s" % (kind, text or "禁用"))
         self._register_hotkeys()
         self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
@@ -628,6 +646,9 @@ class MainWindow(FluentWindow):
             self.pages["settings"].set_tray_available(
                 self.enable_tray and tray_supported, tray_supported
             )
+            if not self.enable_tray:
+                self.close_behavior = CLOSE_BEHAVIOR_QUIT
+                self.pages["settings"].set_close_behavior(CLOSE_BEHAVIOR_QUIT)
             return
         self._remove_tray()
         self.close_behavior = CLOSE_BEHAVIOR_QUIT
@@ -700,11 +721,9 @@ class MainWindow(FluentWindow):
                     result.uninstall()
             return
         if action == "start":
-            if (
-                self._driver_session is not None
-                or self.advanced.get("disable_driver")
-                or not self.advanced.get("self_protect")
-            ):
+            # 设置页点击“安装并启用”是用户显式动作，不受启动自保护开关影响；
+            # disable_driver/self_protect 只决定程序启动时是否自动安装。
+            if self._driver_session is not None:
                 with contextlib.suppress(OSError):
                     result.close()
                 return
@@ -911,8 +930,9 @@ class MainWindow(FluentWindow):
         清除数据后突然弹出 UAC 安装驱动。
         """
         top_most = bool(self.advanced.get("top_most"))
+        was_visible = self.isVisible()
         self.setWindowFlag(Qt.WindowStaysOnTopHint, top_most)
-        if self.isVisible():
+        if was_visible:
             self.show()
         if self.advanced.get("auto_guard"):
             self._start_auto_guard()
@@ -1365,11 +1385,20 @@ class MainWindow(FluentWindow):
         有任务运行时直接拒绝，避免正在写入的日志与备注文件被删除一半；
         删除失败时还原托盘与日志路径，让本次运行继续可用。
         """
+        busy_reason = ""
         if self.thread is not None:
+            busy_reason = self.active_kind or "发送任务"
+        elif self._classroom_service.busy():
+            busy_reason = "课堂助手操作"
+        elif self._debug_service.busy():
+            busy_reason = "调试命令"
+        elif self._driver_worker is not None:
+            busy_reason = "驱动操作"
+        if busy_reason:
             self.logs.warning(
                 "关于",
                 "有任务正在执行，清除本地数据被拒绝",
-                "当前任务：%s" % (self.active_kind or "无"),
+                "当前任务：%s" % busy_reason,
             )
             self._notify("无法清除数据", "请等待当前任务结束后再试", "警告")
             return
@@ -1386,7 +1415,8 @@ class MainWindow(FluentWindow):
         log_path = self.logs.log_path
         self.logs.log_path = None
         # 宿主常驻后也会打开 Data 下的 INI/日志；不先停掉，删除目录后它会
-        # 立刻把文件写回来。
+        # 立刻把文件写回来。删除完成后若它原本在运行，再重新拉起。
+        had_host = classroom_native.running()
         self._classroom_service._stop_classroom_host()
         self._remove_tray()
         try:
@@ -1413,6 +1443,9 @@ class MainWindow(FluentWindow):
             self.logs.log_path = log_path
             if self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable():
                 self._setup_tray()
+            if had_host:
+                with contextlib.suppress(Exception):
+                    self._classroom_service._start_classroom_host()
             self.logs.error(
                 "关于", "清除本地数据失败", "目录：%s；异常：%s" % (target, error)
             )
@@ -1439,6 +1472,12 @@ class MainWindow(FluentWindow):
         self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
         self.pages["settings"].set_advanced(self.advanced)
         self._apply_advanced_state(apply_driver=False)
+        if self.enable_tray:
+            self.close_behavior = DEFAULT_CLOSE_BEHAVIOR
+            self.pages["settings"].set_close_behavior(self.close_behavior)
+        if had_host:
+            with contextlib.suppress(Exception):
+                self._classroom_service._start_classroom_host()
         self._register_hotkeys()
         # 设置文件已删除，窗口材质与窗口位置一并回到默认状态。
         self.window_material = DEFAULT_WINDOW_MATERIAL
@@ -1447,13 +1486,6 @@ class MainWindow(FluentWindow):
         self.resize(1180, 1000)
         self._clamp_to_screen()
         self._center_on_screen()
-        self.pages["settings"].set_close_behavior(DEFAULT_CLOSE_BEHAVIOR)
-        if (
-            self.enable_tray
-            and self.tray_icon is None
-            and QSystemTrayIcon.isSystemTrayAvailable()
-        ):
-            self._setup_tray()
         self.logs.warning(
             "关于",
             "本地数据已清除",

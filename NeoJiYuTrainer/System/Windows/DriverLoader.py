@@ -253,7 +253,10 @@ class DriverSession:
                     "退出码：%d；输出：%s" % (code, output.strip()[:200]),
                 )
             return "absent"
-        if "RUNNING" in output.upper():
+        text = output.upper()
+        # 宿主对 STOP_PENDING/START_PENDING 返回 “STATE : N NOT_RUNNING”，
+        # 不能只搜索 RUNNING 子串，否则停止中会被误判成运行中。
+        if "STATE : 4" in text or ("RUNNING" in text and "NOT_RUNNING" not in text):
             return "running"
         return "stopped"
 
@@ -479,8 +482,15 @@ def kernel_kill(pid: int, exit_code: int = 1, creation: int | None = None) -> bo
     """通过已加载的 JiyuGuard 驱动结束进程。"""
     if creation is None:
         creation = process_creation_time(pid)
-    if creation is None and not is_process_alive(pid):
-        return True
+    if creation is None:
+        if not is_process_alive(pid):
+            return True
+        runtime.warning(
+            "驱动",
+            "无法读取进程创建时间，拒绝内核强杀",
+            "PID：%s" % pid,
+        )
+        return False
     session = DriverSession()
     try:
         session.open()

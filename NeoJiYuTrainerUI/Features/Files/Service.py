@@ -173,7 +173,7 @@ class FileService:
         target = window.connection_state.resolve_target().strip()
         try:
             hosts = system_net_targets.get_ip(target)
-        except ValueError as error:
+        except (OSError, ValueError) as error:
             page.targets.target_input.setError(True)
             window._validation_error("file", str(error))
             return
@@ -182,7 +182,7 @@ class FileService:
             source = files_service.validate_file_transfer(
                 target, window.connection_state.values["port"], str(entries[0][0])
             )
-        except ValueError as error:
+        except (OSError, ValueError) as error:
             window._validation_error("file", str(error))
             return
         total_size = sum(size for _, _, size in entries)

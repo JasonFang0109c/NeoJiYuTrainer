@@ -144,7 +144,8 @@ class SettingsCliTests(unittest.TestCase):
                 )
         self.assertEqual(code, 0)
         self.assertIn("已启用驱动", output)
-        self.assertEqual(_DRIVER_INSTANCES[0].protected, [settings_cli.os.getpid()])
+        # CLI 进程安装完成后就退出，不能保护这个短命 PID。
+        self.assertEqual(_DRIVER_INSTANCES[0].protected, [])
         self.assertTrue(_DRIVER_INSTANCES[0].closed)
 
     def test_show_lists_startup_hook_under_advanced_not_classroom(self):

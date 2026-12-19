@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """启动遮罩：主窗口首次显示时用项目图标盖住界面，等首帧绘制完再移开。"""
 
+from time import monotonic
+
 from PySide6.QtCore import QSize, QTimer
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import BodyLabel, IndeterminateProgressBar, SplashScreen, TitleLabel
@@ -65,6 +67,7 @@ class AppSplashScreen(SplashScreen):
         self.progress.setFixedWidth(self.PROGRESS_WIDTH)
 
         self._minimum_duration = max(0, int(minimum_duration))
+        self._started_at = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.finish)
@@ -87,11 +90,15 @@ class AppSplashScreen(SplashScreen):
         self._hold_timer.start(max(1000, int(safety_ms)))
 
     def release(self, delay_ms=200):
-        """后台任务结束，稍后关闭遮罩；已关闭时无副作用。"""
+        """后台任务结束，稍后关闭遮罩；仍保证最短停留时间。"""
         if self._finished:
             return
         self._hold_timer.stop()
-        self._timer.start(max(0, int(delay_ms)))
+        delay = max(0, int(delay_ms))
+        if self._started_at is not None:
+            elapsed = int((monotonic() - self._started_at) * 1000)
+            delay = max(delay, self._minimum_duration - elapsed)
+        self._timer.start(max(0, delay))
 
     def _move_status(self):
         """把状态文字放在进度条上方并水平居中。"""
@@ -104,6 +111,7 @@ class AppSplashScreen(SplashScreen):
     def start(self):
         """显示遮罩并开始计时，计时结束后自动关闭。"""
         self._finished = False
+        self._started_at = monotonic()
         # 遮罩在窗口显示后才启动，此时不会再有父窗口的尺寸变化事件，
         # 需要主动对齐一次，否则遮罩会停在默认的空尺寸上。
         parent = self.parentWidget()

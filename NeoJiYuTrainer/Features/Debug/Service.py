@@ -455,6 +455,7 @@ def _crash(_arguments, context):
         directory,
         "调试崩溃测试",
         "由调试命令 crash 写入的测试报告，不会结束当前进程。",
+        pending=False,
     )
     return _result(True, "已写入调试崩溃报告：%s" % path)
 

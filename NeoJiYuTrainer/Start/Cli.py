@@ -103,6 +103,15 @@ def run_from_cmd(arguments):
         if command == "file":
             return files_cli.run_file_transfer(arguments)
         return send_cli.run_send(arguments)
+    except (ValueError, OSError) as error:
+        # 参数取值、文件读取等用户可修正错误只给一行提示，不输出调用栈。
+        print("[-] %s" % error)
+        cli_log.LOG.warning(
+            "命令执行失败",
+            "命令行",
+            "分组：%s；子命令：%s；原因：%s" % (group, command, error),
+        )
+        return 1
     except Exception as error:
         print("[-] %s" % error)
         runtime.exception(

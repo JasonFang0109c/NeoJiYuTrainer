@@ -8,10 +8,10 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QTableWidgetItem,
 )
-from qfluentwidgets import BodyLabel, CaptionLabel, LineEdit, PushButton
+from qfluentwidgets import BodyLabel, CaptionLabel, LineEdit, PushButton, qconfig
 from qfluentwidgets import FluentIcon as FIF
 
-from NeoJiYuTrainerUI.Gui.Theme import tone_color
+from NeoJiYuTrainerUI.Gui.Theme import apply_tone, refresh_tone
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     SectionCard,
     card_heading,
@@ -76,6 +76,8 @@ class ScanPage(Page):
         title_row.setSpacing(8)
         title_row.addWidget(BodyLabel("在线主机", self.content_card))
         self.count_label = CaptionLabel("尚未扫描", self.content_card)
+        self._count_tone = None
+        qconfig.themeChanged.connect(self._refresh_theme_tones)
         title_row.addWidget(self.count_label)
         title_row.addStretch()
         self.use_button = PushButton("设为当前目标", self.content_card)
@@ -153,9 +155,11 @@ class ScanPage(Page):
             else:
                 parts.append("扫描 %d 个地址" % total)
         self.count_label.setText("、".join(parts))
-        self.count_label.setStyleSheet(
-            "color: %s;" % tone_color("ok" if hosts else "neutral").name()
-        )
+        self._count_tone = "ok" if hosts else "neutral"
+        apply_tone(self.count_label, self._count_tone)
+
+    def _refresh_theme_tones(self):
+        refresh_tone(self.count_label)
 
     def selected_host(self):
         """返回当前选中行的 IP；没有选中时返回空串。"""
@@ -180,7 +184,8 @@ class ScanPage(Page):
         """开始新一轮扫描前清掉上一轮的状态文字与结果。"""
         self.footer.set_status("")
         self.count_label.setText("正在扫描…")
-        self.count_label.setStyleSheet("")
+        self._count_tone = None
+        apply_tone(self.count_label, None)
         self.table.setRowCount(0)
         self.use_button.setEnabled(False)
 

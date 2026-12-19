@@ -199,6 +199,9 @@ Get-Content -Raw "notice.txt" -Encoding UTF8 | .\NeoJiYuTrainer.exe remote messa
 # 设置
 .\NeoJiYuTrainer.exe settings show --json
 .\NeoJiYuTrainer.exe settings set --kill-mode kernel
+.\NeoJiYuTrainer.exe settings set core/classroom/interval 5
+.\NeoJiYuTrainer.exe classroom window --interval 5 --allow-top on --json
+.\NeoJiYuTrainer.exe classroom window --fake-full
 .\NeoJiYuTrainer.exe settings appearance --material acrylic --accent orange --close-behavior tray
 .\NeoJiYuTrainer.exe settings hotkey --show-hide "Ctrl+Alt+D" --fake-full "Ctrl+Alt+F"
 .\NeoJiYuTrainer.exe settings driver --start
@@ -211,6 +214,7 @@ Get-Content -Raw "notice.txt" -Encoding UTF8 | .\NeoJiYuTrainer.exe remote messa
 
 ```powershell
 .\NeoJiYuTrainer.exe debug help
+.\NeoJiYuTrainer.exe debug help kill
 .\NeoJiYuTrainer.exe debug killst
 .\NeoJiYuTrainer.exe debug findps StudentMain.exe
 .\NeoJiYuTrainer.exe debug ss

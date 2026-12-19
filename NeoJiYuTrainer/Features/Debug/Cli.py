@@ -7,6 +7,7 @@
 """
 
 from NeoJiYuTrainer.Features.Debug import Service as debug
+from NeoJiYuTrainer.Features.Debug.Data import COMMAND_BY_NAME
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 
 CATEGORY = "调试"
@@ -93,7 +94,16 @@ def _command_line(arguments):
 def run_command(arguments):
     """执行一条调试命令并打印结果。"""
     if arguments.command == "help":
-        cli_log.LOG.debug("查看调试命令帮助", CATEGORY)
+        topic = str(getattr(arguments, "topic", None) or "").strip().casefold()
+        cli_log.LOG.debug("查看调试命令帮助", CATEGORY, topic or "全部")
+        if topic:
+            command = COMMAND_BY_NAME.get(topic)
+            if command is None:
+                print("未知调试命令：%s" % topic)
+                return 1
+            usage = ("%s %s" % (command.name, command.usage)).strip()
+            print("%-24s %s" % (usage, command.help))
+            return 0
         print(debug.help_text())
         return 0
     line = _command_line(arguments)

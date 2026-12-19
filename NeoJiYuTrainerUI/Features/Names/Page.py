@@ -9,10 +9,16 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import CaptionLabel, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import (
+    CaptionLabel,
+    LineEdit,
+    PrimaryPushButton,
+    PushButton,
+    qconfig,
+)
 from qfluentwidgets import FluentIcon as FIF
 
-from NeoJiYuTrainerUI.Gui.Theme import SURFACE_CORNER_RADIUS, tone_color
+from NeoJiYuTrainerUI.Gui.Theme import SURFACE_CORNER_RADIUS, apply_tone, refresh_tone
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentDialog,
     Ipv4TargetInput,
@@ -94,6 +100,7 @@ class AliasPage(Page):
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
         self.status = CaptionLabel("", self)
+        qconfig.themeChanged.connect(self._refresh_theme_tones)
         self.status.setMinimumWidth(0)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.status.setWordWrap(True)
@@ -166,10 +173,11 @@ class AliasPage(Page):
 
     def _set_status(self, text, error=False):
         self.status.setText(text)
-        self.status.setStyleSheet(
-            "color: %s;" % tone_color("error").name() if error else ""
-        )
+        apply_tone(self.status, "error" if error else None)
         self.status.setVisible(bool(text))
+
+    def _refresh_theme_tones(self):
+        refresh_tone(self.status)
 
     def _reset_form(self):
         self._editing_name = None
@@ -190,7 +198,7 @@ class AliasPage(Page):
         """写设备备注相关日志；没有日志存储时直接跳过。"""
         if self.logs is None:
             return
-        getattr(self.logs, level)("设备操作", message, details)
+        getattr(self.logs, level)("设备备注", message, details)
 
     def save(self):
         """添加新备注或保存编辑中的备注，失败时在对应输入框标错。"""

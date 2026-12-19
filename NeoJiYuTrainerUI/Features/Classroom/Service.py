@@ -80,8 +80,13 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
         raise RuntimeError(
             classroom.Native.missing_message() or "原生课堂助手组件不可用"
         )
-    if classroom.Native.running() and not classroom.Native.unload_virus():
-        raise RuntimeError("宿主未能确认卸载课堂防护，详情见 Host.log")
+    if classroom.Native.running():
+        if not classroom.Native.unload_virus():
+            raise RuntimeError("宿主未能确认卸载课堂防护，详情见 Host.log")
+    else:
+        # 宿主意外不在运行时仍要把目标进程里的钩子卸掉，不能只丢本地会话。
+        for item in sessions:
+            item.stop(cancel_event=cancel_event)
     if report:
         report(
             _guard_progress(
@@ -317,6 +322,7 @@ class ClassroomService:
                 )
                 flags = int(self.options.get("guard_flags") or 0)
                 self.page.set_guard_state(True, flags, self._guard.pid)
+                self._guard_pid_timer.start()
                 self._sync_remote_timer()
                 message = "停止已取消，仍有 %d 条防护会话" % len(remaining)
             else:
@@ -452,6 +458,8 @@ class ClassroomService:
                 "宿主未接受窗口扫描请求；Hooker：%s" % hooker,
             )
             return False
+        if self._notice_callback is not None:
+            classroom.Native.set_notify_callback(self._notice_callback)
         if not classroom.sync_repair_interval(self.window.data_dir):
             self.window.logs.warning(CATEGORY, "下推窗口扫描间隔失败")
         return True
@@ -679,6 +687,7 @@ class ClassroomService:
         if self._guard is None:
             return
         self._push_guard_policy()
+        self._sync_heartbeat_timer()
 
     def _push_guard_policy(self):
         """让宿主重读 INI、重写策略共享内存并通知注入端刷新。"""
@@ -1210,6 +1219,11 @@ class ClassroomService:
             SETTINGS_BAND_ALL_RUN,
         ) and (self._guard is not None):
             self._push_guard_policy()
+            if key in (SETTINGS_GUARD_FLAGS, SETTINGS_ALLOW_RUN, SETTINGS_BAND_ALL_RUN):
+                self._sync_remote_timer()
+            if key == SETTINGS_GUARD_FLAGS and self.page is not None:
+                flags = int(self.options.get("guard_flags") or 0)
+                self.page.set_guard_state(True, flags)
 
     def _set_startup_hook(self, enabled):
         """启用/关闭学生端启动时自动加载；失败时把开关拨回原状态。"""

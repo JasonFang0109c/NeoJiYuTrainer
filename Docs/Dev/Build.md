@@ -2,7 +2,7 @@
 
 [返回首页](../../README.md) 丨 [原生构建](Native.md) 丨 [兼容性](Compatibility.md) 丨 [开发与验证](Contributing.md) 丨 [版本规范](Versioning.md)
 
-以下命令以项目根目录为工作目录。构建脚本在 `Pack/`，用 PyInstaller 生成同时包含 GUI 与 CLI 的 Windows 单文件程序。
+以下命令以项目根目录为工作目录。构建脚本在 `Pack/`，用 PyInstaller 生成完整版（GUI+CLI）、纯 CLI 版与纯 GUI 版各自正常/调试共六个 Windows 单文件程序。
 
 ## 环境准备
 
@@ -30,23 +30,35 @@ python -m pip install -r requirements.txt
 EXE 文件名带构建时 `HEAD` 的短哈希，顺序应为：改完 → 跑测试 → 提交 → 构建 → 冒烟；构建或冒烟发现问题则补提交后重建。
 
 ```powershell
+# 默认一次构建三种形态的正常版与调试版，共六个 EXE
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1
+# 只构建三种形态的 debug 版
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Variant debug
+# 只构建纯 CLI 版的正常版与调试版
+powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Edition cli
 powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Version 0.1.1 -Commit ""
 ```
 
-- `Build.ps1` 参数：`-Python` 指定解释器（默认 `.\.venv\Scripts\python.exe`）；`-Variant` 取 `both`/`release`/`debug`（默认 `both`）；`-Version` 覆盖版本号（默认读 `Shared/Version.py` 的 `__version__`，须符合 SemVer）；`-Commit` 覆盖提交哈希（省略时自动取当前 `HEAD` 前 7 位，空字符串表示不追加哈希，正式版发布用）；`-Clean` 让 PyInstaller 额外清自身缓存。
-- `-Variant both` 一次产出正常版 `Output/NeoJiYuTrainer-<显示版本>.exe` 与调试版 `Output/NeoJiYuTrainer_Debug-<显示版本>.exe`；两份代码相同，只差默认日志等级。两个变体使用独立 PyInstaller `--workpath`（`Build/Release`、`Build/Debug`）。显示版本为“基础版本号-7 位提交哈希”；不再产出固定名 `NeoJiYuTrainer.exe`。
-- 构建前自动运行 `CleanBuild.ps1` 清理旧产物；`Output/` 只保留最近一轮所选变体的 EXE。脚本按自身路径定位项目根目录，可从任意目录用绝对路径调用。
-- 构建读取 `Pack/Packaging/NeoJiYuTrainer.spec`；版本号写入 `Build/Assets/version.txt` 与 `version_info.txt`；“关于”页显示构建时间，源码运行时显示“源码运行”。
+- `Build.ps1` 参数：`-Python` 指定解释器（默认 `.\.venv\Scripts\python.exe`）；`-Variant` 取 `all`/`both`/`release`/`debug`（默认 `all`，`both` 与 `all` 同义）；`-Edition` 取 `all`/`full`/`cli`/`gui`（默认 `all`）；`-Version` 覆盖版本号（默认读 `Shared/Version.py` 的 `__version__`，须符合 SemVer）；`-Commit` 覆盖提交哈希（省略时自动取当前 `HEAD` 前 7 位，空字符串表示不追加哈希，正式版发布用）；`-Clean` 让 PyInstaller 额外清自身缓存。
+- 默认产物共六个，按“形态_版本”命名：
+  - 完整版：`NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe`，同时包含 CLI 与 GUI；无参数启动 GUI，带参数进入 CLI；窗口化子系统。
+  - 纯 CLI 版：`NeoJiYuTrainer_Cli-<显示版本>.exe`、`NeoJiYuTrainer_Cli_Debug-<显示版本>.exe`，只包含命令行与核心模块，不打包 Qt/界面，使用控制台子系统；无参数运行显示帮助。
+  - 纯 GUI 版：`NeoJiYuTrainer_Gui-<显示版本>.exe`、`NeoJiYuTrainer_Gui_Debug-<显示版本>.exe`，只启动图形界面，不包含命令行入口与参数解析模块；忽略命令行参数（仍识别 `-r1`/`-r2`/`-r3` 启动提示）。
+  - 每种形态的 debug 版本代码与正常版相同，只把默认日志等级固定为 `DEBUG`。六个目标使用独立 PyInstaller `--workpath`（`Build/{Full,Cli,Gui}{Release,Debug}`）；显示版本为“基础版本号-7 位提交哈希”。
+- 构建前自动运行 `CleanBuild.ps1` 清理旧产物（包括旧的六个 EXE）；`Output/` 只保留最近一轮所选形态与版本的 EXE。脚本按自身路径定位项目根目录，可从任意目录用绝对路径调用。
+- 构建读取 `Pack/Packaging/NeoJiYuTrainer.spec`，根据 `JY_BUILD_VARIANT`、`JY_BUILD_EDITION` 与 `JY_BUILD_NAME` 选择入口、依赖与 `console` 子系统；版本号写入 `Build/Assets/version.txt`，形态与日志变体写入 `edition.txt`、`variant.txt`；“关于”页显示构建时间，源码运行时显示“源码运行”。
 
 ## 输出、清理与数据
 
 | 路径 | 内容 |
 | --- | --- |
-| `Output/NeoJiYuTrainer-<显示版本>.exe` | 单文件 GUI+CLI，正常版默认 `WARNING` 起记录 |
-| `Output/NeoJiYuTrainer_Debug-<显示版本>.exe` | 同上，`DEBUG` 起全量记录 |
-| `Build/` | 全部生成物：PyInstaller 工作目录（`Release/`、`Debug/`）与生成资源（`Assets/`）、原生重建产物（`Native/`）、测试/截图临时目录（`TestData/`、`VerifyGuiData/`、`TestDriver/`）与驱动签名材料（`Signing/`） |
+| `Output/NeoJiYuTrainer-<显示版本>.exe` | 完整版（CLI+GUI），正常版默认 `WARNING` 起记录 |
+| `Output/NeoJiYuTrainer_Debug-<显示版本>.exe` | 完整版调试版，`DEBUG` 起全量记录 |
+| `Output/NeoJiYuTrainer_Cli-<显示版本>.exe` | 纯 CLI 版（不含 Qt/界面），正常版默认 `WARNING` 起记录 |
+| `Output/NeoJiYuTrainer_Cli_Debug-<显示版本>.exe` | 纯 CLI 版调试版，`DEBUG` 起全量记录 |
+| `Output/NeoJiYuTrainer_Gui-<显示版本>.exe` | 纯 GUI 版（不含 CLI 入口），正常版默认 `WARNING` 起记录 |
+| `Output/NeoJiYuTrainer_Gui_Debug-<显示版本>.exe` | 纯 GUI 版调试版，`DEBUG` 起全量记录 |
+| `Build/` | 全部生成物：六个 PyInstaller 工作目录（`FullRelease/`、`FullDebug/`、`CliRelease/`、`CliDebug/`、`GuiRelease/`、`GuiDebug/`）与生成资源（`Assets/`）、原生重建产物（`Native/`）、测试/截图临时目录（`TestData/`、`VerifyGuiData/`、`TestDriver/`）与驱动签名材料（`Signing/`） |
 
 ### 清理脚本
 
@@ -57,7 +69,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -WhatIf
 powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 ```
 
-清理固定目标：`Output/NeoJiYuTrainer*.exe`（不带 `-KeepExecutables` 时，运行中会报错中止）、整个 `Build/`、`Data/Log/` 与 `Output/Data/Log/`、`.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/`，以及 `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`NeoJiYuTrainerTests/` 下的 `__pycache__/`。脚本不递归清理 `Output/` 其他内容，保留 `NeoJiYuTrainer.ini` 与备注；若需保留 `Data/Log` 用户日志，应在运行清理前自行备份。`Build/Signing/` 中的证书导出文件可删除，证书仍在证书库。
+清理固定目标：`Output/NeoJiYuTrainer*.exe`（覆盖六种产物；不带 `-KeepExecutables` 时，运行中会报错中止）、整个 `Build/`、`Data/Log/` 与 `Output/Data/Log/`、`.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/`，以及 `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`NeoJiYuTrainerTests/` 下的 `__pycache__/`。脚本不递归清理 `Output/` 其他内容，保留 `NeoJiYuTrainer.ini` 与备注；若需保留 `Data/Log` 用户日志，应在运行清理前自行备份。`Build/Signing/` 中的证书导出文件可删除，证书仍在证书库。
 
 ### 体积控制
 
@@ -69,19 +81,20 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 | `QT_UNUSED_PLUGINS` | `qdirect2d`、`qminimal`、`qoffscreen`、`qpdf`、`qtiff`、`qwebp`、`qicns`、`qtga`、`qgif`、触摸与虚拟键盘插件 | 使用 `qwindows` 与 `qico`/`qsvg`/`qjpeg` |
 | `ICU_UNUSED` | PATH 混入的 ICU DLL | PySide6 使用 Windows 自带 ICU |
 
-`_is_qt_translation` 同时过滤 `a.binaries` 与 `a.datas` 里的 `PySide6/translations/*.qm`（界面使用组件库中文资源，不加载 Qt 翻译）。改清单后用 `pyi-archive_viewer -l` / `-r -b` 核对，并启动打包版界面及 `-h`、`remote device -h`、`classroom student --list` 冒烟；当前 release 约 38 MB。
+`_is_qt_translation` 同时过滤 `a.binaries` 与 `a.datas` 里的 `PySide6/translations/*.qm`（界面使用组件库中文资源，不加载 Qt 翻译）。纯 CLI 版在 spec 中额外排除 `NeoJiYuTrainerUI`、PySide6 等界面依赖，纯 GUI 版排除 `Start.Cli`/`Start.Parser` 及各功能 `Cli` 模块；可用 `pyi-archive_viewer -l` 核对模块清单。完整版 release 约 38 MB，纯 CLI 版不含 Qt 会明显更小。
 
 ## 运行数据与控制台
 
-- 便携数据目录为 EXE 所在目录的 `Data/`（源码运行时为项目根目录），保存 `NeoJiYuTrainer.ini` 与 `Log/`（`Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、崩溃报告等）；正常版默认 `WARNING`，调试版固定 `DEBUG`，两版本共用同一目录。完整格式与界面说明见 [GUI 设置与数据](../Usage/GuiSettings.md#运行数据)。
-- EXE 以窗口化子系统打包，双击不弹控制台；带参数时由 `Start/Console.py` 的 `_show_cli_console()` 把标准流接回调用方终端或重定向目标，不新建控制台窗口。拿不到终端时丢弃输出，命令照常执行；需要等待 CLI 结束时用 `start /wait`。
+- 便携数据目录为 EXE 所在目录的 `Data/`（源码运行时为项目根目录），保存 `NeoJiYuTrainer.ini` 与 `Log/`（`Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、崩溃报告等）；正常版默认 `WARNING`，调试版固定 `DEBUG`，六个产物共用同一套数据格式。完整格式与界面说明见 [GUI 设置与数据](../Usage/GuiSettings.md#运行数据)。
+- 完整版与纯 GUI 版以窗口化子系统打包，双击不弹控制台；完整版带参数时由 `Start/Console.py` 的 `_show_cli_console()` 把标准流接回调用方终端或重定向目标，不新建控制台窗口。纯 CLI 版使用控制台子系统，直接在终端输出；双击会打开控制台并显示帮助。拿不到终端时丢弃输出，命令照常执行；完整版需要等待 CLI 结束时用 `start /wait`。
 - EXE 不强制请求管理员权限；启动学生端交给 `ShellExecute`，是否弹 UAC 由学生端程序清单决定。
 
 ## 构建后检查
 
 按[验证](Contributing.md#验证)执行改动能打断的离线检查；改动原生项目或打包相关文件后必须用产出 EXE 冒烟：
 
-- `Output\NeoJiYuTrainer-<显示版本>.exe --version`、`-h`、`remote device -h`、`classroom student --list`；
-- 打开一次 GUI（建议使用隔离数据目录，`AutoGuard=FALSE` 避免操作真实学生端），确认平台插件、图标与界面正常。
+- 完整版与纯 CLI 版：`--version`、`-h`、`remote device -h`、`classroom student --list`；纯 CLI 版额外确认无参数时显示帮助且不依赖 Qt，三个形态都应统一输出版本号。
+- 纯 GUI 版：使用隔离数据目录（`AutoGuard=FALSE` 避免操作真实学生端）打开一次，确认平台插件、图标与界面正常且不弹控制台。
+- 完整版：再打开一次界面，确认无参数进入 GUI、带参数进入 CLI。
 
 Windows 11 26H2 兼容性、驱动策略及 Qt/内核冒烟注意见[兼容性说明](Compatibility.md)。

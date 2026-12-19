@@ -574,8 +574,12 @@ namespace
             // 同时把它从窗口修复/可改尺寸名单里移除，防止 HWND 复用后
             // 无关窗口被当成广播窗口处理。
             GuardRemoveTrackedWindow(hwnd);
-            // 先保存原窗口过程，再把自己从数组里移除：移除会用末尾元素
-            // 覆盖当前槽位，之后 item 可能已指向另一个窗口。
+            // 槽位保留到 WM_NCDESTROY 再移除，这样最后一条消息仍能转发给
+            // 原窗口过程，不会让原窗口漏掉自己的销毁清理。
+            break;
+        }
+        case WM_NCDESTROY:
+        {
             WNDPROC original = item->original;
             EnterCriticalSection(&g_menu_lock);
             RemoveWindowNoRestore(hwnd);

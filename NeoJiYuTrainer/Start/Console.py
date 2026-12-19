@@ -6,12 +6,15 @@ import sys
 from contextlib import suppress
 
 
-def _console_encoding():
-    """取控制台当前输出代码页对应的编码名。"""
+def _console_encoding(read=False):
+    """取控制台当前输入/输出代码页对应的编码名。"""
     import ctypes
 
     try:
-        codepage = ctypes.windll.kernel32.GetConsoleOutputCP()
+        if read:
+            codepage = ctypes.windll.kernel32.GetConsoleCP()
+        else:
+            codepage = ctypes.windll.kernel32.GetConsoleOutputCP()
     except Exception:
         codepage = 0
     if codepage == 65001:
@@ -31,7 +34,7 @@ def _stream_from_handle(handle, mode="w"):
         # 控制台句柄按当前代码页输出，重定向到文件或管道时与系统命令提示符一致。
         file_type = ctypes.windll.kernel32.GetFileType(handle)
         encoding = (
-            _console_encoding()
+            _console_encoding(mode == "r")
             if file_type == 2
             else locale.getpreferredencoding(False)
         )
@@ -100,7 +103,7 @@ def _rebind_console_streams():
                 open(  # noqa: SIM115
                     device,
                     mode,
-                    encoding=_console_encoding(),
+                    encoding=_console_encoding(mode == "r"),
                     errors="replace",
                     buffering=1,
                 ),
@@ -142,13 +145,15 @@ def _show_cli_console():
 
         kernel32 = ctypes.windll.kernel32
         kernel32.GetConsoleWindow.restype = ctypes.c_void_p
-        # 先挂到父进程的控制台，让 Windows 自己处理编码与缓冲；已经挂在
-        # 控制台上或挂不上去时（例如 Windows Terminal 的伪控制台），再沿用
-        # 调用方传进来的句柄。
-        if not kernel32.GetConsoleWindow() and kernel32.AttachConsole(-1):
+        # 优先沿用调用方传入的句柄，保证 cmd 的重定向与管道输出仍写到目标；
+        # 只有确实没有继承句柄时才挂到父控制台。
+        _rebind_inherited_streams()
+        if (
+            (sys.stdout is None or sys.stderr is None or sys.stdin is None)
+            and not kernel32.GetConsoleWindow()
+            and kernel32.AttachConsole(-1)
+        ):
             _rebind_console_streams()
-        if sys.stdout is None or sys.stderr is None or sys.stdin is None:
-            _rebind_inherited_streams()
     except Exception:
         # 取不到终端时不能让命令本身失败：输出丢失比进程崩溃更容易排查。
         pass

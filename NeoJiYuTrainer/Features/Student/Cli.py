@@ -117,14 +117,19 @@ def _start_student(arguments):
         if not item.get("confirmed", True):
             print("[-] 没有检测到学生端进程，可能被安全软件拦下，试试用管理员权限运行")
     failed = [item for item in results if not item["success"]]
-    if failed:
+    unconfirmed = [item for item in results if not item.get("confirmed", True)]
+    if failed or unconfirmed:
+        item = (failed or unconfirmed)[0]
         log.error(
             "启动学生端失败",
             CATEGORY,
             "程序：%s；原因：%s"
             % (
-                failed[0].get("path") or "未知",
-                "；".join(str(item.get("output") or "启动失败") for item in failed),
+                item.get("path") or "未知",
+                "；".join(
+                    str(entry.get("output") or "启动失败")
+                    for entry in (failed or unconfirmed)
+                ),
             ),
         )
         return 1
@@ -213,7 +218,20 @@ def run_student_command(arguments):
     log = cli_log.LOG
     set_exe = getattr(arguments, "set_student_exe", None)
     ports = getattr(arguments, "ports", False)
-    view = bool(arguments.list or getattr(arguments, "student_path", False) or ports)
+    view_flags = [
+        bool(arguments.list),
+        bool(getattr(arguments, "student_path", False)),
+        bool(ports),
+    ]
+    if sum(view_flags) > 1:
+        log.warning("学生端参数错误", CATEGORY, "--list/--path/--ports 同时使用")
+        print("[-] --list、--path、--ports 只能选择一个")
+        return 2
+    if arguments.start_student and arguments.pid:
+        log.warning("学生端参数错误", CATEGORY, "--start 与 --pid 同时使用")
+        print("[-] --start 不能与 --pid 同时使用")
+        return 2
+    view = any(view_flags)
     change = bool(arguments.start_student or arguments.pid)
     if view and change:
         log.warning(

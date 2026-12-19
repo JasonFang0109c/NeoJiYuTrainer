@@ -50,12 +50,20 @@ def scan_hosts(hosts, progress=None, cancel=None, local_ip=None):
 
 def scan(start=None, end=None, progress=None, cancel=None):
     """扫描起止地址之间响应 ARP 的主机。"""
-    target = start or end
-    local_ip = net_local.detect_local_ip(target)
-    if start is None or end is None:
+    if start is None and end is None:
+        local_ip = net_local.detect_local_ip(None)
         prefix = local_ip.rsplit(".", 1)[0]
-        start = start or "%s.%d" % (prefix, FIRST_OCTET)
-        end = end or "%s.%d" % (prefix, LAST_OCTET)
+        start = "%s.%d" % (prefix, FIRST_OCTET)
+        end = "%s.%d" % (prefix, LAST_OCTET)
+    elif start is None:
+        # 缺失端必须和已给端处于同一 /24，不能拿本机所在网段去补。
+        start = "%s.%d" % (str(end).rsplit(".", 1)[0], FIRST_OCTET)
+        local_ip = net_local.detect_local_ip(end)
+    elif end is None:
+        end = "%s.%d" % (str(start).rsplit(".", 1)[0], LAST_OCTET)
+        local_ip = net_local.detect_local_ip(start)
+    else:
+        local_ip = net_local.detect_local_ip(start)
     hosts = expand_range(start, end)
     return {
         "hosts": scan_hosts(hosts, progress=progress, cancel=cancel, local_ip=local_ip),

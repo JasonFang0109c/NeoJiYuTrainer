@@ -4,14 +4,7 @@
 import sys
 
 from NeoJiYuTrainer.Start.Console import _show_cli_console
-
-# 上游用 -r1/-r2/-r3 区分“是怎么重新起来的”，界面据此弹一次说明。
-# 单独出现时只带启动提示走 GUI；仍带其它参数时会先剥离该标志，再按命令行解析。
-STARTUP_NOTICE_ARGUMENTS = {
-    "-r1": "crash",
-    "-r2": "lost",
-    "-r3": "restart",
-}
+from NeoJiYuTrainer.Start.StartupNotice import split_startup_notice
 
 
 def main(argv=None):
@@ -24,12 +17,7 @@ def main(argv=None):
         int: 对应入口返回的退出码。
     """
     arguments = list(sys.argv[1:] if argv is None else argv)
-    notice = None
-    for argument in arguments:
-        if argument in STARTUP_NOTICE_ARGUMENTS:
-            notice = STARTUP_NOTICE_ARGUMENTS[argument]
-            arguments = [item for item in arguments if item != argument]
-            break
+    notice, arguments = split_startup_notice(arguments)
     if notice is not None and not arguments:
         # 界面入口位于 GPL-3.0 的 NeoJiYuTrainerUI 包内，只在打开 GUI 时延迟导入。
         from NeoJiYuTrainerUI.Gui.Application import main as run_gui

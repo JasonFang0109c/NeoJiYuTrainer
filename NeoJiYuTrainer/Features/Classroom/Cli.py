@@ -4,9 +4,10 @@
 命令按图形界面的课堂助手标签页组织：
 
 - ``classroom guard``：课堂防护页（启停/策略/状态/爆破/解除网络控制）
+- ``classroom window``：课堂窗口配置与假全屏切换
 - ``classroom password``：破解极域的密码页
 
-课堂窗口修复由主程序宿主常驻执行，不再提供命令行入口。
+课堂窗口的自动修复由主程序宿主常驻执行，命令行只读写窗口配置与切换假全屏。
 """
 
 from __future__ import annotations
@@ -17,10 +18,14 @@ import sys
 from NeoJiYuTrainer.Features.Classroom import Service as classroom
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_GUARD_FLAGS,
+    INTERVAL_RANGE,
+    SETTINGS_ALLOW_TOP,
     SETTINGS_AUTO_REPAIR,
     SETTINGS_BAND_ALL_RUN,
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
+    SETTINGS_INCLUDE_FULLSCREEN,
+    SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Resources import resource_path
@@ -381,6 +386,67 @@ def _guard_command(arguments, data_dir):
     return 0
 
 
+def _window_command(arguments, data_dir):
+    """课堂窗口配置与假全屏切换。"""
+    updates = []
+    if arguments.window_auto_repair is not None:
+        updates.append((SETTINGS_AUTO_REPAIR, _on_off(arguments.window_auto_repair)))
+    if arguments.window_interval is not None:
+        if not INTERVAL_RANGE[0] <= arguments.window_interval <= INTERVAL_RANGE[1]:
+            cli_log.LOG.warning("课堂窗口参数错误", CATEGORY, "扫描间隔超出范围")
+            print("[-] 扫描间隔必须在 %d-%d 秒之间" % INTERVAL_RANGE)
+            return 2
+        updates.append((SETTINGS_INTERVAL, arguments.window_interval))
+    if arguments.window_allow_top is not None:
+        updates.append((SETTINGS_ALLOW_TOP, _on_off(arguments.window_allow_top)))
+    if arguments.window_include_fullscreen is not None:
+        updates.append(
+            (SETTINGS_INCLUDE_FULLSCREEN, _on_off(arguments.window_include_fullscreen))
+        )
+    if arguments.fake_full:
+        if updates:
+            print("[-] --fake-full 不能与窗口配置选项同时使用")
+            return 2
+        try:
+            result = classroom.toggle_fake_full(data_dir)
+        except (OSError, RuntimeError) as error:
+            cli_log.LOG.warning("切换假全屏失败", CATEGORY, str(error))
+            print("[-] %s" % error)
+            return 1
+        if arguments.json:
+            _print_json(result)
+        else:
+            print("假全屏已%s" % ("开启" if result.get("enabled") else "关闭"))
+        return 0
+    for key, value in updates:
+        result = classroom.save_option(key, value, data_dir)
+        if not result.get("ok"):
+            raise RuntimeError(result.get("message") or "课堂窗口设置保存失败")
+    current = classroom.load_options(data_dir)
+    if arguments.json:
+        _print_json(
+            {
+                "auto_repair": bool(current.get("auto_repair")),
+                "interval": int(current.get("interval") or 3),
+                "allow_top": bool(current.get("allow_top")),
+                "include_fullscreen": bool(current.get("include_fullscreen")),
+            }
+        )
+        return 0
+    if updates:
+        print("课堂窗口设置已保存")
+    print(
+        "自动修复：%s；扫描间隔：%s 秒；允许广播窗口置顶：%s；处理铺满屏幕窗口：%s"
+        % (
+            "开" if current.get("auto_repair") else "关",
+            current.get("interval"),
+            "开" if current.get("allow_top") else "关",
+            "开" if current.get("include_fullscreen") else "关",
+        )
+    )
+    return 0
+
+
 def _password_command(arguments, data_dir):
     result = classroom.read_password(force=arguments.force_knock)
     if result.get("password"):
@@ -443,6 +509,25 @@ def register(commands, defaults):
         "--force-knock", action="store_true", help="跳过明文，强制按 Knock1 解密"
     )
 
+    window = commands.add_parser(
+        "window",
+        help="课堂窗口：自动修复开关、扫描间隔、置顶与假全屏",
+        description="不带修改选项时显示当前课堂窗口配置；--fake-full 翻转假全屏。",
+    )
+    window.set_defaults(**dict(defaults))
+    window.add_argument(
+        "--auto-repair", dest="window_auto_repair", choices=("on", "off")
+    )
+    window.add_argument(
+        "--interval", dest="window_interval", type=int, metavar="SECONDS"
+    )
+    window.add_argument("--allow-top", dest="window_allow_top", choices=("on", "off"))
+    window.add_argument(
+        "--include-fullscreen", dest="window_include_fullscreen", choices=("on", "off")
+    )
+    window.add_argument("--fake-full", action="store_true", help="翻转假全屏状态")
+    window.add_argument("--json", action="store_true", help="输出 JSON")
+
 
 def run_command(arguments):
     """按 classroom 子命令分发。"""
@@ -451,4 +536,6 @@ def run_command(arguments):
         return _guard_command(arguments, data_dir)
     if arguments.command == "password":
         return _password_command(arguments, data_dir)
+    if arguments.command == "window":
+        return _window_command(arguments, data_dir)
     raise RuntimeError("未知的课堂助手子命令：%s" % arguments.command)

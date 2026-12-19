@@ -113,6 +113,7 @@ def relay_shell(server, host, keep_listening=False):
     Thread(target=_read_stdin, args=(lines,), daemon=True).start()
     print("等待 %s 连回，输入 exit 结束会话" % host, flush=True)
     announced = False
+    input_closed = False
     while True:
         output = server.poll()
         if output:
@@ -131,18 +132,19 @@ def relay_shell(server, host, keep_listening=False):
                 continue
             print("目标已断开", flush=True)
             return
+        if input_closed:
+            # 输入结束后继续显示目标输出，直到对端断开或用户 Ctrl+C；
+            # 管道输入在发完命令后立即 EOF，不应把会话直接结束。
+            sleep(0.2)
+            continue
         try:
             line = lines.get(timeout=0.2)
         except Empty:
             continue
         if line is None:
-            # 输入结束（管道读完或用户按了 Ctrl+Z），把剩下的输出收完再退出。
-            sleep(0.5)
-            output = server.poll()
-            if output:
-                sys.stdout.write(output)
-                sys.stdout.flush()
-            return
+            # 输入结束（管道读完或用户按了 Ctrl+Z）：保留会话收完剩余输出。
+            input_closed = True
+            continue
         text = line.rstrip()
         if text.strip().lower() in {"exit", "quit"}:
             print("结束会话", flush=True)

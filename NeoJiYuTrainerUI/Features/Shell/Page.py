@@ -106,7 +106,7 @@ class ShellPage(Page):
             return "", "请先填写目标设备"
         try:
             hosts = get_ip(self.state.resolve_target(value))
-        except ValueError as error:
+        except (OSError, ValueError) as error:
             return "", str(error)
         if len(hosts) != 1:
             return "", "反弹终端一次只能连接一个目标地址"
@@ -186,7 +186,7 @@ class ShellPage(Page):
         self.server.target = host
         try:
             command = self.server.command()
-        except ValueError as error:
+        except (OSError, ValueError) as error:
             self.logs.warning("反弹终端", "生成连接命令失败", str(error))
             self.status.setText(str(error))
             return

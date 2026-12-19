@@ -97,6 +97,13 @@ class CrashTests(unittest.TestCase):
         self.assertEqual(Crash.pending_report(self.data), report)
         self.assertIn("手工记录", report.read_text(encoding="utf-8"))
 
+    def test_write_report_can_skip_pending_marker(self):
+        report = Crash.write_report(
+            self.data, "调试崩溃测试", "测试报告", pending=False
+        )
+        self.assertTrue(report.is_file())
+        self.assertIsNone(Crash.pending_report(self.data))
+
     def test_write_report_appends_runtime_log_entry(self):
         report = Crash.write_report(
             self.data, "未捕获异常", "Traceback\nValueError: 示例失败\n"

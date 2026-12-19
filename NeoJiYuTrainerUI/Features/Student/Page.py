@@ -4,14 +4,14 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QTableWidgetItem
-from qfluentwidgets import BodyLabel, CaptionLabel, PushButton, setFont
+from qfluentwidgets import BodyLabel, CaptionLabel, PushButton, qconfig, setFont
 from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Features.Student.Data import (
     STUDENT_PORT,
     process_snapshot_signature,
 )
-from NeoJiYuTrainerUI.Gui.Theme import tone_color
+from NeoJiYuTrainerUI.Gui.Theme import apply_tone, refresh_tone, tone_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import SectionCard, page_heading, tool_button
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page, table_widget
 
@@ -69,6 +69,10 @@ class StudentProcessPage(Page):
         setFont(self.status_icon, 14)
         status_row.addWidget(self.status_icon)
         self.status = BodyLabel("正在读取学生端状态…", status_card)
+        self._status_tone = "neutral"
+        apply_tone(self.status_icon, self._status_tone)
+        apply_tone(self.status, self._status_tone)
+        qconfig.themeChanged.connect(self._refresh_theme_tones)
         self.status.setWordWrap(True)
         status_row.addWidget(self.status, 1)
         status_card.body.addLayout(status_row)
@@ -155,15 +159,20 @@ class StudentProcessPage(Page):
             icon: 状态图标字符。
             detail: 第二行的补充说明。
         """
+        self._status_tone = tone
         self.status_icon.setText(icon)
-        self.status_icon.setStyleSheet("color: %s;" % tone_color(tone).name())
+        apply_tone(self.status_icon, tone)
         self.status.setText(text)
-        self.status.setStyleSheet("color: %s;" % tone_color(tone).name())
+        apply_tone(self.status, tone)
         if detail:
             self.detail.setText(detail)
             self.detail.show()
         else:
             self.detail.hide()
+
+    def _refresh_theme_tones(self):
+        refresh_tone(self.status_icon)
+        refresh_tone(self.status)
 
     def set_snapshot(self, snapshot):
         """按一次完整状态快照刷新页面。

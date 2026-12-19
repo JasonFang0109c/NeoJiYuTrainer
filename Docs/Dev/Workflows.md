@@ -14,11 +14,11 @@
 
 ## Build
 
-- `Build.yml` 可被 `workflow_call` 调用，输入 `channel`（`stable` / `nightly`，默认 `stable`）与 `variants`（`both` / `release` / `debug`，默认 `both`）。
-- **构建提交回查**（仅 nightly）：在本次推送范围 `before..HEAD`（无有效 `before` 时取当前提交）中逆序查找最后一次改动构建路径的提交并 `git checkout` 它。匹配 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt`、`.github/workflows/`。纯文档 tip 不会成为构建内容。
+- `Build.yml` 可被 `workflow_call` 调用，唯一输入为 `channel`（`stable` / `nightly`，默认 `stable`）；不再提供只构建部分变体的选项，只要触发构建就固定产出完整版、纯 CLI 版、纯 GUI 版各自正常版与调试版共六个 EXE。
+- **构建提交回查**（仅 nightly）：在本次推送范围 `before..HEAD`（无有效 `before` 时取当前提交）中逆序查找最后一次改动构建路径的提交并 `git checkout` 它。匹配 `NeoJiYuTrainer/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`requirements.txt`、`.github/workflows/`。只要有一个版本的 EXE 可能受提交影响，六个产物就一起构建；纯文档 tip 不会成为构建内容。
 - **版本解析**：基础版本号取自 `NeoJiYuTrainer/Shared/Version.py` 的 `__version__`。nightly 的发布版本追加 `-nightly.YYYYMMDD`（UTC 日期），显示版本为“基础版本号-7 位构建提交哈希”；stable 的发布版本与显示版本都是基础版本号。`Pack/Build.ps1` 接收基础版本号与提交哈希（stable 传 `-Commit ""` 关闭哈希）。
-- **检查与构建**：在 `windows-latest` 安装 Python 3.14 与 `requirements.txt`，运行 `unittest discover -s NeoJiYuTrainerTests -t . -v` 与 `compileall -q NeoJiYuTrainer NeoJiYuTrainerTests`，再执行 `Pack/Build.ps1 -Variant <variants> -Version <基础版本> -Commit <提交哈希>`。
-- **资产整理**：构建脚本只产出 `Output/<名称>-<显示版本>.exe`；工作流把它复制到 `dist/<名称>.exe` 和 `dist/<名称>-<显示版本>.exe`（`名称` 为 `NeoJiYuTrainer` 或 `NeoJiYuTrainer_Debug`），并以 artifact `NeoJiYuTrainer-build` 上传，保留 7 天。
+- **检查与构建**：在 `windows-latest` 安装 Python 3.14 与 `requirements.txt`，运行 `unittest discover -s NeoJiYuTrainerTests -t . -v` 与 `compileall -q NeoJiYuTrainer NeoJiYuTrainerTests`，再执行 `Pack/Build.ps1 -Clean -Version <基础版本> -Commit <提交哈希>`，默认构建六种产物。
+- **资产整理**：构建脚本只产出 `Output/<名称>-<显示版本>.exe`；工作流把六种产物（`NeoJiYuTrainer`、`NeoJiYuTrainer_Debug`、`NeoJiYuTrainer_Cli`、`NeoJiYuTrainer_Cli_Debug`、`NeoJiYuTrainer_Gui`、`NeoJiYuTrainer_Gui_Debug`）复制为 `dist/<名称>-<显示版本>.exe`，并以 artifact `NeoJiYuTrainer-build` 上传，保留 7 天；正式版发布时再由 `Release.yml` 复制六种固定名副本。
 
 ## NightlyBuild
 
@@ -26,13 +26,13 @@
 - 使用并发组 `nightly-build`（`cancel-in-progress: true`），新运行会取消未完成的旧运行。
 - 发布前同样经 `Build.yml` 的构建提交回查；产物、显示版本哈希、`nightly` 标签与提交列表都指向构建提交，不指向纯文档 tip。
 - 同日复用：若现有 `nightly` 预发布标题日期与本次版本后缀一致，则原地更新资产与说明，不新建发布；否则先删除旧 `nightly` 预发布与标签再发布。同日复用后会把 `nightly` 标签移动到本次构建提交，保证标签与资产一致。
-- 资产只有两个：`NeoJiYuTrainer-<显示版本>.exe` 与 `NeoJiYuTrainer_Debug-<显示版本>.exe`。发布用 `overwrite_files: true`，随后删除不属于本次显示版本的资产，避免旧提交或多版本文件堆积。
-- 发布说明包含版本号、UTC 构建时间、工作流运行链接、构建提交链接、两个资产 SHA256，提交列表只列本次构建提交。
+- 资产固定为六个：完整版正常/调试、纯 CLI 版正常/调试、纯 GUI 版正常/调试（均带显示版本）。发布用 `overwrite_files: true`，随后删除不属于本次显示版本的资产，避免旧提交或多版本文件堆积。
+- 发布说明包含版本号、UTC 构建时间、工作流运行链接、构建提交链接、六个资产的 SHA256，提交列表只列本次构建提交。
 
 ## Release
 
 - 仅手动触发；输入 `draft` 可先创建草稿，确认后在 Releases 页面发布。
-- 调用 `Build.yml`（`channel: stable`，默认构建两个变体），发布前校验：基础版本号与 `Shared/Version.py` 一致、版本号无 `-` 预发布后缀、标签 `vX.Y.Z` 尚不存在；任一不满足即失败。
-- 发布资产共四个：固定名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Debug.exe` 与带版本号副本 `NeoJiYuTrainer-X.Y.Z.exe`、`NeoJiYuTrainer_Debug-X.Y.Z.exe`；同一 EXE 包含 GUI 与 CLI。
-- 发布说明列出上一个 `v*` 标签以来的提交标题，并附两个固定名文件的 SHA256；设置 `make_latest: true`、`prerelease: false`、`overwrite_files: false`（不覆盖已发布资产）。
+- 调用 `Build.yml`（`channel: stable`，固定构建六种产物），发布前校验：基础版本号与 `Shared/Version.py` 一致、版本号无 `-` 预发布后缀、标签 `vX.Y.Z` 尚不存在；任一不满足即失败。
+- 发布资产共十二个：六种固定名（`NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Debug.exe`、`NeoJiYuTrainer_Cli.exe`、`NeoJiYuTrainer_Cli_Debug.exe`、`NeoJiYuTrainer_Gui.exe`、`NeoJiYuTrainer_Gui_Debug.exe`）与对应的六个带版本号副本；完整版同时包含 GUI 与 CLI，纯 CLI/纯 GUI 版只包含各自形态。
+- 发布说明列出上一个 `v*` 标签以来的提交标题，并附六个固定名文件的 SHA256；设置 `make_latest: true`、`prerelease: false`、`overwrite_files: false`（不覆盖已发布资产）。
 - 使用并发组 `release`，`cancel-in-progress: false`，避免两次发布互相干扰。

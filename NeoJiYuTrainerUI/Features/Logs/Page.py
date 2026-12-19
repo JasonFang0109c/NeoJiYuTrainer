@@ -116,10 +116,12 @@ class LogPage(Page):
         store.removed.connect(self._remove_entries)
         store.cleared.connect(self._clear_entries)
         store.levelChanged.connect(self._level_changed)
+        self._follow_latest = True
         self._scroll_timer = QTimer(self)
         self._scroll_timer.setSingleShot(True)
         self._scroll_timer.setInterval(0)
         self._scroll_timer.timeout.connect(self._scroll_to_latest)
+        self.table.verticalScrollBar().valueChanged.connect(self._on_vertical_scroll)
         # 每敲一个字都扫全表会明显顿挫，停顿一下再筛更跟手。
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
@@ -209,9 +211,21 @@ class LogPage(Page):
         if not self._scroll_timer.isActive():
             self._scroll_timer.start()
 
+    @Slot(int)
+    def _on_vertical_scroll(self, value):
+        """记录用户是否停留在底部，上翻阅读时不再被新日志强行拉回。"""
+        scrollbar = self.table.verticalScrollBar()
+        self._follow_latest = value >= scrollbar.maximum() - 2
+
     def _scroll_to_latest(self):
-        """滚到最后一条记录；页面不可见时跳过，切回页面时自然定位在末尾。"""
-        if self.isVisible():
+        """滚到最后一条记录；用户上翻或页面不可见时保持当前位置。"""
+        if self._follow_latest and self.isVisible():
+            self.table.scrollToBottom()
+
+    def showEvent(self, event):
+        """切回日志页时，如果仍跟随末尾就定位到最新记录。"""
+        super().showEvent(event)
+        if self._follow_latest:
             self.table.scrollToBottom()
 
     def _trim_rows(self, *, force=False):

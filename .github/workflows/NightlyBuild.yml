@@ -32,9 +32,7 @@ jobs:
     uses: ./.github/workflows/Build.yml
     with:
       channel: nightly
-      # 正常版本与调试版本一起发：两者代码相同，只有日志等级不同，
-      # 报问题时可以直接让人下调试版本，不用再单独找构建产物。
-      variants: both
+      # 完整版、纯 CLI 版、纯 GUI 版各自包含正常版与调试版，共六个产物一起发。
 
   release:
     name: Publish Nightly Build
@@ -65,10 +63,14 @@ jobs:
           BUILD_COMMIT: ${{ needs.build.outputs.build_commit }}
         run: |
           set -euo pipefail
-          # 两个变体都要发布：正常版本给日常使用，调试版本给排查问题。
+          # 六个产物都要发布：三种形态各提供正常版给日常使用、调试版给排查问题。
           exe_path="dist/NeoJiYuTrainer-${DISPLAY}.exe"
           debug_path="dist/NeoJiYuTrainer_Debug-${DISPLAY}.exe"
-          for path in "${exe_path}" "${debug_path}"; do
+          cli_path="dist/NeoJiYuTrainer_Cli-${DISPLAY}.exe"
+          cli_debug_path="dist/NeoJiYuTrainer_Cli_Debug-${DISPLAY}.exe"
+          gui_path="dist/NeoJiYuTrainer_Gui-${DISPLAY}.exe"
+          gui_debug_path="dist/NeoJiYuTrainer_Gui_Debug-${DISPLAY}.exe"
+          for path in "${exe_path}" "${debug_path}" "${cli_path}" "${cli_debug_path}" "${gui_path}" "${gui_debug_path}"; do
             if [[ ! -f "${path}" ]]; then
               echo "::error::未找到发布资产：${path}"
               exit 1
@@ -76,6 +78,10 @@ jobs:
           done
           exe_sha256="$(sha256sum "${exe_path}" | awk '{print $1}')"
           debug_sha256="$(sha256sum "${debug_path}" | awk '{print $1}')"
+          cli_sha256="$(sha256sum "${cli_path}" | awk '{print $1}')"
+          cli_debug_sha256="$(sha256sum "${cli_debug_path}" | awk '{print $1}')"
+          gui_sha256="$(sha256sum "${gui_path}" | awk '{print $1}')"
+          gui_debug_sha256="$(sha256sum "${gui_debug_path}" | awk '{print $1}')"
           built_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           short_sha="${BUILD_COMMIT::7}"
           commit_list="$(git log -1 --pretty=format:"- [\`%h\`](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s" "${BUILD_COMMIT}")"
@@ -89,13 +95,21 @@ jobs:
 
           ## Assets
 
-          - \`NeoJiYuTrainer-${DISPLAY}.exe\`（正常版本）
-          - \`NeoJiYuTrainer_Debug-${DISPLAY}.exe\`（调试版本，从 DEBUG 起记录日志）
+          - \`NeoJiYuTrainer-${DISPLAY}.exe\`（完整版，同时包含 CLI 与 GUI 的正常版本）
+          - \`NeoJiYuTrainer_Debug-${DISPLAY}.exe\`（完整版调试版本，从 DEBUG 起记录日志）
+          - \`NeoJiYuTrainer_Cli-${DISPLAY}.exe\`（纯 CLI 版正常版本）
+          - \`NeoJiYuTrainer_Cli_Debug-${DISPLAY}.exe\`（纯 CLI 版调试版本，从 DEBUG 起记录日志）
+          - \`NeoJiYuTrainer_Gui-${DISPLAY}.exe\`（纯 GUI 版正常版本）
+          - \`NeoJiYuTrainer_Gui_Debug-${DISPLAY}.exe\`（纯 GUI 版调试版本，从 DEBUG 起记录日志）
 
           ## SHA256
 
           - EXE: \`${exe_sha256}\`
           - EXE (Debug): \`${debug_sha256}\`
+          - CLI: \`${cli_sha256}\`
+          - CLI (Debug): \`${cli_debug_sha256}\`
+          - GUI: \`${gui_sha256}\`
+          - GUI (Debug): \`${gui_debug_sha256}\`
 
           ## Commits
 
@@ -160,12 +174,16 @@ jobs:
           files: |
             dist/NeoJiYuTrainer-${{ needs.build.outputs.display }}.exe
             dist/NeoJiYuTrainer_Debug-${{ needs.build.outputs.display }}.exe
+            dist/NeoJiYuTrainer_Cli-${{ needs.build.outputs.display }}.exe
+            dist/NeoJiYuTrainer_Cli_Debug-${{ needs.build.outputs.display }}.exe
+            dist/NeoJiYuTrainer_Gui-${{ needs.build.outputs.display }}.exe
+            dist/NeoJiYuTrainer_Gui_Debug-${{ needs.build.outputs.display }}.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # 资产名带提交哈希，每次构建都是新名字；一旦有旧运行留下的资产或并发
       # 运行补传，发布页会同时出现多个提交、多个版本的 EXE。这里只保留本次
-      # 构建的正常版本与调试版本各一个，其余一律删除。
+      # 构建的六个产物，其余一律删除。
       - name: Prune unexpected nightly assets
         shell: bash
         env:
@@ -173,10 +191,23 @@ jobs:
           DISPLAY: ${{ needs.build.outputs.display }}
         run: |
           set -euo pipefail
-          expect_normal="NeoJiYuTrainer-${DISPLAY}.exe"
-          expect_debug="NeoJiYuTrainer_Debug-${DISPLAY}.exe"
+          expected_names=(
+            "NeoJiYuTrainer-${DISPLAY}.exe"
+            "NeoJiYuTrainer_Debug-${DISPLAY}.exe"
+            "NeoJiYuTrainer_Cli-${DISPLAY}.exe"
+            "NeoJiYuTrainer_Cli_Debug-${DISPLAY}.exe"
+            "NeoJiYuTrainer_Gui-${DISPLAY}.exe"
+            "NeoJiYuTrainer_Gui_Debug-${DISPLAY}.exe"
+          )
           for asset in $(gh release view nightly --json assets --jq '.assets[].name'); do
-            if [[ "${asset}" != "${expect_normal}" && "${asset}" != "${expect_debug}" ]]; then
+            keep=false
+            for expected in "${expected_names[@]}"; do
+              if [[ "${asset}" == "${expected}" ]]; then
+                keep=true
+                break
+              fi
+            done
+            if [[ "${keep}" != "true" ]]; then
               gh release delete-asset nightly "${asset}" --yes
               echo "已删除多余资产：${asset}"
             fi

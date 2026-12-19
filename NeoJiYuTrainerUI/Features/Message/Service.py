@@ -22,7 +22,7 @@ class MessageService:
             window, "导入消息", "", "文本文件 (*.txt *.md);;所有文件 (*)"
         )
         if not filename:
-            window.logs.info("应用", "用户取消了消息导入")
+            window.logs.info("文本消息", "用户取消了消息导入")
             return
         try:
             with open(filename, encoding="utf-8-sig", newline="") as source:
@@ -36,11 +36,13 @@ class MessageService:
             )
             page.filename.setToolTip(filename)
             window.logs.info(
-                "应用", "消息文本已导入", "文件：%s；字符数：%d" % (filename, len(text))
+                "文本消息",
+                "消息文本已导入",
+                "文件：%s；字符数：%d" % (filename, len(text)),
             )
         except (OSError, UnicodeError) as error:
             window.logs.error(
-                "应用", "导入消息失败", "文件：%s；异常：%s" % (filename, error)
+                "文本消息", "导入消息失败", "文件：%s；异常：%s" % (filename, error)
             )
             window._notify("导入失败", str(error), "错误")
 
@@ -60,4 +62,4 @@ class MessageService:
                 )
                 page.filename.setToolTip(filename)
         else:
-            window.logs.info("应用", "用户取消了消息保存")
+            window.logs.info("文本消息", "用户取消了消息保存")

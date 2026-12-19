@@ -16,7 +16,7 @@ NeoJiYuTrainer/
 |-- compose.yaml / .dockerignore / .clang-format
 |-- NeoJiYuTrainer/                    # Python 核心包：业务、报文、系统适配、公共基础
 |   |-- __main__.py                    # python -m NeoJiYuTrainer 与 PyInstaller 入口
-|   |-- Start/{Service,Parser,Cli,Console}.py   # 入口分流、解析器与命令分发、终端接管
+|   |-- Start/{Service,CliEntry,StartupNotice,Parser,Cli,Console}.py   # 完整/纯 CLI 入口、启动提示、解析器与命令分发、终端接管
 |   |-- Features/                      # 按功能划分，不依赖 Qt，每个功能按需含 Data/Service/Cli/Native
 |   |   |-- Classroom/                 # 窗口修复、课堂防护、密码（Native.py 调宿主）
 |   |   |-- Student/                   # 本机学生端查找与启停
@@ -55,7 +55,7 @@ NeoJiYuTrainer/
 |-- NeoJiYuTrainerUI/                  # PySide6 界面：只调用核心服务
 |   |-- Features/<功能>/                 # Page.py，按需含 Service.py / Data.py；目录与核心包功能同名
 |   `-- Gui/
-|       |-- {Application,Data,Service,Resources,Theme,Splash,WindowEffect,Hotkey}.py
+|       |-- {__main__,Application,Data,Service,Resources,Theme,Splash,WindowEffect,Hotkey}.py
 |       |-- Widgets/{Common,Page}.py    # 卡片、表单控件、页面基类、文件树与日志表格
 |       |-- Menu/{Sidebar,Service}.py   # 导航绘制、页面路由
 |       |-- Workers/{Tasks,Service}.py  # 后台线程、任务队列与取消
@@ -75,7 +75,7 @@ NeoJiYuTrainer/
 
 ### 入口与命令行
 
-- `__main__.py` 交给 `Start/Service.py` 分流：无参数延迟导入 `NeoJiYuTrainerUI/Gui/Application.py` 打开 GUI；带参数进入 `Start/Cli.py`，命令行路径不导入 Qt 或界面项目。`Start/Console.py` 把 CLI 标准流接回调用方终端或重定向目标，不新建控制台窗口。
+- `__main__.py` 交给 `Start/Service.py` 分流：无参数延迟导入 `NeoJiYuTrainerUI/Gui/Application.py` 打开 GUI；带参数进入 `Start/Cli.py`，命令行路径不导入 Qt 或界面项目。纯 CLI 构建直接以 `Start/CliEntry.py` 为入口（不引用界面），纯 GUI 构建直接以 `NeoJiYuTrainerUI/Gui/__main__.py` 为入口（忽略命令行参数，仅识别 `-r1`/`-r2`/`-r3` 启动提示）；共享的启动提示解析在 `Start/StartupNotice.py`。`Start/Console.py` 把完整版 CLI 的标准流接回调用方终端或重定向目标，不新建控制台窗口。
 - `NeoJiYuTrainerUI/Gui/Application.py` 负责 QApplication、单实例、使用须知、主题与窗口材质、启动遮罩、异常日志与事件循环；主窗口与页面从 `NeoJiYuTrainerUI/` 其他模块取。核心包全部模块不导入 Qt，也不反向依赖界面项目；唯一例外是 `Start/Service.py` 在无参数启动时延迟导入上述界面入口，由 `NeoJiYuTrainerTests/Integration/TestLayout.py` 断言。
 - `Start/Parser.py` 装配解析器与分组子命令，显式调用各功能 `Features/*/Cli.py` 的 `register()`；`Start/Cli.py` 管理解析、日志生命周期和分发。业务逻辑放 `Service.py`，不放进参数解析器。
 
@@ -86,7 +86,7 @@ NeoJiYuTrainer/
 | `Features/<功能>/Service.py`、`Data.py` | 与界面无关的流程、数据约定、设置键与默认值；不导入 Qt。界面侧信号适配放界面项目对应目录。 |
 | `Features/Send/` | 发送公共参数与 `SendOptions`、参数校验、报文准备和发送协调；消息、命令、设备操作与 CLI 复用。 |
 | `Features/Settings/` | 设置键、默认值与读写；`settings show/set` 面向受支持的 `core` 键，外观、快捷键、日志等级由子命令开放。 |
-| `Features/Classroom/` | 窗口枚举与修复由常驻宿主 `NeoJiYuTrainerHost` 完成，Python 侧没有窗口共享内存或 DLL 本地回退。`Classroom/Service.py` 负责防护启动/停止/状态、假全屏、宿主通知、破解密码与 `TDNetFilter` 卸载；`StartupHook.py` 安装/恢复 `LibTDAjust.dll` 替换桩并做哈希校验。课堂防护唯一注入方是宿主 `TrainerWorker.rs`：64 位目标远程线程加载，32 位目标交给 `Inject32.exe`；卸载走 `hk:ckend` 保留模块映射，再次启用时远程调用 `JiyuGuardInstall`。`System/Windows/Guard.py` 负责生命周期编排与协议常量，共享内存、远程进程、PE 解析与发送方窗口经 `System/Windows/Native.py` 交给 Host Rust 实现；`Student/Cli.py` 注册 `classroom student`，`Classroom/Cli.py` 注册 `classroom guard` 与 `classroom password`。 |
+| `Features/Classroom/` | 窗口枚举与修复由常驻宿主 `NeoJiYuTrainerHost` 完成，Python 侧没有窗口共享内存或 DLL 本地回退。`Classroom/Service.py` 负责防护启动/停止/状态、假全屏、宿主通知、破解密码与 `TDNetFilter` 卸载；`StartupHook.py` 安装/恢复 `LibTDAjust.dll` 替换桩并做哈希校验。课堂防护唯一注入方是宿主 `TrainerWorker.rs`：64 位目标远程线程加载，32 位目标交给 `Inject32.exe`；卸载走 `hk:ckend` 保留模块映射，再次启用时远程调用 `JiyuGuardInstall`。`System/Windows/Guard.py` 负责生命周期编排与协议常量，共享内存、远程进程、PE 解析与发送方窗口经 `System/Windows/Native.py` 交给 Host Rust 实现；`Student/Cli.py` 注册 `classroom student`，`Classroom/Cli.py` 注册 `classroom guard`、`classroom window` 与 `classroom password`。 |
 | `Features/{Files,Scan,Shell,Student,Names,Logs,Debug}/` | 分别承载文件传送、ARP 扫描、反弹终端、本机学生端管理、设备备注、日志查看/导出/删除/清空与调试命令/执行；`Cli.py` 只做终端输入输出。文件传送与反弹终端托管服优先走原生库；扫描范围展开、本机地址与 ARP 并发也在 Rust 网络库；普通 `Udp.send` 与 ARP 扫描缺原生库直接报错，消息/文件/脚本/终端在缺导出时回退纯 Python。 |
 | `Packets/` | 报文常量、命令表与容量上限；构造、编码与分片；蓝屏与提权载荷脚本。版本号不放在这里。 |
 | `System/Net/` | 目标地址解析与计数、扫描范围展开、本机出口地址选择、ICMP/ARP 探测、UDP 发送与送达结果采集均由 `NeoJiYuTrainerNet` 的 Rust 实现 `Network/NetAux.rs`/`Network/JyUdpAttack.rs` 提供；`Native.py` 封装 `NeoJiYuTrainerNetX64.dll`（旧 DLL 缺导出时按可回退范围处理，x86 修饰名自动解析），`Targets.py`、`Local.py`、`Scanner.py`、`Reachability.py` 仅做中文错误映射与调用转发。 |

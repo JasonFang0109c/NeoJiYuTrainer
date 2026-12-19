@@ -288,14 +288,13 @@ pub unsafe fn shell_server_send(
     let Some(server) = (unsafe { borrow_shell(handle) }) else {
         return 0;
     };
-    let client = {
-        let state = server.state.lock();
-        state.client
-    };
+    // 持有状态锁直到发送完成，避免读线程在发送期间关闭同一套接字。
+    let state = server.state.lock();
+    let client = state.client;
     if client == INVALID_SOCKET {
         return 0;
     }
-    // SAFETY: text 至少有 length 字节，client 为当前连接句柄。
+    // SAFETY: text 至少有 length 字节，client 为当前连接句柄且仍处于锁定状态。
     let sent = unsafe { send_all_raw(client, text as *const u8, length) };
     if !sent {
         logger::warn(format!(
@@ -303,6 +302,7 @@ pub unsafe fn shell_server_send(
             last_wsa_error()
         ));
     }
+    drop(state);
     i32::from(sent)
 }
 

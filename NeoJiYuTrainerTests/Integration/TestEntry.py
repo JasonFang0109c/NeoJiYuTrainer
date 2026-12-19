@@ -177,6 +177,60 @@ runpy.run_path('NeoJiYuTrainer/__main__.py', run_name='__main__')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(__version__, result.stdout)
 
+    def test_cli_entry_shows_help_without_arguments_and_stays_qt_free(self):
+        project_root = Path(__file__).resolve().parents[2]
+        program = """import sys
+from NeoJiYuTrainer.Start.CliEntry import main
+assert not any(
+    name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
+    for name in sys.modules
+)
+assert not any(name.startswith(('PySide6', 'qfluentwidgets')) for name in sys.modules)
+assert main([]) == 0
+assert not any(
+    name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
+    for name in sys.modules
+)
+"""
+        result = subprocess.run(
+            [sys.executable, "-X", "utf8", "-B", "-c", program],
+            cwd=project_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("classroom", result.stdout)
+        self.assertIn("remote", result.stdout)
+
+    def test_cli_entry_ignores_gui_relaunch_flags(self):
+        from NeoJiYuTrainer.Start import CliEntry
+
+        with patch.object(CliEntry, "run_cli") as run_cli:
+            self.assertEqual(CliEntry.main(["-r2"]), 0)
+            run_cli.assert_not_called()
+        with patch.object(CliEntry, "run_cli", return_value=4) as run_cli:
+            self.assertEqual(CliEntry.main(["-r3", "remote", "scan"]), 4)
+            run_cli.assert_called_once_with(["remote", "scan"])
+
+    def test_gui_entry_parses_startup_notice_and_ignores_cli_args(self):
+        from unittest.mock import Mock
+
+        from NeoJiYuTrainerUI.Gui import __main__ as gui_entry
+
+        run_gui = Mock(return_value=7)
+        application = ModuleType("NeoJiYuTrainerUI.Gui.Application")
+        application.main = run_gui
+        with patch.dict(
+            sys.modules,
+            {"NeoJiYuTrainerUI.Gui.Application": application},
+        ):
+            self.assertEqual(gui_entry.main(["-r1", "remote", "message"]), 7)
+            run_gui.assert_called_with(notice="crash", skip_single_instance=True)
+            self.assertEqual(gui_entry.main(["--version"]), 7)
+            run_gui.assert_called_with(notice=None, skip_single_instance=False)
+
     def test_unified_entry_runs_cli_without_importing_qt(self):
         project_root = Path(__file__).resolve().parents[2]
         program = """import sys

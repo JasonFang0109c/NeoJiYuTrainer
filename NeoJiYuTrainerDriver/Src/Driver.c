@@ -30,8 +30,9 @@ static BOOLEAN JiyuGuardIsCriticalProcess(_In_ PEPROCESS Process)
                                    KernelMode, &handle);
     if (!NT_SUCCESS(status))
     {
+        // 无法确认是否关键进程时按关键处理，宁可拒绝也不冒蓝屏风险。
         JIYU_LOG_WARN("critical query open failed 0x%08X\n", status);
-        return status == STATUS_ACCESS_DENIED;
+        return TRUE;
     }
     status = ZwQueryInformationProcess(handle, ProcessBreakOnTermination, &critical,
                                        sizeof(critical), NULL);
@@ -39,7 +40,7 @@ static BOOLEAN JiyuGuardIsCriticalProcess(_In_ PEPROCESS Process)
     if (!NT_SUCCESS(status))
     {
         JIYU_LOG_WARN("critical query failed 0x%08X\n", status);
-        return status == STATUS_ACCESS_DENIED;
+        return TRUE;
     }
     return critical != 0;
 }
@@ -66,7 +67,7 @@ static NTSTATUS JiyuGuardKillProcessByHandle(_In_ PEPROCESS Process,
 }
 
 // 内核强杀：先走进程句柄，被拒绝后再逐线程终止。
-//   - CreateTime 非 0 时必须与当前 PID 持有者的创建时间一致，防 PID 复用误杀；
+//   - CreateTime 必须与当前 PID 持有者的创建时间一致，防 PID 复用误杀；
 //   - 受保护进程只允许它自己结束自己，防止同一设备绕过自保护；
 //   - 关键系统进程直接拒绝，避免 CRITICAL_PROCESS_DIED 蓝屏。
 static NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode,
@@ -95,10 +96,10 @@ static NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode,
         return status;
     }
 
-    if (CreateTime != 0 &&
+    if (CreateTime == 0 ||
         (ULONGLONG)PsGetProcessCreateTimeQuadPart(process) != CreateTime)
     {
-        JIYU_LOG_WARN("kill create time mismatch: pid=%u expected=%llu actual=%llu\n",
+        JIYU_LOG_WARN("kill create time invalid: pid=%u expected=%llu actual=%llu\n",
                       ProcessId, CreateTime,
                       (unsigned long long)PsGetProcessCreateTimeQuadPart(process));
         ObDereferenceObject(process);
@@ -119,6 +120,7 @@ static NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode,
     }
 
     status = JiyuGuardKillProcessByHandle(process, ExitCode);
+    const NTSTATUS handle_status = status;
     if (status == STATUS_ACCESS_DENIED)
     {
         JIYU_LOG_WARN("handle kill denied, fallback threads: pid=%u\n", ProcessId);
@@ -131,7 +133,7 @@ static NTSTATUS JiyuGuardKillProcess(_In_ ULONG ProcessId, _In_ ULONG ExitCode,
     else
     {
         JIYU_LOG_INFO("kill requested: pid=%u handle_status=0x%08X\n", ProcessId,
-                      status);
+                      handle_status);
     }
     ObDereferenceObject(process);
     return status;

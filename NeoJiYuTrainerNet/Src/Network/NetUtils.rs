@@ -35,6 +35,8 @@ pub const IPPROTO_TCP: c_int = WinSock::IPPROTO_TCP as c_int;
 pub const IPPROTO_UDP: c_int = WinSock::IPPROTO_UDP as c_int;
 pub const SOL_SOCKET: c_int = WinSock::SOL_SOCKET;
 pub const SO_REUSEADDR: c_int = WinSock::SO_REUSEADDR;
+/// Windows 独占绑定选项，阻止其他套接字复用同一端口。
+pub const SO_EXCLUSIVEADDRUSE: c_int = !SO_REUSEADDR;
 pub const SO_SNDBUF: c_int = WinSock::SO_SNDBUF;
 pub const SO_SNDTIMEO: c_int = WinSock::SO_SNDTIMEO;
 pub const SO_RCVTIMEO: c_int = WinSock::SO_RCVTIMEO;
@@ -270,9 +272,10 @@ pub unsafe fn create_tcp_listener(
         logger::error(format!("创建 TCP 套接字失败：error={}", last_wsa_error()));
         return None;
     }
-    // SAFETY: listener 是刚创建的有效套接字。
+    // SAFETY: listener 是刚创建的有效套接字。Windows 上监听套接字使用
+    // SO_EXCLUSIVEADDRUSE，避免其他进程抢占同一端口。
     unsafe {
-        set_socket_option_i32(listener, SO_REUSEADDR, 1);
+        set_socket_option_i32(listener, SO_EXCLUSIVEADDRUSE, 1);
     }
     let mut address = SockAddrIn {
         sin_family: AF_INET as u16,

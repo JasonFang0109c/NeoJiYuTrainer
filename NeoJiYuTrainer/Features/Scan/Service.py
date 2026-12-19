@@ -59,7 +59,8 @@ def scan(start, end, progress=None, cancel=None):
     progress_state = {"done": 0}
 
     def track(done, total):
-        progress_state["done"] = int(done)
+        # 原生库由多个线程并发回调，完成数只能单调增大。
+        progress_state["done"] = max(progress_state["done"], int(done))
         if progress is not None:
             progress(done, total)
 

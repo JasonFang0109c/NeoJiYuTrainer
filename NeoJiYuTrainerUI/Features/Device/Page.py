@@ -125,7 +125,7 @@ class DevicePage(NetworkPage):
                 if target
                 else []
             )
-        except ValueError:
+        except OSError, ValueError:
             hosts = []
         self.preview.setRowCount(len(hosts))
         for row, host in enumerate(hosts):

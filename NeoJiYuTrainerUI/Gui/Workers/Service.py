@@ -70,15 +70,17 @@ class TaskService:
             window.thread = None
             window.worker = None
             window.active_cancel = None
-            window.active_kind = ""
             window.active_started_at = None
             window.logs.error(
                 CATEGORIES.get(kind, "应用"),
                 "后台任务线程未能启动",
                 "线程类：%s" % type(worker).__name__,
             )
+            # _set_busy(False) 仍要通过 active_kind 找到对应页面，最后再清空。
             window._set_busy(False)
+            window.active_kind = ""
             window._notify("任务启动失败", "后台线程未能创建", "错误")
+            worker.deleteLater()
             return
         window.logs.debug(
             CATEGORIES[kind],

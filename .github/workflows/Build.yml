@@ -9,11 +9,6 @@ on:
         type: string
         required: false
         default: stable
-      variants:
-        description: 构建哪些变体（release、debug、both）；默认两个都构建
-        type: string
-        required: false
-        default: both
     outputs:
       version:
         description: 本次打包使用的版本号，含 nightly 日期、不含提交哈希
@@ -35,7 +30,7 @@ jobs:
   build:
     name: Build Windows EXE
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       QT_QPA_PLATFORM: offscreen
     outputs:
@@ -52,7 +47,7 @@ jobs:
           fetch-depth: 0
 
       # 一次推送可能「代码提交 + 文档提交」同时进来，tip 往往是文档那一笔。
-      # nightly 用最后一次改动构建路径的提交来命名与打包，避免两个产物看起来都
+      # nightly 用最后一次改动构建路径的提交来命名与打包，避免六个产物看起来都
       # 来自文档改动；同时把工作区切到该提交，保证测试与打包内容一致。
       - name: Select build commit
         if: ${{ inputs.channel == 'nightly' }}
@@ -129,43 +124,37 @@ jobs:
         shell: pwsh
         run: |
           .\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerTests -t . -v
-          .\.venv\Scripts\python.exe -X utf8 -m compileall -q NeoJiYuTrainer NeoJiYuTrainerTests
+          .\.venv\Scripts\python.exe -X utf8 -m compileall -q NeoJiYuTrainer NeoJiYuTrainerUI NeoJiYuTrainerTests
 
       - name: Build EXE
         shell: pwsh
-        env:
-          VARIANTS: ${{ inputs.variants }}
         run: |
-          # both 同时产出正常版本与 _Debug 版本，两者只差日志等级；
-          # nightly 与正式版都使用默认的 both，发布页两个资产一起给。
+          # 默认一次产出完整版、纯 CLI 版、纯 GUI 版的正常与调试版本共六个产物。
           powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean `
-            -Variant "$env:VARIANTS" -Version "${{ steps.version.outputs.base }}" `
+            -Version "${{ steps.version.outputs.base }}" `
             -Commit "${{ steps.version.outputs.commit }}"
 
       - name: Prepare release assets
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.display }}
-          VARIANTS: ${{ inputs.variants }}
         run: |
-          $names = @()
-          if ($env:VARIANTS -ne "debug") {
-            $names += "NeoJiYuTrainer"
-          }
-          if ($env:VARIANTS -ne "release") {
-            $names += "NeoJiYuTrainer_Debug"
-          }
-          if ($names.Count -eq 0) {
-            throw "无效的 variants：$env:VARIANTS"
-          }
+          $names = @(
+            "NeoJiYuTrainer",
+            "NeoJiYuTrainer_Debug",
+            "NeoJiYuTrainer_Cli",
+            "NeoJiYuTrainer_Cli_Debug",
+            "NeoJiYuTrainer_Gui",
+            "NeoJiYuTrainer_Gui_Debug"
+          )
           New-Item -ItemType Directory -Path "dist" -Force | Out-Null
           foreach ($name in $names) {
-            # 构建脚本只写带显示版本的文件名，发布资产再按需要补固定名副本。
+            # 构建脚本只写带显示版本的文件名；固定名副本只在正式发布时由 Release 补出，
+            # 避免 artifact 中同时保存两份相同的 EXE。
             $exeSource = "Output\$name-$env:VERSION.exe"
             if (-not (Test-Path -LiteralPath $exeSource -PathType Leaf)) {
               throw "未找到构建产物：$exeSource"
             }
-            Copy-Item -LiteralPath $exeSource -Destination "dist\$name.exe" -Force
             Copy-Item -LiteralPath $exeSource -Destination "dist\$name-$env:VERSION.exe" -Force
           }
 

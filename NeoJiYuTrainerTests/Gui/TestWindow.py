@@ -3137,6 +3137,45 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(self.data_dir.exists())
         self.assertIsNotNone(self.alias_store.match("教室 A"))
 
+    def test_clear_data_rejected_while_classroom_busy(self):
+        self.confirm.reset_mock()
+        with patch.object(self.window._classroom_service, "busy", return_value=True):
+            self.window.clear_data()
+        self.confirm.assert_not_called()
+        self.assertTrue(self.data_dir.exists())
+        self.assertTrue(
+            any(
+                "清除本地数据被拒绝" in entry.message
+                for entry in self.window.logs.entries
+            )
+        )
+
+    def test_invalid_hotkey_restores_editor_without_saving(self):
+        settings_page = self.window.pages["settings"]
+        settings_page.show_hide_hotkey_edit.setText("Ctrl+")
+        settings_page.show_hide_hotkey_edit.editingFinished.emit()
+        self.assertEqual(
+            settings_page.show_hide_hotkey_edit.text(),
+            self.window.show_hide_hotkey,
+        )
+        self.assertTrue(
+            any("快捷键格式无效" in entry.message for entry in self.window.logs.entries)
+        )
+
+    def test_hotkey_save_failure_rolls_back_memory_and_editor(self):
+        settings_page = self.window.pages["settings"]
+        previous = self.window.show_hide_hotkey
+        with (
+            patch.object(self.window.settings, "sync"),
+            patch.object(self.window.settings, "status", return_value=5),
+        ):
+            self.window._set_hotkey("show_hide", "Ctrl+Alt+X")
+        self.assertEqual(self.window.show_hide_hotkey, previous)
+        self.assertEqual(settings_page.show_hide_hotkey_edit.text(), previous)
+        self.assertTrue(
+            any("快捷键保存失败" in entry.message for entry in self.window.logs.entries)
+        )
+
     def test_theme_control_switches_to_dark(self):
         self.window.pages["settings"].theme_box.setCurrentIndex(1)
         self.assertEqual(qconfig.theme, Theme.DARK)

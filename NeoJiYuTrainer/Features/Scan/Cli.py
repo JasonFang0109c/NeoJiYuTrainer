@@ -2,6 +2,7 @@
 """局域网扫描的命令行参数与交互输出。"""
 
 import signal
+import threading
 
 from NeoJiYuTrainer.Features.Scan.Service import cancel_event, scan
 from NeoJiYuTrainer.Features.Scan.Service import complete_range as complete_scan_range
@@ -9,6 +10,7 @@ from NeoJiYuTrainer.Features.Send.Cli import add_target
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 
 CATEGORY = "局域网扫描"
+_PRINT_LOCK = threading.Lock()
 
 
 def register(commands, defaults):
@@ -43,7 +45,8 @@ def register(commands, defaults):
 def _print_progress(done, total):
     """扫描过程中每 16 台打一行进度，避免刷屏。"""
     if done == total or done % 16 == 0:
-        print("[*] 已扫描 %d/%d" % (done, total))
+        with _PRINT_LOCK:
+            print("[*] 已扫描 %d/%d" % (done, total))
         cli_log.LOG.debug("扫描进度", CATEGORY, "%d/%d" % (done, total))
 
 

@@ -84,7 +84,9 @@ class LogService:
         window.settings.set_value(LOG_LEVEL_SETTINGS_KEY, str(normalized))
         window.settings.sync()
         if window.settings.status() != STATUS_NO_ERROR:
-            # 先落盘再切换，写盘失败时保持原阈值，避免本次运行与下次启动不一致。
+            # 先落盘再切换，写盘失败时恢复原阈值与下拉框，避免界面与实际不一致。
+            window.settings.set_value(LOG_LEVEL_SETTINGS_KEY, str(previous))
+            window.pages["settings"]._log_level_changed(str(previous))
             window.logs.error(
                 "运行日志",
                 "运行日志等级保存失败",
