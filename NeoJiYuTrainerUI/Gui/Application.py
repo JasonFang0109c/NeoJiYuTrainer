@@ -447,14 +447,9 @@ def main(notice=None, skip_single_instance=False):
         int: 进程退出码。
     """
     data_directory = portable_data_dir()
-    migrate_legacy_logs(data_directory)
-    # 崩溃钩子要尽早装：界面搭建期间的异常同样需要留下报告。数据目录不可写
-    # 时不能让程序在提示前退出，留给后面的 LogStore/设置提示统一说明。
+    # 用户确认使用须知前不创建 Data/Log、Fatal.log 等目录与文件；确认后再
+    # 迁移旧日志并安装崩溃钩子，避免首次启动被拒绝同意时仍留下数据文件。
     crash_error = None
-    try:
-        Crash.install(data_directory)
-    except Exception as error:
-        crash_error = "%s：%s" % (type(error).__name__, error)
     # 上游进入主循环前先尝试启用调试/关机/加载驱动三项特权；普通权限
     # 启动失败属于正常情况，只写日志，不阻止启动。
     startup_privileges = Privileges.enable_startup_privileges()
@@ -487,6 +482,11 @@ def main(notice=None, skip_single_instance=False):
                 instance.close()
             return 0
         notice_saved_failed = settings.status() != 0
+    migrate_legacy_logs(data_directory)
+    try:
+        Crash.install(data_directory)
+    except Exception as error:
+        crash_error = "%s：%s" % (type(error).__name__, error)
     window = MainWindow()
     window.single_instance = instance
     # 单实例服务在主窗口之前创建，这里补上日志通道，唤醒记录才会进入运行日志。

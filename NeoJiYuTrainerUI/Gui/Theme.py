@@ -21,7 +21,7 @@
 
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QColor
-from qfluentwidgets import isDarkTheme
+from qfluentwidgets import isDarkTheme, setCustomStyleSheet
 
 from NeoJiYuTrainer.Features.Settings.Data import (
     ACCENT_BLUE,
@@ -152,6 +152,37 @@ def tone_color(tone):
     """
     light, dark = TONE_COLORS[tone]
     return QColor(dark if isDarkTheme() else light)
+
+
+def apply_tone(widget, tone):
+    """把语气色写到控件并登记深浅两套值，供主题切换后保持颜色。
+
+    组件库标签在主题变化时会重设整段样式表；只写 ``setStyleSheet`` 会被
+    覆盖，必须同时用 ``setCustomStyleSheet`` 登记深色/浅色两套自定义样式。
+
+    Args:
+        widget: 任意 Qt 控件。
+        tone: ``ok``、``warning``、``error`` 或 ``neutral``；None/空串清除样式。
+    """
+    widget.setProperty("jiyuTone", str(tone) if tone else "")
+    if tone:
+        light, dark = TONE_COLORS[str(tone)]
+        setCustomStyleSheet(
+            widget,
+            "QLabel { color: %s; }" % light,
+            "QLabel { color: %s; }" % dark,
+        )
+        widget.setStyleSheet("QLabel { color: %s; }" % tone_color(str(tone)).name())
+    else:
+        setCustomStyleSheet(widget, "", "")
+        widget.setStyleSheet("")
+
+
+def refresh_tone(widget):
+    """按控件记录的语气重新应用当前主题下的颜色。"""
+    tone = widget.property("jiyuTone")
+    if tone:
+        apply_tone(widget, tone)
 
 
 def scroll_colors():

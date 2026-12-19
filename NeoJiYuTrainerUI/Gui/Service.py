@@ -106,7 +106,7 @@ class GuiService:
         options = window._options_for_page(kind)
         try:
             hosts = system_net_targets.get_ip(options.target)
-        except ValueError as error:
+        except (OSError, ValueError) as error:
             page.targets.target_input.setError(True)
             page.targets.target_input.setFocus()
             alias_name = window.connection_state.values["target"].strip()

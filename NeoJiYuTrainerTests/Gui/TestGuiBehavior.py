@@ -1,0 +1,605 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""界面行为回归：主题语气色、启动遮罩、调试延迟回调、日志轮转与任务清理。"""
+
+import os
+import socket
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+os.environ.setdefault(
+    "QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen"
+)
+
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from qfluentwidgets import Theme, setTheme
+
+import NeoJiYuTrainer.Shared.Logs.Rotation as rotation
+import NeoJiYuTrainerUI.Features.Debug.Service as debug_ui_service
+import NeoJiYuTrainerUI.Gui.Application as startup
+import NeoJiYuTrainerUI.Gui.Splash as splash_module
+import NeoJiYuTrainerUI.Gui.Theme as theme
+import NeoJiYuTrainerUI.Gui.Workers.Service as workers_service
+from NeoJiYuTrainerUI.Features.Classroom.Page import (
+    ClassroomGuardPage,
+    ClassroomPasswordPage,
+)
+from NeoJiYuTrainerUI.Features.Classroom.Service import _guard_stop_task
+from NeoJiYuTrainerUI.Features.Logs.Data import LogStore
+from NeoJiYuTrainerUI.Features.Logs.Page import LogPage
+from NeoJiYuTrainerUI.Features.Names.Page import AliasPage
+from NeoJiYuTrainerUI.Features.Scan.Page import ScanPage
+
+
+class _QtCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        setTheme(Theme.LIGHT)
+        guard = patch.object(
+            socket, "socket", side_effect=AssertionError("禁止真实网络通信")
+        )
+        guard.start()
+        self.addCleanup(guard.stop)
+        self.addCleanup(setTheme, Theme.LIGHT)
+
+    def dispose(self, widget):
+        widget.hide()
+        widget.deleteLater()
+        QCoreApplication.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
+
+    def color_of(self, widget):
+        style = widget.styleSheet()
+        return style.split("color:", 1)[1].split(";", 1)[0].strip().lower()
+
+
+class ThemeToneTests(_QtCase):
+    def test_tone_helper_refreshes_when_theme_changes(self):
+        label = QLabel()
+        self.addCleanup(self.dispose, label)
+        theme.apply_tone(label, "ok")
+        self.assertEqual(self.color_of(label), theme.tone_color("ok").name().lower())
+        setTheme(Theme.DARK)
+        theme.refresh_tone(label)
+        self.assertEqual(self.color_of(label), theme.tone_color("ok").name().lower())
+
+    def test_pages_follow_theme_change(self):
+        scan = ScanPage()
+        self.addCleanup(self.dispose, scan)
+        scan.set_hosts([{"ip": "10.0.0.1", "mac": "AA"}], total=1)
+
+        class _AliasStore(QObject):
+            changed = Signal()
+            load_error = ""
+
+            def items(self):
+                return []
+
+            def match(self, _target):
+                return None
+
+        names = AliasPage(SimpleNamespace(aliases=_AliasStore()))
+        self.addCleanup(self.dispose, names)
+        names._set_status("读取失败", error=True)
+        guard = ClassroomGuardPage()
+        self.addCleanup(self.dispose, guard)
+        guard.set_guard_state(True, 5, 17600, "钩子 2/39")
+        password = ClassroomPasswordPage()
+        self.addCleanup(self.dispose, password)
+        password.set_password({"password": "123", "source": "plain", "error": ""})
+        widgets = [
+            (scan.count_label, "ok"),
+            (names.status, "error"),
+            (guard.guard_status, "ok"),
+            (password.password_label, "ok"),
+        ]
+        setTheme(Theme.DARK)
+        for widget, tone in widgets:
+            self.assertIn(
+                theme.tone_color(tone).name().lower(),
+                widget.styleSheet().lower(),
+                widget.objectName(),
+            )
+
+
+class SplashReleaseTests(_QtCase):
+    def test_release_accounts_for_elapsed_minimum_duration(self):
+        parent = QWidget()
+        parent.resize(640, 480)
+        self.addCleanup(self.dispose, parent)
+        with patch.object(splash_module, "monotonic", return_value=100.0):
+            screen = splash_module.AppSplashScreen(parent, minimum_duration=800)
+            self.addCleanup(self.dispose, screen)
+            screen.start()
+        with patch.object(splash_module, "monotonic", return_value=100.3):
+            screen.release(delay_ms=100)
+        self.assertTrue(screen._timer.isActive())
+        self.assertGreaterEqual(screen._timer.interval(), 490)
+        self.assertLessEqual(screen._timer.interval(), 510)
+        screen.finish()
+
+
+class UsageNoticeDataDirTests(_QtCase):
+    def test_declining_notice_does_not_create_data_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory) / "Data"
+            with (
+                patch.object(startup, "portable_data_dir", return_value=data_dir),
+                patch.object(startup, "QApplication"),
+                patch.object(startup, "configure_application"),
+                patch.object(startup, "SingleInstance") as instance,
+                patch.object(startup, "usage_notice_accepted", return_value=False),
+                patch.object(
+                    startup, "confirm_usage_notice", return_value=False
+                ) as notice,
+                patch.object(startup, "migrate_legacy_logs") as migrate,
+                patch.object(startup, "Crash") as crash,
+                patch.object(startup, "MainWindow") as window,
+            ):
+                self.assertEqual(startup.main(), 0)
+            notice.assert_called_once()
+            migrate.assert_not_called()
+            crash.install.assert_not_called()
+            window.assert_not_called()
+            instance.return_value.close.assert_called_once_with()
+            self.assertFalse(data_dir.exists())
+
+
+class _Signal:
+    def __init__(self):
+        self.slots = []
+
+    def connect(self, slot, *_args):
+        self.slots.append(slot)
+
+
+class _DebugWorker:
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.completed = _Signal()
+        self.failed = _Signal()
+        self.finished = _Signal()
+        self.started = False
+        self.deleted = False
+        self.running = True
+        self.succeed_start = True
+
+    def __getattr__(self, name):
+        if name in {"setObjectName"}:
+            return lambda _value: None
+        raise AttributeError(name)
+
+    def setObjectName(self, _name):
+        pass
+
+    def start(self):
+        self.started = self.succeed_start
+        self.running = self.succeed_start
+
+    def isRunning(self):
+        return self.running
+
+    def isFinished(self):
+        return False
+
+    def deleteLater(self):
+        self.deleted = True
+
+
+class DebugGuiServiceTests(_QtCase):
+    class _Page:
+        def __init__(self):
+            self.busy = []
+            self.outputs = []
+
+        def set_busy(self, value):
+            self.busy.append(bool(value))
+
+        def append_output(self, level, text):
+            self.outputs.append((level, text))
+
+    class _Classroom:
+        def __init__(self):
+            self.cleared = 0
+            self.busy_value = False
+
+        def busy(self):
+            return self.busy_value
+
+        def debug_guard_sessions(self):
+            return ()
+
+        def debug_clear_guard(self):
+            self.cleared += 1
+
+    class _Logs:
+        def __init__(self):
+            self.entries = []
+
+        def info(self, category, message, details=""):
+            self.entries.append(("info", message))
+
+        def warning(self, category, message, details=""):
+            self.entries.append(("warning", message))
+
+        def error(self, category, message, details=""):
+            self.entries.append(("error", message))
+
+    class _Window(QObject):
+        def __init__(self):
+            super().__init__()
+            self.logs = DebugGuiServiceTests._Logs()
+            self.pages = {"debug": DebugGuiServiceTests._Page()}
+            self._classroom_service = DebugGuiServiceTests._Classroom()
+            self.data_dir = "D:/Data"
+            self.refreshed = []
+            self.driver_refreshed = []
+            self.hidden = 0
+            self.quit = 0
+            self.page_shown = []
+            self.url_opened = []
+
+        def _confirm(self, *_args):
+            return True
+
+        def refresh_student_processes(self, _source):
+            self.refreshed.append(_source)
+
+        def _debug_driver_changed(self):
+            self.driver_refreshed.append(True)
+
+        def hide(self):
+            self.hidden += 1
+
+        def quit_application(self):
+            self.quit += 1
+
+        def show_page(self, path):
+            self.page_shown.append(path)
+
+    def test_context_callbacks_are_deferred_until_ui_invoked(self):
+        window = self._Window()
+        self.addCleanup(self.dispose, window)
+        workers = []
+
+        def factory(*args, **kwargs):
+            worker = _DebugWorker(*args, **kwargs)
+            workers.append(worker)
+            return worker
+
+        service = debug_ui_service.DebugGuiService(window)
+        with patch.object(debug_ui_service, "TaskWorker", side_effect=factory):
+            service.execute("ping")
+        self.assertEqual(len(workers), 1)
+        self.assertTrue(workers[0].started)
+        context = workers[0].args[2] if hasattr(workers[0], "args") else None
+        # TaskWorker 位置参数为 (function, line, context)；替身保存参数供检查。
+        self.assertIsNotNone(context)
+        deferred = []
+        service.uiCall.connect(deferred.append, Qt.ConnectionType.DirectConnection)
+        context.on_guard_stopped()
+        context.open_page("settings")
+        context.hide_window()
+        context.quit_app()
+        context.refresh_student()
+        context.refresh_driver()
+        self.assertEqual(window._classroom_service.cleared, 0)
+        self.assertEqual(window.hidden, 0)
+        self.assertEqual(window.quit, 0)
+        self.assertEqual(window.refreshed, [])
+        self.assertEqual(window.page_shown, [])
+        self.assertEqual(window.driver_refreshed, [])
+        self.assertEqual(len(deferred), 6)
+        for callback in deferred:
+            callback()
+        self.assertEqual(window._classroom_service.cleared, 1)
+        self.assertEqual(window.hidden, 1)
+        self.assertEqual(window.quit, 1)
+        self.assertEqual(window.refreshed, ["debug"])
+        self.assertEqual(window.page_shown, ["settings"])
+        self.assertEqual(window.driver_refreshed, [True])
+
+    def test_worker_start_failure_restores_page(self):
+        window = self._Window()
+        self.addCleanup(self.dispose, window)
+        worker = _DebugWorker()
+        worker.succeed_start = False
+        service = debug_ui_service.DebugGuiService(window)
+        with patch.object(debug_ui_service, "TaskWorker", return_value=worker):
+            service.execute("ping")
+        self.assertFalse(worker.started)
+        self.assertFalse(service.busy())
+        self.assertEqual(window.pages["debug"].busy, [True, False])
+        self.assertTrue(worker.deleted)
+        self.assertTrue(
+            any("未能创建" in text for _, text in window.pages["debug"].outputs)
+        )
+
+
+class LogBehaviorTests(_QtCase):
+    def setUp(self):
+        super().setUp()
+        Path("Build").mkdir(exist_ok=True)
+        self._temp = tempfile.TemporaryDirectory(dir="Build")
+        self.addCleanup(self._temp.cleanup)
+        self.log_path = Path(self._temp.name) / "Runtime.log"
+
+    def test_rotation_checked_on_first_open(self):
+        old = LogStore(log_path=self.log_path, minimum_level="INFO")
+        old.info("应用", "旧记录内容足够长用于超过阈值")
+        old.close()
+        size = self.log_path.stat().st_size
+        with patch.object(rotation, "LOG_MAX_BYTES", max(1, size - 1)):
+            store = LogStore(log_path=self.log_path, minimum_level="INFO")
+            self.addCleanup(store.close)
+            store.info("应用", "新记录")
+        backup = rotation.backup_path(self.log_path, 1)
+        self.assertTrue(backup.is_file())
+        self.assertIn("旧记录", backup.read_text(encoding="utf-8"))
+        current = self.log_path.read_text(encoding="utf-8")
+        self.assertIn("新记录", current)
+        self.assertNotIn("旧记录", current)
+
+    def test_successful_remove_clears_stale_storage_error(self):
+        store = LogStore(log_path=self.log_path, minimum_level="INFO")
+        self.addCleanup(store.close)
+        entry = store.info("应用", "删除我")
+        store.storage_error = "旧读取错误"
+        with patch.object(store, "_remove_from_file"):
+            removed = store.remove_entries([entry.uid])
+        self.assertEqual(removed, [entry])
+        self.assertEqual(store.storage_error, "")
+
+    def test_header_checkbox_repositions_on_column_resize(self):
+        store = LogStore(log_path=self.log_path, minimum_level="INFO")
+        self.addCleanup(store.close)
+        page = LogPage(store)
+        self.addCleanup(self._dispose_page, page)
+        page.resize(900, 500)
+        page.show()
+        self.application.processEvents()
+        header = page.table.horizontalHeader()
+        checkbox = header.select_all_checkbox
+        before = checkbox.x()
+        header.resizeSection(0, 80)
+        self.application.processEvents()
+        expected = (
+            header.sectionViewportPosition(0)
+            + (header.sectionSize(0) - header.CHECKBOX_SIZE) // 2
+        )
+        self.assertEqual(checkbox.x(), expected)
+        self.assertNotEqual(checkbox.x(), before)
+
+    def test_appending_does_not_pull_user_back_when_scrolled_up(self):
+        store = LogStore(log_path=self.log_path, minimum_level="INFO")
+        self.addCleanup(store.close)
+        for index in range(60):
+            store.info("应用", "记录 %d" % index)
+        page = LogPage(store)
+        self.addCleanup(self._dispose_page, page)
+        page.resize(900, 260)
+        page.show()
+        self.application.processEvents()
+        scrollbar = page.table.verticalScrollBar()
+        self.assertGreater(scrollbar.maximum(), 0)
+        scrollbar.setValue(0)
+        self.application.processEvents()
+        self.assertFalse(page._follow_latest)
+        store.info("应用", "新追加记录")
+        self.application.processEvents()
+        self.assertEqual(scrollbar.value(), 0)
+
+    def _dispose_page(self, page):
+        page._scroll_timer.stop()
+        page._filter_timer.stop()
+        page._selection_timer.stop()
+        self.dispose(page)
+
+
+class ClassroomBehaviorTests(_QtCase):
+    def test_guard_state_refresh_keeps_pid_and_detail(self):
+        page = ClassroomGuardPage()
+        self.addCleanup(self.dispose, page)
+        page.set_guard_state(True, 5, 17600, "钩子 2/39 · 策略 INI")
+        page.set_guard_state(True, 3)
+        text = page.guard_status.text()
+        self.assertIn("17600", text)
+        self.assertIn("钩子 2/39", text)
+
+    def test_stop_task_falls_back_to_session_stop_without_host(self):
+        stopped = []
+
+        class Session:
+            def stop(self, cancel_event=None):
+                stopped.append(cancel_event)
+                return True
+
+            def detach(self):
+                pass
+
+        session = Session()
+        with (
+            patch(
+                "NeoJiYuTrainerUI.Features.Classroom.Service.classroom.Native.available",
+                return_value=True,
+            ),
+            patch(
+                "NeoJiYuTrainerUI.Features.Classroom.Service.classroom.Native.running",
+                return_value=False,
+            ),
+            patch(
+                "NeoJiYuTrainerUI.Features.Classroom.Service.classroom.Native.unload_virus"
+            ) as unload,
+        ):
+            result = _guard_stop_task([session])
+        self.assertTrue(result["guard_stopped"])
+        self.assertEqual(stopped, [None])
+        unload.assert_not_called()
+
+
+class ClassroomOptionTests(_QtCase):
+    def test_set_option_syncs_remote_timer_and_pushes_policy(self):
+        from NeoJiYuTrainer.Features.Classroom.Data import (
+            SETTINGS_ALLOW_RUN,
+            SETTINGS_GUARD_FLAGS,
+        )
+        from NeoJiYuTrainerUI.Features.Classroom.Service import ClassroomService
+
+        class Timer:
+            def __init__(self):
+                self.starts = 0
+                self.stops = 0
+
+            def start(self):
+                self.starts += 1
+
+            def stop(self):
+                self.stops += 1
+
+        class Page:
+            def __init__(self):
+                self.guard_states = []
+                self.options = []
+
+            def set_guard_state(self, *args):
+                self.guard_states.append(args)
+
+            def set_options(self, options):
+                self.options.append(dict(options))
+
+        service = object.__new__(ClassroomService)
+        service._quit = False
+        service.page = Page()
+        service.window = SimpleNamespace(
+            data_dir="D:/Data",
+            logs=Mock(),
+            _notify=Mock(),
+            advanced={"disable_watchdog": False},
+        )
+        service.options = {"guard_flags": 7, "allow_run_operations": False}
+        service._guard = SimpleNamespace(pid=17600, heartbeat_state=lambda: (1, 0))
+        service._remote_timer = Timer()
+        service._heartbeat_timer = Timer()
+        service._guard_pid_timer = Timer()
+        service._remote_allow_all = True
+        service._heartbeat_last = None
+        service._heartbeat_seen = 0.0
+        with (
+            patch(
+                "NeoJiYuTrainerUI.Features.Classroom.Service.classroom.save_option",
+                return_value={"ok": True, "message": ""},
+            ) as save_option,
+            patch(
+                "NeoJiYuTrainerUI.Features.Classroom.Service.classroom.Native.reload_settings",
+                return_value=True,
+            ) as reload_settings,
+        ):
+            service.set_option(SETTINGS_ALLOW_RUN, True)
+            self.assertTrue(service.options["allow_run_operations"])
+            self.assertEqual(service._remote_timer.stops, 1)
+            self.assertEqual(service._heartbeat_timer.starts, 1)
+            reload_settings.assert_called_once_with()
+            service.set_option(SETTINGS_GUARD_FLAGS, 5)
+        self.assertEqual(
+            save_option.call_args.args, (SETTINGS_GUARD_FLAGS, 5, "D:/Data")
+        )
+        self.assertEqual(service.page.guard_states[-1], (True, 5))
+        self.assertEqual(service.options["guard_flags"], 5)
+
+
+class TaskServiceFailureTests(_QtCase):
+    class _Footer:
+        def __init__(self):
+            self.statuses = []
+
+        def set_status(self, text):
+            self.statuses.append(text)
+
+        def finish_status(self):
+            self.statuses.append("finished")
+
+    class _Page:
+        def __init__(self):
+            self.footer = TaskServiceFailureTests._Footer()
+
+        def set_busy(self, *args):
+            pass
+
+        def reset_progress(self):
+            pass
+
+    class _Worker:
+        def __init__(self):
+            self.progress = _Signal()
+            self.completed = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.deleted = False
+
+        def setParent(self, _parent):
+            pass
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False
+
+        def isFinished(self):
+            return False
+
+        def deleteLater(self):
+            self.deleted = True
+
+    def test_failed_worker_start_clears_state_in_safe_order(self):
+        busy_calls = []
+
+        class Window:
+            def __init__(self):
+                self.thread = None
+                self.worker = None
+                self.active_kind = ""
+                self.active_cancel = None
+                self.active_started_at = 0
+                self.logs = Mock()
+                self.network_pages = []
+                self.pages = {
+                    "file": TaskServiceFailureTests._Page(),
+                    "settings": SimpleNamespace(clear_data_button=Mock()),
+                    "logs": SimpleNamespace(cancel_button=Mock()),
+                    "scan": TaskServiceFailureTests._Page(),
+                }
+                self.notifications = []
+
+            def _set_busy(self, busy):
+                busy_calls.append((busy, self.active_kind))
+
+            def _notify(self, *args):
+                self.notifications.append(args)
+
+            def _task_progress(self, *_args):
+                pass
+
+            def _thread_finished(self, *_args):
+                pass
+
+        window = Window()
+        service = workers_service.TaskService(window)
+        worker = self._Worker()
+        service._begin_task("file", worker, lambda *_: None, lambda *_: None)
+        self.assertEqual(window.thread, None)
+        self.assertEqual(window.worker, None)
+        self.assertEqual(window.active_kind, "")
+        self.assertIn((False, "file"), busy_calls)
+        self.assertTrue(worker.deleted)
+        self.assertTrue(window.notifications)
+
+
+if __name__ == "__main__":
+    unittest.main()

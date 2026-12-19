@@ -129,6 +129,12 @@ class SelectAllHeaderView(ResizableHeader):
                 model.layoutChanged,
             ):
                 signal.connect(self.sync_checkbox_visibility)
+        for signal in (
+            self.sectionResized,
+            self.sectionMoved,
+            self.geometriesChanged,
+        ):
+            signal.connect(lambda *_: self.position_checkbox())
 
     def _create_select_all_checkbox(self, parent):
         return StickySizeCheckBox(parent, self.CHECKBOX_SIZE)

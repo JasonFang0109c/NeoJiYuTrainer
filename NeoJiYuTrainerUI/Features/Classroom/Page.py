@@ -16,6 +16,7 @@ from qfluentwidgets import (
     PushButton,
     SmoothScrollArea,
     SwitchButton,
+    qconfig,
     setFont,
 )
 from qfluentwidgets import FluentIcon as FIF
@@ -37,7 +38,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainer.Features.Settings.Data import STARTUP_HOOK_SETTINGS_KEY
-from NeoJiYuTrainerUI.Gui.Theme import tone_color
+from NeoJiYuTrainerUI.Gui.Theme import apply_tone, refresh_tone
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     ReadableSpinBox,
     SectionCard,
@@ -137,6 +138,9 @@ class ClassroomGuardPage(ClassroomPane):
 
     def __init__(self, parent=None):
         super().__init__("classroomguard", parent)
+        self.guard_enabled = False
+        self._guard_pid = 0
+        self._guard_detail = ""
 
     def _fill(self, parent):
         self.content.addWidget(self._build_guard_card(parent))
@@ -159,6 +163,9 @@ class ClassroomGuardPage(ClassroomPane):
         )
         header.addStretch()
         self.guard_status = CaptionLabel("未启用", card)
+        self._guard_tone = "neutral"
+        apply_tone(self.guard_status, self._guard_tone)
+        qconfig.themeChanged.connect(self._refresh_theme_tones)
         header.addWidget(self.guard_status)
         card.body.addLayout(header)
 
@@ -257,30 +264,40 @@ class ClassroomGuardPage(ClassroomPane):
                 flags |= flag
         return flags
 
-    def set_guard_state(self, enabled, flags=0, pid=0, detail=""):
+    def set_guard_state(self, enabled, flags=0, pid=None, detail=None):
         """刷新课堂防护的启用状态与按钮。
 
         Args:
             enabled: 当前是否有 Python 防护会话。
             flags: 当前生效的四个防护位。
-            pid: 学生端进程号，0 表示未知。
-            detail: 钩子安装与策略来源的一句话摘要，为空时不显示。
+            pid: 学生端进程号；None 表示沿用上次值，0 表示未知。
+            detail: 钩子安装与策略来源摘要；None 表示沿用上次值，空串清除。
         """
         self.guard_enabled = bool(enabled)
+        self._guard_tone = "ok" if enabled else "neutral"
         if enabled:
+            if pid is not None:
+                self._guard_pid = int(pid or 0)
+            if detail is not None:
+                self._guard_detail = str(detail or "")
             count = sum(1 for flag, _ in self._guard_switches if flags & flag)
             text = "已启用 %d 项" % count
-            if pid:
-                text += " · 学生端 %d" % pid
-            if detail:
-                text += " · " + str(detail)
+            if self._guard_pid:
+                text += " · 学生端 %d" % self._guard_pid
+            if self._guard_detail:
+                text += " · " + self._guard_detail
             self.guard_status.setText(text)
-            self.guard_status.setStyleSheet("color: %s;" % tone_color("ok").name())
+            apply_tone(self.guard_status, self._guard_tone)
         else:
+            self._guard_pid = 0
+            self._guard_detail = ""
             self.guard_status.setText("未启用")
-            self.guard_status.setStyleSheet("color: %s;" % tone_color("neutral").name())
+            apply_tone(self.guard_status, self._guard_tone)
         self.guard_start_button.setEnabled(not enabled)
         self.guard_stop_button.setEnabled(enabled)
+
+    def _refresh_theme_tones(self):
+        refresh_tone(self.guard_status)
 
     def set_options(self, options):
         """把保存的防护位填进开关，不触发保存。"""
@@ -417,6 +434,9 @@ class ClassroomPasswordPage(ClassroomPane):
         row.setSpacing(12)
         row.addWidget(BodyLabel("破解密码", card))
         self.password_label = BodyLabel("未读取", card)
+        self._password_tone = "neutral"
+        apply_tone(self.password_label, self._password_tone)
+        qconfig.themeChanged.connect(self._refresh_theme_tones)
         setFont(self.password_label, 16)
         row.addWidget(self.password_label)
         row.addStretch()
@@ -447,14 +467,18 @@ class ClassroomPasswordPage(ClassroomPane):
         card.body.addWidget(self.force_knock_switch)
         return card
 
+    def _refresh_theme_tones(self):
+        refresh_tone(self.password_label)
+
     def set_password(self, result):
         """显示读取到的密码或失败原因。"""
         password = result.get("password") or ""
         error = result.get("error") or ""
         self.password = password
+        self._password_tone = "ok" if password else "warning"
         if password:
             self.password_label.setText(password)
-            self.password_label.setStyleSheet("color: %s;" % tone_color("ok").name())
+            apply_tone(self.password_label, self._password_tone)
             source = (
                 "注册表明文"
                 if result.get("source") == "plain"
@@ -466,9 +490,7 @@ class ClassroomPasswordPage(ClassroomPane):
             self.copy_password_button.setEnabled(True)
         else:
             self.password_label.setText("未读取")
-            self.password_label.setStyleSheet(
-                "color: %s;" % tone_color("warning").name()
-            )
+            apply_tone(self.password_label, self._password_tone)
             self.password_detail.setText(error or "点“读取”从本机注册表取密码。")
             self.copy_password_button.setEnabled(False)
 

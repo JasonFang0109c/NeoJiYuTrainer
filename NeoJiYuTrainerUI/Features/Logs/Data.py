@@ -50,6 +50,7 @@ class LogStore(QObject):
         self._draining_notifications = False
         self._notificationReady.connect(self._drain_notifications)
         self._lines_since_rotate = 0
+        self._rotate_checked_on_open = False
         self._closed = False
         self._storage_error = ""
         self.log_path = log_path
@@ -97,6 +98,7 @@ class LogStore(QObject):
         with self._lock:
             self._close_file()
             self._log_path = Path(value) if value is not None else None
+            self._rotate_checked_on_open = False
             if self._log_path is not None:
                 self._closed = False
 
@@ -210,6 +212,11 @@ class LogStore(QObject):
             try:
                 handle = self._file_handle
                 if handle is None:
+                    # 新进程首次打开文件时先检查一次旧文件大小，避免每次启动
+                    # 计数归零后，跨多次会话的小批量写入永远不触发轮转。
+                    if not self._rotate_checked_on_open:
+                        self._rotate_checked_on_open = True
+                        rotate_if_needed(self._log_path)
                     self._log_path.parent.mkdir(parents=True, exist_ok=True)
                     handle = self._log_path.open("a", encoding="utf-8", newline="\n")
                     self._file_handle = handle
@@ -262,32 +269,35 @@ class LogStore(QObject):
             return
         self._close_file()
         counts = Counter(entry.as_text() for entry in removed)
-        for path in (self._log_path, *backup_paths(self._log_path)):
-            if not path.is_file():
-                continue
-            blocks = []
-            block = []
-            with path.open("r", encoding="utf-8", errors="replace") as handle:
-                for raw in handle:
-                    line = raw.rstrip("\n")
-                    if _LOG_HEADER_RE.match(line):
-                        if block:
-                            blocks.append("\n".join(block))
-                        block = [line]
-                    elif block:
-                        block.append(line)
-                    elif line.strip():
-                        block = [line]
-            if block:
-                blocks.append("\n".join(block))
-            kept = []
-            for text in blocks:
-                if counts[text] > 0:
-                    counts[text] -= 1
-                else:
-                    kept.append(text)
-            if kept != blocks:
-                self._write_blocks(kept, path)
+        try:
+            for path in (self._log_path, *backup_paths(self._log_path)):
+                if not path.is_file():
+                    continue
+                blocks = []
+                block = []
+                with path.open("r", encoding="utf-8", errors="replace") as handle:
+                    for raw in handle:
+                        line = raw.rstrip("\n")
+                        if _LOG_HEADER_RE.match(line):
+                            if block:
+                                blocks.append("\n".join(block))
+                            block = [line]
+                        elif block:
+                            block.append(line)
+                        elif line.strip():
+                            block = [line]
+                if block:
+                    blocks.append("\n".join(block))
+                kept = []
+                for text in blocks:
+                    if counts[text] > 0:
+                        counts[text] -= 1
+                    else:
+                        kept.append(text)
+                if kept != blocks:
+                    self._write_blocks(kept, path)
+        except OSError as error:
+            self.storage_error = "运行日志更新失败：%s" % error
 
     def _notify_changes(self):
         """请求在对象所属线程排空通知；调用方已在锁内登记变更。"""
@@ -427,7 +437,11 @@ class LogStore(QObject):
                 (entry for entry in self.entries if entry.uid not in selected),
                 maxlen=self.entries.maxlen,
             )
+            previous_error = self._storage_error
             self._remove_from_file(removed)
+            if self._storage_error == previous_error:
+                # 本次删除写盘成功；旧的读取警告不应继续误报删除失败。
+                self.storage_error = ""
             self._pending_notifications.append(("removed", removed))
         self._notify_changes()
         return removed

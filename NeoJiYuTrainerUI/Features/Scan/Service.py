@@ -90,7 +90,7 @@ class ScanService(QObject):
             page.set_range(start, end)
         try:
             hosts = net_scanner.expand_range(start, end)
-        except ValueError as error:
+        except (OSError, ValueError) as error:
             window.logs.warning(
                 CATEGORY, "扫描范围无效", "范围：%s-%s；%s" % (start, end, error)
             )

@@ -679,7 +679,7 @@ class TargetControls(QWidget):
         try:
             # 输入过程中只关心数量，不需要把 /24 展开成 254 个地址对象。
             count = system_net_targets.count_targets(self.state.resolve_target(text))
-        except ValueError:
+        except OSError, ValueError:
             self.target_count.setText("地址未完成")
             self.target_input.setError(self.target_input.is_complete())
         else:

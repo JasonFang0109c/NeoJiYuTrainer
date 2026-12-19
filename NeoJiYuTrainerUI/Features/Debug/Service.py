@@ -84,15 +84,17 @@ class DebugGuiService(QObject):
         context = debug.DebugContext(
             data_dir=window.data_dir,
             guard_sessions=tuple(window._classroom_service.debug_guard_sessions()),
-            on_guard_stopped=self._ui(window._classroom_service.debug_clear_guard),
+            on_guard_stopped=lambda: self._ui(
+                window._classroom_service.debug_clear_guard
+            ),
             open_page=lambda path: self._ui(lambda: window.show_page(path)),
             open_url=lambda url: self._ui(lambda: QDesktopServices.openUrl(QUrl(url))),
-            hide_window=self._ui(window.hide),
-            quit_app=self._ui(window.quit_application),
+            hide_window=lambda: self._ui(window.hide),
+            quit_app=lambda: self._ui(window.quit_application),
             refresh_student=lambda: self._ui(
                 lambda: window.refresh_student_processes("debug")
             ),
-            refresh_driver=self._ui(window._debug_driver_changed),
+            refresh_driver=lambda: self._ui(window._debug_driver_changed),
         )
         worker = TaskWorker(
             _run_debug_task,
@@ -111,6 +113,16 @@ class DebugGuiService(QObject):
         self._worker = worker
         page.set_busy(True)
         worker.start()
+        if not (worker.isRunning() or worker.isFinished()):
+            self._worker = None
+            page.set_busy(False)
+            self.window.logs.error(
+                CATEGORY,
+                "调试命令线程未能启动",
+                "线程类：%s" % type(worker).__name__,
+            )
+            page.append_output("error", "后台线程未能创建，命令未执行")
+            worker.deleteLater()
 
     def _done(self, line, result):
         """命令完成：把结果写进调试页并记录日志。"""
