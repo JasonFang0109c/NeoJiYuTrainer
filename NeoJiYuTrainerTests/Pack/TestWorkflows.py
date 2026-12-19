@@ -135,8 +135,8 @@ class NightlyWorkflowTests(unittest.TestCase):
     def test_workflow_notes_keep_assets_line_plain(self):
         # 三个形态的正常与调试版本各占一行，说明保持简短且不再重复日志等级。
         for line in (
-            "- \\`NeoJiYuTrainer-v${DISPLAY}.exe\\`（完整版，CLI 与 GUI 二合一）",
-            "- \\`NeoJiYuTrainer-v${DISPLAY}_debug.exe\\`（完整版调试版，CLI 与 GUI 二合一）",
+            "- \\`NeoJiYuTrainer-v${DISPLAY}.exe\\`（完整版）",
+            "- \\`NeoJiYuTrainer-v${DISPLAY}_debug.exe\\`（完整版调试版）",
             "- \\`NeoJiYuTrainer_Cli-v${DISPLAY}.exe\\`（纯 CLI 版）",
             "- \\`NeoJiYuTrainer_Cli-v${DISPLAY}_debug.exe\\`（纯 CLI 版调试版）",
             "- \\`NeoJiYuTrainer_Gui-v${DISPLAY}.exe\\`（纯 GUI 版）",
@@ -146,6 +146,7 @@ class NightlyWorkflowTests(unittest.TestCase):
                 self.assertIn(line, self.workflow)
         self.assertNotIn("从 DEBUG 起记录日志", self.workflow)
         self.assertNotIn("正常版本", self.workflow)
+        self.assertNotIn("CLI 与 GUI 二合一", self.workflow)
         self.assertNotIn("_Debug", self.workflow)
         self.assertNotIn("- \\`NeoJiYuTrainer.exe\\`", self.workflow)
         self.assertNotIn("图形界面与命令行共用", self.workflow)
@@ -417,8 +418,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_release_notes_use_concise_asset_descriptions(self):
         self.assertIn("- **Version:** \\`v${version}\\`", self.workflow)
         for line in (
-            "- \\`NeoJiYuTrainer.exe\\`（完整版，CLI 与 GUI 二合一）",
-            "- \\`NeoJiYuTrainer_debug.exe\\`（完整版调试版，CLI 与 GUI 二合一）",
+            "- \\`NeoJiYuTrainer.exe\\`（完整版）",
+            "- \\`NeoJiYuTrainer_debug.exe\\`（完整版调试版）",
             "- \\`NeoJiYuTrainer_Cli.exe\\`（纯 CLI 版）",
             "- \\`NeoJiYuTrainer_Cli_debug.exe\\`（纯 CLI 版调试版）",
             "- \\`NeoJiYuTrainer_Gui.exe\\`（纯 GUI 版）",
@@ -428,6 +429,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertIn(line, self.workflow)
         self.assertNotIn("从 DEBUG 起记录日志", self.workflow)
         self.assertNotIn("正常版本", self.workflow)
+        self.assertNotIn("CLI 与 GUI 二合一", self.workflow)
 
 
 class WorkflowVersionSourceTests(unittest.TestCase):

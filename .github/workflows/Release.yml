@@ -110,8 +110,8 @@ jobs:
 
           ## Assets
 
-          - \`NeoJiYuTrainer.exe\`（完整版，CLI 与 GUI 二合一）
-          - \`NeoJiYuTrainer_debug.exe\`（完整版调试版，CLI 与 GUI 二合一）
+          - \`NeoJiYuTrainer.exe\`（完整版）
+          - \`NeoJiYuTrainer_debug.exe\`（完整版调试版）
           - \`NeoJiYuTrainer_Cli.exe\`（纯 CLI 版）
           - \`NeoJiYuTrainer_Cli_debug.exe\`（纯 CLI 版调试版）
           - \`NeoJiYuTrainer_Gui.exe\`（纯 GUI 版）
