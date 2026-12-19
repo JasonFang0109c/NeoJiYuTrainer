@@ -359,20 +359,31 @@ pub unsafe fn guard_remote_open(pid: u32, out_error: *mut u32) -> *mut c_void {
     match create_medium_mapping(&name, REMOTE_SIZE) {
         Ok(mapping) => {
             let base = mapping.base();
-            // 新建或复用的映射先清零，避免残留槽位被误判为待处理请求。
-            // SAFETY: 映射大小由 create_medium_mapping 按 REMOTE_SIZE 保证。
-            unsafe {
-                ptr::write_bytes(base, 0, REMOTE_SIZE);
-            }
-            let header = RemoteHeader {
-                magic: REMOTE_MAGIC,
-                version: REMOTE_VERSION,
-                slots: REMOTE_SLOTS as u32,
-                reserved: 0,
+            // SAFETY: 映射大小由 create_medium_mapping 按 REMOTE_SIZE 保证，
+            // 头部为对齐的固定结构，用 volatile 读取当前内容。
+            let header_valid = unsafe {
+                let header = ptr::read_volatile(base as *const RemoteHeader);
+                header.magic == REMOTE_MAGIC
+                    && header.version == REMOTE_VERSION
+                    && header.slots == REMOTE_SLOTS as u32
             };
-            // SAFETY: 映射大小足够容纳头部与全部槽位。
-            unsafe {
-                ptr::write_unaligned(base as *mut RemoteHeader, header);
+            if !header_valid {
+                // 只有新建或旧版本残留的映射才清零并写头部；复用已有通道
+                // 时绝不能清空，否则会抹掉注入端尚未处理的远程命令。
+                // SAFETY: 映射大小足够容纳头部与全部槽位。
+                unsafe {
+                    ptr::write_bytes(base, 0, REMOTE_SIZE);
+                }
+                let header = RemoteHeader {
+                    magic: REMOTE_MAGIC,
+                    version: REMOTE_VERSION,
+                    slots: REMOTE_SLOTS as u32,
+                    reserved: 0,
+                };
+                // SAFETY: 映射大小足够容纳头部与全部槽位。
+                unsafe {
+                    ptr::write_unaligned(base as *mut RemoteHeader, header);
+                }
             }
             Box::into_raw(Box::new(RemoteChannel { mapping })) as *mut c_void
         }
