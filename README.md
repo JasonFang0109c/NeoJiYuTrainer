@@ -80,13 +80,11 @@
 
 ## 开发快速开始
 
-只需 Python 3.14 即可运行源码；构建 EXE 需要按 `requirements.txt` 安装依赖，编译原生项目另需 Docker Desktop（Windows 容器模式）。
+源码运行需要 Python 3.14.10；项目由本机 uv 管理 `.venv` 与锁定依赖（见 `pyproject.toml`、`uv.lock` 与 `.python-version`），编译原生项目另需 Docker Desktop（Windows 容器模式）。
 
 ```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m NeoJiYuTrainer
+uv sync
+uv run python -m NeoJiYuTrainer
 ```
 
 完整环境、构建与验证命令见[构建说明](Docs/Dev/Build.md)与[开发与验证](Docs/Dev/Contributing.md)；修改前请阅读 [AGENTS.md](AGENTS.md)。

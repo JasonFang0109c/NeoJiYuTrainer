@@ -146,6 +146,59 @@ class VersionTests(unittest.TestCase):
         self.assertNotIn("uac_admin=True", spec)
 
 
+class UvProjectTests(unittest.TestCase):
+    """校验 uv 管理的项目元数据、锁文件与旧依赖清单已清理。"""
+
+    def setUp(self):
+        self.root = Path(__file__).resolve().parents[2]
+
+    def test_python_and_dependencies_are_locked_by_uv(self):
+        import tomllib
+
+        pyproject = tomllib.loads(
+            (self.root / "pyproject.toml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(pyproject["project"]["requires-python"], "==3.14.10")
+        self.assertEqual(
+            (self.root / ".python-version").read_text(encoding="utf-8").strip(),
+            "3.14.10",
+        )
+        self.assertFalse(pyproject["tool"]["uv"]["package"])
+        self.assertEqual(
+            pyproject["tool"]["uv"]["environments"], ["sys_platform == 'win32'"]
+        )
+        dependencies = set(pyproject["project"]["dependencies"])
+        expected = {
+            "altgraph==0.17.5",
+            "darkdetect==0.8.0",
+            "packaging==26.4",
+            "pefile==2024.8.26",
+            "pyinstaller==6.22.3",
+            "pyinstaller-hooks-contrib==2026.11",
+            "PySide6==6.12.1",
+            "PySide6-Addons==6.12.1",
+            "PySide6-Essentials==6.12.1",
+            "PySide6-Fluent-Widgets==1.11.3",
+            "PySide6-Pdf==6.12.1.140",
+            "PySide6-WebEngine==6.12.1.140",
+            "PySideSix-Frameless-Window==0.8.2",
+            "pywin32==312",
+            "pywin32-ctypes==0.2.3",
+            "setuptools==84.2.1",
+            "shiboken6==6.12.1",
+        }
+        self.assertEqual(dependencies, expected)
+        self.assertEqual(pyproject["dependency-groups"]["dev"], ["ruff==0.17.8"])
+        lock = tomllib.loads((self.root / "uv.lock").read_text(encoding="utf-8"))
+        locked = {item["name"]: item["version"] for item in lock["package"]}
+        for item in expected:
+            name, version = item.split("==", 1)
+            self.assertEqual(locked.get(name.lower()), version, name)
+        self.assertEqual(locked.get("ruff"), "0.17.8")
+        self.assertFalse((self.root / "requirements.txt").exists())
+        self.assertFalse((self.root / "requirements-dev.txt").exists())
+
+
 class BuildResourceTests(unittest.TestCase):
     def test_source_and_bundle_use_the_same_icon_layout(self):
         from NeoJiYuTrainer.Shared.Resources import resource_path

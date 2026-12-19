@@ -12,7 +12,7 @@
 NeoJiYuTrainer/
 |-- .github/workflows/{Build,NightlyBuild,Release}.yml   # 构建与发布，见 Workflows.md
 |-- README.md / AGENTS.md / LICENSE / .gitmessage
-|-- requirements.txt / requirements-dev.txt / pyproject.toml
+|-- pyproject.toml / uv.lock / .python-version
 |-- compose.yaml / .dockerignore / .clang-format
 |-- NeoJiYuTrainer/                    # Python 核心包：业务、报文、系统适配、公共基础
 |   |-- __main__.py                    # python -m NeoJiYuTrainer 与 PyInstaller 入口
@@ -123,7 +123,7 @@ NeoJiYuTrainer/
 
 | 路径 | 用途 | 处理方式 |
 | --- | --- | --- |
-| `.venv/` | Python 虚拟环境 | 保留供开发与构建使用 |
+| `.venv/` | 由 uv 管理的 Python 虚拟环境 | 保留供开发与构建使用，由 `uv sync` 创建与更新 |
 | `Build/` | 构建、测试、截图与签名临时产物 | 整目录可删，构建脚本按需重建 |
 | `Output/` | 最终 EXE | 保留需要运行或分发的产物 |
 | `Data/` | 源码运行的数据目录（设置、备注、日志、崩溃报告） | 保留设置与备注；清理脚本会清掉 `Log/` |

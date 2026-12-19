@@ -59,7 +59,7 @@ jobs:
             git cat-file -e "$before^{commit}" 2>$null
             if ($LASTEXITCODE -eq 0) { $range = @("$before..$env:GITHUB_SHA") }
           }
-          $patterns = '^(NeoJiYuTrainer/|NeoJiYuTrainerHost/|NeoJiYuTrainerHooks/|NeoJiYuTrainerNet/|NeoJiYuTrainerDriver/|NeoJiYuTrainerUI/|Pack/|Scripts/|requirements\.txt|\.github/workflows/)'
+          $patterns = '^(NeoJiYuTrainer/|NeoJiYuTrainerHost/|NeoJiYuTrainerHooks/|NeoJiYuTrainerNet/|NeoJiYuTrainerDriver/|NeoJiYuTrainerUI/|Pack/|Scripts/|pyproject\.toml|uv\.lock|\.python-version|\.github/workflows/)'
           $selected = ""
           foreach ($sha in (git log --format=%H @range)) {
             $changed = git show --pretty=format: --name-only $sha
@@ -73,18 +73,17 @@ jobs:
           git checkout --quiet $selected
           "sha=$selected" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Set up Python 3.14
-        uses: actions/setup-python@v7
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          python-version: "3.14"
-          cache: pip
-          cache-dependency-path: requirements.txt
+          version: "0.14.0"
+          python-version: "3.14.10"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
         shell: pwsh
-        run: |
-          python -m venv .venv
-          .\.venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements.txt
+        run: uv sync --locked --no-dev
 
       - name: Resolve version
         id: version

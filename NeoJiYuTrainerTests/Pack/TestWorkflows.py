@@ -34,7 +34,9 @@ class NightlyWorkflowTests(unittest.TestCase):
             '"NeoJiYuTrainerDriver/**"',
             '"Pack/**"',
             '"Scripts/**"',
-            '"requirements.txt"',
+            '"pyproject.toml"',
+            '"uv.lock"',
+            '".python-version"',
             '".github/workflows/**"',
         ):
             self.assertIn(pattern, self.workflow)
@@ -164,6 +166,17 @@ class NightlyWorkflowTests(unittest.TestCase):
             self.workflow.index("## SHA256"),
         )
 
+    def test_shared_build_uses_uv_locked_environment(self):
+        self.assertIn("uses: astral-sh/setup-uv@v10.4.2", self.build)
+        self.assertIn('version: "0.14.0"', self.build)
+        self.assertIn('python-version: "3.14.10"', self.build)
+        self.assertIn('cache-dependency-glob: "uv.lock"', self.build)
+        self.assertIn("uv sync --locked --no-dev", self.build)
+        self.assertNotIn("actions/setup-python", self.build)
+        self.assertNotIn("pip install", self.build)
+        self.assertNotIn("python -m venv", self.build)
+        self.assertNotIn("requirements.txt", self.build)
+
     def test_workflow_links_each_commit(self):
         # 提交行把缩写哈希链到 commit 页面，方便从发布说明直接看改动。
         self.assertIn("/commit/%H", self.workflow)
@@ -192,7 +205,9 @@ class NightlyWorkflowTests(unittest.TestCase):
             "NeoJiYuTrainerDriver/Build.ps1",
             "Pack/Build.ps1",
             "Scripts/RunGui.ps1",
-            "requirements.txt",
+            "pyproject.toml",
+            "uv.lock",
+            ".python-version",
             ".github/workflows/Build.yml",
         ):
             with self.subTest(path=path):

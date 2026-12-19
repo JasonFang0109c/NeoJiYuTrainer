@@ -1,3 +1,40 @@
+[project]
+name = "neojyutrainer"
+# 本仓库版本号唯一来源仍是 NeoJiYuTrainer/Shared/Version.py；uv 需要 PEP 621 的 version 字段，这里使用占位值。
+version = "0.0.0"
+requires-python = "==3.14.10"
+dependencies = [
+    # 组件库只用基础包：窗口亚克力由 DWM 实现，不使用 qfluentwidgets 的
+    # AcrylicBrush，因此不装 [full] 附带的 scipy、numpy、Pillow、colorthief。
+    "altgraph==0.17.5",
+    "darkdetect==0.8.0",
+    "packaging==26.4",
+    "pefile==2024.8.26",
+    "pyinstaller==6.22.3",
+    "pyinstaller-hooks-contrib==2026.11",
+    "PySide6==6.12.1",
+    "PySide6-Addons==6.12.1",
+    "PySide6-Essentials==6.12.1",
+    "PySide6-Fluent-Widgets==1.11.3",
+    "PySide6-Pdf==6.12.1.140",
+    "PySide6-WebEngine==6.12.1.140",
+    "PySideSix-Frameless-Window==0.8.2",
+    "pywin32==312",
+    "pywin32-ctypes==0.2.3",
+    "setuptools==84.2.1",
+    "shiboken6==6.12.1",
+]
+
+[dependency-groups]
+# 本地开发工具，仅在开发机上安装，不进打包产物。
+dev = ["ruff==0.17.8"]
+
+[tool.uv]
+# 非打包应用：uv 只维护 .venv 与 uv.lock，不构建/安装项目本身。
+package = false
+# 项目仅支持 Windows（依赖含 pywin32 与 Windows 原生资源）。
+environments = ["sys_platform == 'win32'"]
+
 [tool.ruff]
 line-length = 88
 target-version = "py314"

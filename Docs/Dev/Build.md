@@ -7,12 +7,10 @@
 ## 环境准备
 
 ```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+uv sync
 ```
 
-已有 `.venv` 无需重建；Python 依赖版本锁定在 [requirements.txt](../../requirements.txt)，本地开发工具在 [requirements-dev.txt](../../requirements-dev.txt)（当前 `ruff==0.17.8`）。PySide6 元包强制安装的 Addons/PDF/WebEngine 目前不会被界面导入或打包，保留精确 pin 用于锁定与确定性构建。除 PySide6 及其组件（Addons、Essentials、Pdf、WebEngine）、`PySideSix-Frameless-Window`、`pywin32` 与打包工具外，Fluent Widgets 只装 `PySide6-Fluent-Widgets` 基础包：窗口云母/亚克力由 `Gui/WindowEffect.py` 调用 `qframelesswindow` 的 `setMicaEffect`/`setAcrylicEffect` 实现，界面未使用 `AcrylicBrush`，因此不装 `[full]` 附带的 `scipy`、`numpy`、`Pillow`、`colorthief`；`Pack/Packaging/NeoJiYuTrainer.spec` 排除 `qfluentwidgets.common.image_utils` 避免 PyInstaller 追踪这些模块。
+项目使用本机 uv 管理 Python 与 `.venv`：`.python-version` 固定 Python 3.14.10，[pyproject.toml](../../pyproject.toml) 声明运行时依赖与 `dev` 依赖组（当前 `ruff==0.17.8`），[uv.lock](../../uv.lock) 锁定全部精确版本。首次或依赖变化后执行 `uv sync`（`uv sync --locked` 只按锁文件同步；CI 使用 `uv sync --locked --no-dev`），uv 会自动创建或更新仓库根目录的 `.venv`，不需要手动执行 `python -m venv` 或 `pip install`。PySide6 元包强制安装的 Addons/PDF/WebEngine 目前不会被界面导入或打包，保留精确 pin 用于锁定与确定性构建。除 PySide6 及其组件（Addons、Essentials、Pdf、WebEngine）、`PySideSix-Frameless-Window`、`pywin32` 与打包工具外，Fluent Widgets 只装 `PySide6-Fluent-Widgets` 基础包：窗口云母/亚克力由 `Gui/WindowEffect.py` 调用 `qframelesswindow` 的 `setMicaEffect`/`setAcrylicEffect` 实现，界面未使用 `AcrylicBrush`，因此不装 `[full]` 附带的 `scipy`、`numpy`、`Pillow`、`colorthief`；`Pack/Packaging/NeoJiYuTrainer.spec` 排除 `qfluentwidgets.common.image_utils` 避免 PyInstaller 追踪这些模块。
 
 只改 Python 与界面时只需 Python 环境；编原生项目才需要 Docker。原生容器、四个项目构建与驱动签名见[原生构建](Native.md)。
 

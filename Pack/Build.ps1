@@ -49,7 +49,7 @@ try {
     }
     & $pythonExe -X utf8 -c $importCheck
     if ($LASTEXITCODE -ne 0) {
-        throw "缺少构建依赖，请先执行：python -m pip install -r requirements.txt"
+        throw "缺少构建依赖，请先执行：uv sync"
     }
 
     # CI 不重编原生组件；打包前确认随包驱动是 x64、签名有效且与哈希清单一致。
