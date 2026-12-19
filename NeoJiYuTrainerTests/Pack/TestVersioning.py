@@ -86,6 +86,56 @@ class VersionTests(unittest.TestCase):
                 build_info.version_text(), "0.1.0-nightly.20261029-1a8ede3"
             )
 
+    def test_build_edition_defaults_to_full_for_source_runs(self):
+        from NeoJiYuTrainer.Shared import BuildVariant as build_variant
+
+        with patch.object(sys, "_MEIPASS", None, create=True):
+            self.assertEqual(build_variant.build_edition(), build_variant.FULL)
+
+    def test_build_edition_reads_bundled_marker(self):
+        from NeoJiYuTrainer.Shared import BuildVariant as build_variant
+
+        target = (
+            Path("Build")
+            / "TestData"
+            / "Versioning"
+            / "edition"
+            / build_variant.EDITION_FILE_NAME
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: target.unlink(missing_ok=True))
+        for value, expected in (
+            ("full\n", build_variant.FULL),
+            ("cli", build_variant.CLI),
+            ("GUI", build_variant.GUI),
+            ("unknown", build_variant.FULL),
+        ):
+            target.write_text(value, encoding="utf-8")
+            with patch.object(sys, "_MEIPASS", str(target.parent), create=True):
+                self.assertEqual(build_variant.build_edition(), expected)
+
+    def test_build_script_contains_six_edition_targets(self):
+        project_root = Path(__file__).resolve().parents[2]
+        script = (project_root / "Pack" / "Build.ps1").read_text(encoding="utf-8")
+        for name in (
+            "NeoJiYuTrainer",
+            "NeoJiYuTrainer_Debug",
+            "NeoJiYuTrainer_Cli",
+            "NeoJiYuTrainer_Cli_Debug",
+            "NeoJiYuTrainer_Gui",
+            "NeoJiYuTrainer_Gui_Debug",
+        ):
+            with self.subTest(name=name):
+                self.assertIn(name, script)
+        self.assertIn("JY_BUILD_EDITION", script)
+        spec = (project_root / "Pack" / "Packaging" / "NeoJiYuTrainer.spec").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("CliEntry.py", spec)
+        self.assertIn("NeoJiYuTrainerUI", spec)
+        self.assertIn('root / "NeoJiYuTrainerUI" / "Gui" / "__main__.py"', spec)
+        self.assertIn("console=is_cli", spec)
+
     def test_build_does_not_force_admin_on_startup(self):
         project_root = Path(__file__).resolve().parents[2]
         spec = (project_root / "Pack" / "Packaging" / "NeoJiYuTrainer.spec").read_text(

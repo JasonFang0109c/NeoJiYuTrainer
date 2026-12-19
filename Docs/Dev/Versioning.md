@@ -43,12 +43,12 @@
 
 | 通道 | 触发方式 | 标签 | Release 属性 | 资产文件名 |
 | --- | --- | --- | --- | --- |
-| 正式版 | Actions 页面手动运行 `Release` | `vX.Y.Z`（与版本号一致，不复用） | 正式版，`make_latest: true` | `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Debug.exe`，另附 `NeoJiYuTrainer-X.Y.Z.exe`、`NeoJiYuTrainer_Debug-X.Y.Z.exe` |
-| nightly | 推送到 `main` 且改动影响产物，或手动运行 | `nightly`（同日原地更新，跨日删除重建） | 预发布，`make_latest: false` | `NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe` |
+| 正式版 | Actions 页面手动运行 `Release` | `vX.Y.Z`（与版本号一致，不复用） | 正式版，`make_latest: true` | 六种固定名（`NeoJiYuTrainer`、`NeoJiYuTrainer_Debug`、`NeoJiYuTrainer_Cli`、`NeoJiYuTrainer_Cli_Debug`、`NeoJiYuTrainer_Gui`、`NeoJiYuTrainer_Gui_Debug` 加 `.exe`）及各自 `-X.Y.Z.exe` 副本 |
+| nightly | 推送到 `main` 且改动影响产物，或手动运行 | `nightly`（同日原地更新，跨日删除重建） | 预发布，`make_latest: false` | 六种 `<名称>-<显示版本>.exe`（完整版、纯 CLI 版、纯 GUI 版各含正常版与调试版） |
 
 - 标签 `v` 前缀是 Git 惯例，不属于 SemVer 版本号。
-- 两个通道都提供正常版与调试版两个 EXE；代码相同，差别只在默认日志等级：正常版默认 `WARNING`（GUI 可在设置里切到 `INFO`/`ERROR`），调试版固定从 `DEBUG` 起全量记录。同一个 EXE 同时提供 GUI 与 CLI。
-- 正式版发布固定名 `NeoJiYuTrainer.exe` / `NeoJiYuTrainer_Debug.exe`，并附版本号副本；nightly 只有带显示版本（含 7 位提交哈希）的两个资产，同日更新原地覆盖，跨日重建后 `nightly` 标签与下载页地址不变。
+- 两个通道都提供完整版、纯 CLI 版、纯 GUI 版三种形态，每种形态各有正常版与调试版，共六个 EXE。同一形态的正常版与调试版代码相同，差别只在默认日志等级：正常版默认 `WARNING`（GUI 可在设置里切到 `INFO`/`ERROR`），调试版固定从 `DEBUG` 起全量记录。完整版同时提供 GUI 与 CLI，纯 CLI 版不含 Qt/界面，纯 GUI 版不含命令行入口。
+- 正式版发布六个固定名文件及各自带版本号的副本；nightly 只有六个带显示版本（含 7 位提交哈希）的资产，同日更新原地覆盖，跨日重建后 `nightly` 标签与下载页地址不变。
 - nightly 的发布版本后缀 `nightly.YYYYMMDD` 与发布说明中的构建时间均使用 UTC。
 
 ## 发布正式版

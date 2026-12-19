@@ -29,7 +29,7 @@ python -m pip install -r requirements-dev.txt
 | `Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`、`rustfmt.toml` | 固定 | Cargo 与 rustfmt 识别 |
 | `pyproject.toml`、`requirements*.txt`、`.gitignore`、`.gitattributes`、`.gitmessage`、`.clang-format`、`.dockerignore`、`compose.yaml`、`AGENTS.md`、`README.md`、`LICENSE`、`LICENSE-JiYuTrainer.txt` | 固定 | 工具配置、容器编排与平台/上游许可证识别 |
 | `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` | 原样 | 第三方裸源码，保持与本家一致便于升级对比 |
-| 构建产物 | 打包脚本决定 | `NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe` |
+| 构建产物 | 打包脚本决定 | `NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe`、`NeoJiYuTrainer_Cli-<显示版本>.exe`、`NeoJiYuTrainer_Cli_Debug-<显示版本>.exe`、`NeoJiYuTrainer_Gui-<显示版本>.exe`、`NeoJiYuTrainer_Gui_Debug-<显示版本>.exe` |
 | 运行数据文件 | 大驼峰 | `Log/Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、`Fatal.log`、`CrashInfo-<时间>.txt`、`Log/Pending.txt`、`NeoJiYuTrainer.ini` |
 | INI 键名 | 上游 PascalCase | `[JTSettings]` 的 `DisableDriver`、`AutoIncludeFullWindow` 等；代码内仍用 `core/...`、`gui/...` 路径键，映射在 `Shared/Settings.py` |
 

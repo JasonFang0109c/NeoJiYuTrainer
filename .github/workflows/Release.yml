@@ -45,6 +45,21 @@ jobs:
           name: NeoJiYuTrainer-build
           path: dist
 
+      - name: Prepare fixed-name copies
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ needs.build.outputs.version }}"
+          for name in \
+            NeoJiYuTrainer \
+            NeoJiYuTrainer_Debug \
+            NeoJiYuTrainer_Cli \
+            NeoJiYuTrainer_Cli_Debug \
+            NeoJiYuTrainer_Gui \
+            NeoJiYuTrainer_Gui_Debug; do
+            cp "dist/${name}-${version}.exe" "dist/${name}.exe"
+          done
+
       - name: Verify version and tag
         shell: bash
         run: |
@@ -72,6 +87,10 @@ jobs:
           short_sha="${GITHUB_SHA::7}"
           exe_sha256="$(sha256sum dist/NeoJiYuTrainer.exe | awk '{print $1}')"
           debug_sha256="$(sha256sum dist/NeoJiYuTrainer_Debug.exe | awk '{print $1}')"
+          cli_sha256="$(sha256sum dist/NeoJiYuTrainer_Cli.exe | awk '{print $1}')"
+          cli_debug_sha256="$(sha256sum dist/NeoJiYuTrainer_Cli_Debug.exe | awk '{print $1}')"
+          gui_sha256="$(sha256sum dist/NeoJiYuTrainer_Gui.exe | awk '{print $1}')"
+          gui_debug_sha256="$(sha256sum dist/NeoJiYuTrainer_Gui_Debug.exe | awk '{print $1}')"
           built_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           previous_tag="$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)"
           if [[ -n "${previous_tag}" ]]; then
@@ -96,13 +115,21 @@ jobs:
 
           ## Assets
 
-          - \`NeoJiYuTrainer.exe\`（正常版本）
-          - \`NeoJiYuTrainer_Debug.exe\`（调试版本，记录完整日志）
+          - \`NeoJiYuTrainer.exe\`（完整版，同时包含 CLI 与 GUI 的正常版本）
+          - \`NeoJiYuTrainer_Debug.exe\`（完整版调试版本，记录完整日志）
+          - \`NeoJiYuTrainer_Cli.exe\`（纯 CLI 版正常版本）
+          - \`NeoJiYuTrainer_Cli_Debug.exe\`（纯 CLI 版调试版本，记录完整日志）
+          - \`NeoJiYuTrainer_Gui.exe\`（纯 GUI 版正常版本）
+          - \`NeoJiYuTrainer_Gui_Debug.exe\`（纯 GUI 版调试版本，记录完整日志）
 
           ## SHA256
 
           - EXE: \`${exe_sha256}\`
           - EXE (Debug): \`${debug_sha256}\`
+          - CLI: \`${cli_sha256}\`
+          - CLI (Debug): \`${cli_debug_sha256}\`
+          - GUI: \`${gui_sha256}\`
+          - GUI (Debug): \`${gui_debug_sha256}\`
           EOF
 
       - name: Publish Release
@@ -122,5 +149,13 @@ jobs:
             dist/NeoJiYuTrainer-${{ needs.build.outputs.version }}.exe
             dist/NeoJiYuTrainer_Debug.exe
             dist/NeoJiYuTrainer_Debug-${{ needs.build.outputs.version }}.exe
+            dist/NeoJiYuTrainer_Cli.exe
+            dist/NeoJiYuTrainer_Cli-${{ needs.build.outputs.version }}.exe
+            dist/NeoJiYuTrainer_Cli_Debug.exe
+            dist/NeoJiYuTrainer_Cli_Debug-${{ needs.build.outputs.version }}.exe
+            dist/NeoJiYuTrainer_Gui.exe
+            dist/NeoJiYuTrainer_Gui-${{ needs.build.outputs.version }}.exe
+            dist/NeoJiYuTrainer_Gui_Debug.exe
+            dist/NeoJiYuTrainer_Gui_Debug-${{ needs.build.outputs.version }}.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

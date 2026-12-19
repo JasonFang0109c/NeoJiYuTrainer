@@ -16,7 +16,7 @@ NeoJiYuTrainer/
 |-- compose.yaml / .dockerignore / .clang-format
 |-- NeoJiYuTrainer/                    # Python 核心包：业务、报文、系统适配、公共基础
 |   |-- __main__.py                    # python -m NeoJiYuTrainer 与 PyInstaller 入口
-|   |-- Start/{Service,Parser,Cli,Console}.py   # 入口分流、解析器与命令分发、终端接管
+|   |-- Start/{Service,CliEntry,StartupNotice,Parser,Cli,Console}.py   # 完整/纯 CLI 入口、启动提示、解析器与命令分发、终端接管
 |   |-- Features/                      # 按功能划分，不依赖 Qt，每个功能按需含 Data/Service/Cli/Native
 |   |   |-- Classroom/                 # 窗口修复、课堂防护、密码（Native.py 调宿主）
 |   |   |-- Student/                   # 本机学生端查找与启停
@@ -55,7 +55,7 @@ NeoJiYuTrainer/
 |-- NeoJiYuTrainerUI/                  # PySide6 界面：只调用核心服务
 |   |-- Features/<功能>/                 # Page.py，按需含 Service.py / Data.py；目录与核心包功能同名
 |   `-- Gui/
-|       |-- {Application,Data,Service,Resources,Theme,Splash,WindowEffect,Hotkey}.py
+|       |-- {__main__,Application,Data,Service,Resources,Theme,Splash,WindowEffect,Hotkey}.py
 |       |-- Widgets/{Common,Page}.py    # 卡片、表单控件、页面基类、文件树与日志表格
 |       |-- Menu/{Sidebar,Service}.py   # 导航绘制、页面路由
 |       |-- Workers/{Tasks,Service}.py  # 后台线程、任务队列与取消
@@ -75,7 +75,7 @@ NeoJiYuTrainer/
 
 ### 入口与命令行
 
-- `__main__.py` 交给 `Start/Service.py` 分流：无参数延迟导入 `NeoJiYuTrainerUI/Gui/Application.py` 打开 GUI；带参数进入 `Start/Cli.py`，命令行路径不导入 Qt 或界面项目。`Start/Console.py` 把 CLI 标准流接回调用方终端或重定向目标，不新建控制台窗口。
+- `__main__.py` 交给 `Start/Service.py` 分流：无参数延迟导入 `NeoJiYuTrainerUI/Gui/Application.py` 打开 GUI；带参数进入 `Start/Cli.py`，命令行路径不导入 Qt 或界面项目。纯 CLI 构建直接以 `Start/CliEntry.py` 为入口（不引用界面），纯 GUI 构建直接以 `NeoJiYuTrainerUI/Gui/__main__.py` 为入口（忽略命令行参数，仅识别 `-r1`/`-r2`/`-r3` 启动提示）；共享的启动提示解析在 `Start/StartupNotice.py`。`Start/Console.py` 把完整版 CLI 的标准流接回调用方终端或重定向目标，不新建控制台窗口。
 - `NeoJiYuTrainerUI/Gui/Application.py` 负责 QApplication、单实例、使用须知、主题与窗口材质、启动遮罩、异常日志与事件循环；主窗口与页面从 `NeoJiYuTrainerUI/` 其他模块取。核心包全部模块不导入 Qt，也不反向依赖界面项目；唯一例外是 `Start/Service.py` 在无参数启动时延迟导入上述界面入口，由 `NeoJiYuTrainerTests/Integration/TestLayout.py` 断言。
 - `Start/Parser.py` 装配解析器与分组子命令，显式调用各功能 `Features/*/Cli.py` 的 `register()`；`Start/Cli.py` 管理解析、日志生命周期和分发。业务逻辑放 `Service.py`，不放进参数解析器。
 
