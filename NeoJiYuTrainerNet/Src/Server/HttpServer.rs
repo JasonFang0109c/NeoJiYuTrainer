@@ -122,6 +122,10 @@ fn match_request(path: &[u8], token: &[u8]) -> (i32, usize) {
 }
 
 fn script_path_matches(server_path: &[u8], request_path: &[u8]) -> bool {
+    let request_path = request_path
+        .split(|byte| *byte == b'?')
+        .next()
+        .unwrap_or(request_path);
     server_path.is_empty() || server_path == request_path
 }
 
@@ -394,7 +398,6 @@ struct FileServer {
     token: Vec<u8>,
     script: Mutex<Vec<u8>>,
     paths: Vec<Vec<u16>>,
-    sizes: Vec<i64>,
     requested_stage: AtomicI32,
     served_count: AtomicI32,
     served_flags: Vec<AtomicI32>,
@@ -421,7 +424,21 @@ fn serve_file(server: &FileServer, client: usize, index: usize) {
             return;
         }
     };
-    let size = server.sizes[index];
+    let size = match source.metadata() {
+        Ok(metadata) => match i64::try_from(metadata.len()) {
+            Ok(value) => value,
+            Err(_) => {
+                server.error_code.store(4, Ordering::SeqCst);
+                send_not_found(client);
+                return;
+            }
+        },
+        Err(_) => {
+            server.error_code.store(4, Ordering::SeqCst);
+            send_not_found(client);
+            return;
+        }
+    };
     let header = format!(
         "HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\n\
 Content-Length: {size}\r\nCache-Control: no-store\r\n\
@@ -537,16 +554,12 @@ pub unsafe fn file_server_create(
     {
         return ptr::null_mut();
     }
-    let Some(wsa) = WsaSession::start() else {
-        return ptr::null_mut();
-    };
-    // SAFETY: bind_host 可为空或 NUL 结尾地址字符串。
-    let Some((listener, actual_port)) =
-        (unsafe { create_tcp_listener(bind_host, port) })
-    else {
-        return ptr::null_mut();
-    };
     let count = count as usize;
+    // SAFETY: sizes 至少有 count 个 long long。
+    let size_list = unsafe { std::slice::from_raw_parts(sizes, count).to_vec() };
+    if size_list.iter().any(|&size| size < 0) {
+        return ptr::null_mut();
+    }
     let mut path_list = Vec::with_capacity(count);
     for index in 0..count {
         // SAFETY: paths 至少有 count 个指针，每个可空或宽字符串。
@@ -558,8 +571,15 @@ pub unsafe fn file_server_create(
         }
         path_list.push(path);
     }
-    // SAFETY: sizes 至少有 count 个 long long。
-    let size_list = unsafe { std::slice::from_raw_parts(sizes, count).to_vec() };
+    let Some(wsa) = WsaSession::start() else {
+        return ptr::null_mut();
+    };
+    // SAFETY: bind_host 可为空或 NUL 结尾地址字符串。
+    let Some((listener, actual_port)) =
+        (unsafe { create_tcp_listener(bind_host, port) })
+    else {
+        return ptr::null_mut();
+    };
     let flags = (0..count).map(|_| AtomicI32::new(0)).collect();
     // SAFETY: token 为调用方按 C ABI 提供的 NUL 结尾字节串。
     let token_bytes = unsafe { copy_c_string_bytes(token) };
@@ -569,7 +589,6 @@ pub unsafe fn file_server_create(
         token: token_bytes,
         script: Mutex::new(Vec::new()),
         paths: path_list,
-        sizes: size_list,
         requested_stage: AtomicI32::new(0),
         served_count: AtomicI32::new(0),
         served_flags: flags,
@@ -675,9 +694,10 @@ pub unsafe fn file_server_stop(handle: *mut c_void) {
     shutdown_socket(server.listener);
     let thread = server.thread.lock().take();
     if !join_timeout(thread, 5000) {
-        // 发送线程仍在读状态字段，保持服务存活，和上游版本的保守处理一致。
-        return;
+        logger::warn("HTTP 文件服务线程未在超时内退出");
     }
+    // 监听套接字在等待线程前已经关闭以防新连接；发送线程持有 Arc，
+    // 即使超时也会自行结束并释放剩余资源。
     close_socket(server.listener);
 }
 
@@ -705,5 +725,14 @@ mod tests {
     fn rejects_incomplete_or_invalid_request() {
         assert_eq!(parse_request(&request_buffer("GET")), None);
         assert_eq!(parse_request(&request_buffer("\r\n\r\n")), None);
+    }
+
+    #[test]
+    fn script_path_ignores_query_string() {
+        assert!(script_path_matches(b"", b"/any?x=1"));
+        assert!(script_path_matches(b"/b/token", b"/b/token?x=1"));
+        assert!(script_path_matches(b"/b/token", b"/b/token"));
+        assert!(!script_path_matches(b"/b/token", b"/b/other?x=1"));
+        assert!(!script_path_matches(b"/b/token", b"/b/token/extra"));
     }
 }

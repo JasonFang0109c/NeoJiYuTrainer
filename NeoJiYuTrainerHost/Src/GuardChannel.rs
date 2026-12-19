@@ -6,6 +6,7 @@ use crate::string_hlp::to_wide_nul;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr;
+use std::sync::atomic::{AtomicI32, Ordering};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
@@ -13,6 +14,7 @@ use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_MAPPED_VIEW_ADDRESS,
     MapViewOfFile, OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile,
 };
+use windows_sys::Win32::System::Threading::CreateEventW;
 
 const POLICY_MAGIC: u32 = 0x3150_474A;
 const POLICY_VERSION: u32 = 1;
@@ -139,7 +141,7 @@ fn current_error() -> u32 {
     unsafe { GetLastError() }
 }
 
-fn create_medium_mapping(name: &str, size: usize) -> Result<Mapping, u32> {
+fn create_medium_mapping_raw(name: &str, size: usize) -> Result<HANDLE, u32> {
     let name_z = to_wide_nul(name);
     let sddl_z = to_wide_nul(SHARED_MAPPING_SDDL);
     let mut descriptor: *mut c_void = ptr::null_mut();
@@ -182,6 +184,56 @@ fn create_medium_mapping(name: &str, size: usize) -> Result<Mapping, u32> {
     if handle.is_null() {
         return Err(current_error());
     }
+    Ok(handle)
+}
+
+/// 以中等完整性安全描述符创建或打开命名共享内存，返回裸映射句柄。
+///
+/// 供需要自行映射视图（例如宿主策略）的调用方复用同一套安全属性。
+pub fn create_medium_mapping_handle(name: &str, size: usize) -> HANDLE {
+    create_medium_mapping_raw(name, size).unwrap_or(ptr::null_mut())
+}
+
+/// 以中等完整性安全描述符创建或打开命名自动复位事件。
+///
+/// 宿主与中完整性注入端之间跨完整性边界信号事件时，默认描述符会让
+/// 低完整性进程无权打开，因此这里显式沿用共享内存的 SDDL。
+pub fn create_medium_event(name: &str) -> HANDLE {
+    let name_z = to_wide_nul(name);
+    let sddl_z = to_wide_nul(SHARED_MAPPING_SDDL);
+    let mut descriptor: *mut c_void = ptr::null_mut();
+    // SAFETY: SDDL 与输出指针有效，调用失败时 descriptor 保持为空。
+    let converted = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl_z.as_ptr(),
+            1,
+            &mut descriptor,
+            ptr::null_mut(),
+        )
+    };
+    let mut attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor,
+        bInheritHandle: 0,
+    };
+    let attributes_ptr = if converted != 0 {
+        &mut attributes as *const SECURITY_ATTRIBUTES
+    } else {
+        ptr::null()
+    };
+    // SAFETY: 名称为 NUL 结尾宽字符串，创建初始未触发的自动复位事件。
+    let handle = unsafe { CreateEventW(attributes_ptr, 0, 0, name_z.as_ptr()) };
+    if converted != 0 && !descriptor.is_null() {
+        // SAFETY: descriptor 由转换 API 分配，需用 LocalFree 释放。
+        unsafe {
+            LocalFree(descriptor);
+        }
+    }
+    handle
+}
+
+fn create_medium_mapping(name: &str, size: usize) -> Result<Mapping, u32> {
+    let handle = create_medium_mapping_raw(name, size)?;
     // SAFETY: handle 有效，请求读写视图。
     let view = unsafe { MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, size) };
     if view.Value.is_null() {
@@ -307,6 +359,11 @@ pub unsafe fn guard_remote_open(pid: u32, out_error: *mut u32) -> *mut c_void {
     match create_medium_mapping(&name, REMOTE_SIZE) {
         Ok(mapping) => {
             let base = mapping.base();
+            // 新建或复用的映射先清零，避免残留槽位被误判为待处理请求。
+            // SAFETY: 映射大小由 create_medium_mapping 按 REMOTE_SIZE 保证。
+            unsafe {
+                ptr::write_bytes(base, 0, REMOTE_SIZE);
+            }
             let header = RemoteHeader {
                 magic: REMOTE_MAGIC,
                 version: REMOTE_VERSION,
@@ -406,28 +463,46 @@ pub unsafe fn guard_remote_resolve(
     if handle.is_null() || index as usize >= REMOTE_SLOTS {
         return 0;
     }
+    // 缺少请求代号时无法确认决定对应哪一次请求，直接拒绝写回。
+    if !has_generation {
+        return 0;
+    }
     // SAFETY: handle 有效且 index 已检查。
     let channel = unsafe { &*(handle as *const RemoteChannel) };
-    let entry =
-        channel.mapping.base().wrapping_add(REMOTE_HEADER_SIZE) as *mut RemoteEntry;
-    // SAFETY: index 在范围内。
-    let target = unsafe { &mut *entry.add(index as usize) };
-    // SAFETY: generation 为普通字段，按本进程读取值使用。
-    let current = unsafe { ptr::read_volatile(&target.generation) };
-    if has_generation && generation != current {
+    let entry = channel
+        .mapping
+        .base()
+        .wrapping_add(REMOTE_HEADER_SIZE + index as usize * REMOTE_ENTRY_SIZE);
+    // SAFETY: 索引在范围内，字段偏移由 repr(C) 布局确定。
+    let generation_ptr = unsafe {
+        entry.add(std::mem::offset_of!(RemoteEntry, generation)) as *const u32
+    };
+    // SAFETY: generation 为 4 字节对齐字段，使用 volatile 读取最新值。
+    let current = unsafe { ptr::read_volatile(generation_ptr) };
+    if generation != current {
         return 0;
     }
-    // SAFETY: state 按 volatile 读取。
-    if unsafe { ptr::read_volatile(&target.state) } != REMOTE_PENDING {
-        return 0;
-    }
-    // SAFETY: 仍是待处理槽位，写入回执代号与决定状态。
+    // SAFETY: state 位于槽位起始的 4 字节对齐字段，用原子比较交换发布决定，
+    // 避免与注入端清理槽位或另一个写回者互相覆盖。
+    let state_ptr = unsafe {
+        entry.add(std::mem::offset_of!(RemoteEntry, state)) as *const AtomicI32
+    };
+    // SAFETY: state_ptr 指向映射内有效的 i32 字段，映射在通道生命周期内保持有效。
+    let state = unsafe { &*state_ptr };
+    // SAFETY: 回执代号在状态切换前写入，注入端看到 ALLOW/DENY 时必能读到。
+    let resolve_generation_ptr = unsafe {
+        entry.add(std::mem::offset_of!(RemoteEntry, resolve_generation)) as *mut u32
+    };
+    // SAFETY: resolve_generation_ptr 指向映射内有效的 u32 字段。
     unsafe {
-        ptr::write_volatile(&mut target.resolve_generation, current);
-        ptr::write_volatile(
-            &mut target.state,
-            if allow { REMOTE_ALLOW } else { REMOTE_DENY },
-        );
+        ptr::write_volatile(resolve_generation_ptr, current);
+    }
+    let desired = if allow { REMOTE_ALLOW } else { REMOTE_DENY };
+    if state
+        .compare_exchange(REMOTE_PENDING, desired, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return 0;
     }
     1
 }
@@ -442,22 +517,37 @@ pub unsafe fn guard_remote_deny_all(handle: *mut c_void) {
     }
     // SAFETY: handle 来自 guard_remote_open。
     let channel = unsafe { &*(handle as *const RemoteChannel) };
-    let entries =
-        channel.mapping.base().wrapping_add(REMOTE_HEADER_SIZE) as *mut RemoteEntry;
+    let base = channel.mapping.base();
     for index in 0..REMOTE_SLOTS {
-        // SAFETY: 索引在映射槽位范围内。
-        let entry = unsafe { &mut *entries.add(index) };
-        // SAFETY: state 与 generation 使用 volatile 语义访问。
-        let state = unsafe { ptr::read_volatile(&entry.state) };
-        if state == REMOTE_PENDING {
-            // SAFETY: 槽位仍处于待处理状态，读取其请求代号。
-            let generation = unsafe { ptr::read_volatile(&entry.generation) };
-            // SAFETY: 槽位仍待处理，写入回执代号与拒绝状态。
-            unsafe {
-                ptr::write_volatile(&mut entry.resolve_generation, generation);
-                ptr::write_volatile(&mut entry.state, REMOTE_DENY);
-            }
+        // SAFETY: 索引在映射槽位范围内，字段偏移由 repr(C) 布局确定。
+        let entry = base.wrapping_add(REMOTE_HEADER_SIZE + index * REMOTE_ENTRY_SIZE);
+        // SAFETY: entry 指向映射内当前槽位，state 位于 4 字节对齐的起始偏移。
+        let state = unsafe {
+            &*(entry.add(std::mem::offset_of!(RemoteEntry, state)) as *const AtomicI32)
+        };
+        if state.load(Ordering::SeqCst) != REMOTE_PENDING {
+            continue;
         }
+        // SAFETY: 槽位待处理，读取其请求代号并写入回执代号。
+        let generation = unsafe {
+            ptr::read_volatile(
+                entry.add(std::mem::offset_of!(RemoteEntry, generation)) as *const u32
+            )
+        };
+        // SAFETY: resolve_generation 位于当前槽位的有效偏移，写入本次请求代号。
+        unsafe {
+            ptr::write_volatile(
+                entry.add(std::mem::offset_of!(RemoteEntry, resolve_generation))
+                    as *mut u32,
+                generation,
+            );
+        }
+        let _ = state.compare_exchange(
+            REMOTE_PENDING,
+            REMOTE_DENY,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
     }
 }
 

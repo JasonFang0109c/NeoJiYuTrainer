@@ -8,7 +8,8 @@ use crate::system_hlp::{write_wide_text, write_wide_units};
 use std::ffi::c_void;
 use std::mem::zeroed;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GetLastError, HANDLE,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_PATH_NOT_FOUND,
+    GetLastError, HANDLE,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -330,6 +331,15 @@ pub unsafe fn read_service_image_path(
 /// `subkey` 必须是 NUL 结尾宽字符串指针。
 pub unsafe fn delete_registry_tree(subkey: *const u16) -> u32 {
     let subkey_text = read_wide(subkey);
+    // 空路径或包含空段/相对段的路径可能落到 HKLM 根或意外位置，一律拒绝。
+    if subkey_text.is_empty()
+        || subkey_text
+            .split('\\')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        logger::warn("拒绝删除空的或非法的注册表子键路径");
+        return ERROR_INVALID_PARAMETER;
+    }
     let subkey_z = to_wide_nul(&subkey_text);
     let mut key: HKEY = std::ptr::null_mut();
     // SAFETY: 注册表根键常量与 NUL 结尾子键路径有效，输出句柄可写。

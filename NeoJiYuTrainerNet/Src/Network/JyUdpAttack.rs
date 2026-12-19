@@ -670,31 +670,30 @@ pub unsafe fn scan_network_ip(
     // SAFETY: local_ip 为宽字符 IPv4 或空指针。
     let local_value = unsafe { parse_ipv4_w(local_ip) };
 
-    let total = host_count as usize;
+    let mut valid_hosts: Vec<Vec<u16>> = Vec::with_capacity(host_count as usize);
+    for index in 0..host_count as usize {
+        // SAFETY: hosts 至少有 host_count 个元素。
+        let host_ptr = unsafe { *hosts.add(index) };
+        if host_ptr.is_null() {
+            continue;
+        }
+        // SAFETY: host_ptr 是 NUL 结尾宽字符串。
+        let address = unsafe { net_utils::copy_wide_string(host_ptr) };
+        if address.is_empty() {
+            continue;
+        }
+        valid_hosts.push(address);
+    }
+    let total = valid_hosts.len();
+    if total == 0 {
+        return 0;
+    }
     let worker_count = total.div_ceil(2).clamp(1, 128);
     let chunk_size = total.div_ceil(worker_count);
-    let mut chunks: Vec<Vec<Vec<u16>>> = Vec::new();
-    let mut current = 0usize;
-    'chunks: for _ in 0..worker_count {
-        let mut addresses = Vec::new();
-        for _ in 0..chunk_size {
-            if current >= total {
-                break;
-            }
-            // SAFETY: hosts 至少有 host_count 个元素。
-            let host_ptr = unsafe { *hosts.add(current) };
-            current += 1;
-            if host_ptr.is_null() {
-                continue;
-            }
-            // SAFETY: host_ptr 是 NUL 结尾宽字符串。
-            addresses.push(unsafe { net_utils::copy_wide_string(host_ptr) });
-        }
-        if addresses.is_empty() {
-            break 'chunks;
-        }
-        chunks.push(addresses);
-    }
+    let chunks: Vec<Vec<Vec<u16>>> = valid_hosts
+        .chunks(chunk_size)
+        .map(|chunk| chunk.to_vec())
+        .collect();
 
     let found = Mutex::new(0usize);
     let done = AtomicI32::new(0);
@@ -723,7 +722,7 @@ pub unsafe fn scan_network_ip(
                             progress,
                             user_addr,
                             cancel_addr,
-                            host_count,
+                            total as c_int,
                         );
                     }
                 }) {
@@ -741,7 +740,7 @@ pub unsafe fn scan_network_ip(
                             progress,
                             user_addr,
                             cancel_addr,
-                            host_count,
+                            total as c_int,
                         );
                     }
                 }

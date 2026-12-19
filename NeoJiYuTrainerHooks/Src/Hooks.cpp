@@ -2298,6 +2298,12 @@ namespace
             InterlockedExchange(&g_guard_wd_count, 1);
             g_heartbeat->reserved = JIYU_GUARD_HEARTBEAT_OK;
         }
+        else if (InterlockedCompareExchange(&g_heartbeat->counter, 1, 0) == 0)
+        {
+            // 复用上一次卸载留下的映射时把 0（已停止）恢复为运行状态。
+            InterlockedExchange(&g_guard_wd_count, 1);
+            g_heartbeat->reserved = JIYU_GUARD_HEARTBEAT_OK;
+        }
         return true;
     }
 
@@ -3164,12 +3170,13 @@ namespace
             }
             if (wparam == kGuardTimerWatchDog)
             {
-                // 对齐上游：wdCount 到 32768 归零，再写心跳并闪运行灯。
+                // 对齐上游：wdCount 到 32768 回到 1，再写心跳并闪运行灯。
+                // 不能写 0：心跳值 0 专表示防护已停止，宿主会误判掉线。
                 LONG count = InterlockedIncrement(&g_guard_wd_count);
                 if (count > 32768)
                 {
-                    InterlockedExchange(&g_guard_wd_count, 0);
-                    count = 0;
+                    InterlockedExchange(&g_guard_wd_count, 1);
+                    count = 1;
                 }
                 WriteHeartbeat(static_cast<unsigned int>(count));
                 wchar_t wcd[32] = {};
@@ -3633,12 +3640,24 @@ namespace
             g_remote_mapping = nullptr;
             return false;
         }
+        MEMORY_BASIC_INFORMATION region = {};
+        if (VirtualQuery(view, &region, sizeof(region)) == 0 ||
+            region.RegionSize < JiyuGuardRemoteSize())
+        {
+            GuardLog(L"远程命令共享内存尺寸不足，拒绝使用", L'W');
+            UnmapViewOfFile(view);
+            CloseHandle(g_remote_mapping);
+            g_remote_mapping = nullptr;
+            return false;
+        }
         g_remote_header = reinterpret_cast<JiyuGuardRemoteHeader*>(view);
         g_remote_entries = reinterpret_cast<JiyuGuardRemoteEntry*>(
             view + sizeof(JiyuGuardRemoteHeader));
         if (g_remote_header->magic != JIYU_GUARD_REMOTE_MAGIC ||
             g_remote_header->version != JIYU_GUARD_REMOTE_VERSION)
         {
+            // 新建或旧版本残留的映射整体清零后再写头部，避免旧槽位被当成本次请求。
+            ZeroMemory(view, JiyuGuardRemoteSize());
             g_remote_header->magic = JIYU_GUARD_REMOTE_MAGIC;
             g_remote_header->version = JIYU_GUARD_REMOTE_VERSION;
             g_remote_header->slots = JIYU_GUARD_REMOTE_SLOTS;
@@ -4740,8 +4759,12 @@ namespace
         HINSTANCE hook_module = thread == 0 ? g_module : nullptr;
         if (hook == WH_KEYBOARD_LL)
         {
-            g_saved_keyboard_proc = procedure;
-            g_keyboard_hook =
+            if (g_keyboard_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
+            {
+                TrueUnhookWindowsHookEx(g_keyboard_hook);
+                g_keyboard_hook = nullptr;
+            }
+            HHOOK installed =
                 wide ? (TrueSetWindowsHookExW
                             ? TrueSetWindowsHookExW(hook, GuardLowLevelKeyboardProc,
                                                     hook_module, thread)
@@ -4750,12 +4773,27 @@ namespace
                             ? TrueSetWindowsHookExA(hook, GuardLowLevelKeyboardProc,
                                                     hook_module, thread)
                             : nullptr);
+            if (installed == nullptr)
+            {
+                g_saved_keyboard_proc = nullptr;
+                if (GetLastError() == 0)
+                {
+                    SetLastError(ERROR_ACCESS_DENIED);
+                }
+                return nullptr;
+            }
+            g_saved_keyboard_proc = procedure;
+            g_keyboard_hook = installed;
             return reinterpret_cast<HHOOK>(kPseudoKeyboardHook);
         }
         if (hook == WH_MOUSE_LL || hook == WH_MOUSE)
         {
-            g_saved_mouse_proc = procedure;
-            g_mouse_hook =
+            if (g_mouse_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
+            {
+                TrueUnhookWindowsHookEx(g_mouse_hook);
+                g_mouse_hook = nullptr;
+            }
+            HHOOK installed =
                 wide ? (TrueSetWindowsHookExW
                             ? TrueSetWindowsHookExW(hook, GuardLowLevelMouseProc,
                                                     hook_module, thread)
@@ -4764,6 +4802,17 @@ namespace
                             ? TrueSetWindowsHookExA(hook, GuardLowLevelMouseProc,
                                                     hook_module, thread)
                             : nullptr);
+            if (installed == nullptr)
+            {
+                g_saved_mouse_proc = nullptr;
+                if (GetLastError() == 0)
+                {
+                    SetLastError(ERROR_ACCESS_DENIED);
+                }
+                return nullptr;
+            }
+            g_saved_mouse_proc = procedure;
+            g_mouse_hook = installed;
             return reinterpret_cast<HHOOK>(kPseudoMouseHook);
         }
         return nullptr;
@@ -5921,9 +5970,9 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
         // 这种环境当成安装失败。
         GuardLog(L"状态窗线程启动失败，防护以降级模式运行", L'W');
     }
-    g_installed = HookAll();
+    InterlockedExchange(&g_installed, HookAll() ? 1 : 0);
     WriteGuardStatus();
-    if (!g_installed)
+    if (InterlockedCompareExchange(&g_installed, 0, 0) == 0)
     {
         GuardLog(L"防护安装失败：有钩子未能安装", L'E');
         StopGuardWindow();
@@ -6002,89 +6051,102 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     // 钩子函数可能仍在其它线程栈上；只有全部确认撤掉才允许调用方释放
     // DLL。失败位保留在 g_hooked 里，下次 Install 会先重试卸载。
     const bool unhooked = UnhookAll();
-    const bool uninstalled = guard_stopped && confirm_stopped && unhooked;
-    CloseProtectedDeviceHandles();
     // LibTDMaster 的锁键钩子指向本 DLL 的回调；卸载前必须由这里主动解除，
     // 否则 FreeLibrary 后下一次输入事件会跳到已释放的代码。
-    if (g_keyboard_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
+    bool input_unhooked = true;
+    if (g_keyboard_hook != nullptr)
     {
-        TrueUnhookWindowsHookEx(g_keyboard_hook);
+        if (TrueUnhookWindowsHookEx != nullptr &&
+            TrueUnhookWindowsHookEx(g_keyboard_hook))
+        {
+            g_keyboard_hook = nullptr;
+            g_saved_keyboard_proc = nullptr;
+        }
+        else
+        {
+            input_unhooked = false;
+        }
     }
-    if (g_mouse_hook != nullptr && TrueUnhookWindowsHookEx != nullptr)
+    if (g_mouse_hook != nullptr)
     {
-        TrueUnhookWindowsHookEx(g_mouse_hook);
+        if (TrueUnhookWindowsHookEx != nullptr && TrueUnhookWindowsHookEx(g_mouse_hook))
+        {
+            g_mouse_hook = nullptr;
+            g_saved_mouse_proc = nullptr;
+        }
+        else
+        {
+            input_unhooked = false;
+        }
     }
-    g_keyboard_hook = nullptr;
-    g_mouse_hook = nullptr;
-    g_saved_keyboard_proc = nullptr;
-    g_saved_mouse_proc = nullptr;
-    UnlockKeyboardWithLibTDMaster();
+    if (input_unhooked)
+    {
+        UnlockKeyboardWithLibTDMaster();
+    }
+    const bool uninstalled =
+        guard_stopped && confirm_stopped && unhooked && input_unhooked;
+    wchar_t summary[160] = {};
+    swprintf_s(summary,
+               L"卸载结果：状态窗=%d，确认线程=%d，钩子=%d，输入钩子=%d，残留=0x%llX",
+               guard_stopped ? 1 : 0, confirm_stopped ? 1 : 0, unhooked ? 1 : 0,
+               input_unhooked ? 1 : 0, static_cast<unsigned long long>(g_hooked));
+    if (!uninstalled)
+    {
+        // 卸载不完整时不能关闭共享内存/设备/状态通道：残留钩子和仍在运行的
+        // 窗口/确认线程还会访问它们。清掉 g_installed 让残留回调立即旁路，
+        // 下次 Install 会先重试 UnhookAll，不会假成功。
+        InterlockedExchange(&g_installed, 0);
+        GuardLog(summary, L'E');
+        GuardLog(L"防护卸载不完整，保留策略状态、共享资源与实例锁等待重试", L'E');
+        return 0;
+    }
+    CloseProtectedDeviceHandles();
     CloseRemoteChannel();
     CloseHeartbeat();
     // 伪桌面由状态窗线程自己销毁（StopGuardWindow 已发停止消息）；
     // 这里不能跨线程 DestroyWindow，否则句柄会失效而窗口仍在。
-    if (uninstalled)
+    if (g_window_lock_ready)
     {
-        if (g_window_lock_ready)
-        {
-            EnterCriticalSection(&g_window_lock);
-            g_windows.clear();
-            g_can_size_windows.clear();
-            LeaveCriticalSection(&g_window_lock);
-        }
-        InterlockedExchange(&g_locked, 0);
-        InterlockedExchange(&g_is_gb_founded, 0);
-        InterlockedExchange(&g_allow_all_session, 0);
-        // 确认框里勾过“拒绝极域继续运行任何程序”同样要复位，否则同一学生端
-        // 进程重新启用防护后仍会保持静默拒绝。
-        InterlockedExchange(&g_band_all_run_override, 0);
+        EnterCriticalSection(&g_window_lock);
+        g_windows.clear();
+        g_can_size_windows.clear();
+        LeaveCriticalSection(&g_window_lock);
     }
+    InterlockedExchange(&g_locked, 0);
+    InterlockedExchange(&g_is_gb_founded, 0);
+    InterlockedExchange(&g_allow_all_session, 0);
+    // 确认框里勾过“拒绝极域继续运行任何程序”同样要复位，否则同一学生端
+    // 进程重新启用防护后仍会保持静默拒绝。
+    InterlockedExchange(&g_band_all_run_override, 0);
     CloseGuardStatusChannel();
     // 清理全部结束后再通知宿主；宿主收到后才释放模块，保证 FreeLibrary
     // 触发的 DLL_PROCESS_DETACH 里没有需要等待的线程。用命名事件而不是
     // WM_COPYDATA，是因为宿主等待期间不能处理窗口消息，发消息会互相等。
-    // 钩子没有全部撤掉时绝不能置事件：调用方会 FreeLibrary，残留跳转
-    // 会落到已释放的代码上。
-    wchar_t summary[160] = {};
-    swprintf_s(summary, L"卸载结果：状态窗=%d，确认线程=%d，钩子=%d，残留=0x%llX",
-               guard_stopped ? 1 : 0, confirm_stopped ? 1 : 0, unhooked ? 1 : 0,
-               static_cast<unsigned long long>(g_hooked));
     GuardLog(summary, L'I');
-    if (uninstalled)
+    InterlockedExchange(&g_installed, 0);
+    GuardLog(L"防护已卸载", L'I');
+    if (was_installed && !g_helper_mode)
     {
-        InterlockedExchange(&g_installed, 0);
-        GuardLog(L"防护已卸载", L'I');
-        if (was_installed && !g_helper_mode)
+        wchar_t name[80] = {};
+        swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", g_current_pid);
+        HANDLE done = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+        if (done != nullptr)
         {
-            wchar_t name[80] = {};
-            swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", g_current_pid);
-            HANDLE done = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
-            if (done != nullptr)
-            {
-                SetEvent(done);
-                CloseHandle(done);
-            }
-        }
-        // 兜底清掉策略位：卸载后钩子回调即使被在飞线程再进一次，也不会
-        // 按旧策略继续拦截。
-        InterlockedExchange(&g_flags, 0);
-        InterlockedExchange(&g_policy_reserved, 0);
-        InterlockedExchange(&g_policy_source, JIYU_GUARD_POLICY_SOURCE_NONE);
-        if (g_instance_mutex != nullptr)
-        {
-            // 只有全部钩子撤掉后才释放实例锁；残留钩子时保持占用，
-            // 防止另一个模块副本接手后在同一函数头上二次挂钩。
-            CloseHandle(g_instance_mutex);
-            g_instance_mutex = nullptr;
+            SetEvent(done);
+            CloseHandle(done);
         }
     }
-    else
+    // 兜底清掉策略位：卸载后钩子回调即使被在飞线程再进一次，也不会
+    // 按旧策略继续拦截。
+    InterlockedExchange(&g_flags, 0);
+    InterlockedExchange(&g_policy_reserved, 0);
+    InterlockedExchange(&g_policy_source, JIYU_GUARD_POLICY_SOURCE_NONE);
+    if (g_instance_mutex != nullptr)
     {
-        // 卸载不完整时保留策略位与实例锁：残留钩子仍按原策略工作，
-        // 调用方收到 0 后不会 FreeLibrary，下一次安装/卸载可继续重试。
-        GuardLog(L"防护卸载不完整，保留策略状态与模块映射等待重试", L'E');
+        CloseHandle(g_instance_mutex);
+        g_instance_mutex = nullptr;
     }
-    return uninstalled ? 1 : 0;
+    return 1;
 }
 
 extern "C" __declspec(dllexport) void JiyuGuardRefresh()

@@ -423,7 +423,13 @@ pub unsafe fn remote_read_memory(
     out_read: *mut usize,
     out_error: *mut u32,
 ) -> i32 {
-    if handle.is_null() || out.is_null() {
+    if handle.is_null() || out.is_null() || capacity == 0 {
+        if !out_error.is_null() {
+            // SAFETY: 调用方保证 out_error 可写。
+            unsafe {
+                *out_error = 87;
+            }
+        }
         return 0;
     }
     // SAFETY: handle 来自 open_remote_process。
@@ -689,6 +695,8 @@ fn apc_thread_call(
     address: u64,
     parameter: *mut c_void,
     module_name: &str,
+    timeout_ms: u32,
+    cancel: CancelCallback,
 ) -> Result<u32, RemoteError> {
     let targets = thread_ids_internal(pid);
     if targets.is_empty() {
@@ -718,8 +726,15 @@ fn apc_thread_call(
     if queued == 0 {
         return Err(RemoteError::ApcNotAccepted);
     }
+    let wait_limit = u64::from(timeout_ms).clamp(u64::from(APC_POLL_MS), APC_WAIT_MS);
     let mut waited = 0u64;
-    while waited < APC_WAIT_MS {
+    while waited < wait_limit {
+        if let Some(callback) = cancel {
+            // SAFETY: 回调由调用方提供，只读取取消状态。
+            if unsafe { callback() } != 0 {
+                return Err(RemoteError::Cancelled);
+            }
+        }
         // SAFETY: Sleep 只挂起当前线程。
         unsafe {
             windows_sys::Win32::System::Threading::Sleep(APC_POLL_MS);
@@ -767,6 +782,15 @@ pub unsafe fn remote_load_library(
     // SAFETY: handle 来自 open_remote_process。
     let process = unsafe { &*(handle as *const RemoteProcess) };
     let path_text = read_wide_text(dll_path);
+    if path_text.trim().is_empty() {
+        if !out_error.is_null() {
+            // SAFETY: 调用方保证 out_error 可写。
+            unsafe {
+                *out_error = 87;
+            }
+        }
+        return 11;
+    }
     let module_name = process_name_from_path(&path_text);
     // SAFETY: 调用方按契约传入宽路径，构造带 NUL 的宽字符序列。
     let path_units = unsafe { from_wide_ptr(dll_path) };
@@ -811,7 +835,14 @@ pub unsafe fn remote_load_library(
         }
         let load_address = kernel32_export_address(process.pid, "LoadLibraryW")?;
         if process.inject_mode == 2 {
-            apc_thread_call(process.pid, load_address, address, &module_name)?;
+            apc_thread_call(
+                process.pid,
+                load_address,
+                address,
+                &module_name,
+                timeout_ms,
+                cancel,
+            )?;
         } else {
             let code = call_thread(process, load_address, address, timeout_ms, cancel)?;
             if code == 0 {
@@ -821,8 +852,9 @@ pub unsafe fn remote_load_library(
         completed = true;
         module_base_internal(process.pid, &module_name)
     })();
-    if completed && process.inject_mode != 2 {
-        // SAFETY: 远程缓冲区由本函数分配，仅释放一次。
+    if completed {
+        // SAFETY: 远程缓冲区由本函数分配，仅释放一次；超时/取消路径保留
+        // 缓冲区，避免仍在排队的 APC 稍后读取已释放内存。
         unsafe {
             VirtualFreeEx(process.process, address, 0, MEM_RELEASE);
         }
