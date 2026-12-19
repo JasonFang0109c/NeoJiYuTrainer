@@ -3,6 +3,7 @@
 
 from math import isfinite
 
+from NeoJiYuTrainer.Features.Scan import Service as scan_service
 from NeoJiYuTrainer.Packets.BlueScreen import blue_screen_packets
 from NeoJiYuTrainer.Packets.Codec import pkg_sendlist, split_message
 from NeoJiYuTrainer.Packets.Constants import LOGOFF_COMMAND, basicCMD
@@ -81,22 +82,32 @@ def execute_send_report(options, report=None):
     """
     validate_options(options)
     emit = report or (lambda message: None)
+    raw_targets = get_ip(options.target.strip())
+    targets, scanned = scan_service.resolve_online_targets(
+        options.target,
+        raw_targets,
+        emit=emit,
+        cancel=options.cancel_event,
+        category="重放攻击",
+    )
+    if options.cancel_event and options.cancel_event.is_set():
+        raise RuntimeError("操作已取消")
     packets = prepare_packets(options, emit)
-    target_hosts = get_ip(options.target.strip())
     runtime.debug(
         "重放攻击",
         "发送任务已准备",
         "目标：%s；目标数：%d；报文数：%d；端口：%d；轮数：%d；间隔：%.3g 秒"
         % (
             options.target,
-            len(target_hosts),
+            len(targets),
             len(packets),
             options.port,
             options.loops,
             options.interval,
         ),
     )
-    emit("目标数量：%d，报文数量：%d" % (len(target_hosts), len(packets)))
+    emit("目标数量：%d，报文数量：%d" % (len(targets), len(packets)))
+    send_options = {"hosts": targets} if scanned else {}
     outcome = send_tracked(
         packets,
         options.target,
@@ -105,6 +116,7 @@ def execute_send_report(options, report=None):
         options.interval,
         emit,
         options.cancel_event,
+        **send_options,
     )
     failed = outcome.failed
     runtime.debug(

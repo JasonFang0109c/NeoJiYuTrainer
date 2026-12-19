@@ -33,6 +33,13 @@ class TargetsTests(OfflineCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 targets.count_targets(value)
 
+    def test_range_address_detection(self):
+        self.assertTrue(targets.is_range_address("192.168.1.1-3"))
+        self.assertTrue(targets.is_range_address("192.168.1.0/24"))
+        self.assertFalse(targets.is_range_address("192.168.1.10"))
+        self.assertFalse(targets.is_range_address(""))
+        self.assertFalse(targets.is_range_address(None))
+
     def test_invalid_reverse_range_is_rejected(self):
         for value in ["192.168.1.10-1", "192.168.1.0-10", "192.168.1.1-255"]:
             with self.subTest(value=value), self.assertRaises(ValueError):

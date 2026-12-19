@@ -15,6 +15,17 @@ def _target_value(ip):
     return ip.strip()
 
 
+def is_range_address(ip):
+    """判断目标文本是否表示末段范围或 /24 网段。
+
+    只用于决定是否先做范围预扫描；真正的格式校验由 :func:`get_ip` 完成。
+    """
+    if not isinstance(ip, str):
+        return False
+    value = ip.strip()
+    return "-" in value or "/" in value
+
+
 def get_ip(ip):
     """把目标地址展开为 IP 列表。
 

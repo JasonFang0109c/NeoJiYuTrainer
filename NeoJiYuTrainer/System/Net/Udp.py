@@ -21,6 +21,7 @@ def send(
     interval=22,
     report=None,
     cancel_event=None,
+    hosts=None,
 ):
     """用 UDP 把报文发送到目标地址。
 
@@ -32,13 +33,15 @@ def send(
         interval: 相邻两轮的间隔秒数。
         report: 进度回调，接收中文状态文本。
         cancel_event: 取消信号，置位后尽快抛出取消异常。
+        hosts: 可选的明确目标地址列表；范围预扫描后传在线主机时使用，
+            省略时按 ``target_ip`` 展开。
 
     Returns:
         int: 实际发送的报文数量。
     """
     _check_send_arguments(send_list, port, loops, interval)
 
-    target_host = get_ip(target_ip)
+    target_hosts = list(hosts) if hosts is not None else get_ip(target_ip)
     # 同一批报文要发往多个目标并重复多轮，先统一转成 bytes 再交给原生库，
     # 避免每次发送都重新编码一遍。
     payloads = [bytes(packet) for packet in send_list]
@@ -46,13 +49,13 @@ def send(
         "重放攻击",
         "开始 UDP 发送",
         "目标：%s；端口：%d；报文：%d 条；轮数：%d；间隔：%.1f 秒"
-        % (target_host, port, len(payloads), loops, interval),
+        % ("、".join(target_hosts), port, len(payloads), loops, interval),
     )
     sent_count = 0
     if cancel_event and cancel_event.is_set():
         raise RuntimeError("操作已取消")
     for _ in _iter_rounds(loops, interval, cancel_event, report):
-        sent_count += native.send(payloads, target_host, port, cancel_event)
+        sent_count += native.send(payloads, target_hosts, port, cancel_event)
     runtime.debug("重放攻击", "UDP 发送结束", "实际发送：%d 条" % sent_count)
     return sent_count
 
@@ -106,6 +109,7 @@ def send_tracked(
     interval=22,
     report=None,
     cancel_event=None,
+    hosts=None,
 ):
     """发送报文并判定每个目标是否送达。
 
@@ -122,6 +126,8 @@ def send_tracked(
         interval: 相邻两轮的间隔秒数。
         report: 进度回调，接收中文状态文本。
         cancel_event: 取消信号，置位后尽快抛出取消异常。
+        hosts: 可选的明确目标地址列表；范围预扫描后传在线主机时使用，
+            省略时按 ``target_ip`` 展开。
 
     Returns:
         SendOutcome: 发送总数与每个目标的送达判定。
@@ -131,13 +137,15 @@ def send_tracked(
         RuntimeError: 操作被取消。
     """
     _check_send_arguments(send_list, port, loops, interval)
-    hosts = get_ip(target_ip)
+    target_hosts = list(hosts) if hosts is not None else get_ip(target_ip)
+    if not target_hosts:
+        return SendOutcome(sent=0, deliveries=())
     payloads = [bytes(packet) for packet in send_list]
     runtime.debug(
         "重放攻击",
         "开始送达探测发送",
         "目标：%s；端口：%d；报文：%d 条；轮数：%d"
-        % ("、".join(hosts), port, len(payloads), loops),
+        % ("、".join(target_hosts), port, len(payloads), loops),
     )
     if cancel_event and cancel_event.is_set():
         raise RuntimeError("操作已取消")
@@ -145,7 +153,7 @@ def send_tracked(
     # 旧 DLL 没有该导出时返回 None，继续走下面的纯 Python 实现。
     native_result = native.send_tracked(
         payloads,
-        hosts,
+        target_hosts,
         port,
         loops,
         interval,
@@ -188,10 +196,10 @@ def send_tracked(
         )
         return SendOutcome(sent=total, deliveries=deliveries)
     sockets = {}
-    sent = dict.fromkeys(hosts, 0)
+    sent = dict.fromkeys(target_hosts, 0)
     states = {}
     try:
-        for host in hosts:
+        for host in target_hosts:
             client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sockets[host] = client
             client.settimeout(1.0)
@@ -205,7 +213,7 @@ def send_tracked(
                     "重放攻击", "目标套接字连接失败", "%s：%s" % (host, error)
                 )
         for _ in _iter_rounds(loops, interval, cancel_event, report):
-            for host in hosts:
+            for host in target_hosts:
                 client = sockets.get(host)
                 if client is None:
                     continue
@@ -225,14 +233,14 @@ def send_tracked(
         _collect_icmp_errors(sockets, states)
         if cancel_event and cancel_event.is_set():
             raise RuntimeError("操作已取消")
-        _probe_silent_hosts(hosts, states)
+        _probe_silent_hosts(target_hosts, states)
         if cancel_event and cancel_event.is_set():
             raise RuntimeError("操作已取消")
     finally:
         for client in sockets.values():
             client.close()
     deliveries = []
-    for host in hosts:
+    for host in target_hosts:
         state, detail = states.get(host, (DeliveryState.DELIVERED, ""))
         deliveries.append(
             Delivery(host=host, sent=sent[host], state=state, detail=detail)

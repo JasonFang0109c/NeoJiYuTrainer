@@ -163,6 +163,56 @@ class ScanAdapterTests(unittest.TestCase):
         )
 
 
+class ResolveOnlineTargetsTests(unittest.TestCase):
+    def test_single_target_does_not_scan(self):
+        with mock.patch.object(scan_service, "scan") as scan:
+            alive, scanned = scan_service.resolve_online_targets(
+                "10.0.0.5", ["10.0.0.5"]
+            )
+        self.assertEqual(alive, ["10.0.0.5"])
+        self.assertFalse(scanned)
+        scan.assert_not_called()
+
+    def test_range_scans_and_filters_online_hosts(self):
+        messages = []
+
+        def fake_scan(start, end, progress=None, cancel=None, on_host=None):
+            progress(3, 3)
+            return {
+                "hosts": [
+                    {"ip": "10.0.0.2", "mac": "AA"},
+                    {"ip": "10.0.0.4", "mac": "BB"},
+                ],
+                "total": 4,
+            }
+
+        with mock.patch.object(scan_service, "scan", side_effect=fake_scan) as scan:
+            alive, scanned = scan_service.resolve_online_targets(
+                "10.0.0.1-4",
+                ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"],
+                emit=messages.append,
+                category="重放攻击",
+            )
+        self.assertTrue(scanned)
+        self.assertEqual(alive, ["10.0.0.2", "10.0.0.4"])
+        scan.assert_called_once()
+        self.assertEqual(scan.call_args.args, ("10.0.0.1", "10.0.0.4"))
+        self.assertTrue(any("先扫描范围内在线主机" in m for m in messages))
+        self.assertTrue(any("范围内发现 2 台在线主机" in m for m in messages))
+
+    def test_range_without_online_hosts_raises(self):
+        def fake_scan(start, end, progress=None, cancel=None, on_host=None):
+            return {"hosts": [], "total": 3}
+
+        with (
+            mock.patch.object(scan_service, "scan", side_effect=fake_scan),
+            self.assertRaisesRegex(RuntimeError, "没有发现.*在线主机"),
+        ):
+            scan_service.resolve_online_targets(
+                "10.0.0.1-3", ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
+            )
+
+
 class ScanCliTests(unittest.TestCase):
     def test_arguments_default_to_none(self):
         from NeoJiYuTrainer.Start import Parser as cli_parser

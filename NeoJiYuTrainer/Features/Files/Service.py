@@ -11,11 +11,11 @@ from threading import Event, Lock, Thread
 from time import monotonic
 from urllib.parse import urlsplit
 
+from NeoJiYuTrainer.Features.Scan import Service as scan_service
 from NeoJiYuTrainer.Packets.Codec import pkg_sendlist
 from NeoJiYuTrainer.Packets.Constants import COMMAND_MAX_BYTES
 from NeoJiYuTrainer.Shared.HttpServer import HostedHttpServer
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
-from NeoJiYuTrainer.System.Net import Scanner as net_scanner
 from NeoJiYuTrainer.System.Net.Local import detect_local_ip, validate_listen_ip
 from NeoJiYuTrainer.System.Net.Targets import count_targets, get_ip
 from NeoJiYuTrainer.System.Net.Udp import send
@@ -23,7 +23,7 @@ from NeoJiYuTrainer.System.Net.Udp import send
 # 原生文件服务报错后等待 curl --retry 重新请求的时间，期间有进度就不判失败。
 ERROR_GRACE_SECONDS = 3.0
 # 同时向多少个在线目标传送；每个目标使用独立的临时 HTTP 服务。
-TRANSFER_CONCURRENCY = 16
+TRANSFER_CONCURRENCY = 64
 
 
 def format_size(size):
@@ -683,55 +683,6 @@ def _wait_event(event, timeout, cancel_event=None):
     return True
 
 
-def _resolve_transfer_targets(raw_targets, emit, cancel_event=None):
-    """目标为地址范围时先用 ARP 扫描筛出在线主机。
-
-    单个地址不扫描；``/24`` 或末段范围先扫描一次，只向范围内的在线主机
-    传送，避免对几十上百个离线地址逐个等待超时。
-    """
-    if len(raw_targets) <= 1:
-        return list(raw_targets)
-    start, end = raw_targets[0], raw_targets[-1]
-    total = len(raw_targets)
-    runtime.info(
-        "文件传送",
-        "开始扫描目标范围",
-        "范围：%s-%s；地址数：%d" % (start, end, total),
-    )
-    emit(
-        "目标为地址范围，先扫描范围内在线主机：%s-%s（共 %d 个地址）"
-        % (start, end, total)
-    )
-    last = {"done": 0}
-    step = max(1, total // 16)
-
-    def progress(done, total_count):
-        done = int(done)
-        if done == total_count or done - last["done"] >= step:
-            last["done"] = done
-            emit("范围扫描进度：%d/%d" % (done, total_count))
-
-    result = net_scanner.scan(
-        start=start, end=end, progress=progress, cancel=cancel_event
-    )
-    if cancel_event is not None and cancel_event.is_set():
-        raise RuntimeError("操作已取消")
-    found = {str(item.get("ip")) for item in result.get("hosts") or []}
-    alive = [host for host in raw_targets if host in found]
-    runtime.info(
-        "文件传送",
-        "目标范围扫描完成",
-        "范围：%s-%s；地址数：%d；在线：%d" % (start, end, total, len(alive)),
-    )
-    if not alive:
-        runtime.warning(
-            "文件传送", "目标范围内没有在线主机", "范围：%s-%s" % (start, end)
-        )
-        raise RuntimeError("目标范围内没有发现响应 ARP 的在线主机")
-    emit("范围内发现 %d 台在线主机，只向这些主机传送文件" % len(alive))
-    return alive
-
-
 def transfer_file(
     target,
     port,
@@ -765,7 +716,7 @@ def transfer_file(
         retry_delay: 两次重试之间的间隔秒数。
         paths: 多个文件或文件夹路径。
         items: 已规范化的 (绝对路径, 目标相对路径) 条目。
-        concurrency: 同时传送到多少个目标，默认 16。
+        concurrency: 同时传送到多少个目标，默认 64。
 
     Returns:
         dict: 传送结果，包含文件名、大小、目标列表、监听地址与端口等。
@@ -824,7 +775,9 @@ def transfer_file(
         "待传送文件清单",
         "；".join("%s (%d 字节)" % (relative, size) for _, relative, size in entries),
     )
-    targets = _resolve_transfer_targets(raw_targets, emit, stop)
+    targets, _scanned = scan_service.resolve_online_targets(
+        target, raw_targets, emit=emit, cancel=stop, category="文件传送"
+    )
     if stop.is_set():
         raise RuntimeError("操作已取消")
     advertised_ip = validate_listen_ip(listen_ip) or detect_local_ip(target)

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """按模块组织的离线回归测试。"""
 
+import inspect
 import shutil
 import urllib.request
 from threading import Barrier, Event
@@ -84,6 +85,11 @@ class FilesTests(OfflineCase):
 
         fake_scan.calls = calls
         return fake_scan
+
+    def test_default_transfer_concurrency_is_64(self):
+        self.assertEqual(files_service.TRANSFER_CONCURRENCY, 64)
+        signature = inspect.signature(files_service.transfer_file)
+        self.assertEqual(signature.parameters["concurrency"].default, 64)
 
     def test_file_transfer_validation(self):
         directory = self.test_root / "validation"
@@ -207,7 +213,9 @@ class FilesTests(OfflineCase):
 
             scan = self._fake_range_scan(["192.168.1.1", "192.168.1.2", "192.168.1.3"])
             with (
-                patch.object(files_service.net_scanner, "scan", side_effect=scan),
+                patch.object(
+                    files_service.scan_service.scanner, "scan", side_effect=scan
+                ),
                 patch.object(
                     files_service,
                     "send",
@@ -249,7 +257,7 @@ class FilesTests(OfflineCase):
 
             with (
                 patch.object(
-                    files_service.net_scanner,
+                    files_service.scan_service.scanner,
                     "scan",
                     side_effect=self._fake_range_scan(["192.168.1.1", "192.168.1.2"]),
                 ),
@@ -292,7 +300,9 @@ class FilesTests(OfflineCase):
             reported = []
             scan = self._fake_range_scan(["192.168.1.2", "192.168.1.4"])
             with (
-                patch.object(files_service.net_scanner, "scan", side_effect=scan),
+                patch.object(
+                    files_service.scan_service.scanner, "scan", side_effect=scan
+                ),
                 patch.object(
                     files_service,
                     "send",
@@ -328,7 +338,9 @@ class FilesTests(OfflineCase):
             scan = self._fake_range_scan([])
             reported = []
             with (
-                patch.object(files_service.net_scanner, "scan", side_effect=scan),
+                patch.object(
+                    files_service.scan_service.scanner, "scan", side_effect=scan
+                ),
                 patch.object(files_service, "send") as sender,
                 self.assertRaisesRegex(RuntimeError, "没有发现.*在线主机"),
             ):
@@ -358,7 +370,7 @@ class FilesTests(OfflineCase):
             barrier = Barrier(2, timeout=5)
             with (
                 patch.object(
-                    files_service.net_scanner,
+                    files_service.scan_service.scanner,
                     "scan",
                     side_effect=self._fake_range_scan(["192.168.1.1", "192.168.1.2"]),
                 ),
