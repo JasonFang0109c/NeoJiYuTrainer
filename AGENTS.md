@@ -19,6 +19,11 @@
 | GUI 与 CLI 使用指南（面向用户） | [GUI](Docs/Usage/Gui.md) 丨 [GUI 设置与调试](Docs/Usage/GuiSettings.md) 丨 [CLI](Docs/Usage/Cli.md) 丨 [CLI 示例](Docs/Usage/CliExamples.md) |
 | 已知待办与暂不修复项 | [TODO.md](TODO.md) |
 
+## 快速开始
+
+- 开发环境与依赖由本机已安装的 uv 管理：在仓库根目录执行 `uv sync`，按 `.python-version` 使用 Python 3.14.10 并创建/更新 `.venv`；依赖与锁文件为 `pyproject.toml`、`uv.lock`（CI 使用 `uv sync --locked --no-dev`）。
+- 运行源码：`uv run python -m NeoJiYuTrainer`；测试：`uv run python -B -m unittest discover -s NeoJiYuTrainerTests -t .`；构建 EXE：`powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1`。完整说明见[构建说明](Docs/Dev/Build.md)与[开发与验证](Docs/Dev/Contributing.md)。
+
 ## 阅读范围
 
 按改动范围决定读什么，不必通读全部文档：
