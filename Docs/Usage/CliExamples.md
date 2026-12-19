@@ -2,7 +2,7 @@
 
 [返回首页](../../README.md) 丨 [CLI 模式使用说明](Cli.md) 丨 [GUI 模式使用说明](Gui.md)
 
-本文只给可直接改地址运行的示例；参数表、取值与限制见 [CLI 模式使用说明](Cli.md)。以下示例假设终端位于 EXE 所在目录，并把 nightly 文件名简写为 `NeoJiYuTrainer.exe`；正式版提供固定名，nightly 请替换为实际文件名 `NeoJiYuTrainer-<显示版本>.exe`。示例地址 `10.49.151.29` 为占位地址。
+本文只给可直接改地址运行的示例；参数表、取值与限制见 [CLI 模式使用说明](Cli.md)。以下示例假设终端位于 EXE 所在目录，并把 nightly 文件名简写为 `NeoJiYuTrainer.exe`；正式版提供固定名，nightly 请替换为实际文件名 `NeoJiYuTrainer-v<显示版本>.exe`。示例地址 `10.49.151.29` 为占位地址。
 
 ## 文本消息
 

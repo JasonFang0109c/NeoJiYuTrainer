@@ -17,6 +17,12 @@
 | 版本号格式、递增规则、唯一来源与发布流程 | [版本规范](Docs/Dev/Versioning.md) |
 | 目录结构、模块职责与新增功能接入 | [项目结构](Docs/Dev/Structure.md) |
 | GUI 与 CLI 使用指南（面向用户） | [GUI](Docs/Usage/Gui.md) 丨 [GUI 设置与调试](Docs/Usage/GuiSettings.md) 丨 [CLI](Docs/Usage/Cli.md) 丨 [CLI 示例](Docs/Usage/CliExamples.md) |
+| 已知待办与暂不修复项 | [TODO.md](TODO.md) |
+
+## 快速开始
+
+- 开发环境与依赖由本机已安装的 uv 管理：在仓库根目录执行 `uv sync`，按 `.python-version` 使用 Python 3.14.10 并创建/更新 `.venv`；依赖与锁文件为 `pyproject.toml`、`uv.lock`（CI 使用 `uv sync --locked --no-dev`）。
+- 运行源码：`uv run python -m NeoJiYuTrainer`；测试：`uv run python -B -m unittest discover -s NeoJiYuTrainerTests -t .`；构建 EXE：`powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1`。完整说明见[构建说明](Docs/Dev/Build.md)与[开发与验证](Docs/Dev/Contributing.md)。
 
 ## 阅读范围
 
@@ -42,7 +48,7 @@
 | --- | --- |
 | 改动范围 | 只动工作区内的文件；确有必要越界时先说明原因并取得确认，临时脚本与验证产物放 `Build/`（由 `.gitignore` 排除）并用完删除 |
 | 系统配置 | 不改网卡 IP、路由、DNS、防火墙全局策略、系统代理、环境变量与电源计划；验证网络行为优先在进程内构造数据或走回环地址，确需调整时先说明恢复办法 |
-| 依赖安装 | 一律装进仓库内 `.venv`，版本记入 `requirements.txt` 与 `requirements-dev.txt`，不装到全局环境 |
+| 依赖安装 | 一律装进仓库内由 uv 管理的 `.venv`，不装到全局环境；Python 版本固定在 `.python-version`，运行时与开发依赖写入 `pyproject.toml` 并锁定在 `uv.lock`，使用 `uv sync` 同步（CI 使用 `uv sync --locked --no-dev`） |
 | 第三方依赖 | 自写代码较多、易错或性能关键时主动联网评估成熟第三方库：能明显减少代码量、提高稳定性或性能就引入；核对维护状态、许可证、兼容性与打包体积，避免为少量代码引入重依赖或不受维护的库；依赖与锁文件变更后跑受影响测试并构建 EXE 冒烟，见[第三方依赖](#第三方依赖) |
 | 忽略文件 | `.gitignore` 排除的内容不进 Git、不写进提交信息；`git add` 不用 `-f`、`-A` |
 | 用户数据 | `Data/` 与 `Output/Data/`（分别为源码运行与 EXE 运行的数据目录）保存用户的备注、设置与日志；人工操作任何时候不删，清理脚本只按[清理脚本](Docs/Dev/Build.md#清理脚本)删除其中的 `Log/` 并保留 `NeoJiYuTrainer.ini` 与备注 |
@@ -83,6 +89,13 @@
 - 只有必须由项目负责人决定或提供外部条件的事项才保留在“遗留”：破坏性或对外/系统范围操作、需要管理员授权并影响系统的操作（安装/加载驱动、关闭安全启动或测试签名、改系统策略）、真机/特定网络/硬件环境、账号与外部服务、产品取舍。每条写清不能自行解决的原因、需要用户做什么或确认什么、风险与恢复方式。
 - 未执行但可安全运行的检查（如离线测试、可逆冒烟）不能作为遗留保留。
 
+### 待办清单（TODO.md）
+
+- 根目录 [TODO.md](TODO.md) 集中记录已评估、**暂时不修复**的已知事项；每条写明状态、暂不修复原因、影响范围、后续处理前提，以及涉及驱动或系统设置时的风险与恢复方式。
+- 查询或汇报“遗留”前先核对 TODO.md：已登记且仍决定暂不修复的事项注明“见 TODO.md”，不当作本次新增遗留；只有需要项目负责人决定或提供外部条件的新事项才按[遗留处理](#遗留处理)判断。
+- 决定修复 TODO.md 中的某项时，完成后删除对应条目，同步相关源码注释、文档与测试，并随该项任务提交；不要把未完成的高风险改动从 TODO.md 中悄悄移除。
+- 新增暂不修复事项前须先确认不能在本轮安全解决，并经项目负责人确认后写入 TODO.md；规则变化同步更新本文件。
+
 ## 任务列表同步
 
 开始步骤即标“进行中”，完成步骤立即标“已完成”，禁止到最后批量勾选。每次工具调用或阶段切换前核对列表，发现滞后立即修正；跳过、合并或取消的步骤同步更新。
@@ -107,7 +120,7 @@
 
 - **选型与查证**：按[联网查证](#联网查证)搜索并核对候选库的官方文档、上游仓库活跃度、最近发布与安全公告、许可证（与 GPL-3.0 分发兼容，MIT/Apache/BSD/PSF 等优先）、Python 3.14/Rust 1.100/Windows 11 26H2 支持、是否可离线运行、是否需要额外系统配置或服务。
 - **采纳标准**：明显减少代码量或提高稳定性/性能；不显著增大 EXE/DLL 体积、不引入数百 MB 的传递依赖；已有依赖或标准库能解决时优先复用（如 `pywin32`、`windows-sys`、`parking_lot`）；引入后同步依赖清单、锁文件、许可证说明与相关文档，并在最终汇报说明选型理由与取舍。
-- **清理与升级**：移除未使用或过时的依赖与 feature；升级前核对 changelog/破坏性变更与最低工具链版本；Python 依赖锁定版本并装入 `.venv`（开发工具进 `requirements-dev.txt`），Rust 依赖写入 `Cargo.toml` 并在 `jiyu-native` 容器内更新 `Cargo.lock`；依赖或打包配置变化后按[验证](Docs/Dev/Contributing.md#验证)运行测试并构建 EXE 冒烟。
+- **清理与升级**：移除未使用或过时的依赖与 feature；升级前核对 changelog/破坏性变更与最低工具链版本；Python 依赖写入 `pyproject.toml` 并由 `uv.lock` 锁定，装入由 uv 管理的 `.venv`（开发工具放入 `[dependency-groups]` 的 `dev` 组），升级依赖后运行 `uv lock` 与 `uv sync`；Rust 依赖写入 `Cargo.toml` 并在 `jiyu-native` 容器内更新 `Cargo.lock`；依赖或打包配置变化后按[验证](Docs/Dev/Contributing.md#验证)运行测试并构建 EXE 冒烟。
 - **不采纳的情形**：只为节省少量代码引入大体积原生依赖、已停止维护、存在未修复安全公告、需要修改系统网络/安全配置或联网运行时服务的库，改用现有能力或保留手写实现，并在汇报中说明原因。
 
 ## 子智能体数量限制

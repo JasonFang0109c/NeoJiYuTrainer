@@ -2,7 +2,7 @@
 
 [返回首页](../../README.md) 丨 [CLI 示例](CliExamples.md) 丨 [GUI 模式使用说明](Gui.md) 丨 [GUI 设置与调试](GuiSettings.md)
 
-发布提供三种形态、每种含正常版与调试版，共六个 EXE：完整版（同时含 GUI 与 CLI；无参数打开 GUI，带参数进入 CLI）名为 `NeoJiYuTrainer-<显示版本>.exe` / `NeoJiYuTrainer_Debug-<显示版本>.exe`；纯 CLI 版名为 `NeoJiYuTrainer_Cli-<显示版本>.exe` / `NeoJiYuTrainer_Cli_Debug-<显示版本>.exe`，使用控制台子系统、不包含 Qt/界面，无参数时显示帮助；纯 GUI 版名为 `NeoJiYuTrainer_Gui-<显示版本>.exe` / `NeoJiYuTrainer_Gui_Debug-<显示版本>.exe`，只启动图形界面。正式版另提供对应的六个固定名文件（如 `NeoJiYuTrainer_Cli.exe`）。调试版代码相同，默认记录 `DEBUG` 日志。使用本页命令时完整版与纯 CLI 版均可；纯 CLI 版不依赖 PySide6。
+发布提供三种形态、每种含正常版与调试版，共六个 EXE：完整版（同时含 GUI 与 CLI；无参数打开 GUI，带参数进入 CLI）名为 `NeoJiYuTrainer-v<显示版本>.exe` / `NeoJiYuTrainer-v<显示版本>_debug.exe`；纯 CLI 版名为 `NeoJiYuTrainer_Cli-v<显示版本>.exe` / `NeoJiYuTrainer_Cli-v<显示版本>_debug.exe`，使用控制台子系统、不包含 Qt/界面，无参数时显示帮助；纯 GUI 版名为 `NeoJiYuTrainer_Gui-v<显示版本>.exe` / `NeoJiYuTrainer_Gui-v<显示版本>_debug.exe`，只启动图形界面。正式版另提供对应的六个固定名文件（如 `NeoJiYuTrainer_Cli.exe`、调试版 `NeoJiYuTrainer_Cli_debug.exe`）。调试版代码相同，默认记录 `DEBUG` 日志。使用本页命令时完整版与纯 CLI 版均可；纯 CLI 版不依赖 PySide6。
 
 > 仅用于已获授权的教学环境测试与安全研究。命令模式不显示使用须知；图形界面首次启动会要求确认声明，见 [GUI 模式使用说明](Gui.md#快速开始)。
 
@@ -10,13 +10,13 @@
 
 - 支持 Windows 10/11；EXE 已包含运行时。源码运行 `python -m NeoJiYuTrainer ...` 需 Python 3.14，命令行路径不使用 PySide6。
 - 程序默认普通权限；需要管理员权限的操作（安装/启动驱动、结束受保护学生端等）会失败并提示提权。启动时会尝试启用调试与关机/加载驱动特权，失败不阻止命令执行。
-- 完整版为窗口化程序：双击无参数只开 GUI，不创建控制台窗口；在终端带参数运行时程序把输出写回当前终端，暂时接管标准流但不独占控制台，因此提示符会立即返回。需要等待命令结束时使用 `start /wait NeoJiYuTrainer-<显示版本>.exe ...`；输出重定向与管道仍有效。纯 CLI 版为控制台程序，在终端直接运行并等待命令结束。
+- 完整版为窗口化程序：双击无参数只开 GUI，不创建控制台窗口；在终端带参数运行时程序把输出写回当前终端，暂时接管标准流但不独占控制台，因此提示符会立即返回。需要等待命令结束时使用 `start /wait NeoJiYuTrainer-v<显示版本>.exe ...`；输出重定向与管道仍有效。纯 CLI 版为控制台程序，在终端直接运行并等待命令结束。
 - PowerShell 需加 `.\` 前缀（或使用绝对路径）；cmd 可直接写文件名。EXE 首次启动会解压单文件运行时，可能需要数秒。
 
 ```powershell
-.\NeoJiYuTrainer-<显示版本>.exe -h
-.\NeoJiYuTrainer-<显示版本>.exe --version
-.\NeoJiYuTrainer-<显示版本>.exe remote message -ip 10.49.151.29 -msg "Hello"
+.\NeoJiYuTrainer-v<显示版本>.exe -h
+.\NeoJiYuTrainer-v<显示版本>.exe --version
+.\NeoJiYuTrainer-v<显示版本>.exe remote message -ip 10.49.151.29 -msg "Hello"
 ```
 
 版本号格式与发布通道见[版本规范](../Dev/Versioning.md)。示例中的 `10.49.151.29` 为占位地址，运行前请替换。
@@ -259,7 +259,7 @@
 
 | 现象 | 可能原因 | 检查建议 |
 | --- | --- | --- |
-| 提示找不到命令或程序 | 终端不在 EXE 所在目录，或 PowerShell 未加 `.\` 前缀 | 切换到 EXE 所在目录；PowerShell 使用 `.\NeoJiYuTrainer-<显示版本>.exe ...`，cmd 可直接写文件名，或用绝对路径 |
+| 提示找不到命令或程序 | 终端不在 EXE 所在目录，或 PowerShell 未加 `.\` 前缀 | 切换到 EXE 所在目录；PowerShell 使用 `.\NeoJiYuTrainer-v<显示版本>.exe ...`，cmd 可直接写文件名，或用绝对路径 |
 | 双击后只打开 GUI | 无参数启动按设计进入 GUI | 在终端带功能参数启动 CLI，例如 `remote message -ip 10.49.151.29 -msg "Hello"` |
 | 提示“已送达/成功”，目标无响应 | 地址或端口不匹配、报文被拦截、学生端未监听、目标未执行指令 | 核对目标地址、UDP 端口、学生端状态及目标端实际结果 |
 | 包含空格的路径或命令处理失败 | 参数引号层级或终端转义问题 | 使用外层单引号包裹整个命令、内层双引号包裹路径，见[示例](CliExamples.md#包含空格的路径) |

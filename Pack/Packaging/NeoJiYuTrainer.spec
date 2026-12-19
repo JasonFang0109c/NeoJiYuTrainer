@@ -27,7 +27,7 @@ base_names = {
     "cli": "NeoJiYuTrainer_Cli",
     "gui": "NeoJiYuTrainer_Gui",
 }
-default_name = base_names[edition] + ("_Debug" if variant == "debug" else "")
+default_name = base_names[edition] + ("_debug" if variant == "debug" else "")
 exe_name = os.environ.get("JY_BUILD_NAME", "").strip() or default_name
 entry_scripts = {
     "full": root / "NeoJiYuTrainer" / "__main__.py",

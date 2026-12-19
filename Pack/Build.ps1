@@ -25,13 +25,14 @@ try {
     $buildRoot = Join-Path $projectRoot "Build"
     $outputRoot = Join-Path $projectRoot "Output"
     # 六种产物：完整版 / 纯 CLI 版 / 纯 GUI 版各自分正常与调试版本。
+    # 文件名在显示版本前加 v 前缀，调试版在显示版本后追加 _debug 后缀。
     $allTargets = @(
-        @{ Edition = "full"; Variant = "release"; Dir = "FullRelease"; Name = "NeoJiYuTrainer" },
-        @{ Edition = "full"; Variant = "debug"; Dir = "FullDebug"; Name = "NeoJiYuTrainer_Debug" },
-        @{ Edition = "cli"; Variant = "release"; Dir = "CliRelease"; Name = "NeoJiYuTrainer_Cli" },
-        @{ Edition = "cli"; Variant = "debug"; Dir = "CliDebug"; Name = "NeoJiYuTrainer_Cli_Debug" },
-        @{ Edition = "gui"; Variant = "release"; Dir = "GuiRelease"; Name = "NeoJiYuTrainer_Gui" },
-        @{ Edition = "gui"; Variant = "debug"; Dir = "GuiDebug"; Name = "NeoJiYuTrainer_Gui_Debug" }
+        @{ Edition = "full"; Variant = "release"; Dir = "FullRelease"; Name = "NeoJiYuTrainer"; Suffix = "" },
+        @{ Edition = "full"; Variant = "debug"; Dir = "FullDebug"; Name = "NeoJiYuTrainer"; Suffix = "_debug" },
+        @{ Edition = "cli"; Variant = "release"; Dir = "CliRelease"; Name = "NeoJiYuTrainer_Cli"; Suffix = "" },
+        @{ Edition = "cli"; Variant = "debug"; Dir = "CliDebug"; Name = "NeoJiYuTrainer_Cli"; Suffix = "_debug" },
+        @{ Edition = "gui"; Variant = "release"; Dir = "GuiRelease"; Name = "NeoJiYuTrainer_Gui"; Suffix = "" },
+        @{ Edition = "gui"; Variant = "debug"; Dir = "GuiDebug"; Name = "NeoJiYuTrainer_Gui"; Suffix = "_debug" }
     )
     $variantFilter = if ($Variant -eq "all" -or $Variant -eq "both") { @("release", "debug") } else { @($Variant) }
     $editionFilter = if ($Edition -eq "all") { @("full", "cli", "gui") } else { @($Edition) }
@@ -48,7 +49,7 @@ try {
     }
     & $pythonExe -X utf8 -c $importCheck
     if ($LASTEXITCODE -ne 0) {
-        throw "缺少构建依赖，请先执行：python -m pip install -r requirements.txt"
+        throw "缺少构建依赖，请先执行：uv sync"
     }
 
     # CI 不重编原生组件；打包前确认随包驱动是 x64、签名有效且与哈希清单一致。
@@ -62,7 +63,7 @@ try {
     }
     $versionPattern = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
     if ($Version -notmatch $versionPattern) {
-        throw "版本号不符合语义化版本格式（如 0.4.0 或 0.4.0-nightly.20261029）：$Version"
+        throw "版本号不符合语义化版本格式（如 0.4.0 或 0.4.0-rc.1）：$Version"
     }
 
     # 产物名与版本资源都带提交哈希，同一个版本号的不同构建才能区分开。
@@ -84,11 +85,13 @@ try {
     if ($Commit -and -not $Version.EndsWith("-" + $Commit)) {
         $displayVersion = "$Version-$Commit"
     }
+    # 文件名统一带 v 前缀与调试后缀；version.txt 与版本资源仍写不带 v 的显示版本。
+    $fileNameVersion = "v$displayVersion"
 
     # 产物名带显示版本，重建同一版本时才会写到已存在（可能正在运行）的文件上。
     # 进程名不含扩展名；带 .exe 会让 -Name 匹配不到任何进程，导致保护形同虚设。
     foreach ($target in $targets) {
-        $exeName = $target.Name + "-" + $displayVersion
+        $exeName = $target.Name + "-" + $fileNameVersion + $target.Suffix
         $runningPath = Join-Path $outputRoot ($exeName + ".exe")
         $runningApp = Get-Process -Name $exeName -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -eq $runningPath }
@@ -135,7 +138,7 @@ try {
         $env:JY_BUILD_VARIANT = $target.Variant
         $env:JY_BUILD_EDITION = $target.Edition
         # 产物名带上版本号，PyInstaller 直接写出最终文件名，不再另存固定名副本。
-        $exeName = $target.Name + "-" + $displayVersion
+        $exeName = $target.Name + "-" + $fileNameVersion + $target.Suffix
         $env:JY_BUILD_NAME = $exeName
         # 每个目标用独立 workpath：共用会命中上一次的缓存，产物名字与形态对不上。
         $buildArguments = @(

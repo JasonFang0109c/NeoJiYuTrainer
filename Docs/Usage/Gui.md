@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-1. 下载并运行完整版 `NeoJiYuTrainer-<显示版本>.exe` 或纯 GUI 版 `NeoJiYuTrainer_Gui-<显示版本>.exe`（正式版另提供固定名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Gui.exe`）；调试版分别带 `_Debug` 后缀。源码运行使用 `python -m NeoJiYuTrainer`，环境见[开发与验证](../Dev/Contributing.md#开发环境)。
+1. 下载并运行完整版 `NeoJiYuTrainer-v<显示版本>.exe` 或纯 GUI 版 `NeoJiYuTrainer_Gui-v<显示版本>.exe`（正式版另提供固定名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Gui.exe`）；调试版文件名带 `_debug` 后缀（如 `NeoJiYuTrainer-v<显示版本>_debug.exe`）。源码运行使用 `python -m NeoJiYuTrainer`，环境见[开发与验证](../Dev/Contributing.md#开发环境)。
 2. 首次启动先显示“使用须知”：输入 `我已阅读并同意上述声明`（校验时忽略首尾空白）后“同意并继续”才可用；声明与首页警告意旨一致。同意会写入设置并在下次跳过，不同意直接退出且不创建数据目录。删除 `Data/NeoJiYuTrainer.ini` 或把 `[JTArgeement]` 的 `NoticeAccepted` 改为 `FALSE` 可重新显示。命令行模式不显示须知。
 3. 同意后短暂显示启动遮罩（最短 800 毫秒），就绪后进入首页。
 4. 在功能页填写目标地址与参数后发送；进度、结果与日志显示在页面与“运行日志”。

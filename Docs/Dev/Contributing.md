@@ -4,16 +4,13 @@
 
 ## 开发环境
 
-Python 3.14，虚拟环境目录 `.venv`；命令行模式只依赖标准库，GUI 使用 PySide6，EXE 打包使用 PyInstaller。原生编译另需 Windows 容器，见[原生构建](Native.md)。
+Python 3.14.10；虚拟环境 `.venv` 与依赖由 uv 管理，命令行模式只依赖标准库，GUI 使用 PySide6，EXE 打包使用 PyInstaller。原生编译另需 Windows 容器，见[原生构建](Native.md)。
 
 ```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m pip install -r requirements-dev.txt
+uv sync
 ```
 
-`requirements-dev.txt` 只装本地开发工具（目前是 ruff），不进 EXE。源码运行入口为 `python -m NeoJiYuTrainer`（无参数 GUI，带参数 CLI），启动分流见[项目结构](Structure.md#入口与命令行)。
+`.python-version` 固定解释器版本，`pyproject.toml` 声明运行时依赖与 `dev` 依赖组（本地开发工具目前是 ruff），`uv.lock` 锁定全部精确版本。`dev` 组不进 EXE；CI 构建使用 `uv sync --locked --no-dev`。源码运行入口为 `uv run python -m NeoJiYuTrainer` 或 `.venv\Scripts\python.exe -m NeoJiYuTrainer`（无参数 GUI，带参数 CLI），启动分流见[项目结构](Structure.md#入口与命令行)。
 
 ## 验证
 

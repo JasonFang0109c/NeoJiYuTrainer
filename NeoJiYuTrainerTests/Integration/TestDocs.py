@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCUMENTS = [
     ROOT / "AGENTS.md",
     ROOT / "README.md",
+    ROOT / "TODO.md",
     *sorted((ROOT / "Docs").rglob("*.md")),
 ]
 

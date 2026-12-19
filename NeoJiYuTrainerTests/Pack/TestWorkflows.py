@@ -34,7 +34,9 @@ class NightlyWorkflowTests(unittest.TestCase):
             '"NeoJiYuTrainerDriver/**"',
             '"Pack/**"',
             '"Scripts/**"',
-            '"requirements.txt"',
+            '"pyproject.toml"',
+            '"uv.lock"',
+            '".python-version"',
             '".github/workflows/**"',
         ):
             self.assertIn(pattern, self.workflow)
@@ -56,38 +58,43 @@ class NightlyWorkflowTests(unittest.TestCase):
         # 正常与调试版本共六个产物，再由发布流程一起上传。
         self.assertNotIn("variants:", self.build)
         self.assertNotIn("-Variant", self.build)
-        self.assertIn("$names = @(", self.build)
+        self.assertIn("$targets = @(", self.build)
         for name in (
             "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Debug",
             "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Cli_Debug",
             "NeoJiYuTrainer_Gui",
-            "NeoJiYuTrainer_Gui_Debug",
         ):
             with self.subTest(name=name):
-                self.assertIn(f'"{name}"', self.build)
+                self.assertIn(f'Name = "{name}"', self.build)
+        self.assertEqual(self.build.count('Suffix = "_debug"'), 3)
+        self.assertIn(
+            '$fileName = $target.Name + "-v" + $env:VERSION + $target.Suffix + ".exe"',
+            self.build,
+        )
+        self.assertNotIn("_Debug", self.build)
         self.assertIn("name: NeoJiYuTrainer-build", self.build)
         self.assertIn("path: dist/*.exe", self.build)
         self.assertNotIn("cli\\main.py", self.build)
         self.assertNotIn("NeoJiYuTrainer-cli", self.build)
 
-    def test_shared_build_appends_nightly_suffix_from_date(self):
-        self.assertIn("ToString('yyyyMMdd')", self.build)
-        self.assertIn("-nightly.$stamp", self.build)
+    def test_shared_build_keeps_base_version_without_nightly_date_suffix(self):
+        self.assertNotIn("ToString('yyyyMMdd')", self.build)
+        self.assertNotIn("-nightly.", self.build)
         self.assertIn('$env:INPUT_CHANNEL -eq "nightly"', self.build)
+        self.assertIn("$display = $version", self.build)
+        self.assertIn('$display = "$version-$commit"', self.build)
         self.assertIn("version=$version", self.build)
 
     def test_shared_build_appends_commit_hash_to_test_versions(self):
         # 测试版在基础版本号后追加提交哈希，正式版保持纯版本号；
         # 哈希优先取 nightly 选出的构建提交，取不到时回退到 GITHUB_SHA。
-        self.assertIn("$base = $version", self.build)
+        self.assertNotIn("$base = $version", self.build)
         self.assertIn('$commit = ""', self.build)
         self.assertIn("$sha = $env:BUILD_COMMIT", self.build)
         self.assertIn("if (-not $sha) { $sha = $env:GITHUB_SHA }", self.build)
         self.assertIn("$commit = $sha.Substring(0, 7)", self.build)
-        self.assertIn('$display = "$base-$commit"', self.build)
-        self.assertIn("base=$base", self.build)
+        self.assertIn('$display = "$version-$commit"', self.build)
+        self.assertNotIn("base=$base", self.build)
         self.assertIn("commit=$commit", self.build)
         self.assertIn("display=$display", self.build)
         self.assertIn("value: ${{ jobs.build.outputs.display }}", self.build)
@@ -96,16 +103,22 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertIn("build_commit: ${{ steps.build_commit.outputs.sha }}", self.build)
         self.assertIn('-Commit "${{ steps.version.outputs.commit }}"', self.build)
         self.assertIn("VERSION: ${{ steps.version.outputs.display }}", self.build)
-        self.assertIn('-Version "${{ steps.version.outputs.base }}"', self.build)
+        self.assertIn('-Version "${{ steps.version.outputs.version }}"', self.build)
+        self.assertNotIn("outputs.base", self.build)
 
-    def test_workflow_notes_keep_date_version_without_commit_hash(self):
-        # 版本号与标题用带日期的版本号，资产行用带哈希的显示版本。
+    def test_workflow_notes_use_v_prefixed_display_version(self):
+        # 标题用基础版本号的 v 前缀，Version 行用带提交哈希的显示版本。
         self.assertIn("VERSION: ${{ needs.build.outputs.version }}", self.workflow)
         self.assertIn("DISPLAY: ${{ needs.build.outputs.display }}", self.workflow)
-        self.assertIn("- **Version:**", self.workflow)
-        self.assertIn("NeoJiYuTrainer-${DISPLAY}.exe", self.workflow)
+        self.assertIn("# Nightly Build v${VERSION}", self.workflow)
+        self.assertIn("- **Version:** \\`v${DISPLAY}\\`", self.workflow)
         self.assertIn(
-            "name: Nightly Build ${{ needs.build.outputs.version }}", self.workflow
+            "name: Nightly Build v${{ needs.build.outputs.version }}",
+            self.workflow,
+        )
+        self.assertNotIn(
+            "NeoJiYuTrainer-v${{ needs.build.outputs.version }}.exe",
+            self.workflow,
         )
 
     def test_workflow_notes_list_version_build_time_commit_and_run(self):
@@ -120,17 +133,21 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
     def test_workflow_notes_keep_assets_line_plain(self):
-        # 三个形态的正常与调试版本各占一行，各自带一句用途说明。
+        # 三个形态的正常与调试版本各占一行，说明保持简短且不再重复日志等级。
         for line in (
-            "- \\`NeoJiYuTrainer-${DISPLAY}.exe\\`（完整版，同时包含 CLI 与 GUI 的正常版本）",
-            "- \\`NeoJiYuTrainer_Debug-${DISPLAY}.exe\\`（完整版调试版本，从 DEBUG 起记录日志）",
-            "- \\`NeoJiYuTrainer_Cli-${DISPLAY}.exe\\`（纯 CLI 版正常版本）",
-            "- \\`NeoJiYuTrainer_Cli_Debug-${DISPLAY}.exe\\`（纯 CLI 版调试版本，从 DEBUG 起记录日志）",
-            "- \\`NeoJiYuTrainer_Gui-${DISPLAY}.exe\\`（纯 GUI 版正常版本）",
-            "- \\`NeoJiYuTrainer_Gui_Debug-${DISPLAY}.exe\\`（纯 GUI 版调试版本，从 DEBUG 起记录日志）",
+            "- \\`NeoJiYuTrainer-v${DISPLAY}.exe\\`（完整版）",
+            "- \\`NeoJiYuTrainer-v${DISPLAY}_debug.exe\\`（完整版调试版）",
+            "- \\`NeoJiYuTrainer_Cli-v${DISPLAY}.exe\\`（纯 CLI 版）",
+            "- \\`NeoJiYuTrainer_Cli-v${DISPLAY}_debug.exe\\`（纯 CLI 版调试版）",
+            "- \\`NeoJiYuTrainer_Gui-v${DISPLAY}.exe\\`（纯 GUI 版）",
+            "- \\`NeoJiYuTrainer_Gui-v${DISPLAY}_debug.exe\\`（纯 GUI 版调试版）",
         ):
             with self.subTest(line=line):
                 self.assertIn(line, self.workflow)
+        self.assertNotIn("从 DEBUG 起记录日志", self.workflow)
+        self.assertNotIn("正常版本", self.workflow)
+        self.assertNotIn("CLI 与 GUI 二合一", self.workflow)
+        self.assertNotIn("_Debug", self.workflow)
         self.assertNotIn("- \\`NeoJiYuTrainer.exe\\`", self.workflow)
         self.assertNotIn("图形界面与命令行共用", self.workflow)
         self.assertNotIn("${commit_message}", self.workflow)
@@ -149,6 +166,17 @@ class NightlyWorkflowTests(unittest.TestCase):
             self.workflow.index("## Commits"),
             self.workflow.index("## SHA256"),
         )
+
+    def test_shared_build_uses_uv_locked_environment(self):
+        self.assertIn("uses: astral-sh/setup-uv@v10.4.2", self.build)
+        self.assertIn('version: "0.14.0"', self.build)
+        self.assertIn('python-version: "3.14.10"', self.build)
+        self.assertIn('cache-dependency-glob: "uv.lock"', self.build)
+        self.assertIn("uv sync --locked --no-dev", self.build)
+        self.assertNotIn("actions/setup-python", self.build)
+        self.assertNotIn("pip install", self.build)
+        self.assertNotIn("python -m venv", self.build)
+        self.assertNotIn("requirements.txt", self.build)
 
     def test_workflow_links_each_commit(self):
         # 提交行把缩写哈希链到 commit 页面，方便从发布说明直接看改动。
@@ -178,7 +206,9 @@ class NightlyWorkflowTests(unittest.TestCase):
             "NeoJiYuTrainerDriver/Build.ps1",
             "Pack/Build.ps1",
             "Scripts/RunGui.ps1",
-            "requirements.txt",
+            "pyproject.toml",
+            "uv.lock",
+            ".python-version",
             ".github/workflows/Build.yml",
         ):
             with self.subTest(path=path):
@@ -205,18 +235,17 @@ class NightlyWorkflowTests(unittest.TestCase):
         files_block = self.workflow.split("files: |", 1)[1]
         for name in (
             "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Debug",
             "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Cli_Debug",
             "NeoJiYuTrainer_Gui",
-            "NeoJiYuTrainer_Gui_Debug",
         ):
-            with self.subTest(name=name):
-                self.assertIn(
-                    f"dist/{name}-${{{{ needs.build.outputs.display }}}}.exe",
-                    files_block,
+            for suffix in ("", "_debug"):
+                expected = (
+                    f"dist/{name}-v${{{{ needs.build.outputs.display }}}}{suffix}.exe"
                 )
+                with self.subTest(name=name, suffix=suffix):
+                    self.assertIn(expected, files_block)
         self.assertNotIn("dist/NeoJiYuTrainer.exe", files_block)
+        self.assertNotIn("_Debug", files_block)
         self.assertNotIn("variants: both", self.workflow)
         for label in (
             "EXE:",
@@ -258,14 +287,13 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertIn("expected_names=(", self.workflow)
         for name in (
             "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Debug",
             "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Cli_Debug",
             "NeoJiYuTrainer_Gui",
-            "NeoJiYuTrainer_Gui_Debug",
         ):
-            with self.subTest(name=name):
-                self.assertIn(f'"{name}-${{DISPLAY}}.exe"', self.workflow)
+            for suffix in ("", "_debug"):
+                with self.subTest(name=name, suffix=suffix):
+                    self.assertIn(f'"{name}-v${{DISPLAY}}{suffix}.exe"', self.workflow)
+        self.assertNotIn("_Debug", self.workflow)
         self.assertIn(
             "gh release view nightly --json assets --jq '.assets[].name'",
             self.workflow,
@@ -277,13 +305,16 @@ class NightlyWorkflowTests(unittest.TestCase):
             self.workflow.index("Publish Nightly Build pre-release"),
         )
 
-    def test_workflow_compares_release_date_from_version_stamp(self):
-        # 日期取自构建版本号的 -nightly.YYYYMMDD 后缀，
-        # 与产物里记录的日期同源，不依赖运行器本地时区。
-        self.assertIn('stamp="${VERSION##*-nightly.}"', self.workflow)
+    def test_workflow_compares_release_creation_date_in_utc(self):
+        # 发布标题不再带日期，按现有预发布在 GitHub 的 UTC 创建日期判断是否同日复用。
+        self.assertIn("today=\"$(date -u '+%Y-%m-%d')\"", self.workflow)
+        self.assertIn(
+            "created=\"$(gh release view nightly --json createdAt --jq '.createdAt')\"",
+            self.workflow,
+        )
+        self.assertIn('if [[ "${created:0:10}" == "${today}" ]]; then', self.workflow)
         self.assertIn("gh release view nightly --json name", self.workflow)
-        self.assertIn("needs.build.outputs.version", self.workflow)
-        self.assertIn("::error::nightly 版本号缺少", self.workflow)
+        self.assertNotIn('stamp="${VERSION##*-nightly.}"', self.workflow)
 
     def test_workflow_moves_nightly_tag_only_when_reusing(self):
         # 复用当天的预发布时是原地更新，标签要挪到本次提交。
@@ -355,24 +386,50 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("## SHA256", self.workflow)
 
     def test_release_publishes_six_editions(self):
+        self.assertIn(
+            "for base in NeoJiYuTrainer NeoJiYuTrainer_Cli NeoJiYuTrainer_Gui; do",
+            self.workflow,
+        )
+        self.assertIn(
+            'cp "dist/${base}-v${version}.exe" "dist/${base}.exe"', self.workflow
+        )
+        self.assertIn(
+            'cp "dist/${base}-v${version}_debug.exe" "dist/${base}_debug.exe"',
+            self.workflow,
+        )
         for name in (
             "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Debug",
             "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Cli_Debug",
             "NeoJiYuTrainer_Gui",
-            "NeoJiYuTrainer_Gui_Debug",
         ):
-            with self.subTest(name=name):
-                self.assertIn(f"dist/{name}.exe", self.workflow)
-                self.assertIn(
-                    f"dist/{name}-${{{{ needs.build.outputs.version }}}}.exe",
-                    self.workflow,
-                )
+            for suffix in ("", "_debug"):
+                with self.subTest(name=name, suffix=suffix):
+                    self.assertIn(f"dist/{name}{suffix}.exe", self.workflow)
+                    self.assertIn(
+                        f"dist/{name}-v${{{{ needs.build.outputs.version }}}}{suffix}.exe",
+                        self.workflow,
+                    )
         self.assertIn("EXE:", self.workflow)
         self.assertIn("CLI:", self.workflow)
         self.assertIn("GUI:", self.workflow)
         self.assertNotIn("NeoJiYuTrainer-cli", self.workflow)
+        self.assertNotIn("_Debug", self.workflow)
+
+    def test_release_notes_use_concise_asset_descriptions(self):
+        self.assertIn("- **Version:** \\`v${version}\\`", self.workflow)
+        for line in (
+            "- \\`NeoJiYuTrainer.exe\\`（完整版）",
+            "- \\`NeoJiYuTrainer_debug.exe\\`（完整版调试版）",
+            "- \\`NeoJiYuTrainer_Cli.exe\\`（纯 CLI 版）",
+            "- \\`NeoJiYuTrainer_Cli_debug.exe\\`（纯 CLI 版调试版）",
+            "- \\`NeoJiYuTrainer_Gui.exe\\`（纯 GUI 版）",
+            "- \\`NeoJiYuTrainer_Gui_debug.exe\\`（纯 GUI 版调试版）",
+        ):
+            with self.subTest(line=line):
+                self.assertIn(line, self.workflow)
+        self.assertNotIn("从 DEBUG 起记录日志", self.workflow)
+        self.assertNotIn("正常版本", self.workflow)
+        self.assertNotIn("CLI 与 GUI 二合一", self.workflow)
 
 
 class WorkflowVersionSourceTests(unittest.TestCase):

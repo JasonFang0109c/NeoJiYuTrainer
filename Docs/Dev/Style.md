@@ -6,10 +6,10 @@ Python 使用 Ruff 排版与静态检查，C/C++ 使用 clang-format，Rust 使�
 
 ## 工具与配置
 
-Python 配置在根目录 [pyproject.toml](../../pyproject.toml)：ruff 格式化与 lint、行宽 88、目标版本 `py314`。开发工具在 [requirements-dev.txt](../../requirements-dev.txt)，不进打包产物：
+Python 配置在根目录 [pyproject.toml](../../pyproject.toml)：项目依赖、`dev` 依赖组（当前 ruff）、uv 配置以及 ruff 格式化与 lint、行宽 88、目标版本 `py314`。先同步 uv 管理的虚拟环境；开发工具不进打包产物：
 
 ```powershell
-python -m pip install -r requirements-dev.txt
+uv sync
 ```
 
 `NeoJiYuTrainer/Packets/Constants.py` 保存逐字节对齐的十六进制报文数组，整体被 ruff 排除。该文件只手工维护：新增报文沿用现有每行字节数与缩进，不重排已有行。
@@ -27,9 +27,9 @@ python -m pip install -r requirements-dev.txt
 | `.github/workflows/` 目录 | 全小写 | GitHub Actions 固定目录名；其中工作流文件名仍用大驼峰 |
 | `__init__.py`、`__main__.py` | 固定 | Python 包与入口固定名字 |
 | `Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`、`rustfmt.toml` | 固定 | Cargo 与 rustfmt 识别 |
-| `pyproject.toml`、`requirements*.txt`、`.gitignore`、`.gitattributes`、`.gitmessage`、`.clang-format`、`.dockerignore`、`compose.yaml`、`AGENTS.md`、`README.md`、`LICENSE`、`LICENSE-JiYuTrainer.txt` | 固定 | 工具配置、容器编排与平台/上游许可证识别 |
+| `pyproject.toml`、`.python-version`、`uv.lock`、`.gitignore`、`.gitattributes`、`.gitmessage`、`.clang-format`、`.dockerignore`、`compose.yaml`、`AGENTS.md`、`README.md`、`LICENSE`、`LICENSE-JiYuTrainer.txt` | 固定 | 工具配置、uv 依赖锁定、容器编排与平台/上游许可证识别 |
 | `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` | 原样 | 第三方裸源码，保持与本家一致便于升级对比 |
-| 构建产物 | 打包脚本决定 | `NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe`、`NeoJiYuTrainer_Cli-<显示版本>.exe`、`NeoJiYuTrainer_Cli_Debug-<显示版本>.exe`、`NeoJiYuTrainer_Gui-<显示版本>.exe`、`NeoJiYuTrainer_Gui_Debug-<显示版本>.exe` |
+| 构建产物 | 打包脚本决定 | `NeoJiYuTrainer-v<显示版本>.exe`、`NeoJiYuTrainer-v<显示版本>_debug.exe`、`NeoJiYuTrainer_Cli-v<显示版本>.exe`、`NeoJiYuTrainer_Cli-v<显示版本>_debug.exe`、`NeoJiYuTrainer_Gui-v<显示版本>.exe`、`NeoJiYuTrainer_Gui-v<显示版本>_debug.exe` |
 | 运行数据文件 | 大驼峰 | `Log/Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、`Fatal.log`、`CrashInfo-<时间>.txt`、`Log/Pending.txt`、`NeoJiYuTrainer.ini` |
 | INI 键名 | 上游 PascalCase | `[JTSettings]` 的 `DisableDriver`、`AutoIncludeFullWindow` 等；代码内仍用 `core/...`、`gui/...` 路径键，映射在 `Shared/Settings.py` |
 

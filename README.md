@@ -37,7 +37,7 @@
 | 模式 | 启动方式 | 说明 |
 | --- | --- | --- |
 | GUI | 双击 EXE；源码 `python -m NeoJiYuTrainer` | 首次启动显示使用须知，确认后进入图形界面 |
-| CLI | 完整版 `NeoJiYuTrainer-<显示版本>.exe <分组> <子命令> ...`，或纯 CLI 版 `NeoJiYuTrainer_Cli-<显示版本>.exe ...`；源码 `python -m NeoJiYuTrainer ...` | 在终端执行并按条目输出；分组为 `remote`、`classroom`、`names`、`logs`、`settings`、`debug`。纯 CLI 版无参数时显示帮助；纯 GUI 版只打开图形界面。 |
+| CLI | 完整版 `NeoJiYuTrainer-v<显示版本>.exe <分组> <子命令> ...`，或纯 CLI 版 `NeoJiYuTrainer_Cli-v<显示版本>.exe ...`；源码 `python -m NeoJiYuTrainer ...` | 在终端执行并按条目输出；分组为 `remote`、`classroom`、`names`、`logs`、`settings`、`debug`。纯 CLI 版无参数时显示帮助；纯 GUI 版只打开图形界面。 |
 
 完整版与纯 GUI 版为窗口化程序：双击不创建控制台窗口；完整版带参数运行时把输出写回启动它的终端而不另开窗口，提示符会立即返回，需要等待时使用 `start /wait`。纯 CLI 版为控制台程序，直接在终端输出并等待结束。PowerShell 需写 `.\` 前缀，cmd 可直接写文件名；详细参数与示例见 [CLI 使用说明](Docs/Usage/Cli.md) 与 [CLI 示例](Docs/Usage/CliExamples.md)。
 
@@ -47,8 +47,8 @@
 
 | 通道 | 触发 | 资产与版本 | 下载 |
 | --- | --- | --- | --- |
-| nightly | 推送到 `main` 且改动涉及构建路径时自动更新；纯文档不触发 | 六种产物（完整版、纯 CLI 版、纯 GUI 版各含正常与调试版），文件名 `<名称>-<显示版本>.exe`；发布版本 `X.Y.Z-nightly.YYYYMMDD`，显示版本带 7 位提交哈希 | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
-| 正式版 | 在 Actions 页面手动运行 `Release`，当前暂无发布 | 六种固定名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Debug.exe`、`NeoJiYuTrainer_Cli.exe`、`NeoJiYuTrainer_Cli_Debug.exe`、`NeoJiYuTrainer_Gui.exe`、`NeoJiYuTrainer_Gui_Debug.exe`，另附各自带版本号副本；标签 `vX.Y.Z` | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) |
+| nightly | 推送到 `main` 且改动涉及构建路径时自动更新；纯文档不触发 | 六种产物（完整版、纯 CLI 版、纯 GUI 版各含正常版与调试版），文件名 `<名称>-v<显示版本>[_debug].exe`；发布标题 `Nightly Build vX.Y.Z`，说明中的 `Version` 为 `vX.Y.Z-<7位提交哈希>` | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
+| 正式版 | 在 Actions 页面手动运行 `Release`，当前暂无发布 | 六种固定名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_debug.exe`、`NeoJiYuTrainer_Cli.exe`、`NeoJiYuTrainer_Cli_debug.exe`、`NeoJiYuTrainer_Gui.exe`、`NeoJiYuTrainer_Gui_debug.exe`，另附各自带 `vX.Y.Z` 版本号副本；标签 `vX.Y.Z` | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) |
 
 版本号与发布流程见[版本规范](Docs/Dev/Versioning.md)；工作流机制与触发路径见[工作流说明](Docs/Dev/Workflows.md)。
 
@@ -80,25 +80,34 @@
 
 ## 开发快速开始
 
-只需 Python 3.14 即可运行源码；构建 EXE 需要按 `requirements.txt` 安装依赖，编译原生项目另需 Docker Desktop（Windows 容器模式）。
+| 依赖 | 版本 / 形态 | 用途 | 何时需要 |
+| --- | --- | --- | --- |
+| Python + uv | Python 3.14.10（由 `.python-version` 固定）；uv 管理 `.venv` 与锁定依赖（`pyproject.toml`、`uv.lock`） | 源码运行、测试、EXE 构建 | 所有开发与构建都需要 |
+| Docker Desktop | Windows 容器模式；`jiyu-native` 容器（内含 Rust、MSVC、Windows SDK / WDK 与 clang-format） | 重新编译原生组件（`NeoJiYuTrainerHost`、`NeoJiYuTrainerHooks`、`NeoJiYuTrainerNet`、`NeoJiYuTrainerDriver`） | 仅修改原生源码或需要重建 `NeoJiYuTrainer/Resources/Native/` 产物时需要；普通 Python / 界面开发、测试与 EXE 构建不需要 |
+
+日常源码运行、测试与 EXE 构建只需要 Python 3.14.10 和 uv：`uv sync` 会按 `uv.lock` 创建/更新 `.venv`。Docker Desktop 仅在重新编译原生组件时使用，且必须切换到 Windows 容器模式（Linux 容器无法运行 `jiyu-native` 镜像）；容器提供 Rust 1.100.1、MSVC、Windows SDK 10.0.26100、WDK 与 clang-format，四个原生项目的 `Build.ps1` 会把构建产物同步回 `NeoJiYuTrainer/Resources/Native/`。首次建立容器、重建镜像与驱动签名步骤见[原生构建](Docs/Dev/Native.md)。
 
 ```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m NeoJiYuTrainer
+uv sync
+uv run python -m NeoJiYuTrainer
 ```
 
 完整环境、构建与验证命令见[构建说明](Docs/Dev/Build.md)与[开发与验证](Docs/Dev/Contributing.md)；修改前请阅读 [AGENTS.md](AGENTS.md)。
 
 ## 项目来源和第三方仓库
 
+### 项目来源
+
 - [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）：上游与主要功能参考，包括课堂窗口识别修复、假全屏规则、Knock1 解密、课堂防护 Hook 思路、远程命令确认、内核驱动保护/强杀思路与 Mhook/disasm-lib 源码。本项目按自身接口重新实现为可选驱动，不引入自动更新与远程上报。
-- [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)（GPL-3.0）：界面使用的 Fluent 风格组件库，提供侧边栏、卡片、对话框与主题切换等。若用于商业分发，请核对上游授权条款。
 - [Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)：UDP 报文结构参考。
+
+### 第三方仓库
+
+- [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)（GPL-3.0）：界面使用的 Fluent 风格组件库，提供侧边栏、卡片、对话框与主题切换等。若用于商业分发，请核对上游授权条款。
 - [curl](https://github.com/curl/curl)：文件传送在目标端调用系统自带 `curl.exe`。
 - [mhook](https://github.com/martona/mhook)：课堂防护 DLL 使用的第三方 Hook 库，源码位于 `NeoJiYuTrainerHooks/`。
-- [QFluentWidgets 文档](https://qfluentwidgets.com/)：组件库文档；界面与实现以安装的 PySide6 分支为准。
+- [DisasmLib](https://github.com/martona/mhook/tree/master/disasm-lib)：随 mhook 引入的反汇编库（Copyright 2004 Matt Conover），源码位于 `NeoJiYuTrainerHooks/DisasmLib/`。
+- Rust 原生依赖：[windows-sys](https://crates.io/crates/windows-sys)（0.101.0）、[parking_lot](https://crates.io/crates/parking_lot)（0.13.0）与 [httparse](https://crates.io/crates/httparse)（1.10.1）：编译进 `NeoJiYuTrainerHost` 与 `NeoJiYuTrainerNet` 的原生 DLL。
 
 当前仓库的具体行为以本项目代码和文档为准。
 

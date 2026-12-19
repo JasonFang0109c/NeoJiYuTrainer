@@ -58,12 +58,12 @@ class VersionTests(unittest.TestCase):
     def test_display_version_appends_commit_once(self):
         # 测试版在版本号后拼 7 位提交哈希，重复调用不会叠加。
         self.assertEqual(
-            version.display_version("0.1.0-nightly.20261029", "1a8ede3"),
-            "0.1.0-nightly.20261029-1a8ede3",
+            version.display_version("0.1.0", "1a8ede3"),
+            "0.1.0-1a8ede3",
         )
         self.assertEqual(
-            version.display_version("0.1.0-nightly.20261029-1a8ede3", "1a8ede3"),
-            "0.1.0-nightly.20261029-1a8ede3",
+            version.display_version("0.1.0-1a8ede3", "1a8ede3"),
+            "0.1.0-1a8ede3",
         )
         self.assertEqual(version.display_version("0.1.0", ""), "0.1.0")
 
@@ -76,15 +76,11 @@ class VersionTests(unittest.TestCase):
             / "display"
             / build_info.VERSION_FILE_NAME
         )
-        version.write_version(target, "0.1.0-nightly.20261029-1a8ede3")
+        version.write_version(target, "0.1.0-1a8ede3")
         self.addCleanup(lambda: target.unlink(missing_ok=True))
         with patch.object(sys, "_MEIPASS", str(target.parent), create=True):
-            self.assertEqual(
-                version.runtime_version(), "0.1.0-nightly.20261029-1a8ede3"
-            )
-            self.assertEqual(
-                build_info.version_text(), "0.1.0-nightly.20261029-1a8ede3"
-            )
+            self.assertEqual(version.runtime_version(), "0.1.0-1a8ede3")
+            self.assertEqual(build_info.version_text(), "0.1.0-1a8ede3")
 
     def test_build_edition_defaults_to_full_for_source_runs(self):
         from NeoJiYuTrainer.Shared import BuildVariant as build_variant
@@ -119,18 +115,23 @@ class VersionTests(unittest.TestCase):
         script = (project_root / "Pack" / "Build.ps1").read_text(encoding="utf-8")
         for name in (
             "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Debug",
             "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Cli_Debug",
             "NeoJiYuTrainer_Gui",
-            "NeoJiYuTrainer_Gui_Debug",
         ):
             with self.subTest(name=name):
-                self.assertIn(name, script)
+                self.assertIn(f'Name = "{name}"', script)
+        self.assertEqual(script.count('Suffix = "_debug"'), 3)
+        self.assertIn('$fileNameVersion = "v$displayVersion"', script)
+        self.assertIn(
+            '$exeName = $target.Name + "-" + $fileNameVersion + $target.Suffix',
+            script,
+        )
+        self.assertNotIn("NeoJiYuTrainer_Debug", script)
         self.assertIn("JY_BUILD_EDITION", script)
         spec = (project_root / "Pack" / "Packaging" / "NeoJiYuTrainer.spec").read_text(
             encoding="utf-8"
         )
+        self.assertIn('("_debug" if variant == "debug" else "")', spec)
         self.assertIn("CliEntry.py", spec)
         self.assertIn("NeoJiYuTrainerUI", spec)
         self.assertIn('root / "NeoJiYuTrainerUI" / "Gui" / "__main__.py"', spec)
@@ -143,6 +144,59 @@ class VersionTests(unittest.TestCase):
         )
         self.assertIn("uac_admin=False", spec)
         self.assertNotIn("uac_admin=True", spec)
+
+
+class UvProjectTests(unittest.TestCase):
+    """校验 uv 管理的项目元数据、锁文件与旧依赖清单已清理。"""
+
+    def setUp(self):
+        self.root = Path(__file__).resolve().parents[2]
+
+    def test_python_and_dependencies_are_locked_by_uv(self):
+        import tomllib
+
+        pyproject = tomllib.loads(
+            (self.root / "pyproject.toml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(pyproject["project"]["requires-python"], "==3.14.10")
+        self.assertEqual(
+            (self.root / ".python-version").read_text(encoding="utf-8").strip(),
+            "3.14.10",
+        )
+        self.assertFalse(pyproject["tool"]["uv"]["package"])
+        self.assertEqual(
+            pyproject["tool"]["uv"]["environments"], ["sys_platform == 'win32'"]
+        )
+        dependencies = set(pyproject["project"]["dependencies"])
+        expected = {
+            "altgraph==0.17.5",
+            "darkdetect==0.8.0",
+            "packaging==26.4",
+            "pefile==2024.8.26",
+            "pyinstaller==6.22.3",
+            "pyinstaller-hooks-contrib==2026.11",
+            "PySide6==6.12.1",
+            "PySide6-Addons==6.12.1",
+            "PySide6-Essentials==6.12.1",
+            "PySide6-Fluent-Widgets==1.11.3",
+            "PySide6-Pdf==6.12.1.140",
+            "PySide6-WebEngine==6.12.1.140",
+            "PySideSix-Frameless-Window==0.8.2",
+            "pywin32==312",
+            "pywin32-ctypes==0.2.3",
+            "setuptools==84.2.1",
+            "shiboken6==6.12.1",
+        }
+        self.assertEqual(dependencies, expected)
+        self.assertEqual(pyproject["dependency-groups"]["dev"], ["ruff==0.17.8"])
+        lock = tomllib.loads((self.root / "uv.lock").read_text(encoding="utf-8"))
+        locked = {item["name"]: item["version"] for item in lock["package"]}
+        for item in expected:
+            name, version = item.split("==", 1)
+            self.assertEqual(locked.get(name.lower()), version, name)
+        self.assertEqual(locked.get("ruff"), "0.17.8")
+        self.assertFalse((self.root / "requirements.txt").exists())
+        self.assertFalse((self.root / "requirements-dev.txt").exists())
 
 
 class BuildResourceTests(unittest.TestCase):
