@@ -105,6 +105,27 @@ class ScanAdapterTests(unittest.TestCase):
         detect.assert_called_once_with("10.20.30.1")
         self.assertEqual(calls, ["10.20.30.40"])
 
+    def test_scanner_fills_missing_end_from_given_prefix(self):
+        calls = []
+        with (
+            mock.patch.object(
+                scanner.net_local, "detect_local_ip", return_value="172.16.8.9"
+            ) as detect,
+            mock.patch.object(
+                scanner.Native,
+                "scan",
+                side_effect=lambda *args, **kwargs: calls.append((args, kwargs)) or [],
+            ),
+            mock.patch.object(
+                scanner,
+                "expand_range",
+                side_effect=lambda start, end: calls.append((start, end)) or [start],
+            ),
+        ):
+            scanner.scan(start="10.20.30.5", end=None)
+        detect.assert_called_with("10.20.30.5")
+        self.assertIn(("10.20.30.5", "10.20.30.254"), calls)
+
     def test_one_end_is_completed_in_the_same_slash_24(self):
         self.assertEqual(
             scan_service.complete_range("10.20.30.5", None),

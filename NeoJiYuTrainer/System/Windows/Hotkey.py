@@ -76,7 +76,7 @@ def parse_hotkey(text: str) -> ParsedHotkey | None:
     if not text or not text.strip():
         return None
     stripped = text.strip()
-    if stripped.isdigit():
+    if stripped.isascii() and stripped.isdigit():
         code = int(stripped)
         if not 0 < code <= 0xFFFF:
             return None

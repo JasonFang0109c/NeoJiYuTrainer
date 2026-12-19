@@ -85,7 +85,20 @@ _EXPORT_STACK = {
     "JiyuShellServerPoll": 12,
     "JiyuShellServerSend": 12,
     "JiyuShellServerStop": 4,
+    "JiyuNetSetLogPath": 4,
+    "JiyuNetNormalizeListenIpv4": 12,
+    "JiyuNetTargetCount": 8,
+    "JiyuNetTargetEnumerate": 12,
+    "JiyuNetExpandRange": 16,
+    "JiyuNetDetectLocalIp": 12,
+    "JiyuNetPingHosts": 16,
 }
+
+
+def _bind_host_bytes(bind_host):
+    """把监听地址编码为 C 字符串；空串/None 传 NULL 表示绑定全部网卡。"""
+    text = str(bind_host or "").strip()
+    return text.encode("ascii") if text else None
 
 
 def _resolve_export(library, name):
@@ -121,6 +134,15 @@ _NET_STRING_CB = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)(
 
 def _declare(library):
     """声明导出签名，只做一次。"""
+    # 先把 x86 修饰名解析成无修饰属性，后续 hasattr/调用都按同一个名字走。
+    for name in _EXPORT_STACK:
+        try:
+            function = _resolve_export(library, name)
+        except AttributeError:
+            runtime.debug("网络", "原生网络库缺少导出，按回退能力处理", name)
+            continue
+        with suppress(AttributeError, TypeError):
+            setattr(library, name, function)
     if hasattr(library, "JiyuNetSetLogPath"):
         library.JiyuNetSetLogPath.restype = ctypes.c_int
         library.JiyuNetSetLogPath.argtypes = [ctypes.c_wchar_p]
@@ -132,15 +154,6 @@ def _declare(library):
                 runtime.warning("网络", "原生网络库日志文件设置失败", log_path)
         except Exception as error:
             runtime.debug("网络", "设置原生网络库日志路径失败", str(error))
-    # 把 x86 修饰名解析成无修饰属性，后续 hasattr/调用都按同一个名字走。
-    for name in _EXPORT_STACK:
-        try:
-            function = _resolve_export(library, name)
-        except AttributeError:
-            runtime.debug("网络", "原生网络库缺少导出，按回退能力处理", name)
-            continue
-        with suppress(AttributeError, TypeError):
-            setattr(library, name, function)
 
     library.JiyuNetVersion.restype = ctypes.c_wchar_p
     library.JiyuNetVersion.argtypes = []
@@ -271,44 +284,49 @@ def _declare(library):
         ]
         library.JiyuShellServerStop.restype = None
         library.JiyuShellServerStop.argtypes = [ctypes.c_void_p]
-    if hasattr(library, "JiyuNetNormalizeListenIpv4"):
-        library.JiyuNetNormalizeListenIpv4.restype = ctypes.c_int
-        library.JiyuNetNormalizeListenIpv4.argtypes = [
-            ctypes.c_char_p,
-            ctypes.c_void_p,
+    auxiliary = (
+        (
+            "JiyuNetNormalizeListenIpv4",
             ctypes.c_int,
-        ]
-        library.JiyuNetTargetCount.restype = ctypes.c_int
-        library.JiyuNetTargetCount.argtypes = [
-            ctypes.c_char_p,
-            ctypes.POINTER(ctypes.c_int),
-        ]
-        library.JiyuNetTargetEnumerate.restype = ctypes.c_int
-        library.JiyuNetTargetEnumerate.argtypes = [
-            ctypes.c_char_p,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-        ]
-        library.JiyuNetExpandRange.restype = ctypes.c_int
-        library.JiyuNetExpandRange.argtypes = [
-            ctypes.c_char_p,
-            ctypes.c_char_p,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-        ]
-        library.JiyuNetDetectLocalIp.restype = ctypes.c_int
-        library.JiyuNetDetectLocalIp.argtypes = [
-            ctypes.c_char_p,
-            ctypes.c_void_p,
+            [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_int],
+        ),
+        (
+            "JiyuNetTargetCount",
             ctypes.c_int,
-        ]
-        library.JiyuNetPingHosts.restype = ctypes.c_int
-        library.JiyuNetPingHosts.argtypes = [
-            ctypes.POINTER(ctypes.c_char_p),
+            [ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)],
+        ),
+        (
+            "JiyuNetTargetEnumerate",
             ctypes.c_int,
-            ctypes.c_uint32,
-            ctypes.POINTER(ctypes.c_byte),
-        ]
+            [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p],
+        ),
+        (
+            "JiyuNetExpandRange",
+            ctypes.c_int,
+            [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p],
+        ),
+        (
+            "JiyuNetDetectLocalIp",
+            ctypes.c_int,
+            [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_int],
+        ),
+        (
+            "JiyuNetPingHosts",
+            ctypes.c_int,
+            [
+                ctypes.POINTER(ctypes.c_char_p),
+                ctypes.c_int,
+                ctypes.c_uint32,
+                ctypes.POINTER(ctypes.c_byte),
+            ],
+        ),
+    )
+    for name, restype, argtypes in auxiliary:
+        if not hasattr(library, name):
+            continue
+        function = getattr(library, name)
+        function.restype = restype
+        function.argtypes = argtypes
 
 
 def _load():
@@ -547,6 +565,7 @@ class NativeScriptServer:
         self._handle = handle
         self._port = int(port)
         self._closed = False
+        self._lock = threading.RLock()
 
     @property
     def port(self):
@@ -555,44 +574,51 @@ class NativeScriptServer:
 
     def served(self):
         """目标是否已经取走过脚本。"""
-        library = _load()
-        if library is None or self._handle is None:
-            return False
-        return bool(library.JiyuScriptServerServed(self._handle))
+        with self._lock:
+            library = _load()
+            handle = self._handle
+            if library is None or handle is None:
+                return False
+            return bool(library.JiyuScriptServerServed(handle))
 
     def served_count(self):
         """返回已经取走脚本的不同客户端数量。"""
-        library = _load()
-        if library is None or self._handle is None:
-            return 0
-        if hasattr(library, "JiyuScriptServerServedCount"):
-            return int(library.JiyuScriptServerServedCount(self._handle))
-        return 1 if self.served() else 0
+        with self._lock:
+            library = _load()
+            handle = self._handle
+            if library is None or handle is None:
+                return 0
+            if hasattr(library, "JiyuScriptServerServedCount"):
+                return int(library.JiyuScriptServerServedCount(handle))
+            return 1 if library.JiyuScriptServerServed(handle) else 0
 
     def set_body(self, body):
         """更新脚本正文；目标后续下载到新内容。"""
-        library = _load()
-        if library is None or self._handle is None:
-            return False
-        if not hasattr(library, "JiyuScriptServerSetBody"):
-            return False
-        payload = body.encode("utf-8") if isinstance(body, str) else bytes(body)
-        buffer = ctypes.create_string_buffer(payload, len(payload))
-        return bool(
-            library.JiyuScriptServerSetBody(
-                self._handle, ctypes.cast(buffer, ctypes.c_void_p), len(payload)
+        with self._lock:
+            library = _load()
+            handle = self._handle
+            if library is None or handle is None:
+                return False
+            if not hasattr(library, "JiyuScriptServerSetBody"):
+                return False
+            payload = body.encode("utf-8") if isinstance(body, str) else bytes(body)
+            buffer = ctypes.create_string_buffer(payload, len(payload))
+            return bool(
+                library.JiyuScriptServerSetBody(
+                    handle, ctypes.cast(buffer, ctypes.c_void_p), len(payload)
+                )
             )
-        )
 
     def close(self):
         """停止监听并释放句柄，可重复调用。"""
-        if self._closed:
-            return
-        self._closed = True
-        library = _load()
-        if library is not None and self._handle is not None:
-            library.JiyuScriptServerStop(self._handle)
-        self._handle = None
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            handle, self._handle = self._handle, None
+            library = _load()
+            if library is not None and handle is not None:
+                library.JiyuScriptServerStop(handle)
 
 
 def script_server_start(bind_host, body, path=""):
@@ -615,7 +641,7 @@ def script_server_start(bind_host, body, path=""):
     encoded_path = str(path or "").encode("ascii")
     if hasattr(library, "JiyuScriptServerStartEx"):
         handle = library.JiyuScriptServerStartEx(
-            str(bind_host or "").encode("ascii"),
+            _bind_host_bytes(bind_host),
             0,
             ctypes.cast(buffer, ctypes.c_void_p),
             len(payload),
@@ -624,7 +650,7 @@ def script_server_start(bind_host, body, path=""):
         )
     elif not encoded_path:
         handle = library.JiyuScriptServerStart(
-            str(bind_host or "").encode("ascii"),
+            _bind_host_bytes(bind_host),
             0,
             ctypes.cast(buffer, ctypes.c_void_p),
             len(payload),
@@ -645,6 +671,7 @@ class NativeFileServer:
         self._handle = handle
         self._port = int(port)
         self._closed = False
+        self._lock = threading.RLock()
 
     @property
     def port(self):
@@ -653,48 +680,55 @@ class NativeFileServer:
 
     def set_script(self, body):
         """设置 /b/<token> 返回的引导脚本。"""
-        library = _load()
-        if library is None or self._handle is None:
-            return False
-        payload = body.encode("utf-8") if isinstance(body, str) else bytes(body)
-        buffer = ctypes.create_string_buffer(payload, len(payload))
-        return bool(
-            library.JiyuFileServerSetScript(
-                self._handle, ctypes.cast(buffer, ctypes.c_void_p), len(payload)
+        with self._lock:
+            library = _load()
+            handle = self._handle
+            if library is None or handle is None:
+                return False
+            payload = body.encode("utf-8") if isinstance(body, str) else bytes(body)
+            buffer = ctypes.create_string_buffer(payload, len(payload))
+            return bool(
+                library.JiyuFileServerSetScript(
+                    handle, ctypes.cast(buffer, ctypes.c_void_p), len(payload)
+                )
             )
-        )
 
     def start(self):
         """启动服务线程。"""
-        library = _load()
-        if library is None or self._handle is None:
-            return False
-        return bool(library.JiyuFileServerStart(self._handle))
+        with self._lock:
+            library = _load()
+            handle = self._handle
+            if library is None or handle is None:
+                return False
+            return bool(library.JiyuFileServerStart(handle))
 
     def status(self):
         """返回状态字典；服务已关闭时返回 None。"""
-        library = _load()
-        if library is None or self._handle is None:
-            return None
-        status = _FileStatus()
-        if not library.JiyuFileServerGetStatus(self._handle, ctypes.byref(status)):
-            return None
-        return {
-            "requested_stage": int(status.requestedStage),
-            "served_count": int(status.servedCount),
-            "bytes": int(status.bytesSent),
-            "error": int(status.errorCode),
-        }
+        with self._lock:
+            library = _load()
+            handle = self._handle
+            if library is None or handle is None:
+                return None
+            status = _FileStatus()
+            if not library.JiyuFileServerGetStatus(handle, ctypes.byref(status)):
+                return None
+            return {
+                "requested_stage": int(status.requestedStage),
+                "served_count": int(status.servedCount),
+                "bytes": int(status.bytesSent),
+                "error": int(status.errorCode),
+            }
 
     def close(self):
         """停止监听并释放句柄，可重复调用。"""
-        if self._closed:
-            return
-        self._closed = True
-        library = _load()
-        if library is not None and self._handle is not None:
-            library.JiyuFileServerStop(self._handle)
-        self._handle = None
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            handle, self._handle = self._handle, None
+            library = _load()
+            if library is not None and handle is not None:
+                library.JiyuFileServerStop(handle)
 
 
 def file_server_create(bind_host, port, token, paths, sizes):
@@ -719,7 +753,7 @@ def file_server_create(bind_host, port, token, paths, sizes):
     size_array = (ctypes.c_longlong * len(sizes))(*[int(size) for size in sizes])
     actual_port = ctypes.c_int(0)
     handle = library.JiyuFileServerCreate(
-        str(bind_host or "").encode("ascii"),
+        _bind_host_bytes(bind_host),
         int(port),
         str(token).encode("ascii"),
         path_array,
@@ -739,6 +773,7 @@ class NativeShellServer:
         self._handle = handle
         self._port = int(port)
         self._closed = False
+        self._lock = threading.RLock()
 
     @property
     def port(self):
@@ -747,19 +782,23 @@ class NativeShellServer:
 
     def connected(self):
         """目标是否已连上。"""
-        library = _load()
-        if library is None or self._handle is None:
-            return False
-        return bool(library.JiyuShellServerConnected(self._handle))
+        with self._lock:
+            library = _load()
+            handle = self._handle
+            if library is None or handle is None:
+                return False
+            return bool(library.JiyuShellServerConnected(handle))
 
     def address(self):
         """已连接目标的地址。"""
-        library = _load()
-        if library is None or self._handle is None:
-            return ""
-        buffer = ctypes.create_string_buffer(64)
-        copied = library.JiyuShellServerAddress(self._handle, buffer, len(buffer))
-        return buffer.raw[:copied].decode("ascii", "replace")
+        with self._lock:
+            library = _load()
+            handle = self._handle
+            if library is None or handle is None:
+                return ""
+            buffer = ctypes.create_string_buffer(64)
+            copied = library.JiyuShellServerAddress(handle, buffer, len(buffer))
+            return buffer.raw[:copied].decode("ascii", "replace")
 
     def poll(self, limit=65536):
         """取出并清空积压输出，返回原始字节。
@@ -767,30 +806,35 @@ class NativeShellServer:
         编码由调用方决定：目标输出可能是 UTF-8，也可能是控制台默认的
         GBK，解码时需要跨数据块保留被切断的多字节字符。
         """
-        library = _load()
-        if library is None or self._handle is None:
-            return b""
-        buffer = ctypes.create_string_buffer(limit)
-        copied = library.JiyuShellServerPoll(self._handle, buffer, limit)
-        return buffer.raw[:copied]
+        with self._lock:
+            library = _load()
+            handle = self._handle
+            if library is None or handle is None:
+                return b""
+            buffer = ctypes.create_string_buffer(limit)
+            copied = library.JiyuShellServerPoll(handle, buffer, limit)
+            return buffer.raw[:copied]
 
     def send(self, text):
         """向目标写一段 UTF-8 文本。"""
-        library = _load()
-        if library is None or self._handle is None:
-            return False
-        payload = text.encode("utf-8")
-        return bool(library.JiyuShellServerSend(self._handle, payload, len(payload)))
+        with self._lock:
+            library = _load()
+            handle = self._handle
+            if library is None or handle is None:
+                return False
+            payload = text.encode("utf-8")
+            return bool(library.JiyuShellServerSend(handle, payload, len(payload)))
 
     def close(self):
         """关闭监听与会话，可重复调用。"""
-        if self._closed:
-            return
-        self._closed = True
-        library = _load()
-        if library is not None and self._handle is not None:
-            library.JiyuShellServerStop(self._handle)
-        self._handle = None
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            handle, self._handle = self._handle, None
+            library = _load()
+            if library is not None and handle is not None:
+                library.JiyuShellServerStop(handle)
 
 
 def shell_server_start(bind_host, port=0):
@@ -800,7 +844,7 @@ def shell_server_start(bind_host, port=0):
         return None
     actual_port = ctypes.c_int(0)
     handle = library.JiyuShellServerStart(
-        str(bind_host or "").encode("ascii"), int(port), ctypes.byref(actual_port)
+        _bind_host_bytes(bind_host), int(port), ctypes.byref(actual_port)
     )
     if not handle:
         return None

@@ -29,6 +29,8 @@ class HotkeyTests(unittest.TestCase):
         self.assertIsNone(parse_hotkey("Ctrl+"))
         self.assertIsNone(parse_hotkey("H"))
         self.assertIsNone(parse_hotkey("Ctrl+Unknown"))
+        self.assertIsNone(parse_hotkey("²"))
+        self.assertIsNone(parse_hotkey("①"))
 
 
 class PackCodeTests(unittest.TestCase):

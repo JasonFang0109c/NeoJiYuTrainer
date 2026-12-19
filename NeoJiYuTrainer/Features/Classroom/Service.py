@@ -336,8 +336,8 @@ def read_password(force=False):
             “强制 Knock 解密”。
 
     Returns:
-        dict: ``password`` 明文（读不到为空串）、``source`` 为 ``plain``
-        或 ``knock``、``error`` 失败原因。
+        dict: ``password`` 明文（读不到为空串）、``source`` 为 ``auto``
+        或 ``knock``（强制 Knock1 时）、``error`` 失败原因。
     """
     if not Native.available():
         message = Native.missing_message() or "原生课堂助手组件不可用"

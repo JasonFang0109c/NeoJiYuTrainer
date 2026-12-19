@@ -139,6 +139,24 @@ class DriverProtocolTests(unittest.TestCase):
         fake.kill.assert_not_called()
         fake.close.assert_called_once_with()
 
+    def test_service_state_does_not_treat_not_running_as_running(self):
+        session = driver.DriverSession(Path("C:/driver.sys"))
+        for output, expected in (
+            ("STATE : 4 RUNNING (pid 1)", "running"),
+            ("STATE : 1 STOPPED", "stopped"),
+            ("STATE : 2 NOT_RUNNING", "stopped"),
+            ("STATE : 3 NOT_RUNNING", "stopped"),
+        ):
+            with (
+                self.subTest(output=output),
+                patch.object(
+                    driver.Native,
+                    "driver_service_command",
+                    return_value=(0, output),
+                ),
+            ):
+                self.assertEqual(session.service_state(), expected)
+
     def test_run_sc_delegates_to_native_host(self):
         session = driver.DriverSession(Path("C:/driver.sys"))
         with patch.object(

@@ -170,7 +170,7 @@ def send_tracked(
                 detail=(
                     "主机可能不存在，或屏蔽了 ICMP 回显"
                     if states.get(row["state"]) is DeliveryState.NO_RESPONSE
-                    and row["detail"]
+                    and row["detail"] == "host may be offline or blocks ICMP echo"
                     else row["detail"]
                 ),
             )
@@ -215,8 +215,8 @@ def send_tracked(
                     try:
                         client.send(payload)
                         sent[host] += 1
-                    except ConnectionResetError:
-                        # 10054 是目标端口回送的 ICMP 端口不可达，说明没人接收。
+                    except ConnectionResetError, ConnectionRefusedError:
+                        # 10054/端口拒绝说明目标端口没人接收。
                         states.setdefault(host, (DeliveryState.REJECTED, ""))
                     except OSError as error:
                         states.setdefault(host, (DeliveryState.UNREACHABLE, str(error)))

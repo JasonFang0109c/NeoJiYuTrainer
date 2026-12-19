@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -117,6 +116,18 @@ KNOWN_KEYS = frozenset(
         KILL_MODE_SETTINGS_KEY,
         INJECT_MODE_SETTINGS_KEY,
         LOG_LEVEL_SETTINGS_KEY,
+    }
+)
+CLASSROOM_OPTION_KEYS = frozenset(
+    {
+        SETTINGS_AUTO_REPAIR,
+        SETTINGS_INTERVAL,
+        SETTINGS_ALLOW_TOP,
+        SETTINGS_INCLUDE_FULLSCREEN,
+        SETTINGS_HIDE_CONTROL_WINDOW,
+        SETTINGS_ALLOW_RUN,
+        SETTINGS_BAND_ALL_RUN,
+        SETTINGS_GUARD_FLAGS,
     }
 )
 KILL_MODE_ALIASES = {
@@ -321,11 +332,12 @@ def _run_driver(arguments):
             if not path.is_file():
                 raise OSError("驱动文件不存在：%s" % path)
             session = DriverSession()
-            session.install()
-            session.open()
-            session.protect(os.getpid())
-            status = session.status()
-            session.close()
+            try:
+                session.install()
+                session.open()
+                status = session.status()
+            finally:
+                session.close()
             cli_log.LOG.info(
                 "驱动已启用",
                 CATEGORY,
@@ -484,6 +496,10 @@ def _normalize_set_value(key, raw):
         text = str(raw).strip()
         return normalize_inject_mode(INJECT_MODE_ALIASES.get(text.casefold(), text))
     if key == LOG_LEVEL_SETTINGS_KEY:
+        if FORCED_LEVEL:
+            raise ValueError(
+                "调试版固定记录 %s 及以上，不能修改日志等级" % FORCED_LEVEL
+            )
         level = normalize_log_level(raw)
         if level not in LOG_LEVELS:
             raise ValueError("正常版本只支持 INFO、WARNING、ERROR")
@@ -505,6 +521,15 @@ def _normalize_set_value(key, raw):
             raise ValueError("%s 需要 on/off（或 true/false）" % key)
         return value
     raise ValueError("未知设置键：%s" % key)
+
+
+def _save_setting_update(key, value):
+    """按设置所属模块保存；课堂键走课堂服务以同步宿主派生键与启动桩。"""
+    if key == STARTUP_HOOK_SETTINGS_KEY:
+        return classroom.set_startup_hook(bool(value))
+    if key in CLASSROOM_OPTION_KEYS:
+        return classroom.save_option(key, value)
+    return save_advanced_option(key, value)
 
 
 def run_command(arguments):
@@ -600,7 +625,7 @@ def run_command(arguments):
     if not updates:
         raise RuntimeError("没有要修改的设置项")
     for key, value in updates:
-        result = save_advanced_option(key, value)
+        result = _save_setting_update(key, value)
         if not result["ok"]:
             cli_log.LOG.error(
                 "修改设置失败",

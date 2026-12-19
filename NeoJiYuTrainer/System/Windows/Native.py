@@ -27,7 +27,7 @@ _PROCESS_ENUM_CB = _WINFUNCTYPE(
 )
 _PORT_ENUM_CB = _WINFUNCTYPE(
     None,
-    ctypes.c_uint32,
+    ctypes.c_uint16,
     ctypes.c_uint32,
     ctypes.c_uint32,
     ctypes.c_uint32,
@@ -596,12 +596,14 @@ def guard_policy_open(pid: int) -> int:
     return _open_mapping(_load().JiyuGuardPolicyOpen, pid, "创建策略共享内存失败")
 
 
-def guard_policy_update(handle: int, flags: int, extend: int = 0) -> None:
-    """写入策略位与扩展位。"""
-    _load().JiyuGuardPolicyUpdate(
-        ctypes.c_void_p(int(handle)),
-        int(flags) & 0xFFFFFFFF,
-        int(extend) & 0xFFFFFFFF,
+def guard_policy_update(handle: int, flags: int, extend: int = 0) -> bool:
+    """写入策略位与扩展位；返回宿主是否确认写入。"""
+    return bool(
+        _load().JiyuGuardPolicyUpdate(
+            ctypes.c_void_p(int(handle)),
+            int(flags) & 0xFFFFFFFF,
+            int(extend) & 0xFFFFFFFF,
+        )
     )
 
 
@@ -762,8 +764,6 @@ def _pe_error_message(code: int, name: str) -> str:
         return "导出表超出映像范围"
     if code == 7:
         return "PE 中找不到导出函数 %s" % name
-    if code == 13:
-        return "模块映像大小异常"
     return "PE 结构不完整"
 
 
@@ -835,9 +835,11 @@ def remote_process_close(handle: int) -> None:
 
 
 def remote_process_read_memory(handle: int, address: int, size: int) -> bytes:
-    """读取远程进程内存。"""
+    """读取远程进程内存；长度必须大于 0。"""
+    length = int(size)
+    if length <= 0:
+        raise ValueError("读取远程进程内存的长度必须大于 0")
     library = _load()
-    length = max(1, int(size))
     buffer = ctypes.create_string_buffer(length)
     read = ctypes.c_size_t(0)
     error = ctypes.c_uint32(0)

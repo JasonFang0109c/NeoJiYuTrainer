@@ -18,7 +18,7 @@ class GroupParserTests(unittest.TestCase):
         )
         self.assertEqual(
             list(cli_parser.COMMANDS["classroom"]),
-            ["student", "guard", "password"],
+            ["student", "guard", "window", "password"],
         )
 
     def test_every_command_has_a_parser(self):
@@ -26,8 +26,10 @@ class GroupParserTests(unittest.TestCase):
         choices = group._subparsers._group_actions[0].choices
         for name, commands in cli_parser.COMMANDS.items():
             sub = choices[name]._subparsers._group_actions[0].choices
-            # endstudent 是分组命令别名，不作为正式命令重复列出。
-            self.assertEqual({item for item in sub if item in commands}, set(commands))
+            # 分组命令别名允许只出现在解析器里，其余命令必须双向一致。
+            aliases = {"endstudent"}
+            self.assertEqual(set(commands) - set(sub), set())
+            self.assertLessEqual(set(sub) - set(commands), aliases)
 
     def test_message_command_keeps_shared_fields(self):
         arguments = cli_parser.build_group_parser().parse_args(

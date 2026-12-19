@@ -35,6 +35,7 @@
 | `remote scan` | 局域网扫描 | 扫描同网段在线主机的 IP 与 MAC |
 | `classroom student` | 启停学生端 | 查看、启动或结束本机极域学生端，管理 4705 端口 |
 | `classroom guard` | 课堂防护 | 启动/停止/查看防护，调整策略位与启动桩 |
+| `classroom window` | 课堂窗口 | 查看/保存自动修复、扫描间隔、置顶与全屏处理配置，切换假全屏 |
 | `classroom password` | 破解密码 | 读取本机极域解锁/安装密码 |
 | `names list / add / update / remove / resolve` | 设备备注 | 管理备注名；`-ip` 也可直接写备注名 |
 | `logs tail / export / clear / delete` | 运行日志 | 查看、导出、清空或按条件删除日志 |
@@ -103,7 +104,7 @@
 | `--retry-command N` | `1` | 连接命令最多下发次数，UDP 丢包时可重试 |
 | `--retry-interval SECONDS` | `2` | 两次重发连接命令的间隔秒数 |
 
-子命令在本机随机空闲端口启动 TCP 会话与启动脚本 HTTP 服务，自动按目标地址挑选出口网卡；连接后逐条输入命令，`exit` 或 `quit` 结束并断开。**一次只能连接一个目标**，多目标会报错；窗口化 EXE 拿不到标准输入时只显示目标输出。目标需能访问本机 IP 与临时端口。
+子命令在本机随机空闲端口启动 TCP 会话与启动脚本 HTTP 服务，自动按目标地址挑选出口网卡；连接后逐条输入命令，`exit` 或 `quit` 结束并断开。通过管道或重定向提供输入时，输入结束（EOF）不会立刻断开，而是继续显示目标输出，直到目标断开或按 Ctrl+C 结束。**一次只能连接一个目标**，多目标会报错；窗口化 EXE 拿不到标准输入时只显示目标输出。目标需能访问本机 IP 与临时端口。
 
 ### remote scan（局域网扫描）
 
@@ -156,6 +157,20 @@
 
 `--startup-hook on` 会修改极域安装目录：把 `GuardX86.dll` 复制为 `LibTDAjust.dll`、原组件备份为 `LibTDAjust.dll.bak.dll`，并写入 `NeoJiYuTrainerGuard.ini` 侧车记录。需要该目录写权限，可能触发杀毒软件；旧桩正被学生端加载而无法替换时需先结束学生端。**恢复**：执行 `--startup-hook off`，程序按哈希确认后删除桩并恢复原组件；若桩被占用需先结束学生端。关闭防护或退出程序不会恢复该替换桩，需要手动关闭。
 
+### classroom window（课堂窗口）
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| 无修改选项 | — | 显示当前课堂窗口配置（自动修复、扫描间隔、置顶、全屏处理） |
+| `--auto-repair on/off` | 不改 | 是否自动修复课堂窗口；`off` 时宿主把窗口扫描间隔写为 0 并停止扫描 |
+| `--interval SECONDS` | 不改 | 窗口扫描间隔，整数秒，范围 1–10；越界直接报错且不保存 |
+| `--allow-top on/off` | 不改 | 是否允许广播窗口置顶 |
+| `--include-fullscreen on/off` | 不改 | 是否把铺满屏幕的其它窗口也按广播窗口处理 |
+| `--fake-full` | 关 | 翻转宿主当前的假全屏开关；不能与上面四个配置选项同时使用 |
+| `--json` | 关 | 以 JSON 输出当前配置或假全屏结果 |
+
+配置项保存到 `Data/NeoJiYuTrainer.ini` 的 `[JTSettings]` 段；宿主正在运行时立即重读并更新窗口扫描间隔，未运行时在下次启动时读取。`--fake-full` 由常驻宿主判断锁屏/锁键状态，宿主未运行或极域未锁屏时切换失败并返回非零退出码。窗口的自动修复本身始终由 GUI 宿主常驻执行，命令行只读写配置与切换假全屏。
+
 ### classroom password（破解密码）
 
 | 参数 | 默认 | 说明 |
@@ -195,7 +210,7 @@
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
 | `--json` | 关 | `settings show` 以 JSON 输出 |
-| `settings set KEY VALUE` | — | 只接受已知的 `core` 配置键，先执行 `settings show` 查看可用键名；`gui/*` 字段不能直接设置，请用下方专用子命令 |
+| `settings set KEY VALUE` | — | 只接受已知的 `core` 配置键，先执行 `settings show` 查看可用键名；`gui/*` 字段不能直接设置，请用下方专用子命令。课堂键（`core/classroom/*`）走课堂服务并同步宿主派生键，`core/app/startup_hook` 走启动桩服务 |
 | `settings set --kill-mode terminate/nt/kernel` | 不改 | 结束进程方式 |
 | `settings set --inject-mode auto/remote/nt/apc` | 不改 | 命令行 attach 后导出调用的注入方式 |
 | `settings set --auto-guard/--disable-watchdog/--auto-force-kill/--disable-driver/--self-protect on/off` | 不改 | 对应高级配置、调试与驱动开关 |
@@ -216,7 +231,7 @@
 
 | 子命令 | 作用 |
 | --- | --- |
-| `debug help` | 列出全部调试命令 |
+| `debug help [命令]` | 列出全部调试命令；带命令名时只显示该命令的用法与说明，未知命令返回非零退出码 |
 | `debug killst` / `rerunst` | 结束 / 重新运行极域学生端 |
 | `debug kill <pid> [--force\|--kernel]` | 结束指定进程；`--force` 失败后走内核强杀，`--kernel` 直接走内核驱动 |
 | `debug findps <进程名>` | 按进程名查找 PID |

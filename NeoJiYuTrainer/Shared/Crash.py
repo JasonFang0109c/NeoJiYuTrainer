@@ -62,13 +62,14 @@ def _thread_dump():
         return ""
 
 
-def write_report(directory, title, details):
-    """写入一份崩溃报告并留下待提示标记。
+def write_report(directory, title, details, pending=True):
+    """写入一份崩溃报告；默认留下待提示标记。
 
     Args:
         directory: 数据目录（通常是 ``Data``）。
         title: 报告首行标题。
         details: 报告正文，通常是栈信息。
+        pending: 是否写入下次启动提示标记；调试测试报告应传 False。
 
     Returns:
         Path: 新报告文件路径。
@@ -84,11 +85,12 @@ def write_report(directory, title, details):
             sys.__stderr__.write("崩溃报告写入失败：%s；%s\n" % (error, title))
             sys.__stderr__.write(str(details)[:4000] + "\n")
         raise
-    try:
-        (target / PENDING_NAME).write_text(str(path), encoding="utf-8")
-    except OSError as error:
-        with contextlib.suppress(Exception):
-            sys.__stderr__.write("崩溃报告待提示标记写入失败：%s\n" % error)
+    if pending:
+        try:
+            (target / PENDING_NAME).write_text(str(path), encoding="utf-8")
+        except OSError as error:
+            with contextlib.suppress(Exception):
+                sys.__stderr__.write("崩溃报告待提示标记写入失败：%s\n" % error)
     _append_log_line(target, title, details, path)
     return path
 

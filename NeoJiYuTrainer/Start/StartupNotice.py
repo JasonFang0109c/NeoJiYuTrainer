@@ -20,10 +20,9 @@ def split_startup_notice(arguments):
         tuple[str | None, list[str]]: 启动提示类型（无则 None）与去掉该标志后的参数副本。
     """
     remaining = list(arguments)
-    notice = None
-    for argument in remaining:
-        if argument in STARTUP_NOTICE_ARGUMENTS:
-            notice = STARTUP_NOTICE_ARGUMENTS[argument]
-            remaining = [item for item in remaining if item != argument]
-            break
-    return notice, remaining
+    if not remaining:
+        return None, remaining
+    notice = STARTUP_NOTICE_ARGUMENTS.get(remaining[0])
+    if notice is None:
+        return None, remaining
+    return notice, remaining[1:]

@@ -86,7 +86,7 @@ REMOTE_ALLOW = 2
 REMOTE_DENY = 3
 FILE_MAP_ALL_ACCESS = 0x000F001F
 REMOTE_HEADER_SIZE = 16
-REMOTE_ENTRY_SIZE = 2072
+REMOTE_ENTRY_SIZE = 2068
 REMOTE_SIZE = REMOTE_HEADER_SIZE + REMOTE_ENTRY_SIZE * REMOTE_SLOTS
 
 STATUS_MAGIC = 0x3153474A
@@ -306,8 +306,10 @@ class PolicyChannel:
 
     def update(self, flags, extend=0):
         """写入新的策略位与扩展位。"""
-        if self._handle is not None:
-            Native.guard_policy_update(self._handle, int(flags), int(extend))
+        if self._handle is not None and not Native.guard_policy_update(
+            self._handle, int(flags), int(extend)
+        ):
+            raise RuntimeError("写入防护策略共享内存失败")
 
     def close(self):
         """释放视图与句柄；重复调用无副作用。"""

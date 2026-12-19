@@ -277,7 +277,12 @@ class NativeTrackedSendTests(OfflineCase):
                 "state": 2,
                 "detail": "network unreachable",
             },
-            {"host": "192.0.2.4", "sent": 0, "state": 3, "detail": "offline"},
+            {
+                "host": "192.0.2.4",
+                "sent": 0,
+                "state": 3,
+                "detail": "host may be offline or blocks ICMP echo",
+            },
         ]
         with (
             patch.object(udp, "get_ip", return_value=[row["host"] for row in rows]),
@@ -295,3 +300,19 @@ class NativeTrackedSendTests(OfflineCase):
             ],
         )
         self.assertIn("ICMP", outcome.deliveries[3].detail)
+
+    def test_native_probe_failure_detail_is_preserved(self):
+        rows = [
+            {
+                "host": "192.0.2.4",
+                "sent": 0,
+                "state": 3,
+                "detail": "ICMP handle unavailable",
+            }
+        ]
+        with (
+            patch.object(udp, "get_ip", return_value=["192.0.2.4"]),
+            patch.object(udp.native, "send_tracked", return_value=(0, rows)),
+        ):
+            outcome = udp.send_tracked([[1]], "模拟目标", interval=0)
+        self.assertEqual(outcome.deliveries[0].detail, "ICMP handle unavailable")

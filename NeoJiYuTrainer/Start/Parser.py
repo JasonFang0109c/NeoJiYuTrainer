@@ -32,6 +32,7 @@ COMMANDS = {
     "classroom": {
         "student": "启停学生端",
         "guard": "课堂防护",
+        "window": "课堂窗口",
         "password": "破解极域的密码",
     },
     "remote": {
@@ -76,6 +77,7 @@ COMMANDS = {
         "ssr": "立即重启",
         "sst": "定时关机或取消",
         "ckend": "卸载注入端",
+        "ukt": "解锁被锁定的键盘与鼠标",
         "unloaddrv": "卸载本软件驱动",
         "floaddrv": "加载本软件驱动",
         "fuljydrv": "卸载极域保护驱动",

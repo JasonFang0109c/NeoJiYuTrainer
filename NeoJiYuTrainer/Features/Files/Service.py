@@ -710,6 +710,12 @@ def transfer_file(
         raise ValueError("文件传送命令重试次数必须大于 0")
     if not isfinite(retry_delay) or retry_delay < 0:
         raise ValueError("文件传送命令重试间隔必须是有限的非负数")
+    try:
+        timeout = float(timeout)
+    except (TypeError, ValueError) as error:
+        raise ValueError("文件传送等待超时必须是数字") from error
+    if not isfinite(timeout) or timeout <= 0:
+        raise ValueError("文件传送等待超时必须是大于 0 的有限秒数")
     if cancel_event and cancel_event.is_set():
         raise RuntimeError("操作已取消")
     advertised_ip = validate_listen_ip(listen_ip) or detect_local_ip(target)

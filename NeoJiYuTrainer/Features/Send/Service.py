@@ -26,6 +26,8 @@ def validate_options(options):
         raise ValueError("发送轮数必须大于 0")
     if options.interval < 0 or not isfinite(options.interval):
         raise ValueError("发送间隔必须是有限的非负数")
+    if options.message and not str(options.message).strip():
+        raise ValueError("消息不能为空")
     if options.command and not str(options.command).strip():
         raise ValueError("命令不能为空")
     if options.extra not in {"", "r", "s", "l", "b"}:

@@ -442,6 +442,14 @@ class SettingsStore:
             guard_section = sections.get(SECTION_SETTINGS, {})
             if any(name in guard_section for name in GUARD_KEYS):
                 values[GUARD_FLAGS_PATH] = _decode_guard(sections)
+            # 托盘键兼容上游 DoNotShowTrayIcon（取反语义），同时继续读取
+            # 本项目旧 ShowTrayIcon。
+            if "ShowTrayIcon" in guard_section:
+                values["core/app/show_tray_icon"] = guard_section["ShowTrayIcon"]
+            elif "DoNotShowTrayIcon" in guard_section:
+                values["core/app/show_tray_icon"] = not _coerce_bool(
+                    guard_section["DoNotShowTrayIcon"], False
+                )
             aliases = sections.get(SECTION_ALIASES)
             if aliases is not None:
                 values[ALIASES_PATH] = dict(aliases)
@@ -552,9 +560,13 @@ class SettingsStore:
         for section_name in ordered:
             lines.append("")
             lines.append("[%s]" % section_name)
-            for name, value in sections[section_name].items():
-                for note in self._comments_for(section_name, name):
+            if section_name == SECTION_ALIASES:
+                for note in SETTINGS_COMMENTS.get(ALIASES_PATH, ()):
                     lines.append("; %s" % note)
+            for name, value in sections[section_name].items():
+                if section_name != SECTION_ALIASES:
+                    for note in self._comments_for(section_name, name):
+                        lines.append("; %s" % note)
                 lines.append("%s=%s" % (name, value))
         return "\r\n".join(lines) + "\r\n"
 
@@ -562,9 +574,11 @@ class SettingsStore:
     def _comments_for(section_name, name):
         """返回某个 INI 键上方的注释行。"""
         if section_name == SECTION_ALIASES:
-            return SETTINGS_COMMENTS.get(ALIASES_PATH, ())
+            return ()
         if section_name == SECTION_SETTINGS and name in GUARD_COMMENTS:
             return GUARD_COMMENTS[name]
+        if section_name == SECTION_SETTINGS and name == "DoNotShowTrayIcon":
+            return SETTINGS_COMMENTS.get("core/app/show_tray_icon", ())
         for key, spec in KEY_SPECS.items():
             if spec.section == section_name and spec.name == name:
                 return SETTINGS_COMMENTS.get(key, ())
@@ -669,6 +683,13 @@ class SettingsStore:
                             del disk_aliases[existing]
                         disk_aliases[name] = _encode_value("str", address)
                 sections[SECTION_ALIASES] = disk_aliases
+                continue
+            if key == "core/app/show_tray_icon":
+                section = sections.setdefault(SECTION_SETTINGS, {})
+                section.pop("ShowTrayIcon", None)
+                section["DoNotShowTrayIcon"] = (
+                    "TRUE" if not _coerce_bool(value, True) else "FALSE"
+                )
                 continue
             if key == GUARD_FLAGS_PATH:
                 flags = _coerce_int(value, 0)

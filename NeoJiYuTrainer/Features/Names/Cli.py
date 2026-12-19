@@ -96,6 +96,17 @@ def run_command(arguments):
         return 0
     if command == "resolve":
         resolved = service.resolve(arguments.target)
+        if service.match(arguments.target) is None:
+            try:
+                from NeoJiYuTrainer.System.Net.Targets import count_targets
+
+                count_targets(resolved)
+            except ValueError:
+                cli_log.LOG.warning(
+                    "解析设备备注失败", CATEGORY, "未知备注：%s" % arguments.target
+                )
+                print("[-] 未找到设备备注，且不是合法 IPv4 地址：%s" % arguments.target)
+                return 1
         cli_log.LOG.debug(
             "解析设备备注", CATEGORY, "%s -> %s" % (arguments.target, resolved)
         )
