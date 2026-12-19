@@ -139,15 +139,35 @@ class DriverProtocolTests(unittest.TestCase):
         fake.kill.assert_not_called()
         fake.close.assert_called_once_with()
 
-    def test_run_sc_hides_console_window(self):
+    def test_run_sc_delegates_to_native_host(self):
         session = driver.DriverSession(Path("C:/driver.sys"))
-        completed = unittest.mock.MagicMock(returncode=0, stdout="", stderr="")
-        with patch.object(driver.subprocess, "run", return_value=completed) as run:
-            session._run_sc("query", driver.SERVICE_NAME)
-        self.assertEqual(
-            run.call_args.kwargs.get("creationflags"),
-            driver.subprocess.CREATE_NO_WINDOW,
-        )
+        with patch.object(
+            driver.Native,
+            "driver_service_command",
+            return_value=(0, "[SC] QueryService SUCCESS"),
+        ) as command:
+            code, output = session._run_sc("query", driver.SERVICE_NAME)
+        command.assert_called_once_with("query", driver.SERVICE_NAME)
+        self.assertEqual(code, 0)
+        self.assertEqual(output, "[SC] QueryService SUCCESS")
+
+    def test_delete_registry_tree_delegates_to_native_host(self):
+        with patch.object(
+            driver.Native, "delete_registry_tree", return_value=0
+        ) as delete:
+            driver._delete_registry_tree("SYSTEM\\CurrentControlSet\\Services\\X")
+        delete.assert_called_once_with("SYSTEM\\CurrentControlSet\\Services\\X")
+
+    def test_delete_registry_tree_ignores_missing_key(self):
+        with patch.object(driver.Native, "delete_registry_tree", return_value=2):
+            driver._delete_registry_tree("SYSTEM\\CurrentControlSet\\Services\\X")
+
+    def test_delete_registry_tree_raises_other_errors(self):
+        with (
+            patch.object(driver.Native, "delete_registry_tree", return_value=5),
+            self.assertRaises(OSError),
+        ):
+            driver._delete_registry_tree("SYSTEM\\CurrentControlSet\\Services\\X")
 
     def test_install_rejects_non_admin_before_touching_service(self):
         session = driver.DriverSession(Path("C:/driver.sys"))

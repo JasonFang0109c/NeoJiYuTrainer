@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: MIT
-"""JiyuGuard 可选内核驱动的用户态接口。"""
+"""JiyuGuard 可选内核驱动的用户态接口。
+
+服务控制、注册表清理与设备 IOCTL 已交由 Rust 宿主实现；这里保留路径
+约定、安装/卸载编排、权限提示与 Windows Driver Policy 查询。
+"""
 
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import json
 import os
 import shutil
@@ -12,13 +15,13 @@ import struct
 import subprocess
 import sys
 import time
-import winreg
 from dataclasses import dataclass
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir
 from NeoJiYuTrainer.Shared.Resources import resource_path
+from NeoJiYuTrainer.System.Windows import Native
 from NeoJiYuTrainer.System.Windows.Privileges import is_admin
 from NeoJiYuTrainer.System.Windows.Process import (
     is_process_alive,
@@ -38,14 +41,10 @@ GENERIC_WRITE = 0x40000000
 FILE_SHARE_READ = 0x00000001
 FILE_SHARE_WRITE = 0x00000002
 OPEN_EXISTING = 3
-INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 ERROR_SERVICE_ALREADY_RUNNING = 1056
 ERROR_SERVICE_DOES_NOT_EXIST = 1060
 ERROR_SERVICE_MARKED_FOR_DELETE = 1072
 SERVICE_KEY = rf"SYSTEM\CurrentControlSet\Services\{SERVICE_NAME}"
-# 驱动安装副本放在 EXE 同级的 Data/Driver：PyInstaller 的 _MEIPASS 每次启动
-# 都会重建，服务 ImagePath 指向那里会在进程退出后失效；Data 是可写的数据目录，
-# 与设置、日志一起随 EXE 移动。安装内核驱动本身要求管理员权限。
 DRIVER_STORE_DIR = "Driver"
 # Windows Driver Policy（26H2 起内置）的审核与强制策略 GUID。来源：
 # Microsoft Support《The Windows Driver Policy》，用 CiTool -lp -json 查询。
@@ -77,43 +76,19 @@ def legacy_service_key(service_name: str) -> str:
 
 def _delete_registry_tree(current: str) -> None:
     """递归删除一个注册表键（含子键与全部值）。"""
-    try:
-        handle = winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE,
-            current,
-            0,
-            winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY,
-        )
-    except FileNotFoundError:
+    error = Native.delete_registry_tree(current)
+    if error in (0, 2, 3):
         return
-    with handle:
-        while True:
-            try:
-                child = winreg.EnumKey(handle, 0)
-            except OSError:
-                break
-            _delete_registry_tree(f"{current}\\{child}")
-        while True:
-            try:
-                name, _, _ = winreg.EnumValue(handle, 0)
-            except OSError:
-                break
-            winreg.DeleteValue(handle, name)
-    winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, current)
+    raise OSError(error, "删除注册表键失败：%s" % current)
 
 
 def force_delete_service_key(service_name: str) -> None:
-    """递归删除指定服务的注册表键（含子键与全部值）。
-
-    除了 ``Services`` 下的服务键，还清理 ``Enum\\Root\\LEGACY_*``：残留的
-    LEGACY 键会让下次安装内核驱动遇到 1072“标记删除”或复用旧服务。
-    """
+    """递归删除指定服务的注册表键（含子键与全部值）。"""
     path = rf"SYSTEM\CurrentControlSet\Services\{service_name}"
     try:
         _delete_registry_tree(path)
     except OSError as error:
         raise OSError(f"清理驱动服务注册表失败：{error}") from error
-    # LEGACY 键可能本来就不存在，删除失败不影响服务卸载结果。
     try:
         _delete_registry_tree(legacy_service_key(service_name))
     except OSError as error:
@@ -172,10 +147,6 @@ def driver_ready() -> bool:
 def windows_driver_policy():
     """读取 Windows Driver Policy 的状态。
 
-    26H2 起系统内置该策略：审核模式只记录事件（3076），强制模式会阻止
-    未通过 WHCP 签名的驱动加载（3077）。策略 GUID 来自 Microsoft Support
-    的《The Windows Driver Policy》，用系统自带 ``CiTool.exe -lp -json`` 查询。
-
     Returns:
         str: ``enforced``、``audit``、``absent`` 或 ``unknown``；``unknown``
         表示查询命令不可用或输出无法解析。
@@ -208,7 +179,7 @@ def windows_driver_policy():
         )
         return "unknown"
     try:
-        payload = json.loads((completed.stdout or "").lstrip("﻿"))
+        payload = json.loads((completed.stdout or "").lstrip("\ufeff"))
     except ValueError as error:
         runtime.debug("驱动", "解析 Windows Driver Policy 输出失败", str(error))
         return "unknown"
@@ -247,12 +218,7 @@ def driver_policy_note():
 
 
 class DriverSession:
-    """安装、打开并控制 JiyuGuard 驱动。
-
-    驱动是可选组件，默认随启动自保护自动安装，可在设置里关闭。安装时先把
-    SYS 复制到 EXE 同级的 ``Data/Driver``，服务 ImagePath 指向该固定文件，
-    避免 PyInstaller 临时解包目录被清理后服务无法再次启动。
-    """
+    """安装、打开并控制 JiyuGuard 驱动。"""
 
     def __init__(
         self, sys_path: Path | None = None, install_path: Path | None = None
@@ -267,22 +233,12 @@ class DriverSession:
 
     @staticmethod
     def _run_sc(*args: str) -> tuple[int, str]:
-        completed = subprocess.run(
-            ["sc.exe", *args],
-            capture_output=True,
-            text=True,
-            encoding="mbcs",
-            errors="replace",
-            check=False,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        code = completed.returncode
-        output = (completed.stdout or "") + (completed.stderr or "")
+        code, output = Native.driver_service_command(*args)
         runtime.debug(
             "驱动",
-            "执行 sc.exe",
+            "执行驱动服务接口",
             "参数：%s；退出码：%d；输出：%s"
-            % (" ".join(args), code, output.strip()[:500]),
+            % (" ".join(str(arg) for arg in args), code, output.strip()[:500]),
         )
         return code, output
 
@@ -326,17 +282,12 @@ class DriverSession:
             code, output = self._run_sc(*args)
             if code == 0:
                 return
-        if str(1073) in output:  # ERROR_SERVICE_EXISTS：沿用现有服务
+        if str(1073) in output:
             return
         raise OSError(f"创建驱动服务失败：{output.strip()}")
 
     def _ensure_driver_file(self) -> Path:
-        """把随包 SYS 复制到 ``Data/Driver`` 的固定位置，返回该路径。
-
-        服务 ImagePath 必须指向一个进程退出后仍然存在的文件，否则下次启动
-        会因为映像丢失而无法启动服务。内容一致时跳过复制，避免每次启动都
-        写盘。
-        """
+        """把随包 SYS 复制到 ``Data/Driver`` 的固定位置，返回该路径。"""
         if not self.sys_path.is_file():
             raise OSError(f"驱动文件不存在：{self.sys_path}")
         target = self.install_path
@@ -379,21 +330,17 @@ class DriverSession:
             )
             return
         with contextlib.suppress(OSError):
-            # 目录里可能还有其它文件，或删目录失败；不影响卸载结果。
             self.install_path.parent.rmdir()
 
     def _service_image_path(self) -> str | None:
         """读取服务注册表里的 ImagePath，读不到时返回 None。"""
         try:
-            with winreg.OpenKey(
-                winreg.HKEY_LOCAL_MACHINE,
-                SERVICE_KEY,
-                0,
-                winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
-            ) as key:
-                value, _ = winreg.QueryValueEx(key, "ImagePath")
+            value = Native.driver_image_path(SERVICE_NAME)
         except OSError as error:
             runtime.debug("驱动", "读取服务 ImagePath 失败", str(error))
+            return None
+        if value is None:
+            runtime.debug("驱动", "读取服务 ImagePath 失败", "服务键不存在或无权读取")
             return None
         text = str(value).strip()
         if text.startswith('"') and text.endswith('"'):
@@ -404,8 +351,7 @@ class DriverSession:
         """停止服务；服务不存在或已停止时静默继续。"""
         code, output = self._run_sc("stop", SERVICE_NAME)
         if code != 0 and not any(
-            str(value) in output
-            for value in (ERROR_SERVICE_DOES_NOT_EXIST, 1062)  # 1062：服务未启动
+            str(value) in output for value in (ERROR_SERVICE_DOES_NOT_EXIST, 1062)
         ):
             runtime.warning("驱动", "停止驱动服务失败", output.strip())
 
@@ -427,12 +373,7 @@ class DriverSession:
             return True
 
     def install(self) -> None:
-        """安装并启动内核服务。
-
-        先把 SYS 复制到 ``Data/Driver`` 的固定目录，再按服务状态决定是否
-        重建：ImagePath 变化、或服务正在运行但 SYS 内容变化时，先停服务再
-        复制并重建，避免覆盖升级后内存里仍是旧驱动。
-        """
+        """安装并启动内核服务。"""
         if not is_admin():
             message = "需要管理员权限才能安装驱动，请右键以管理员身份运行本程序后重试"
             runtime.warning("驱动", "驱动服务未安装", message)
@@ -485,29 +426,7 @@ class DriverSession:
         runtime.info("驱动", "驱动服务已卸载")
 
     def _open(self) -> int:
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.CreateFileW.restype = ctypes.c_void_p
-        kernel32.CreateFileW.argtypes = [
-            ctypes.c_wchar_p,
-            ctypes.c_uint32,
-            ctypes.c_uint32,
-            ctypes.c_void_p,
-            ctypes.c_uint32,
-            ctypes.c_uint32,
-            ctypes.c_void_p,
-        ]
-        handle = kernel32.CreateFileW(
-            DEVICE_PATH,
-            GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            None,
-            OPEN_EXISTING,
-            0,
-            None,
-        )
-        if handle == INVALID_HANDLE_VALUE:
-            raise ctypes.WinError(ctypes.get_last_error())
-        return int(handle)
+        return int(Native.driver_open())
 
     def open(self) -> None:
         """打开设备句柄。"""
@@ -517,41 +436,13 @@ class DriverSession:
     def close(self) -> None:
         """关闭设备句柄。"""
         if self.handle is not None:
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel32.CloseHandle(ctypes.c_void_p(self.handle))
-            self.handle = None
+            handle, self.handle = self.handle, None
+            Native.driver_close(handle)
 
     def _ioctl(self, code: int, payload: bytes, out_size: int = 0) -> bytes:
         if self.handle is None:
             self.open()
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.DeviceIoControl.restype = ctypes.c_int
-        kernel32.DeviceIoControl.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_uint32,
-            ctypes.c_void_p,
-            ctypes.c_uint32,
-            ctypes.c_void_p,
-            ctypes.c_uint32,
-            ctypes.POINTER(ctypes.c_uint32),
-            ctypes.c_void_p,
-        ]
-        in_buffer = ctypes.create_string_buffer(payload, len(payload))
-        out_buffer = ctypes.create_string_buffer(max(out_size, 1))
-        returned = ctypes.c_uint32()
-        ok = kernel32.DeviceIoControl(
-            ctypes.c_void_p(self.handle),
-            code,
-            in_buffer,
-            len(payload),
-            out_buffer,
-            out_size,
-            ctypes.byref(returned),
-            None,
-        )
-        if not ok:
-            raise ctypes.WinError(ctypes.get_last_error())
-        return out_buffer.raw[: returned.value]
+        return Native.driver_ioctl(self.handle, code, payload, out_size)
 
     def protect(self, pid: int) -> None:
         """保护指定进程，阻止其它进程结束它。"""
@@ -562,11 +453,7 @@ class DriverSession:
         self._ioctl(IOCTL_UNPROTECT, struct.pack("<I", int(pid)))
 
     def kill(self, pid: int, exit_code: int = 1, creation: int | None = None) -> None:
-        """从内核直接结束指定进程。
-
-        ``creation`` 非 0 时驱动会比对 PID 当前持有者的创建时间，避免 PID
-        被复用后误杀无关进程。
-        """
+        """从内核直接结束指定进程。"""
         self._ioctl(
             IOCTL_KILL,
             struct.pack("<IIQ", int(pid), int(exit_code), int(creation or 0)),
@@ -589,33 +476,16 @@ class DriverSession:
 
 
 def kernel_kill(pid: int, exit_code: int = 1, creation: int | None = None) -> bool:
-    """通过已加载的 JiyuGuard 驱动结束进程。
-
-    驱动是可选组件：没有安装或没有运行时这里只返回 False，不主动安装，
-    从而保留“用户显式启用驱动”的边界。调用方先走用户态流程，失败后再调用
-    本函数，形成与 JiYuTrainer 相同的“普通结束失败后内核强杀”链。
-
-    Args:
-        pid: 目标进程号。
-        exit_code: 传给 ``ZwTerminateProcess`` 的退出码。
-        creation: 进程创建时间；None 表示自行读取。非 0 时驱动会校验目标
-            仍是同一进程，避免 PID 复用误杀。
-
-    Returns:
-        bool: 进程真的消失时为 True；仅“请求已发出”但进程仍在时返回 False。
-    """
+    """通过已加载的 JiyuGuard 驱动结束进程。"""
     if creation is None:
         creation = process_creation_time(pid)
     if creation is None and not is_process_alive(pid):
-        # 进程已经退出，按成功处理，不要求驱动再开一次设备。
         return True
     session = DriverSession()
     try:
         session.open()
         session.kill(int(pid), int(exit_code), creation)
     except OSError as error:
-        # 目标可能在检查之后、IOCTL 之前退出：驱动找不到进程会返回错误，
-        # 只要复核确认进程真的消失就按成功处理，避免误报“驱动不可用”。
         gone = not is_process_alive(pid, creation)
         runtime.debug(
             "驱动",
@@ -625,8 +495,6 @@ def kernel_kill(pid: int, exit_code: int = 1, creation: int | None = None) -> bo
         return gone
     finally:
         session.close()
-    # 驱动返回成功只代表终止请求被接受；给进程一点退出时间，再以“真的
-    # 消失”作为成功标准，避免把受保护进程或异步退出误报成已结束。
     deadline = time.monotonic() + 1.0
     while is_process_alive(pid, creation):
         if time.monotonic() >= deadline:

@@ -696,27 +696,33 @@ class WindowsProcessTests(OfflineCase):
 
     def test_terminate_process_reports_access_denied_without_taskkill(self):
         # 拒绝访问要靠提权解决，此时不该再退回 taskkill 浪费时间。
+        outcome = {
+            "status": 3,
+            "error_code": 5,
+            "success": False,
+            "forced": True,
+            "gone": False,
+            "elevatable": True,
+        }
         with (
-            patch.object(windows_process, "_require_windows"),
-            patch.object(windows_process, "_kernel32"),
             patch.object(windows_process, "is_process_alive", return_value=True),
             patch.object(windows_process, "enable_debug_privilege"),
-            patch.object(windows_process, "_open_process", return_value=None),
-            patch.object(windows_process.ctypes, "get_last_error", return_value=5),
+            patch.object(
+                windows_process.Native,
+                "terminate_process",
+                return_value=outcome,
+            ) as terminate,
             patch.object(windows_process, "_taskkill") as taskkill,
         ):
-            outcome = windows_process.terminate_process(17600)
+            result = windows_process.terminate_process(17600)
+        terminate.assert_called_once_with(17600, None, 2500, 1, False)
         taskkill.assert_not_called()
-        self.assertFalse(outcome["success"])
-        self.assertTrue(outcome["elevatable"])
-        self.assertIn("管理员权限", outcome["output"])
+        self.assertFalse(result["success"])
+        self.assertTrue(result["elevatable"])
+        self.assertIn("管理员权限", result["output"])
 
     def test_terminate_process_returns_success_when_already_gone(self):
-        with (
-            patch.object(windows_process, "_require_windows"),
-            patch.object(windows_process, "_kernel32"),
-            patch.object(windows_process, "is_process_alive", return_value=False),
-        ):
+        with patch.object(windows_process, "is_process_alive", return_value=False):
             outcome = windows_process.terminate_process(17600)
         self.assertTrue(outcome["success"])
         self.assertTrue(outcome["gone"])

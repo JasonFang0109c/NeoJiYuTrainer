@@ -10,6 +10,8 @@ mod http_server;
 mod jy_udp_attack;
 #[path = "Logger.rs"]
 mod logger;
+#[path = "NetAux.rs"]
+mod net_aux;
 #[path = "NetUtils.rs"]
 mod net_utils;
 #[path = "ShellServer.rs"]
@@ -430,4 +432,89 @@ pub unsafe extern "system" fn JiyuShellServerStop(handle: *mut c_void) {
     unsafe {
         shell_server::shell_server_stop(handle);
     }
+}
+
+/// 校验发送端 IPv4 并写出规范化文本，成功返回 1。
+///
+/// # Safety
+/// `value` 为 C 字符串；`out` 至少可写 `capacity` 字节。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuNetNormalizeListenIpv4(
+    value: *const c_char,
+    out: *mut c_char,
+    capacity: c_int,
+) -> c_int {
+    // SAFETY: 字符串与输出缓冲区按调用方契约提供。
+    unsafe { net_aux::normalize_listen_ipv4(value, out, capacity) }
+}
+
+/// 统计目标地址数量，返回 0 成功、1 空输入、2 格式错误。
+///
+/// # Safety
+/// `ip` 为 C 字符串；`out_count` 可空或可写。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuNetTargetCount(
+    ip: *const c_char,
+    out_count: *mut c_int,
+) -> c_int {
+    // SAFETY: 输入指针与输出指针按契约提供。
+    unsafe { net_aux::target_count(ip, out_count) }
+}
+
+/// 枚举目标地址，逐项回调 ASCII IPv4 文本。
+///
+/// # Safety
+/// `ip` 为 C 字符串；`callback` 可为空；`context` 原样传出。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuNetTargetEnumerate(
+    ip: *const c_char,
+    callback: net_aux::NetStringCallback,
+    context: *mut c_void,
+) -> c_int {
+    // SAFETY: 输入指针、回调与上下文按契约提供。
+    unsafe { net_aux::target_enumerate(ip, callback, context) }
+}
+
+/// 展开扫描起止地址，返回 0 或 1..4 的错误分类。
+///
+/// # Safety
+/// 两个输入均为 C 字符串；`callback` 可为空；`context` 原样传出。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuNetExpandRange(
+    start: *const c_char,
+    end: *const c_char,
+    callback: net_aux::NetStringCallback,
+    context: *mut c_void,
+) -> c_int {
+    // SAFETY: 输入指针、回调与上下文按契约提供。
+    unsafe { net_aux::expand_range(start, end, callback, context) }
+}
+
+/// 探测目标电脑可回连的本机 IPv4，成功写出文本并返回 1。
+///
+/// # Safety
+/// `target` 可为空或 C 字符串；`out` 至少可写 `capacity` 字节。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuNetDetectLocalIp(
+    target: *const c_char,
+    out: *mut c_char,
+    capacity: c_int,
+) -> c_int {
+    // SAFETY: 输入与输出缓冲区按调用方契约提供。
+    unsafe { net_aux::detect_local_ip(target, out, capacity) }
+}
+
+/// 批量探测主机 ICMP 可达性，逐项写 1/0 结果，无效地址写 -1。
+///
+/// # Safety
+/// `hosts` 至少包含 `count` 个 C 字符串指针；`results` 至少可写 `count` 字节。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuNetPingHosts(
+    hosts: *const *const c_char,
+    count: c_int,
+    timeout_ms: u32,
+    results: *mut i8,
+) -> c_int {
+    // SAFETY: 指针数组与结果缓冲区按契约提供。
+    unsafe { net_aux::ping_hosts(hosts, count, timeout_ms, results) }
 }

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""课堂防护 DLL 的 Python 侧协议与生命周期测试（不加载真实 DLL）。"""
+"""课堂防护 DLL 的 Python 侧协议与生命周期测试（核心编排用测试替身）。"""
 
 import ctypes
 import struct
@@ -45,8 +45,6 @@ class FakeProcess:
 
     def call_export(self, module, dll_path, name):
         self.calls.append(("call", name))
-        if name == "JiyuGuardInstall":
-            return 1
         return 1
 
     def free_library(self, module):
@@ -126,8 +124,6 @@ class GuardProtocolTests(unittest.TestCase):
         first = guard._sender_window()
         self.assertTrue(first)
         self.assertEqual(guard._sender_window(), first)
-        self.assertIsNotNone(guard._SENDER_THREAD)
-        self.assertTrue(guard._SENDER_THREAD.is_alive())
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         user32.IsWindow.argtypes = (ctypes.c_void_p,)
         user32.IsWindow.restype = ctypes.c_int
@@ -181,50 +177,52 @@ class GuardProtocolTests(unittest.TestCase):
 
 
 class RemoteChannelTests(unittest.TestCase):
-    """共享内存槽位协议的纯内存测试，不创建真实映射。"""
+    """远程命令通道的 Python 包装契约；共享内存槽位协议由 Rust 宿主实现。"""
 
     def _channel(self):
-        channel = object.__new__(guard.RemoteCommandChannel)
-        entries = (guard._RemoteEntry * guard.REMOTE_SLOTS)()
-        entries[0].state = guard.REMOTE_PENDING
-        entries[0].process_id = 4321
-        command = "whoami /all"
-        entries[0].command_length = len(command)
-        entries[0].command = command
-        entries[2].state = guard.REMOTE_PENDING
-        entries[2].process_id = 8765
-        entries[2].command_length = 0
-        channel._entries = entries
-        return channel
+        with patch.object(guard.Native, "guard_remote_open", return_value=77):
+            return guard.RemoteCommandChannel(4321)
 
-    def test_poll_returns_only_valid_pending_commands(self):
-        requests = self._channel().poll()
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(requests[0].index, 0)
-        self.assertEqual(requests[0].process_id, 4321)
-        self.assertEqual(requests[0].command, "whoami /all")
-
-    def test_resolve_rejects_stale_generation(self):
+    def test_poll_returns_requests(self):
         channel = self._channel()
-        channel._entries[0].generation = 7
-        self.assertFalse(channel.resolve(0, True, 6))
-        self.assertEqual(channel._entries[0].state, guard.REMOTE_PENDING)
-        self.assertTrue(channel.resolve(0, True, 7))
-        self.assertEqual(channel._entries[0].resolve_generation, 7)
-        self.assertEqual(channel._entries[0].state, guard.REMOTE_ALLOW)
+        raw = [
+            (0, 4321, "whoami /all", 7),
+            (2, 8765, "cmd /c dir", 3),
+        ]
+        with patch.object(guard.Native, "guard_remote_poll", return_value=raw):
+            requests = channel.poll()
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(
+            requests[0], guard.RemoteCommandRequest(0, 4321, "whoami /all", 7)
+        )
+        self.assertEqual(
+            requests[1], guard.RemoteCommandRequest(2, 8765, "cmd /c dir", 3)
+        )
 
-    def test_resolve_and_deny_all(self):
+    def test_resolve_passes_generation_and_validates_index(self):
         channel = self._channel()
-        self.assertTrue(channel.resolve(0, True))
-        self.assertEqual(channel._entries[0].state, guard.REMOTE_ALLOW)
-        self.assertFalse(channel.resolve(0, False))
-        self.assertTrue(channel.resolve(2, False))
-        self.assertEqual(channel._entries[2].state, guard.REMOTE_DENY)
-        channel._entries[1].state = guard.REMOTE_PENDING
-        channel.deny_all()
-        self.assertEqual(channel._entries[1].state, guard.REMOTE_DENY)
+        with patch.object(
+            guard.Native, "guard_remote_resolve", return_value=True
+        ) as resolve:
+            self.assertTrue(channel.resolve(1, True, 7))
+        resolve.assert_called_once_with(77, 1, True, 7)
+        with patch.object(
+            guard.Native, "guard_remote_resolve", return_value=False
+        ) as resolve:
+            self.assertFalse(channel.resolve(0, False, None))
+        resolve.assert_called_once_with(77, 0, False, None)
         with self.assertRaises(ValueError):
             channel.resolve(guard.REMOTE_SLOTS, True)
+
+    def test_deny_all_and_close(self):
+        channel = self._channel()
+        with patch.object(guard.Native, "guard_remote_deny_all") as deny_all:
+            channel.deny_all()
+        deny_all.assert_called_once_with(77)
+        with patch.object(guard.Native, "guard_remote_close") as close:
+            channel.close()
+            channel.close()
+        close.assert_called_once_with(77)
 
 
 class GuardSessionTests(unittest.TestCase):
@@ -241,6 +239,7 @@ class GuardSessionTests(unittest.TestCase):
         with (
             patch.object(guard, "PolicyChannel", return_value=channel),
             patch.object(guard, "RemoteProcess", return_value=process),
+            patch.object(guard, "StatusChannel", side_effect=OSError("missing")),
         ):
             session.start(7)
             self.assertEqual(channel.flags, [7])
@@ -251,8 +250,6 @@ class GuardSessionTests(unittest.TestCase):
             session.stop()
         self.assertTrue(channel.closed)
         self.assertTrue(process.closed)
-        # 卸载只撤钩子，不调用 FreeLibrary：回调可能仍在别的线程栈上，
-        # 模块映射留到目标进程退出。
         self.assertEqual(process.freed, [])
 
     def test_helper_force_stop_never_booms(self):
@@ -266,6 +263,7 @@ class GuardSessionTests(unittest.TestCase):
         with (
             patch.object(guard, "PolicyChannel", return_value=channel),
             patch.object(guard, "RemoteProcess", return_value=process),
+            patch.object(guard, "StatusChannel", side_effect=OSError("missing")),
         ):
             session.start(1)
             self.assertFalse(session.boom())
@@ -326,6 +324,7 @@ class GuardSessionTests(unittest.TestCase):
             patch.object(guard, "PolicyChannel", return_value=channel),
             patch.object(guard, "RemoteProcess", return_value=process),
             patch.object(session, "_wait_for_student_ready", return_value=True) as wait,
+            patch.object(guard, "StatusChannel", side_effect=OSError("missing")),
         ):
             session.start(1)
         self.assertEqual(wait.call_count, 1)
@@ -393,11 +392,11 @@ class GuardSessionTests(unittest.TestCase):
             self.assertIsNone(session._loaded_module())
 
     def test_force_stop_booms_then_releases(self):
-        # 强制卸载：先发爆破，再卸钩子并关闭本地句柄；模块映射保留。
         session, channel, process = self._session()
         with (
             patch.object(guard, "PolicyChannel", return_value=channel),
             patch.object(guard, "RemoteProcess", return_value=process),
+            patch.object(guard, "StatusChannel", side_effect=OSError("missing")),
         ):
             session.start(1)
             self.assertTrue(session.force_stop())
@@ -405,13 +404,9 @@ class GuardSessionTests(unittest.TestCase):
         self.assertLess(names.index("JiyuGuardBoom"), names.index("JiyuGuardUninstall"))
         self.assertTrue(channel.closed)
         self.assertTrue(process.closed)
-        # 卸载只撤钩子，不调用 FreeLibrary：回调可能仍在别的线程栈上，
-        # 模块映射留到目标进程退出。
         self.assertEqual(process.freed, [])
 
     def test_force_stop_reports_unconfirmed_boom(self):
-        # 真实 DLL 的爆破通过 ExitProcess(0) 结束，远程线程退出码是 0；
-        # 此时 boom() 为 False，但卸载与本地清理仍必须继续。
         session, channel, process = self._session()
 
         def call(module, dll_path, name):
@@ -422,6 +417,7 @@ class GuardSessionTests(unittest.TestCase):
         with (
             patch.object(guard, "PolicyChannel", return_value=channel),
             patch.object(guard, "RemoteProcess", return_value=process),
+            patch.object(guard, "StatusChannel", side_effect=OSError("missing")),
         ):
             session.start(1)
             self.assertFalse(session.force_stop())
@@ -430,7 +426,6 @@ class GuardSessionTests(unittest.TestCase):
         self.assertTrue(process.closed)
 
     def test_force_stop_survives_failures(self):
-        # 目标进程已退出时爆破与卸载都会抛异常，本地状态仍然要清干净。
         session, channel, process = self._session()
 
         def fail(module, dll_path, name):
@@ -439,6 +434,7 @@ class GuardSessionTests(unittest.TestCase):
         with (
             patch.object(guard, "PolicyChannel", return_value=channel),
             patch.object(guard, "RemoteProcess", return_value=process),
+            patch.object(guard, "StatusChannel", side_effect=OSError("missing")),
         ):
             session.start(1)
             process.call_export = fail
@@ -447,7 +443,6 @@ class GuardSessionTests(unittest.TestCase):
         self.assertTrue(process.closed)
 
     def test_inject_mode_is_passed_to_remote_process(self):
-        # 设置里选的注入方式要一路传到 RemoteProcess，否则选项等于没接。
         session, channel, _process = self._session()
         session.inject_mode = guard.INJECT_NT_CREATE_THREAD
         seen = []
@@ -459,12 +454,12 @@ class GuardSessionTests(unittest.TestCase):
         with (
             patch.object(guard, "PolicyChannel", return_value=channel),
             patch.object(guard, "RemoteProcess", side_effect=make),
+            patch.object(guard, "StatusChannel", side_effect=OSError("missing")),
         ):
             session.start(1)
         self.assertEqual(seen, [guard.INJECT_NT_CREATE_THREAD])
 
     def test_auto_mode_uses_inject32_for_guardx86(self):
-        # 32 位目标默认交给同位数注入器，不再从 64 位进程跨位数开远程线程。
         session = guard.GuardSession(
             17600, "C:/NeoJiYuTrainer/Resources/Native/GuardX86.dll"
         )
@@ -483,25 +478,8 @@ class GuardSessionTests(unittest.TestCase):
         self.assertIn(("call", "JiyuGuardInstall"), process.calls)
 
 
-def _alloc(*args):
-    return 0x5000
-
-
-def _succeed(*args):
-    return 1
-
-
-class _FakeKernel32:
-    """只提供 load_library 用到的三个内存函数，不碰真实进程。"""
-
-    def __init__(self):
-        self.VirtualAllocEx = _alloc
-        self.WriteProcessMemory = _succeed
-        self.VirtualFreeEx = _succeed
-
-
 class InjectModeTests(unittest.TestCase):
-    """注入方式的选择与分派：纯内存测试，不真正注入。"""
+    """注入方式规范化与 RemoteProcess 包装的参数转发。"""
 
     def test_normalize_inject_mode(self):
         self.assertEqual(
@@ -518,105 +496,87 @@ class InjectModeTests(unittest.TestCase):
     def test_labels_cover_every_mode(self):
         self.assertEqual(set(guard.INJECT_MODE_LABELS), set(guard.INJECT_MODES))
 
-    def _process(self, mode):
+    def _process(self, mode=guard.INJECT_REMOTE_THREAD):
         process = object.__new__(guard.RemoteProcess)
         process.pid = 17600
         process.inject_mode = mode
         process.handle = 0x400
+        process.cancel_event = None
+        process.timeout_ms = guard.REMOTE_TIMEOUT_MS
         return process
 
-    def test_thread_dispatch_follows_mode(self):
-        calls = []
-        process = self._process(guard.INJECT_NT_CREATE_THREAD)
-        with (
-            patch.object(
-                guard.RemoteProcess,
-                "_remote_thread",
-                lambda self, address, parameter: calls.append("remote") or 1,
-            ),
-            patch.object(
-                guard.RemoteProcess,
-                "_native_thread",
-                lambda self, address, parameter: calls.append("native") or 2,
-            ),
-        ):
-            self.assertEqual(process._thread(0x1000, None), 2)
-            process.inject_mode = guard.INJECT_REMOTE_THREAD
-            self.assertEqual(process._thread(0x1000, None), 1)
-        self.assertEqual(calls, ["native", "remote"])
+    def test_remote_process_open_maps_inject_modes(self):
+        with patch.object(
+            guard.Native, "remote_process_open", return_value=99
+        ) as opened:
+            for mode, expected in (
+                (guard.INJECT_AUTO, 0),
+                (guard.INJECT_REMOTE_THREAD, 0),
+                (guard.INJECT_NT_CREATE_THREAD, 1),
+                (guard.INJECT_QUEUE_APC, 2),
+            ):
+                process = guard.RemoteProcess(321, mode)
+                self.assertEqual(process.handle, 99)
+                opened.assert_called_with(321, expected)
 
-    def test_wait_thread_stops_polling_after_cancel(self):
-        process = self._process(guard.INJECT_REMOTE_THREAD)
+    def test_load_library_resolves_path_and_forwards_cancel(self):
+        process = self._process(guard.INJECT_QUEUE_APC)
         process.cancel_event = threading.Event()
-        process.cancel_event.set()
-
-        class _Kernel:
-            @staticmethod
-            def WaitForSingleObject(thread, timeout):
-                return guard.WAIT_TIMEOUT
-
-        with (
-            patch.object(guard, "_kernel32", return_value=_Kernel()),
-            self.assertRaisesRegex(RuntimeError, "已取消"),
-        ):
-            process._wait_thread(0x700)
-
-    def test_load_library_uses_apc_path_in_apc_mode(self):
-        process = self._process(guard.INJECT_QUEUE_APC)
-        seen = []
-        with (
-            patch.object(guard, "_kernel32", _FakeKernel32),
-            patch.object(guard, "_kernel32_export_address", return_value=0x1000),
-            patch.object(guard, "_module_base", return_value=0x2000),
-            patch.object(
-                guard.RemoteProcess,
-                "_apc_thread",
-                lambda self, address, parameter, name: seen.append(name) or 1,
-            ),
-            patch.object(
-                guard.RemoteProcess,
-                "_remote_thread",
-                lambda self, address, parameter: self.fail("APC 模式不该新建线程"),
-            ),
-        ):
+        with patch.object(
+            guard.Native, "remote_process_load_library", return_value=0x2000
+        ) as load:
             self.assertEqual(process.load_library("C:/x/GuardX64.dll"), 0x2000)
-        self.assertEqual(seen, ["GuardX64.dll"])
+        args = load.call_args.args
+        self.assertEqual(args[0], 0x400)
+        self.assertTrue(str(args[1]).endswith("GuardX64.dll"))
+        self.assertEqual(args[2], guard.REMOTE_TIMEOUT_MS)
+        self.assertFalse(args[3]())
 
-    def test_apc_thread_queues_all_threads(self):
-        # 投递阶段：每个线程都发一次 APC，成功一次即可返回。
-        process = self._process(guard.INJECT_QUEUE_APC)
-        queued = []
+    def test_call_export_and_free_library_delegate(self):
+        process = self._process(guard.INJECT_NT_CREATE_THREAD)
+        with patch.object(
+            guard.Native, "remote_process_call_export", return_value=0xFFFFFFFE
+        ) as call:
+            result = process.call_export(
+                0x1000, "C:/x/GuardX64.dll", "JiyuGuardInstall"
+            )
+        self.assertEqual(result, 0xFFFFFFFE)
+        self.assertEqual(
+            call.call_args.args[:4],
+            (0x400, 0x1000, "C:/x/GuardX64.dll", "JiyuGuardInstall"),
+        )
+        with patch.object(
+            guard.Native, "remote_process_free_library", return_value=0
+        ) as free:
+            self.assertFalse(process.free_library(0x1000))
+        free.assert_called_once()
 
-        class _Kernel:
-            def OpenThread(self, access, inherit, thread_id):
-                return 0x900 + thread_id
+    def test_close_is_idempotent_and_frees_native_handle(self):
+        process = self._process()
+        with patch.object(guard.Native, "remote_process_close") as close:
+            process.close()
+            process.close()
+        close.assert_called_once_with(0x400)
+        self.assertIsNone(process.handle)
 
-            def QueueUserAPC(self, address, thread, parameter):
-                queued.append(thread)
-                return 1
-
-            def CloseHandle(self, handle):
-                return 1
-
-            def Sleep(self, milliseconds):
-                return 0
-
-        with (
-            patch.object(guard, "_kernel32", _Kernel),
-            patch.object(guard, "thread_ids", return_value=[11, 22]),
-            patch.object(guard, "_module_base", return_value=0x2000),
+    def test_native_remote_error_messages(self):
+        for status, message in (
+            (2, "操作已取消"),
+            (3, "远程线程执行超时"),
+            (4, "目标进程 LoadLibraryW 返回空"),
+            (5, "目标进程没有可用线程，无法投递 APC"),
+            (6, "没有线程接受 APC 请求"),
+            (7, "目标线程没有进入可警告等待，APC 未能执行"),
         ):
-            self.assertEqual(process._apc_thread(0x1000, None, "GuardX64.dll"), 1)
-        self.assertEqual(queued, [0x900 + 11, 0x900 + 22])
-
-    def test_apc_thread_without_threads_raises(self):
-        process = self._process(guard.INJECT_QUEUE_APC)
-        with (
-            patch.object(guard, "_kernel32", _FakeKernel32),
-            patch.object(guard, "thread_ids", return_value=[]),
-            self.assertRaises(RuntimeError),
-        ):
-            process._apc_thread(0x1000, None, "GuardX64.dll")
+            with (
+                self.subTest(status=status),
+                self.assertRaisesRegex(RuntimeError, message),
+            ):
+                guard.Native._remote_failure(status, 0)
+        with self.assertRaisesRegex(ValueError, "PE 中找不到导出函数"):
+            guard.Native._remote_failure(14, 7, name="Missing")
+        with self.assertRaises(OSError):
+            guard.Native._remote_failure(1, 5)
 
 
 class GuardArtifactTests(unittest.TestCase):
