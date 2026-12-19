@@ -80,7 +80,12 @@
 
 ## 开发快速开始
 
-源码运行需要 Python 3.14.10；项目由本机 uv 管理 `.venv` 与锁定依赖（见 `pyproject.toml`、`uv.lock` 与 `.python-version`），编译原生项目另需 Docker Desktop（Windows 容器模式）。
+| 依赖 | 版本 / 形态 | 用途 | 何时需要 |
+| --- | --- | --- | --- |
+| Python + uv | Python 3.14.10（由 `.python-version` 固定）；uv 管理 `.venv` 与锁定依赖（`pyproject.toml`、`uv.lock`） | 源码运行、测试、EXE 构建 | 所有开发与构建都需要 |
+| Docker Desktop | Windows 容器模式；`jiyu-native` 容器（内含 Rust、MSVC、Windows SDK / WDK 与 clang-format） | 重新编译原生组件（`NeoJiYuTrainerHost`、`NeoJiYuTrainerHooks`、`NeoJiYuTrainerNet`、`NeoJiYuTrainerDriver`） | 仅修改原生源码或需要重建 `NeoJiYuTrainer/Resources/Native/` 产物时需要；普通 Python / 界面开发、测试与 EXE 构建不需要 |
+
+日常源码运行、测试与 EXE 构建只需要 Python 3.14.10 和 uv：`uv sync` 会按 `uv.lock` 创建/更新 `.venv`。Docker Desktop 仅在重新编译原生组件时使用，且必须切换到 Windows 容器模式（Linux 容器无法运行 `jiyu-native` 镜像）；容器提供 Rust 1.100.1、MSVC、Windows SDK 10.0.26100、WDK 与 clang-format，四个原生项目的 `Build.ps1` 会把构建产物同步回 `NeoJiYuTrainer/Resources/Native/`。首次建立容器、重建镜像与驱动签名步骤见[原生构建](Docs/Dev/Native.md)。
 
 ```powershell
 uv sync
