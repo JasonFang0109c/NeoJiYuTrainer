@@ -497,7 +497,7 @@ class FilePage(Page):
         self.progress_text.show()
         self.progress.setValue(max(0, min(100, int(percent))))
         self.progress_text.setText(
-            "当前目标下载进度：%d%%" % max(0, min(100, int(percent)))
+            "目标下载进度：%d%%" % max(0, min(100, int(percent)))
         )
 
     def reset_progress(self):

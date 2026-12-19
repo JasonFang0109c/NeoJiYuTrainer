@@ -40,7 +40,7 @@ def complete_range(start=None, end=None, target=None):
     return start, end
 
 
-def scan(start, end, progress=None, cancel=None):
+def scan(start, end, progress=None, cancel=None, on_host=None):
     """扫描起止地址之间的主机。
 
     Args:
@@ -48,6 +48,7 @@ def scan(start, end, progress=None, cancel=None):
         end: 结束地址，必须与起始地址在同一 ``/24`` 内。
         progress: 可选回调，参数为 ``(已完成数量, 总数)``。
         cancel: 可选的 ``threading.Event``，置位后停止发起新请求。
+        on_host: 可选回调，每发现一台在线主机立即以 ``{"ip", "mac"}`` 调用。
 
     Returns:
         dict: ``hosts`` 为 ``{"ip", "mac"}`` 列表，``total`` 为地址数量。
@@ -57,14 +58,21 @@ def scan(start, end, progress=None, cancel=None):
     """
     runtime.debug("局域网扫描", "开始扫描", "范围：%s - %s" % (start, end))
     progress_state = {"done": 0}
+    progress_lock = threading.Lock()
 
     def track(done, total):
-        # 原生库由多个线程并发回调，完成数只能单调增大。
-        progress_state["done"] = max(progress_state["done"], int(done))
+        # 原生库回退路径可能由多个线程并发回调，加锁保证完成数单调增大。
+        with progress_lock:
+            progress_state["done"] = max(progress_state["done"], int(done))
         if progress is not None:
             progress(done, total)
 
-    result = scanner.scan(start, end, progress=track, cancel=cancel)
+    if on_host is None:
+        result = scanner.scan(start, end, progress=track, cancel=cancel)
+    else:
+        result = scanner.scan(
+            start, end, progress=track, cancel=cancel, on_host=on_host
+        )
     cancelled = bool(cancel is not None and cancel.is_set())
     result["completed"] = (
         progress_state["done"] if cancelled else int(result.get("total") or 0)

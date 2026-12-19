@@ -43,6 +43,9 @@ pub unsafe extern "system" fn JiyuNetSetLogPath(path: *const u16) -> c_int {
 
 /// 进度回调：参数为已完成项数、总项数与调用方传入的上下文指针。
 pub type JiyuNetProgress = Option<unsafe extern "system" fn(c_int, c_int, *mut c_void)>;
+/// 发现主机回调：参数为 IP、MAC（UTF-16 字符串）与调用方传入的上下文指针。
+pub type JiyuNetHostFound =
+    Option<unsafe extern "system" fn(*const u16, *const u16, *mut c_void)>;
 /// 轮次进度回调：参数为已完成轮数、总轮数与调用方传入的上下文指针。
 pub type JiyuNetRoundProgress =
     Option<unsafe extern "system" fn(c_int, c_int, *mut c_void)>;
@@ -161,7 +164,7 @@ pub unsafe extern "system" fn JiyuNetSendTracked(
     }
 }
 
-/// 并发探测局域网主机并返回 IPv4 与 MAC 地址。
+/// 探测局域网主机并返回 IPv4 与 MAC 地址（兼容旧导出，不流式上报）。
 ///
 /// # Safety
 /// `local_ip` 可为空或指向 NUL 结尾的 UTF-16 IPv4 字符串；`hosts` 至少有
@@ -183,6 +186,32 @@ pub unsafe extern "system" fn JiyuNetScanARP(
     unsafe {
         jy_udp_attack::scan_network_ip(
             local_ip, hosts, host_count, out, capacity, progress, user, cancel,
+        )
+    }
+}
+
+/// 探测局域网主机并逐个回调发现的主机，结果同时写回 `out`。
+///
+/// # Safety
+/// 参数要求同 `JiyuNetScanARP`；`host_found` 可为空，非空时可能被快速扫描
+/// 路径或回退路径调用，`user` 在调用期间有效。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuNetScanARPEx(
+    local_ip: *const u16,
+    hosts: *const *const u16,
+    host_count: c_int,
+    out: *mut JiyuNetHost,
+    capacity: c_int,
+    progress: JiyuNetProgress,
+    host_found: JiyuNetHostFound,
+    user: *mut c_void,
+    cancel: *mut c_int,
+) -> c_int {
+    // SAFETY: 参数由调用方按 C ABI 提供，函数内部统一判空与边界。
+    unsafe {
+        jy_udp_attack::scan_network_ip_stream(
+            local_ip, hosts, host_count, out, capacity, progress, host_found, user,
+            cancel,
         )
     }
 }

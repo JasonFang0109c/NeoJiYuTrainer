@@ -60,6 +60,9 @@ class _FileStatus(ctypes.Structure):
 
 _PROGRESS = ctypes.WINFUNCTYPE(None, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
 _ROUND_PROGRESS = ctypes.WINFUNCTYPE(None, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
+_HOST_FOUND = ctypes.WINFUNCTYPE(
+    None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
+)
 
 # x86 DLL 的 __stdcall 导出带 `_Name@字节数` 修饰；Python 按无修饰名查找，
 # 这里给出每个导出的参数栈大小，缺失时回退到修饰名。
@@ -68,6 +71,7 @@ _EXPORT_STACK = {
     "JiyuNetSendBatch": 32,
     "JiyuNetSendTracked": 48,
     "JiyuNetScanARP": 32,
+    "JiyuNetScanARPEx": 36,
     "JiyuScriptServerStart": 20,
     "JiyuScriptServerStartEx": 24,
     "JiyuScriptServerServed": 4,
@@ -196,6 +200,19 @@ def _declare(library):
         ctypes.c_void_p,
         ctypes.POINTER(ctypes.c_long),
     ]
+    if hasattr(library, "JiyuNetScanARPEx"):
+        library.JiyuNetScanARPEx.restype = ctypes.c_int
+        library.JiyuNetScanARPEx.argtypes = [
+            ctypes.c_wchar_p,
+            ctypes.POINTER(ctypes.c_wchar_p),
+            ctypes.c_int,
+            ctypes.POINTER(_Host),
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_long),
+        ]
     if hasattr(library, "JiyuScriptServerStart"):
         library.JiyuScriptServerStart.restype = ctypes.c_void_p
         library.JiyuScriptServerStart.argtypes = [
@@ -851,15 +868,17 @@ def shell_server_start(bind_host, port=0):
     return NativeShellServer(handle, actual_port.value)
 
 
-def scan(hosts, local_ip=None, progress=None, cancel=None):
+def scan(hosts, local_ip=None, progress=None, cancel=None, on_host=None):
     """并发发 ARP 请求，返回有响应的主机。
 
     Args:
         hosts: 待扫描的地址序列。
         local_ip: 本机在该网段的地址，决定从哪块网卡发 ARP；省略时自动探测。
-        progress: 可选回调，参数为 ``(已完成数量, 总数)``，由原生库在每扫完
-            一个地址时调用，调用线程不是界面线程。
-        cancel: 可选的 ``threading.Event``，置位后原生库不再发起新请求。
+        progress: 可选回调，参数为 ``(已完成数量, 总数)``，由原生库在扫描
+            过程中调用，调用线程不是界面线程。
+        cancel: 可选的 ``threading.Event``，置位后原生库尽快停止扫描。
+        on_host: 可选回调，每发现一台在线主机立即以 ``{"ip", "mac"}`` 调用；
+            新版本原生库在扫描过程中实时回调，旧版库在扫描结束后补发。
 
     Returns:
         list[dict]: 每项含 ``ip`` 与 ``mac``，按地址由小到大排序。
@@ -890,6 +909,20 @@ def scan(hosts, local_ip=None, progress=None, cancel=None):
 
         callback = _PROGRESS(on_progress)
 
+    host_callback = None
+    if on_host is not None:
+
+        def on_found(ip_addr, mac_addr, _user):
+            if not ip_addr:
+                return
+            ip = ctypes.wstring_at(ip_addr)
+            if not ip:
+                return
+            mac = ctypes.wstring_at(mac_addr) if mac_addr else ""
+            on_host({"ip": ip, "mac": mac})
+
+        host_callback = _HOST_FOUND(on_found)
+
     flag = ctypes.c_long(0)
     stop = threading.Event()
     watcher = None
@@ -903,17 +936,31 @@ def scan(hosts, local_ip=None, progress=None, cancel=None):
 
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
+    use_stream = hasattr(library, "JiyuNetScanARPEx")
     try:
-        found = library.JiyuNetScanARP(
-            str(local_ip),
-            encoded,
-            len(hosts),
-            out,
-            capacity,
-            callback,
-            None,
-            ctypes.byref(flag),
-        )
+        if use_stream:
+            found = library.JiyuNetScanARPEx(
+                str(local_ip),
+                encoded,
+                len(hosts),
+                out,
+                capacity,
+                callback,
+                host_callback,
+                None,
+                ctypes.byref(flag),
+            )
+        else:
+            found = library.JiyuNetScanARP(
+                str(local_ip),
+                encoded,
+                len(hosts),
+                out,
+                capacity,
+                callback,
+                None,
+                ctypes.byref(flag),
+            )
     finally:
         stop.set()
         if watcher is not None:
@@ -922,6 +969,9 @@ def scan(hosts, local_ip=None, progress=None, cancel=None):
         {"ip": out[index].ip, "mac": out[index].mac} for index in range(max(0, found))
     ]
     result.sort(key=lambda item: tuple(int(part) for part in item["ip"].split(".")))
+    if on_host is not None and not use_stream:
+        for item in result:
+            on_host(item)
     return result
 
 

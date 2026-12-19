@@ -41,15 +41,23 @@ def expand_range(start, end):
     return addresses
 
 
-def scan_hosts(hosts, progress=None, cancel=None, local_ip=None):
-    """并发发 ARP 请求，返回有响应的主机。"""
+def scan_hosts(hosts, progress=None, cancel=None, local_ip=None, on_host=None):
+    """并发发 ARP 请求，返回有响应的主机；可逐台回调发现的主机。"""
     if cancel is not None and cancel.is_set():
         return []
-    return Native.scan(hosts, local_ip=local_ip, progress=progress, cancel=cancel)
+    if on_host is None:
+        return Native.scan(hosts, local_ip=local_ip, progress=progress, cancel=cancel)
+    return Native.scan(
+        hosts,
+        local_ip=local_ip,
+        progress=progress,
+        cancel=cancel,
+        on_host=on_host,
+    )
 
 
-def scan(start=None, end=None, progress=None, cancel=None):
-    """扫描起止地址之间响应 ARP 的主机。"""
+def scan(start=None, end=None, progress=None, cancel=None, on_host=None):
+    """扫描起止地址之间响应 ARP 的主机；可逐台回调发现的主机。"""
     if start is None and end is None:
         local_ip = net_local.detect_local_ip(None)
         prefix = local_ip.rsplit(".", 1)[0]
@@ -66,7 +74,13 @@ def scan(start=None, end=None, progress=None, cancel=None):
         local_ip = net_local.detect_local_ip(start)
     hosts = expand_range(start, end)
     return {
-        "hosts": scan_hosts(hosts, progress=progress, cancel=cancel, local_ip=local_ip),
+        "hosts": scan_hosts(
+            hosts,
+            progress=progress,
+            cancel=cancel,
+            local_ip=local_ip,
+            on_host=on_host,
+        ),
         "total": len(hosts),
     }
 

@@ -67,6 +67,32 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(progress[-1], (2, 2))
         self.assertEqual([item["ip"] for item in found], ["10.0.0.1"])
 
+    def test_on_host_callback_is_forwarded_to_native_scan(self):
+        events = []
+
+        def fake_scan(targets, local_ip=None, progress=None, cancel=None, on_host=None):
+            on_host({"ip": "10.0.0.1", "mac": "AA-BB-CC-DD-EE-FF"})
+            return [{"ip": "10.0.0.1", "mac": "AA-BB-CC-DD-EE-FF"}]
+
+        with mock.patch.object(scanner.Native, "scan", side_effect=fake_scan):
+            scanner.scan_hosts(["10.0.0.1"], on_host=events.append)
+        self.assertEqual(events, [{"ip": "10.0.0.1", "mac": "AA-BB-CC-DD-EE-FF"}])
+
+    def test_service_forwards_on_host_stream_callback(self):
+        events = []
+
+        def fake_scan(start, end, progress=None, cancel=None, on_host=None):
+            on_host({"ip": "10.0.0.2", "mac": "11-22-33-44-55-66"})
+            return {
+                "hosts": [{"ip": "10.0.0.2", "mac": "11-22-33-44-55-66"}],
+                "total": 1,
+            }
+
+        with mock.patch.object(scan_service.scanner, "scan", side_effect=fake_scan):
+            result = scan_service.scan("10.0.0.2", "10.0.0.2", on_host=events.append)
+        self.assertEqual(events, [{"ip": "10.0.0.2", "mac": "11-22-33-44-55-66"}])
+        self.assertEqual(len(result["hosts"]), 1)
+
     def test_cancel_stops_probing(self):
         cancel = scanner.cancel_event()
         cancel.set()

@@ -2,6 +2,7 @@
 //! UDP 批量发送、逐目标送达判定与 ARP 并发扫描。
 
 use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -9,11 +10,11 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use crate::logger;
 use crate::net_utils::{
     self, AF_INET, FdSet, INVALID_SOCKET, SO_SNDTIMEO, SOCKET_ERROR, SockAddrIn,
-    WsaSession, close_socket, copy_c_string_bytes, create_udp_socket, format_wsa_error,
-    get_mac_by_ip, icmp_close, icmp_echo_with_handle, icmp_open, is_canceled,
-    is_port_unreachable, last_wsa_error, parse_ipv4_a, parse_ipv4_w, read_arp_cache,
-    recv_byte, select_read, send_bytes, send_to, set_detail, set_send_buffer,
-    set_socket_timeout, sleep_ms, tick_count64,
+    WsaSession, bind_udp_socket, close_socket, copy_c_string_bytes, create_udp_socket,
+    format_wsa_error, get_mac_by_ip, icmp_close, icmp_echo_with_handle, icmp_open,
+    is_canceled, is_port_unreachable, last_wsa_error, parse_ipv4_a, parse_ipv4_w,
+    read_arp_cache, read_arp_table, recv_byte, select_read, send_bytes, send_to,
+    set_detail, set_send_buffer, set_socket_timeout, sleep_ms, tick_count64,
 };
 use crate::{
     JiyuNetDelivery, JiyuNetHost, JiyuNetPayload, JiyuNetProgress, JiyuNetRoundProgress,
@@ -23,6 +24,12 @@ const ICMP_WAIT_MS: u64 = 200;
 const ECHO_TIMEOUT_MS: u32 = 400;
 const SELECT_BATCH: usize = 60;
 const PING_WORKERS: usize = 64;
+// ARP 扫描先向每个目标发一个 UDP 空包触发系统 ARP 解析，再轮询 ARP 缓存；
+// 比逐个同步调用 SendARP 快得多，且能在主机回复后立即上报。
+const ARP_SCAN_TIMEOUT_MS: u64 = 1200;
+const ARP_REPROBE_INTERVAL_MS: u64 = 300;
+const ARP_POLL_INTERVAL_MS: u32 = 20;
+const ARP_PROBE_PORT: u16 = 9;
 
 pub const DELIVERY_DELIVERED: i32 = 0;
 pub const DELIVERY_REJECTED: i32 = 1;
@@ -594,6 +601,201 @@ pub unsafe fn send_tracked(
     total_sent
 }
 
+/// 发现主机回调：参数为 IP、MAC（均为 NUL 结尾 UTF-16 字符串）与上下文指针。
+pub type HostFoundCallback =
+    Option<unsafe extern "system" fn(*const u16, *const u16, *mut c_void)>;
+
+fn format_mac(mac: &[u8; 6]) -> String {
+    format!(
+        "{:02X}-{:02X}-{:02X}-{:02X}-{:02X}-{:02X}",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+    )
+}
+
+fn encode_wide_nul(text: &str) -> Vec<u16> {
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    wide
+}
+
+unsafe fn write_host_slot(
+    out_addr: usize,
+    index: usize,
+    capacity: usize,
+    ip_text: &str,
+    mac_text: &str,
+) -> bool {
+    if index >= capacity {
+        return false;
+    }
+    // SAFETY: 索引在 capacity 范围内，out 由调用方提供足够空间。
+    let host = unsafe { &mut *(out_addr as *mut JiyuNetHost).add(index) };
+    host.ip.fill(0);
+    for (slot, value) in host.ip.iter_mut().zip(ip_text.encode_utf16()) {
+        *slot = value;
+    }
+    host.mac.fill(0);
+    for (slot, value) in host.mac.iter_mut().zip(mac_text.encode_utf16()) {
+        *slot = value;
+    }
+    true
+}
+
+fn probe_unresolved(sock: usize, addresses: &[u32], reported: &[bool]) -> bool {
+    let mut any_sent = false;
+    for (index, &address) in addresses.iter().enumerate() {
+        if reported[index] || address == 0 {
+            continue;
+        }
+        let dest = SockAddrIn {
+            sin_family: AF_INET as u16,
+            sin_port: ARP_PROBE_PORT.to_be(),
+            sin_addr: address,
+            sin_zero: [0; 8],
+        };
+        // SAFETY: sock 有效，dest 为本地栈上 sockaddr_in。
+        let result = unsafe { send_to(sock, b"\0", &dest) };
+        if result != SOCKET_ERROR {
+            any_sent = true;
+        }
+    }
+    any_sent
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "参数与扫描入口逐项对应，拆结构体会增加 FFI 转换层"
+)]
+unsafe fn scan_fast_arp(
+    addresses: &[u32],
+    local_value: u32,
+    out_addr: usize,
+    capacity: usize,
+    progress: JiyuNetProgress,
+    host_found: HostFoundCallback,
+    user_addr: usize,
+    cancel_addr: usize,
+) -> Option<usize> {
+    if addresses.is_empty() {
+        return Some(0);
+    }
+    let _wsa = WsaSession::start()?;
+    let sock = create_udp_socket(true);
+    if sock == INVALID_SOCKET {
+        return None;
+    }
+    // SAFETY: sock 有效；local_value 为 0 时绑定任意地址，否则绑定到指定网卡。
+    if !unsafe { bind_udp_socket(sock, local_value, 0) } {
+        close_socket(sock);
+        return None;
+    }
+    let total = addresses.len();
+    let mut address_index: HashMap<u32, usize> = HashMap::new();
+    for (index, &address) in addresses.iter().enumerate() {
+        if address != 0 {
+            address_index.entry(address).or_insert(index);
+        }
+    }
+    let valid_count = address_index.len();
+    if valid_count == 0 {
+        close_socket(sock);
+        if let Some(callback) = progress {
+            // SAFETY: 回调指针由调用方提供，user 原样回传。
+            unsafe {
+                callback(total as c_int, total as c_int, user_addr as *mut c_void);
+            }
+        }
+        return Some(0);
+    }
+    let mut reported = vec![false; total];
+    if !probe_unresolved(sock, addresses, &reported) {
+        close_socket(sock);
+        return None;
+    }
+    let started = tick_count64();
+    let deadline = started + ARP_SCAN_TIMEOUT_MS;
+    let mut next_probe = started + ARP_REPROBE_INTERVAL_MS;
+    let mut written = 0usize;
+    let mut resolved = 0usize;
+    let mut canceled = false;
+    while resolved < valid_count {
+        if is_canceled(cancel_addr) {
+            canceled = true;
+            break;
+        }
+        for (address, mac) in read_arp_table() {
+            let Some(&input_index) = address_index.get(&address) else {
+                continue;
+            };
+            if reported[input_index] {
+                continue;
+            }
+            reported[input_index] = true;
+            resolved += 1;
+            let ip_text = ipv4_text(address);
+            let mac_text = format_mac(&mac);
+            let mut callback_ip = None;
+            let mut callback_mac = None;
+            if written < capacity {
+                // SAFETY: written < capacity，out 容量足够。
+                unsafe {
+                    write_host_slot(out_addr, written, capacity, &ip_text, &mac_text);
+                }
+                written += 1;
+                if host_found.is_some() {
+                    callback_ip = Some(encode_wide_nul(&ip_text));
+                    callback_mac = Some(encode_wide_nul(&mac_text));
+                }
+            }
+            if let Some(callback) = host_found
+                && let (Some(ip), Some(mac)) = (&callback_ip, &callback_mac)
+            {
+                // SAFETY: 宽字符串在回调期间有效，user 原样回传。
+                unsafe {
+                    callback(ip.as_ptr(), mac.as_ptr(), user_addr as *mut c_void);
+                }
+            }
+            if let Some(callback) = progress {
+                // SAFETY: 回调指针由调用方提供，user 原样回传。
+                unsafe {
+                    callback(
+                        resolved as c_int,
+                        total as c_int,
+                        user_addr as *mut c_void,
+                    );
+                }
+            }
+            if resolved >= valid_count {
+                break;
+            }
+        }
+        if resolved >= valid_count {
+            break;
+        }
+        let now = tick_count64();
+        if now >= deadline {
+            break;
+        }
+        if now >= next_probe {
+            probe_unresolved(sock, addresses, &reported);
+            next_probe = now + ARP_REPROBE_INTERVAL_MS;
+        }
+        let wake = deadline.min(next_probe);
+        let wait_ms = wake.saturating_sub(now).min(ARP_POLL_INTERVAL_MS as u64);
+        if wait_ms > 0 {
+            sleep_ms(wait_ms as u32);
+        }
+    }
+    if !canceled && let Some(callback) = progress {
+        // SAFETY: 回调指针由调用方提供，user 原样回传。
+        unsafe {
+            callback(total as c_int, total as c_int, user_addr as *mut c_void);
+        }
+    }
+    close_socket(sock);
+    Some(written)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "参数由扫描线程上下文直接传递，避免共享可变状态"
@@ -626,11 +828,8 @@ unsafe fn scan_chunk(
                 for (slot, value) in host.ip.iter_mut().zip(ip.iter()) {
                     *slot = *value;
                 }
-                let mac_text = format!(
-                    "{:02X}-{:02X}-{:02X}-{:02X}-{:02X}-{:02X}",
-                    mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
-                );
                 host.mac.fill(0);
+                let mac_text = format_mac(&mac);
                 for (slot, value) in host.mac.iter_mut().zip(mac_text.encode_utf16()) {
                     *slot = value;
                 }
@@ -647,11 +846,12 @@ unsafe fn scan_chunk(
     }
 }
 
+/// SendARP 回退扫描：UDP/ARP 缓存路径不可用时使用原有的并发同步探测。
 #[expect(
     clippy::too_many_arguments,
-    reason = "参数由扫描线程上下文直接传递，避免共享可变状态"
+    reason = "参数与 C ABI 逐项对应，便于回退路径直接转发"
 )]
-pub unsafe fn scan_network_ip(
+unsafe fn scan_sendarp(
     local_ip: *const u16,
     hosts: *const *const u16,
     host_count: c_int,
@@ -754,6 +954,102 @@ pub unsafe fn scan_network_ip(
     found_count as c_int
 }
 
+/// 流式扫描入口：优先走 UDP 触发 ARP 缓存，失败时回退到 SendARP。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "参数与 C ABI 逐项对应，便于 FFI 直接转发"
+)]
+pub unsafe fn scan_network_ip_stream(
+    local_ip: *const u16,
+    hosts: *const *const u16,
+    host_count: c_int,
+    out: *mut JiyuNetHost,
+    capacity: c_int,
+    progress: JiyuNetProgress,
+    host_found: HostFoundCallback,
+    user: *mut c_void,
+    cancel: *mut c_int,
+) -> c_int {
+    if hosts.is_null() || host_count <= 0 || out.is_null() || capacity <= 0 {
+        return 0;
+    }
+    let Some(_wsa) = WsaSession::start() else {
+        return 0;
+    };
+    // SAFETY: local_ip 为宽字符 IPv4 或空指针。
+    let local_value = unsafe { parse_ipv4_w(local_ip) };
+    let mut addresses = Vec::with_capacity(host_count as usize);
+    for index in 0..host_count as usize {
+        // SAFETY: hosts 至少有 host_count 个元素。
+        let host_ptr = unsafe { *hosts.add(index) };
+        if host_ptr.is_null() {
+            continue;
+        }
+        // SAFETY: host_ptr 是 NUL 结尾宽字符串。
+        let wide = unsafe { net_utils::copy_wide_string(host_ptr) };
+        if wide.len() <= 1 {
+            continue;
+        }
+        // SAFETY: host_ptr 已确认为非空且为 NUL 结尾宽字符串。
+        addresses.push(unsafe { parse_ipv4_w(host_ptr) });
+    }
+    if addresses.is_empty() {
+        return 0;
+    }
+    // SAFETY: out 容量为 capacity，其余指针由调用方按契约提供。
+    if let Some(found) = unsafe {
+        scan_fast_arp(
+            &addresses,
+            local_value,
+            out as usize,
+            capacity as usize,
+            progress,
+            host_found,
+            user as usize,
+            cancel as usize,
+        )
+    } {
+        return found as c_int;
+    }
+    // SAFETY: 回退路径参数与 C ABI 一致。
+    let found = unsafe {
+        scan_sendarp(
+            local_ip, hosts, host_count, out, capacity, progress, user, cancel,
+        )
+    };
+    if let Some(callback) = host_found {
+        for index in 0..found.max(0) as usize {
+            // SAFETY: 索引小于返回的 found 数量，out 至少有该数量元素。
+            let host = unsafe { &*out.add(index) };
+            // SAFETY: 宽字符串在回调期间有效，user 原样回传。
+            unsafe {
+                callback(host.ip.as_ptr(), host.mac.as_ptr(), user);
+            }
+        }
+    }
+    found
+}
+
+/// 兼容旧导出：不流式上报，结果写回 out。
+#[expect(clippy::too_many_arguments, reason = "参数与旧 C ABI 逐项对应")]
+pub unsafe fn scan_network_ip(
+    local_ip: *const u16,
+    hosts: *const *const u16,
+    host_count: c_int,
+    out: *mut JiyuNetHost,
+    capacity: c_int,
+    progress: JiyuNetProgress,
+    user: *mut c_void,
+    cancel: *mut c_int,
+) -> c_int {
+    // SAFETY: 参数与 C ABI 一致，host_found 传空表示不流式上报。
+    unsafe {
+        scan_network_ip_stream(
+            local_ip, hosts, host_count, out, capacity, progress, None, user, cancel,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -762,6 +1058,15 @@ mod tests {
     fn formats_network_order_ipv4() {
         assert_eq!(ipv4_text(0x0100007F), "127.0.0.1");
         assert_eq!(ipv4_text(0x0101A8C0), "192.168.1.1");
+    }
+
+    #[test]
+    fn formats_mac_bytes_with_dashes() {
+        assert_eq!(
+            format_mac(&[0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]),
+            "AA-BB-CC-DD-EE-FF"
+        );
+        assert_eq!(format_mac(&[0, 1, 2, 3, 4, 5]), "00-01-02-03-04-05");
     }
 
     #[test]

@@ -150,6 +150,86 @@ class NativeTests(unittest.TestCase):
         native.scan(["192.168.1.1"] * (native.HOST_LIMIT + 5), local_ip="192.168.1.5")
         self.assertEqual(library.scan_calls[0]["capacity"], native.HOST_LIMIT)
 
+    def test_scan_streams_hosts_through_ex_export(self):
+        class _StreamingLibrary(_FakeLibrary):
+            def JiyuNetScanARPEx(
+                self,
+                local_ip,
+                hosts,
+                count,
+                out,
+                capacity,
+                progress,
+                host_found,
+                user,
+                cancel,
+            ):
+                self.scan_calls.append(
+                    {
+                        "local_ip": local_ip,
+                        "hosts": [hosts[index] for index in range(count)],
+                        "capacity": capacity,
+                        "stream": True,
+                    }
+                )
+                for index, (ip, mac) in enumerate(self.hosts):
+                    out[index].ip = ip
+                    out[index].mac = mac
+                    ip_buffer = ctypes.create_unicode_buffer(ip)
+                    mac_buffer = ctypes.create_unicode_buffer(mac)
+                    host_found(
+                        ctypes.addressof(ip_buffer),
+                        ctypes.addressof(mac_buffer),
+                        user,
+                    )
+                    if progress is not None:
+                        progress(index + 1, len(self.hosts), user)
+                return len(self.hosts)
+
+        library = self.install(
+            _StreamingLibrary(
+                hosts=[
+                    ("192.168.1.20", "AA-BB-CC-DD-EE-20"),
+                    ("192.168.1.9", "AA-BB-CC-DD-EE-09"),
+                ]
+            )
+        )
+        streamed = []
+        found = native.scan(
+            ["192.168.1.20", "192.168.1.9"],
+            local_ip="192.168.1.5",
+            on_host=streamed.append,
+        )
+        self.assertTrue(library.scan_calls[0]["stream"])
+        self.assertEqual(
+            streamed,
+            [
+                {"ip": "192.168.1.20", "mac": "AA-BB-CC-DD-EE-20"},
+                {"ip": "192.168.1.9", "mac": "AA-BB-CC-DD-EE-09"},
+            ],
+        )
+        self.assertEqual(
+            [item["ip"] for item in found], ["192.168.1.9", "192.168.1.20"]
+        )
+
+    def test_scan_without_ex_export_reports_hosts_after_finish(self):
+        library = self.install(
+            _FakeLibrary(
+                hosts=[
+                    ("192.168.1.20", "AA-BB-CC-DD-EE-20"),
+                    ("192.168.1.9", "AA-BB-CC-DD-EE-09"),
+                ]
+            )
+        )
+        streamed = []
+        found = native.scan(
+            ["192.168.1.20", "192.168.1.9"],
+            local_ip="192.168.1.5",
+            on_host=streamed.append,
+        )
+        self.assertEqual(streamed, found)
+        self.assertEqual(library.scan_calls[0]["capacity"], 2)
+
     def test_record_layout_matches_the_dll(self):
         self.assertEqual(
             ctypes.sizeof(native._Host), 34 * ctypes.sizeof(ctypes.c_wchar)

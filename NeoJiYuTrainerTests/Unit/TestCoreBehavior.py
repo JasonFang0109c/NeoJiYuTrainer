@@ -193,6 +193,7 @@ class NativeWrapperRegressionTests(unittest.TestCase):
             "JiyuNetExpandRange": 16,
             "JiyuNetDetectLocalIp": 12,
             "JiyuNetPingHosts": 16,
+            "JiyuNetScanARPEx": 36,
         }
         for name, stack in expected.items():
             with self.subTest(name=name):

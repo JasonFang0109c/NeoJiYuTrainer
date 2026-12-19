@@ -188,10 +188,19 @@ class FileService:
         total_size = sum(size for _, _, size in entries)
         # 单个文件显示名字，多个文件只报数量，避免对话框被长路径撑开。
         file_label = source.name if len(entries) == 1 else "%d 个文件" % len(entries)
+        range_hint = (
+            "（范围将先扫描在线主机，只向在线主机传送）" if len(hosts) > 1 else ""
+        )
         if not window._confirm(
             "确认传送文件",
-            "目标：%s\n目标数量：%d\n文件：%s\n大小：%s\n目标保存位置：当前用户桌面"
-            % (target, len(hosts), file_label, files_service.format_size(total_size)),
+            "目标：%s\n目标数量：%d%s\n文件：%s\n大小：%s\n目标保存位置：当前用户桌面"
+            % (
+                target,
+                len(hosts),
+                range_hint,
+                file_label,
+                files_service.format_size(total_size),
+            ),
         ):
             window.logs.info(
                 CATEGORIES["file"],
@@ -204,13 +213,14 @@ class FileService:
             CATEGORIES["file"],
             "开始传送：%s → %s（%d 个目标）" % (file_label, target, len(hosts)),
             "文件：%s；文件数：%d；总字节数：%d；目标数：%d；端口：%d；"
-            "单目标超时：120 秒"
+            "单目标超时：120 秒；范围预扫描：%s"
             % (
                 file_label,
                 len(entries),
                 total_size,
                 len(hosts),
                 window.connection_state.values["port"],
+                "是" if len(hosts) > 1 else "否",
             ),
         )
         window.logs.debug(
