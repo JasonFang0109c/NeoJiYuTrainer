@@ -5,19 +5,16 @@ on:
   workflow_call:
     inputs:
       channel:
-        description: 构建通道，nightly 会在版本号后追加 -nightly.YYYYMMDD
+        description: 构建通道，nightly 的显示版本会追加 7 位提交哈希
         type: string
         required: false
         default: stable
     outputs:
       version:
-        description: 本次打包使用的版本号，含 nightly 日期、不含提交哈希
+        description: 本次打包使用的基础版本号，不含提交哈希
         value: ${{ jobs.build.outputs.version }}
-      base:
-        description: 不带 nightly 日期的基础版本号，测试版的显示版本从它拼出
-        value: ${{ jobs.build.outputs.base }}
       display:
-        description: 产物与界面显示的版本号，测试版带提交哈希
+        description: 产物文件名、版本资源与界面显示的版本号，nightly 带 7 位提交哈希
         value: ${{ jobs.build.outputs.display }}
       build_commit:
         description: nightly 最后一次影响产物的提交；stable 通道为空
@@ -35,7 +32,6 @@ jobs:
       QT_QPA_PLATFORM: offscreen
     outputs:
       version: ${{ steps.version.outputs.version }}
-      base: ${{ steps.version.outputs.base }}
       display: ${{ steps.version.outputs.display }}
       build_commit: ${{ steps.build_commit.outputs.sha }}
 
@@ -98,24 +94,17 @@ jobs:
           BUILD_COMMIT: ${{ steps.build_commit.outputs.sha }}
         run: |
           $version = (& .\.venv\Scripts\python.exe -X utf8 -c "import NeoJiYuTrainer; print(NeoJiYuTrainer.__version__)").Trim()
-          # 基础版本号用于产物名与界面显示；带日期的版本号只进标签、标题与发布说明。
-          $base = $version
-          if ($env:INPUT_CHANNEL -eq "nightly") {
-            $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd')
-            $version = "$version-nightly.$stamp"
-          }
-          # 测试版在基础版本号后追加提交哈希，得到 0.1.0-1a8ede3 这样的显示版本；
-          # 产物文件名、EXE 版本资源与界面都用它，发布说明只写带日期的版本号。
+          # nightly 在基础版本号后追加提交哈希，得到 0.1.0-1a8ede3 这样的显示版本；
+          # 正式版保持纯基础版本号。文件名再统一加 v 前缀，调试版追加 _debug 后缀。
           $commit = ""
           $display = $version
           if ($env:INPUT_CHANNEL -eq "nightly") {
             $sha = $env:BUILD_COMMIT
             if (-not $sha) { $sha = $env:GITHUB_SHA }
             $commit = $sha.Substring(0, 7)
-            $display = "$base-$commit"
+            $display = "$version-$commit"
           }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "base=$base" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "commit=$commit" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "display=$display" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "打包版本：$display"
@@ -131,7 +120,7 @@ jobs:
         run: |
           # 默认一次产出完整版、纯 CLI 版、纯 GUI 版的正常与调试版本共六个产物。
           powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean `
-            -Version "${{ steps.version.outputs.base }}" `
+            -Version "${{ steps.version.outputs.version }}" `
             -Commit "${{ steps.version.outputs.commit }}"
 
       - name: Prepare release assets
@@ -139,23 +128,24 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.display }}
         run: |
-          $names = @(
-            "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Debug",
-            "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Cli_Debug",
-            "NeoJiYuTrainer_Gui",
-            "NeoJiYuTrainer_Gui_Debug"
+          $targets = @(
+            @{ Name = "NeoJiYuTrainer"; Suffix = "" },
+            @{ Name = "NeoJiYuTrainer"; Suffix = "_debug" },
+            @{ Name = "NeoJiYuTrainer_Cli"; Suffix = "" },
+            @{ Name = "NeoJiYuTrainer_Cli"; Suffix = "_debug" },
+            @{ Name = "NeoJiYuTrainer_Gui"; Suffix = "" },
+            @{ Name = "NeoJiYuTrainer_Gui"; Suffix = "_debug" }
           )
           New-Item -ItemType Directory -Path "dist" -Force | Out-Null
-          foreach ($name in $names) {
-            # 构建脚本只写带显示版本的文件名；固定名副本只在正式发布时由 Release 补出，
-            # 避免 artifact 中同时保存两份相同的 EXE。
-            $exeSource = "Output\$name-$env:VERSION.exe"
+          foreach ($target in $targets) {
+            # 构建脚本只写带 v<显示版本> 与 _debug 后缀的文件名；固定名副本只在正式发布时
+            # 由 Release 补出，避免 artifact 中同时保存两份相同的 EXE。
+            $fileName = $target.Name + "-v" + $env:VERSION + $target.Suffix + ".exe"
+            $exeSource = "Output\$fileName"
             if (-not (Test-Path -LiteralPath $exeSource -PathType Leaf)) {
               throw "未找到构建产物：$exeSource"
             }
-            Copy-Item -LiteralPath $exeSource -Destination "dist\$name-$env:VERSION.exe" -Force
+            Copy-Item -LiteralPath $exeSource -Destination "dist\$fileName" -Force
           }
 
       - name: Upload build artifact

@@ -64,12 +64,12 @@ jobs:
         run: |
           set -euo pipefail
           # 六个产物都要发布：三种形态各提供正常版给日常使用、调试版给排查问题。
-          exe_path="dist/NeoJiYuTrainer-${DISPLAY}.exe"
-          debug_path="dist/NeoJiYuTrainer_Debug-${DISPLAY}.exe"
-          cli_path="dist/NeoJiYuTrainer_Cli-${DISPLAY}.exe"
-          cli_debug_path="dist/NeoJiYuTrainer_Cli_Debug-${DISPLAY}.exe"
-          gui_path="dist/NeoJiYuTrainer_Gui-${DISPLAY}.exe"
-          gui_debug_path="dist/NeoJiYuTrainer_Gui_Debug-${DISPLAY}.exe"
+          exe_path="dist/NeoJiYuTrainer-v${DISPLAY}.exe"
+          debug_path="dist/NeoJiYuTrainer-v${DISPLAY}_debug.exe"
+          cli_path="dist/NeoJiYuTrainer_Cli-v${DISPLAY}.exe"
+          cli_debug_path="dist/NeoJiYuTrainer_Cli-v${DISPLAY}_debug.exe"
+          gui_path="dist/NeoJiYuTrainer_Gui-v${DISPLAY}.exe"
+          gui_debug_path="dist/NeoJiYuTrainer_Gui-v${DISPLAY}_debug.exe"
           for path in "${exe_path}" "${debug_path}" "${cli_path}" "${cli_debug_path}" "${gui_path}" "${gui_debug_path}"; do
             if [[ ! -f "${path}" ]]; then
               echo "::error::未找到发布资产：${path}"
@@ -86,21 +86,21 @@ jobs:
           short_sha="${BUILD_COMMIT::7}"
           commit_list="$(git log -1 --pretty=format:"- [\`%h\`](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s" "${BUILD_COMMIT}")"
           cat > release-notes.md <<EOF
-          # Nightly Build ${VERSION}
+          # Nightly Build v${VERSION}
 
-          - **Version:** \`${VERSION}\`
+          - **Version:** \`v${DISPLAY}\`
           - **Built at:** \`${built_at}\`
           - **Commit:** [\`${short_sha}\`](https://github.com/${GITHUB_REPOSITORY}/commit/${BUILD_COMMIT})
           - **Workflow run:** [#${GITHUB_RUN_NUMBER}](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})
 
           ## Assets
 
-          - \`NeoJiYuTrainer-${DISPLAY}.exe\`（完整版，同时包含 CLI 与 GUI 的正常版本）
-          - \`NeoJiYuTrainer_Debug-${DISPLAY}.exe\`（完整版调试版本，从 DEBUG 起记录日志）
-          - \`NeoJiYuTrainer_Cli-${DISPLAY}.exe\`（纯 CLI 版正常版本）
-          - \`NeoJiYuTrainer_Cli_Debug-${DISPLAY}.exe\`（纯 CLI 版调试版本，从 DEBUG 起记录日志）
-          - \`NeoJiYuTrainer_Gui-${DISPLAY}.exe\`（纯 GUI 版正常版本）
-          - \`NeoJiYuTrainer_Gui_Debug-${DISPLAY}.exe\`（纯 GUI 版调试版本，从 DEBUG 起记录日志）
+          - \`NeoJiYuTrainer-v${DISPLAY}.exe\`（完整版，CLI 与 GUI 二合一）
+          - \`NeoJiYuTrainer-v${DISPLAY}_debug.exe\`（完整版调试版，CLI 与 GUI 二合一）
+          - \`NeoJiYuTrainer_Cli-v${DISPLAY}.exe\`（纯 CLI 版）
+          - \`NeoJiYuTrainer_Cli-v${DISPLAY}_debug.exe\`（纯 CLI 版调试版）
+          - \`NeoJiYuTrainer_Gui-v${DISPLAY}.exe\`（纯 GUI 版）
+          - \`NeoJiYuTrainer_Gui-v${DISPLAY}_debug.exe\`（纯 GUI 版调试版）
 
           ## SHA256
 
@@ -124,19 +124,16 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          if [[ "${VERSION}" != *-nightly.* ]]; then
-            echo "::error::nightly 版本号缺少 -nightly.YYYYMMDD 后缀：${VERSION}"
-            exit 1
-          fi
-          stamp="${VERSION##*-nightly.}"
+          today="$(date -u '+%Y-%m-%d')"
           existing=""
+          created=""
           if gh release view nightly >/dev/null 2>&1; then
             existing="$(gh release view nightly --json name --jq '.name')"
+            created="$(gh release view nightly --json createdAt --jq '.createdAt')"
           fi
-          if [[ "${existing}" == *"${stamp}"* ]]; then
+          if [[ "${created:0:10}" == "${today}" ]]; then
             echo "reuse=true" >> "${GITHUB_OUTPUT}"
             echo "当天已有 ${existing}，原地更新资产与说明，不产生新的发布通知"
           else
@@ -162,7 +159,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: nightly
-          name: Nightly Build ${{ needs.build.outputs.version }}
+          name: Nightly Build v${{ needs.build.outputs.version }}
           body_path: release-notes.md
           draft: false
           prerelease: true
@@ -172,12 +169,12 @@ jobs:
           overwrite_files: true
           make_latest: false
           files: |
-            dist/NeoJiYuTrainer-${{ needs.build.outputs.display }}.exe
-            dist/NeoJiYuTrainer_Debug-${{ needs.build.outputs.display }}.exe
-            dist/NeoJiYuTrainer_Cli-${{ needs.build.outputs.display }}.exe
-            dist/NeoJiYuTrainer_Cli_Debug-${{ needs.build.outputs.display }}.exe
-            dist/NeoJiYuTrainer_Gui-${{ needs.build.outputs.display }}.exe
-            dist/NeoJiYuTrainer_Gui_Debug-${{ needs.build.outputs.display }}.exe
+            dist/NeoJiYuTrainer-v${{ needs.build.outputs.display }}.exe
+            dist/NeoJiYuTrainer-v${{ needs.build.outputs.display }}_debug.exe
+            dist/NeoJiYuTrainer_Cli-v${{ needs.build.outputs.display }}.exe
+            dist/NeoJiYuTrainer_Cli-v${{ needs.build.outputs.display }}_debug.exe
+            dist/NeoJiYuTrainer_Gui-v${{ needs.build.outputs.display }}.exe
+            dist/NeoJiYuTrainer_Gui-v${{ needs.build.outputs.display }}_debug.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -192,12 +189,12 @@ jobs:
         run: |
           set -euo pipefail
           expected_names=(
-            "NeoJiYuTrainer-${DISPLAY}.exe"
-            "NeoJiYuTrainer_Debug-${DISPLAY}.exe"
-            "NeoJiYuTrainer_Cli-${DISPLAY}.exe"
-            "NeoJiYuTrainer_Cli_Debug-${DISPLAY}.exe"
-            "NeoJiYuTrainer_Gui-${DISPLAY}.exe"
-            "NeoJiYuTrainer_Gui_Debug-${DISPLAY}.exe"
+            "NeoJiYuTrainer-v${DISPLAY}.exe"
+            "NeoJiYuTrainer-v${DISPLAY}_debug.exe"
+            "NeoJiYuTrainer_Cli-v${DISPLAY}.exe"
+            "NeoJiYuTrainer_Cli-v${DISPLAY}_debug.exe"
+            "NeoJiYuTrainer_Gui-v${DISPLAY}.exe"
+            "NeoJiYuTrainer_Gui-v${DISPLAY}_debug.exe"
           )
           for asset in $(gh release view nightly --json assets --jq '.assets[].name'); do
             keep=false

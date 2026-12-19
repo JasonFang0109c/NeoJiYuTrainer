@@ -58,12 +58,12 @@ class VersionTests(unittest.TestCase):
     def test_display_version_appends_commit_once(self):
         # 测试版在版本号后拼 7 位提交哈希，重复调用不会叠加。
         self.assertEqual(
-            version.display_version("0.1.0-nightly.20261029", "1a8ede3"),
-            "0.1.0-nightly.20261029-1a8ede3",
+            version.display_version("0.1.0", "1a8ede3"),
+            "0.1.0-1a8ede3",
         )
         self.assertEqual(
-            version.display_version("0.1.0-nightly.20261029-1a8ede3", "1a8ede3"),
-            "0.1.0-nightly.20261029-1a8ede3",
+            version.display_version("0.1.0-1a8ede3", "1a8ede3"),
+            "0.1.0-1a8ede3",
         )
         self.assertEqual(version.display_version("0.1.0", ""), "0.1.0")
 
@@ -76,15 +76,11 @@ class VersionTests(unittest.TestCase):
             / "display"
             / build_info.VERSION_FILE_NAME
         )
-        version.write_version(target, "0.1.0-nightly.20261029-1a8ede3")
+        version.write_version(target, "0.1.0-1a8ede3")
         self.addCleanup(lambda: target.unlink(missing_ok=True))
         with patch.object(sys, "_MEIPASS", str(target.parent), create=True):
-            self.assertEqual(
-                version.runtime_version(), "0.1.0-nightly.20261029-1a8ede3"
-            )
-            self.assertEqual(
-                build_info.version_text(), "0.1.0-nightly.20261029-1a8ede3"
-            )
+            self.assertEqual(version.runtime_version(), "0.1.0-1a8ede3")
+            self.assertEqual(build_info.version_text(), "0.1.0-1a8ede3")
 
     def test_build_edition_defaults_to_full_for_source_runs(self):
         from NeoJiYuTrainer.Shared import BuildVariant as build_variant
@@ -119,18 +115,23 @@ class VersionTests(unittest.TestCase):
         script = (project_root / "Pack" / "Build.ps1").read_text(encoding="utf-8")
         for name in (
             "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Debug",
             "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Cli_Debug",
             "NeoJiYuTrainer_Gui",
-            "NeoJiYuTrainer_Gui_Debug",
         ):
             with self.subTest(name=name):
-                self.assertIn(name, script)
+                self.assertIn(f'Name = "{name}"', script)
+        self.assertEqual(script.count('Suffix = "_debug"'), 3)
+        self.assertIn('$fileNameVersion = "v$displayVersion"', script)
+        self.assertIn(
+            '$exeName = $target.Name + "-" + $fileNameVersion + $target.Suffix',
+            script,
+        )
+        self.assertNotIn("NeoJiYuTrainer_Debug", script)
         self.assertIn("JY_BUILD_EDITION", script)
         spec = (project_root / "Pack" / "Packaging" / "NeoJiYuTrainer.spec").read_text(
             encoding="utf-8"
         )
+        self.assertIn('("_debug" if variant == "debug" else "")', spec)
         self.assertIn("CliEntry.py", spec)
         self.assertIn("NeoJiYuTrainerUI", spec)
         self.assertIn('root / "NeoJiYuTrainerUI" / "Gui" / "__main__.py"', spec)

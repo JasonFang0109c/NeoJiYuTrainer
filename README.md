@@ -37,7 +37,7 @@
 | 模式 | 启动方式 | 说明 |
 | --- | --- | --- |
 | GUI | 双击 EXE；源码 `python -m NeoJiYuTrainer` | 首次启动显示使用须知，确认后进入图形界面 |
-| CLI | 完整版 `NeoJiYuTrainer-<显示版本>.exe <分组> <子命令> ...`，或纯 CLI 版 `NeoJiYuTrainer_Cli-<显示版本>.exe ...`；源码 `python -m NeoJiYuTrainer ...` | 在终端执行并按条目输出；分组为 `remote`、`classroom`、`names`、`logs`、`settings`、`debug`。纯 CLI 版无参数时显示帮助；纯 GUI 版只打开图形界面。 |
+| CLI | 完整版 `NeoJiYuTrainer-v<显示版本>.exe <分组> <子命令> ...`，或纯 CLI 版 `NeoJiYuTrainer_Cli-v<显示版本>.exe ...`；源码 `python -m NeoJiYuTrainer ...` | 在终端执行并按条目输出；分组为 `remote`、`classroom`、`names`、`logs`、`settings`、`debug`。纯 CLI 版无参数时显示帮助；纯 GUI 版只打开图形界面。 |
 
 完整版与纯 GUI 版为窗口化程序：双击不创建控制台窗口；完整版带参数运行时把输出写回启动它的终端而不另开窗口，提示符会立即返回，需要等待时使用 `start /wait`。纯 CLI 版为控制台程序，直接在终端输出并等待结束。PowerShell 需写 `.\` 前缀，cmd 可直接写文件名；详细参数与示例见 [CLI 使用说明](Docs/Usage/Cli.md) 与 [CLI 示例](Docs/Usage/CliExamples.md)。
 
@@ -47,8 +47,8 @@
 
 | 通道 | 触发 | 资产与版本 | 下载 |
 | --- | --- | --- | --- |
-| nightly | 推送到 `main` 且改动涉及构建路径时自动更新；纯文档不触发 | 六种产物（完整版、纯 CLI 版、纯 GUI 版各含正常与调试版），文件名 `<名称>-<显示版本>.exe`；发布版本 `X.Y.Z-nightly.YYYYMMDD`，显示版本带 7 位提交哈希 | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
-| 正式版 | 在 Actions 页面手动运行 `Release`，当前暂无发布 | 六种固定名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Debug.exe`、`NeoJiYuTrainer_Cli.exe`、`NeoJiYuTrainer_Cli_Debug.exe`、`NeoJiYuTrainer_Gui.exe`、`NeoJiYuTrainer_Gui_Debug.exe`，另附各自带版本号副本；标签 `vX.Y.Z` | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) |
+| nightly | 推送到 `main` 且改动涉及构建路径时自动更新；纯文档不触发 | 六种产物（完整版、纯 CLI 版、纯 GUI 版各含正常版与调试版），文件名 `<名称>-v<显示版本>[_debug].exe`；发布标题 `Nightly Build vX.Y.Z`，说明中的 `Version` 为 `vX.Y.Z-<7位提交哈希>` | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
+| 正式版 | 在 Actions 页面手动运行 `Release`，当前暂无发布 | 六种固定名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_debug.exe`、`NeoJiYuTrainer_Cli.exe`、`NeoJiYuTrainer_Cli_debug.exe`、`NeoJiYuTrainer_Gui.exe`、`NeoJiYuTrainer_Gui_debug.exe`，另附各自带 `vX.Y.Z` 版本号副本；标签 `vX.Y.Z` | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) |
 
 版本号与发布流程见[版本规范](Docs/Dev/Versioning.md)；工作流机制与触发路径见[工作流说明](Docs/Dev/Workflows.md)。
 

@@ -27,7 +27,7 @@ python -m pip install -r requirements.txt
 
 ## 构建 EXE
 
-EXE 文件名带构建时 `HEAD` 的短哈希，顺序应为：改完 → 跑测试 → 提交 → 构建 → 冒烟；构建或冒烟发现问题则补提交后重建。
+EXE 文件名带构建时 `HEAD` 的短哈希，版本前统一加 `v` 前缀、调试版在版本后追加 `_debug` 后缀；顺序应为：改完 → 跑测试 → 提交 → 构建 → 冒烟；构建或冒烟发现问题则补提交后重建。
 
 ```powershell
 # 默认一次构建三种形态的正常版与调试版，共六个 EXE
@@ -40,24 +40,24 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Version 0.1.1 -Commit
 ```
 
 - `Build.ps1` 参数：`-Python` 指定解释器（默认 `.\.venv\Scripts\python.exe`）；`-Variant` 取 `all`/`both`/`release`/`debug`（默认 `all`，`both` 与 `all` 同义）；`-Edition` 取 `all`/`full`/`cli`/`gui`（默认 `all`）；`-Version` 覆盖版本号（默认读 `Shared/Version.py` 的 `__version__`，须符合 SemVer）；`-Commit` 覆盖提交哈希（省略时自动取当前 `HEAD` 前 7 位，空字符串表示不追加哈希，正式版发布用）；`-Clean` 让 PyInstaller 额外清自身缓存。
-- 默认产物共六个，按“形态_版本”命名：
-  - 完整版：`NeoJiYuTrainer-<显示版本>.exe`、`NeoJiYuTrainer_Debug-<显示版本>.exe`，同时包含 CLI 与 GUI；无参数启动 GUI，带参数进入 CLI；窗口化子系统。
-  - 纯 CLI 版：`NeoJiYuTrainer_Cli-<显示版本>.exe`、`NeoJiYuTrainer_Cli_Debug-<显示版本>.exe`，只包含命令行与核心模块，不打包 Qt/界面，使用控制台子系统；无参数运行显示帮助。
-  - 纯 GUI 版：`NeoJiYuTrainer_Gui-<显示版本>.exe`、`NeoJiYuTrainer_Gui_Debug-<显示版本>.exe`，只启动图形界面，不包含命令行入口与参数解析模块；忽略命令行参数（仍识别 `-r1`/`-r2`/`-r3` 启动提示）。
-  - 每种形态的 debug 版本代码与正常版相同，只把默认日志等级固定为 `DEBUG`。六个目标使用独立 PyInstaller `--workpath`（`Build/{Full,Cli,Gui}{Release,Debug}`）；显示版本为“基础版本号-7 位提交哈希”。
+- 默认产物共六个，按“形态-v<显示版本>[_debug]”命名：
+  - 完整版：`NeoJiYuTrainer-v<显示版本>.exe`、`NeoJiYuTrainer-v<显示版本>_debug.exe`，同时包含 CLI 与 GUI；无参数启动 GUI，带参数进入 CLI；窗口化子系统。
+  - 纯 CLI 版：`NeoJiYuTrainer_Cli-v<显示版本>.exe`、`NeoJiYuTrainer_Cli-v<显示版本>_debug.exe`，只包含命令行与核心模块，不打包 Qt/界面，使用控制台子系统；无参数运行显示帮助。
+  - 纯 GUI 版：`NeoJiYuTrainer_Gui-v<显示版本>.exe`、`NeoJiYuTrainer_Gui-v<显示版本>_debug.exe`，只启动图形界面，不包含命令行入口与参数解析模块；忽略命令行参数（仍识别 `-r1`/`-r2`/`-r3` 启动提示）。
+  - 每种形态的 debug 版本代码与正常版相同，只把默认日志等级固定为 `DEBUG`；文件名在显示版本后追加 `_debug`。六个目标使用独立 PyInstaller `--workpath`（`Build/{Full,Cli,Gui}{Release,Debug}`）；显示版本为“基础版本号-7 位提交哈希”。
 - 构建前自动运行 `CleanBuild.ps1` 清理旧产物（包括旧的六个 EXE）；`Output/` 只保留最近一轮所选形态与版本的 EXE。脚本按自身路径定位项目根目录，可从任意目录用绝对路径调用。
-- 构建读取 `Pack/Packaging/NeoJiYuTrainer.spec`，根据 `JY_BUILD_VARIANT`、`JY_BUILD_EDITION` 与 `JY_BUILD_NAME` 选择入口、依赖与 `console` 子系统；版本号写入 `Build/Assets/version.txt`，形态与日志变体写入 `edition.txt`、`variant.txt`；“关于”页显示构建时间，源码运行时显示“源码运行”。
+- 构建读取 `Pack/Packaging/NeoJiYuTrainer.spec`，根据 `JY_BUILD_VARIANT`、`JY_BUILD_EDITION` 与 `JY_BUILD_NAME` 选择入口、依赖与 `console` 子系统；版本号写入 `Build/Assets/version.txt`（不带 `v` 前缀的显示版本），形态与日志变体写入 `edition.txt`、`variant.txt`；“关于”页显示构建时间，源码运行时显示“源码运行”。
 
 ## 输出、清理与数据
 
 | 路径 | 内容 |
 | --- | --- |
-| `Output/NeoJiYuTrainer-<显示版本>.exe` | 完整版（CLI+GUI），正常版默认 `WARNING` 起记录 |
-| `Output/NeoJiYuTrainer_Debug-<显示版本>.exe` | 完整版调试版，`DEBUG` 起全量记录 |
-| `Output/NeoJiYuTrainer_Cli-<显示版本>.exe` | 纯 CLI 版（不含 Qt/界面），正常版默认 `WARNING` 起记录 |
-| `Output/NeoJiYuTrainer_Cli_Debug-<显示版本>.exe` | 纯 CLI 版调试版，`DEBUG` 起全量记录 |
-| `Output/NeoJiYuTrainer_Gui-<显示版本>.exe` | 纯 GUI 版（不含 CLI 入口），正常版默认 `WARNING` 起记录 |
-| `Output/NeoJiYuTrainer_Gui_Debug-<显示版本>.exe` | 纯 GUI 版调试版，`DEBUG` 起全量记录 |
+| `Output/NeoJiYuTrainer-v<显示版本>.exe` | 完整版（CLI+GUI），正常版默认 `WARNING` 起记录 |
+| `Output/NeoJiYuTrainer-v<显示版本>_debug.exe` | 完整版调试版，`DEBUG` 起全量记录 |
+| `Output/NeoJiYuTrainer_Cli-v<显示版本>.exe` | 纯 CLI 版（不含 Qt/界面），正常版默认 `WARNING` 起记录 |
+| `Output/NeoJiYuTrainer_Cli-v<显示版本>_debug.exe` | 纯 CLI 版调试版，`DEBUG` 起全量记录 |
+| `Output/NeoJiYuTrainer_Gui-v<显示版本>.exe` | 纯 GUI 版（不含 CLI 入口），正常版默认 `WARNING` 起记录 |
+| `Output/NeoJiYuTrainer_Gui-v<显示版本>_debug.exe` | 纯 GUI 版调试版，`DEBUG` 起全量记录 |
 | `Build/` | 全部生成物：六个 PyInstaller 工作目录（`FullRelease/`、`FullDebug/`、`CliRelease/`、`CliDebug/`、`GuiRelease/`、`GuiDebug/`）与生成资源（`Assets/`）、原生重建产物（`Native/`）、测试/截图临时目录（`TestData/`、`VerifyGuiData/`、`TestDriver/`）与驱动签名材料（`Signing/`） |
 
 ### 清理脚本
