@@ -2,6 +2,8 @@
 """文件选择校验、临时下载服务与传送编排。"""
 
 import secrets
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from contextlib import suppress
 from math import isfinite
 from pathlib import Path
@@ -9,6 +11,7 @@ from threading import Event, Lock, Thread
 from time import monotonic
 from urllib.parse import urlsplit
 
+from NeoJiYuTrainer.Features.Scan import Service as scan_service
 from NeoJiYuTrainer.Packets.Codec import pkg_sendlist
 from NeoJiYuTrainer.Packets.Constants import COMMAND_MAX_BYTES
 from NeoJiYuTrainer.Shared.HttpServer import HostedHttpServer
@@ -19,6 +22,8 @@ from NeoJiYuTrainer.System.Net.Udp import send
 
 # 原生文件服务报错后等待 curl --retry 重新请求的时间，期间有进度就不判失败。
 ERROR_GRACE_SECONDS = 3.0
+# 同时向多少个在线目标传送；每个目标使用独立的临时 HTTP 服务。
+TRANSFER_CONCURRENCY = 64
 
 
 def format_size(size):
@@ -287,6 +292,7 @@ class FileTransferServer(HostedHttpServer):
         self.progress = None
         self._progress_value = -1
         self._lock = Lock()
+        self._poll_lock = Lock()
         self._served = set()
         self._native_file = None
         self._watch_stop = Event()
@@ -350,9 +356,16 @@ class FileTransferServer(HostedHttpServer):
     def poll_native(self):
         """读取一次原生服务状态。
 
+        后台轮询线程与发送线程会并发调用；串行化后避免同一错误状态被两个
+        线程同时推进宽限期。
+
         Returns:
             bool: 服务仍在运行返回 True；已结束或句柄消失返回 False。
         """
+        with self._poll_lock:
+            return self._poll_native_locked()
+
+    def _poll_native_locked(self):
         if self._native_file is None:
             return False
         status = self._native_file.status()
@@ -653,6 +666,23 @@ def normalize_transfer_items(items):
     return normalized
 
 
+def _wait_event(event, timeout, cancel_event=None):
+    """等待事件或超时；等待期间周期性检查取消标志。
+
+    Returns:
+        bool: 事件在超时前或超时点为已置位状态时返回 True。
+    """
+    deadline = monotonic() + max(0.0, float(timeout))
+    while not event.is_set():
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("操作已取消")
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return event.is_set()
+        event.wait(min(0.05, remaining))
+    return True
+
+
 def transfer_file(
     target,
     port,
@@ -666,11 +696,12 @@ def transfer_file(
     retry_delay=1.5,
     paths=None,
     items=None,
+    concurrency=TRANSFER_CONCURRENCY,
 ):
     """把文件传送到目标电脑桌面。
 
-    流程：启动临时 HTTP 服务，通过 UDP 下发一行 curl 命令，目标执行后下载
-    脚本与文件，最后等待目标回报完成。
+    流程：目标为地址范围时先扫描范围内的在线主机；为每个在线目标启动临时
+    HTTP 服务并并发下发 curl 命令，目标执行后下载脚本与文件，最后汇总结果。
 
     Args:
         target: 目标地址，支持单地址、末段范围与 /24 网段。
@@ -679,12 +710,13 @@ def transfer_file(
         listen_ip: 发送端 IP，None 表示自动检测。
         timeout: 等待每个目标完成下载的秒数。
         cancel_event: 取消信号。
-        report: 进度回调，接收中文状态文本。
+        report: 进度回调，接收中文状态文本；并发传送时按目标编号区分。
         desktop_dir: 目标桌面目录，None 表示由脚本自行查询注册表。
         attempts: UDP 命令重试次数。
         retry_delay: 两次重试之间的间隔秒数。
         paths: 多个文件或文件夹路径。
         items: 已规范化的 (绝对路径, 目标相对路径) 条目。
+        concurrency: 同时传送到多少个目标，默认 64。
 
     Returns:
         dict: 传送结果，包含文件名、大小、目标列表、监听地址与端口等。
@@ -693,33 +725,41 @@ def transfer_file(
         ValueError: 参数不合法或没有可传送的文件。
         RuntimeError: 有目标传送失败或操作被取消。
     """
-    emit = report or (lambda message: None)
+    raw_report = report or (lambda message: None)
+    emit_lock = Lock()
+
+    def emit(message):
+        with emit_lock:
+            raw_report(message)
+
     port = _validate_transfer_request(target, port)
     if items is not None:
         entries = normalize_transfer_items(items)
     else:
         requested = list(paths) if paths is not None else [file_path]
         entries = collect_transfer_items(requested)
-    targets = get_ip(target.strip())
+    stop = cancel_event if cancel_event is not None else Event()
     try:
         attempts = int(attempts)
         retry_delay = float(retry_delay)
+        concurrency = int(concurrency)
     except (TypeError, ValueError) as error:
-        raise ValueError("文件传送重试次数与间隔必须是数字") from error
+        raise ValueError("文件传送重试次数、间隔与并发数必须是数字") from error
     if attempts < 1:
         raise ValueError("文件传送命令重试次数必须大于 0")
     if not isfinite(retry_delay) or retry_delay < 0:
         raise ValueError("文件传送命令重试间隔必须是有限的非负数")
+    if concurrency < 1:
+        raise ValueError("文件传送并发数必须大于 0")
     try:
         timeout = float(timeout)
     except (TypeError, ValueError) as error:
         raise ValueError("文件传送等待超时必须是数字") from error
     if not isfinite(timeout) or timeout <= 0:
         raise ValueError("文件传送等待超时必须是大于 0 的有限秒数")
-    if cancel_event and cancel_event.is_set():
+    if stop.is_set():
         raise RuntimeError("操作已取消")
-    advertised_ip = validate_listen_ip(listen_ip) or detect_local_ip(target)
-    bind_host = "127.0.0.1" if advertised_ip.startswith("127.") else "0.0.0.0"
+    raw_targets = get_ip(target.strip())
     total_size = sum(size for _, _, size in entries)
     label = (
         Path(entries[0][0]).name if len(entries) == 1 else "%d 个文件" % len(entries)
@@ -727,19 +767,36 @@ def transfer_file(
     runtime.info(
         "文件传送",
         "开始文件传送",
-        "目标：%s；文件：%s（%d 字节）；下发地址：%s；绑定：%s；重试：%d 次"
-        % (target, label, total_size, advertised_ip, bind_host, attempts),
+        "目标：%s；文件：%s（%d 字节）；重试：%d 次；并发：%d"
+        % (target, label, total_size, attempts, concurrency),
     )
-    transferred = []
-    failures = []
-    last_port = None
-    for index, host in enumerate(targets, 1):
-        if cancel_event and cancel_event.is_set():
-            raise RuntimeError("操作已取消")
-        transfer = FileTransferServer(entries, bind_host=bind_host)
-        transfer.desktop_dir = desktop_dir
+    runtime.debug(
+        "文件传送",
+        "待传送文件清单",
+        "；".join("%s (%d 字节)" % (relative, size) for _, relative, size in entries),
+    )
+    targets, _scanned = scan_service.resolve_online_targets(
+        target, raw_targets, emit=emit, cancel=stop, category="文件传送"
+    )
+    if stop.is_set():
+        raise RuntimeError("操作已取消")
+    advertised_ip = validate_listen_ip(listen_ip) or detect_local_ip(target)
+    bind_host = "127.0.0.1" if advertised_ip.startswith("127.") else "0.0.0.0"
+    runtime.debug(
+        "文件传送",
+        "传送目标已确定",
+        "目标数：%d；下发地址：%s；绑定：%s" % (len(targets), advertised_ip, bind_host),
+    )
+    total_targets = len(targets)
+
+    def transfer_target(index, host):
+        """并发工作线程：为单个目标启动服务、下发命令并等待下载。"""
+        transfer = None
         try:
-            last_port = transfer.port
+            if stop.is_set():
+                return ("cancelled", host, None)
+            transfer = FileTransferServer(entries, bind_host=bind_host)
+            transfer.desktop_dir = desktop_dir
             transfer.advertised_host = advertised_ip
             transfer.bootstrap_script = transfer.bootstrap_script_for(advertised_ip)
             transfer.start()
@@ -747,7 +804,7 @@ def transfer_file(
             def report_target(message, index=index, host=host):
                 if message.startswith("目标正在下载文件："):
                     message = "正在下载文件：" + message.split("：", 1)[1]
-                emit("目标 %d/%d（%s）%s" % (index, len(targets), host, message))
+                emit("目标 %d/%d（%s）%s" % (index, total_targets, host, message))
 
             transfer.progress = report_target
             command = build_transfer_command(transfer.bootstrap_url(advertised_ip))
@@ -756,7 +813,7 @@ def transfer_file(
                 "目标 %d/%d（%s）文件传送服务已启动：%s:%d，文件：%s（%s）"
                 % (
                     index,
-                    len(targets),
+                    total_targets,
                     host,
                     advertised_ip,
                     transfer.port,
@@ -766,17 +823,18 @@ def transfer_file(
             )
             # UDP 不保证可靠，单次下发可能丢包导致目标始终不下载。
             for attempt in range(1, attempts + 1):
-                if cancel_event and cancel_event.is_set():
+                if stop.is_set():
                     raise RuntimeError("操作已取消")
                 emit(
                     "正在向目标 %d/%d（%s）发送文件传送命令（第 %d/%d 次）"
-                    % (index, len(targets), host, attempt, attempts)
+                    % (index, total_targets, host, attempt, attempts)
                 )
-                send([packet], host, port, 1, 0, emit, cancel_event)
+                send([packet], host, port, 1, 0, emit, stop)
                 # 原生服务由后台线程轮询；这里同步再读一次，避免模拟目标
                 # 在同一轮立刻下载时多等一个重试间隔。
                 transfer.poll_native()
-                if transfer.requested.wait(0 if attempt == attempts else retry_delay):
+                wait_seconds = 0 if attempt == attempts else retry_delay
+                if _wait_event(transfer.requested, wait_seconds, stop):
                     runtime.debug(
                         "文件传送",
                         "目标已响应命令",
@@ -791,39 +849,84 @@ def transfer_file(
                     % (host, attempt, attempts, retry_delay),
                 )
             transfer.poll_native()
-            if not transfer.requested.wait(min(2.0, timeout)):
+            if not _wait_event(transfer.requested, min(2.0, timeout), stop):
                 # 命令重发完仍未访问服务：不必再等满 --file-timeout，
-                # 否则 /24 里大量离线目标会串行卡住几个小时。
+                # 否则大量离线目标会长时间卡住整体传送。
                 raise RuntimeError("等待目标下载超时：%s" % transfer.timeout_reason())
-            emit("等待目标 %d/%d（%s）下载到桌面" % (index, len(targets), host))
-            transfer.wait(timeout, cancel_event)
-            transferred.append(host)
+            emit("等待目标 %d/%d（%s）下载到桌面" % (index, total_targets, host))
+            transfer.wait(timeout, stop)
             runtime.info(
                 "文件传送", "目标下载完成", "目标：%s；文件：%s" % (host, label)
             )
             emit(
                 "目标 %d/%d（%s）已下载文件：%s（%s）"
-                % (index, len(targets), host, label, format_size(total_size))
+                % (index, total_targets, host, label, format_size(total_size))
             )
+            return ("ok", host, transfer.port)
         except Exception as error:
-            if cancel_event and cancel_event.is_set():
-                raise RuntimeError("操作已取消") from error
-            failures.append((host, str(error)))
+            if stop.is_set():
+                return ("cancelled", host, None)
+            reason = str(error)
             runtime.warning(
-                "文件传送", "目标传送失败", "目标：%s；原因：%s" % (host, error)
+                "文件传送", "目标传送失败", "目标：%s；原因：%s" % (host, reason)
             )
-            emit("目标 %d/%d（%s）传送失败：%s" % (index, len(targets), host, error))
+            emit("目标 %d/%d（%s）传送失败：%s" % (index, total_targets, host, reason))
+            return (
+                "failed",
+                (host, reason),
+                transfer.port if transfer is not None else None,
+            )
         finally:
-            transfer.stop()
+            if transfer is not None:
+                transfer.stop()
+
+    worker_limit = max(1, min(concurrency, total_targets))
+    pool = ThreadPoolExecutor(max_workers=worker_limit, thread_name_prefix="neojy-file")
+    futures = [
+        pool.submit(transfer_target, index, host)
+        for index, host in enumerate(targets, 1)
+    ]
+    pending = list(futures)
+    try:
+        while pending:
+            if stop.is_set():
+                for future in futures:
+                    future.cancel()
+                wait_futures(futures)
+                raise RuntimeError("操作已取消")
+            _done, pending_set = wait_futures(pending, timeout=0.1)
+            pending = list(pending_set)
+    except KeyboardInterrupt:
+        stop.set()
+        for future in futures:
+            future.cancel()
+        wait_futures(futures)
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+    if stop.is_set():
+        raise RuntimeError("操作已取消")
+    transferred = []
+    failures = []
+    last_port = None
+    for future in futures:
+        status, payload, port_number = future.result()
+        if status == "ok":
+            transferred.append(payload)
+            last_port = port_number
+        elif status == "failed":
+            failures.append(payload)
+        else:
+            raise RuntimeError("操作已取消")
     if failures:
         summary = "；".join("%s（%s）" % (host, reason) for host, reason in failures)
         raise RuntimeError(
             "文件传送完成 %d/%d 个目标，失败目标：%s"
-            % (len(transferred), len(targets), summary)
+            % (len(transferred), total_targets, summary)
         )
     emit(
         "全部 %d 个目标已下载文件：%s（%s）"
-        % (len(targets), label, format_size(total_size))
+        % (total_targets, label, format_size(total_size))
     )
     result = {
         "name": label,
@@ -832,7 +935,7 @@ def transfer_file(
         "targets": targets,
         "transferred": transferred,
         "listen_ip": advertised_ip,
-        "port": last_port if len(targets) == 1 else None,
+        "port": last_port if total_targets == 1 else None,
         "files": [relative for _, relative, _ in entries],
         "file_count": len(entries),
     }

@@ -3,6 +3,8 @@
 
 import os
 import sys
+import threading
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -82,6 +84,24 @@ class ScanPageTests(unittest.TestCase):
         self.page._emit_target(self.page.table.item(0, 0))
         self.assertEqual(emitted, ["10.0.0.8"])
 
+    def test_add_host_streams_rows_sorted_and_deduplicated(self):
+        self.page.reset_progress()
+        self.page.add_host({"ip": "10.0.0.9", "mac": "AA-BB-CC-DD-EE-09"})
+        self.assertEqual(self.page.table.rowCount(), 1)
+        self.assertIn("发现 1 台在线", self.page.count_label.text())
+        self.page.add_host({"ip": "10.0.0.2", "mac": "AA-BB-CC-DD-EE-02"})
+        self.page.add_host({"ip": "10.0.0.9", "mac": "AA-BB-CC-DD-EE-09"})
+        self.assertEqual(self.page.table.rowCount(), 2)
+        self.assertEqual(self.page.table.item(0, 0).text(), "10.0.0.2")
+        self.assertEqual(self.page.table.item(1, 0).text(), "10.0.0.9")
+        self.assertIn("发现 2 台在线", self.page.count_label.text())
+
+    def test_busy_state_keeps_target_button_disabled_after_selection(self):
+        self.page.set_hosts([{"ip": "10.0.0.7", "mac": "AA"}], total=1)
+        self.page.set_busy(True, cancellable=True)
+        self.page.table.selectRow(0)
+        self.assertFalse(self.page.use_button.isEnabled())
+
     def test_scan_request_carries_range(self):
         self.page.set_range("10.0.0.1", "10.0.0.3")
         emitted = []
@@ -135,6 +155,85 @@ class ScanServiceTests(unittest.TestCase):
         self.service.start_scan("10.0.0.1", "10.0.1.9")
         self.assertIsNone(self.service._worker)
         self.window._notify.assert_called_once()
+
+    def test_stream_signal_updates_page_immediately(self):
+        with patch(
+            "NeoJiYuTrainerUI.Features.Scan.Service.scan_service.default_range",
+            return_value=("10.0.0.1", "10.0.0.254"),
+        ):
+            self.service.attach(self.page)
+        self.service.hostFound.emit({"ip": "10.0.0.3", "mac": "AA-BB-CC-DD-EE-FF"})
+        QCoreApplication.processEvents()
+        self.assertEqual(self.page.table.rowCount(), 1)
+        self.assertEqual(self.page.table.item(0, 0).text(), "10.0.0.3")
+
+    def test_scan_task_reports_each_host_as_it_is_found(self):
+        from NeoJiYuTrainerUI.Features.Scan.Service import _scan_task
+
+        events = []
+        reports = []
+
+        def fake_scan(start, end, progress=None, cancel=None, on_host=None):
+            on_host({"ip": "10.0.0.3", "mac": "AA-BB-CC-DD-EE-FF"})
+            progress(2, 2)
+            return {
+                "hosts": [{"ip": "10.0.0.3", "mac": "AA-BB-CC-DD-EE-FF"}],
+                "total": 2,
+            }
+
+        with patch(
+            "NeoJiYuTrainerUI.Features.Scan.Service.scan_service.scan",
+            side_effect=fake_scan,
+        ) as scan:
+            result = _scan_task(
+                "10.0.0.1",
+                "10.0.0.2",
+                reports.append,
+                on_host=events.append,
+            )
+        self.assertEqual(events, [{"ip": "10.0.0.3", "mac": "AA-BB-CC-DD-EE-FF"}])
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(scan.call_args.kwargs["on_host"], events.append)
+        self.assertEqual(reports, ["已扫描 2/2"])
+
+    def test_start_scan_shows_host_before_worker_finishes(self):
+        import NeoJiYuTrainer.Features.Scan.Service as core_scan
+
+        release = threading.Event()
+
+        def fake_scan(start, end, progress=None, cancel=None, on_host=None):
+            on_host({"ip": "10.0.0.8", "mac": "AA-BB-CC-DD-EE-88"})
+            release.wait(2)
+            return {
+                "hosts": [{"ip": "10.0.0.8", "mac": "AA-BB-CC-DD-EE-88"}],
+                "total": 1,
+            }
+
+        with (
+            patch(
+                "NeoJiYuTrainerUI.Features.Scan.Service.scan_service.default_range",
+                return_value=("10.0.0.1", "10.0.0.254"),
+            ),
+            patch.object(core_scan, "scan", side_effect=fake_scan),
+        ):
+            self.service.attach(self.page)
+            try:
+                self.service.start_scan("10.0.0.1", "10.0.0.2")
+                deadline = time.monotonic() + 2
+                while self.page.table.rowCount() == 0 and time.monotonic() < deadline:
+                    QCoreApplication.processEvents()
+                    time.sleep(0.005)
+                self.assertEqual(self.page.table.rowCount(), 1)
+                self.assertIsNotNone(self.service._worker)
+                self.assertTrue(self.service._worker.isRunning())
+            finally:
+                release.set()
+                deadline = time.monotonic() + 3
+                while self.service._worker is not None and time.monotonic() < deadline:
+                    QCoreApplication.processEvents()
+                    time.sleep(0.005)
+        self.assertIsNone(self.service._worker)
+        self.assertEqual(self.page.table.item(0, 0).text(), "10.0.0.8")
 
     def test_scan_done_fills_table(self):
         self.service.page = self.page

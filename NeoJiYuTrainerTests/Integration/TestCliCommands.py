@@ -301,6 +301,88 @@ class CliCommandsTests(OfflineCase):
         self.assertIn("文件已传送", buffer.getvalue())
         self.assertIn("文件传送参数", log_path.read_text(encoding="utf-8"))
 
+    def test_send_cli_range_prescan_applies_to_message_command_device(self):
+        for command in ("message", "command", "device"):
+            with self.subTest(command=command):
+                arguments = SimpleNamespace(
+                    ip="192.168.1.1-3", p=4705, l=1, t=22, command=command
+                )
+                captured = {}
+
+                def fake_scan(
+                    start,
+                    end,
+                    progress=None,
+                    cancel=None,
+                    on_host=None,
+                    captured=captured,
+                ):
+                    captured["range"] = (start, end)
+                    if progress is not None:
+                        progress(3, 3)
+                    return {"hosts": [{"ip": "192.168.1.2", "mac": "AA"}], "total": 3}
+
+                def fake_send(
+                    send_list,
+                    target_ip,
+                    port,
+                    loops,
+                    interval,
+                    report=None,
+                    cancel_event=None,
+                    hosts=None,
+                    captured=captured,
+                ):
+                    captured["hosts"] = hosts
+                    captured["target"] = target_ip
+                    item = SimpleNamespace(
+                        host="192.168.1.2",
+                        ok=True,
+                        state=SimpleNamespace(text="已发送"),
+                        sent=len(send_list),
+                    )
+                    return SimpleNamespace(deliveries=[item], failed=[])
+
+                buffer = io.StringIO()
+                with (
+                    patch.object(
+                        send_cli.scan_service, "scan", side_effect=fake_scan
+                    ) as scan,
+                    patch.object(send_cli, "create_send_packets", return_value=[[1]]),
+                    patch.object(
+                        send_cli, "send_tracked", side_effect=fake_send
+                    ) as send,
+                    redirect_stdout(buffer),
+                ):
+                    code = send_cli.run_send(arguments)
+                self.assertEqual(code, 0)
+                scan.assert_called_once()
+                self.assertEqual(captured["range"], ("192.168.1.1", "192.168.1.3"))
+                self.assertEqual(captured["hosts"], ["192.168.1.2"])
+                self.assertEqual(captured["target"], "192.168.1.1-3")
+                send.assert_called_once()
+                self.assertIn("范围内发现 1 台在线主机", buffer.getvalue())
+                self.assertIn("[成功] 192.168.1.2", buffer.getvalue())
+
+    def test_send_cli_range_without_online_hosts_does_not_send(self):
+        arguments = SimpleNamespace(
+            ip="192.168.1.1-3", p=4705, l=1, t=22, command="message"
+        )
+        with (
+            patch.object(
+                send_cli.scan_service,
+                "scan",
+                return_value={"hosts": [], "total": 3},
+            ),
+            patch.object(send_cli, "create_send_packets") as create,
+            patch.object(send_cli, "send_tracked") as send,
+            self.assertRaisesRegex(RuntimeError, "没有发现.*在线主机"),
+            redirect_stdout(io.StringIO()),
+        ):
+            send_cli.run_send(arguments)
+        create.assert_not_called()
+        send.assert_not_called()
+
     def test_send_cli_parser_keeps_existing_options(self):
         parser = build_group_parser()
         args = parser.parse_args(

@@ -432,6 +432,28 @@ pub fn create_udp_socket(session_started: bool) -> Socket {
     unsafe { socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP) }
 }
 
+/// 把 UDP 套接字绑定到指定本地 IPv4（0 表示任意）与端口（0 由系统分配）。
+pub unsafe fn bind_udp_socket(socket: Socket, local_addr: u32, port: u16) -> bool {
+    if socket == INVALID_SOCKET {
+        return false;
+    }
+    let address = SockAddrIn {
+        sin_family: AF_INET as u16,
+        sin_port: port.to_be(),
+        sin_addr: local_addr,
+        sin_zero: [0; 8],
+    };
+    // SAFETY: socket 有效，address 布局与 sockaddr_in 一致。
+    let result = unsafe {
+        bind(
+            socket,
+            &address as *const SockAddrIn as *const SOCKADDR,
+            mem::size_of::<SockAddrIn>() as c_int,
+        )
+    };
+    result != SOCKET_ERROR
+}
+
 pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> bool {
     if ip.is_null() {
         return false;
@@ -471,15 +493,15 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
     !all_zero
 }
 
-/// 读取系统 ARP 缓存中的已解析 IPv4 地址集合。
-pub fn read_arp_cache() -> std::collections::HashSet<u32> {
-    let mut addresses = std::collections::HashSet::new();
+/// 读取系统 ARP 缓存中已解析的 IPv4 与 MAC 地址表。
+pub fn read_arp_table() -> Vec<(u32, [u8; 6])> {
+    let mut entries = Vec::new();
     let mut size = 0u32;
     // SAFETY: 查询所需缓冲区大小。
     let first = unsafe { GetIpNetTable(ptr::null_mut(), &mut size, 0) };
     if first != ERROR_INSUFFICIENT_BUFFER || size == 0 {
         logger::debug(format!("读取 ARP 缓存大小失败：code={first} size={size}"));
-        return addresses;
+        return entries;
     }
     let mut buffer = vec![0u8; size as usize];
     // SAFETY: buffer 长度为系统返回的大小。
@@ -488,11 +510,11 @@ pub fn read_arp_cache() -> std::collections::HashSet<u32> {
     };
     if result != 0 {
         logger::debug(format!("读取 ARP 缓存失败：code={result}"));
-        return addresses;
+        return entries;
     }
     let raw = buffer.as_slice();
     if raw.len() < 4 {
-        return addresses;
+        return entries;
     }
     let count = u32::from_ne_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
     for index in 0..count {
@@ -521,20 +543,23 @@ pub fn read_arp_cache() -> std::collections::HashSet<u32> {
         if physical_len == 0 || kind == 2 {
             continue;
         }
-        let mut all_zero = true;
-        for byte in raw[offset + 8..offset + 16]
-            .iter()
-            .take(physical_len.min(8) as usize)
-        {
-            if *byte != 0 {
-                all_zero = false;
-            }
+        let take = (physical_len as usize).min(6);
+        let mut mac = [0u8; 6];
+        mac[..take].copy_from_slice(&raw[offset + 8..offset + 8 + take]);
+        if mac.iter().all(|&byte| byte == 0) {
+            continue;
         }
-        if !all_zero {
-            addresses.insert(address);
-        }
+        entries.push((address, mac));
     }
-    addresses
+    entries
+}
+
+/// 读取系统 ARP 缓存中的已解析 IPv4 地址集合。
+pub fn read_arp_cache() -> std::collections::HashSet<u32> {
+    read_arp_table()
+        .into_iter()
+        .map(|(address, _)| address)
+        .collect()
 }
 
 /// 打开一次 IcmpSendEcho 句柄，失败返回 None。

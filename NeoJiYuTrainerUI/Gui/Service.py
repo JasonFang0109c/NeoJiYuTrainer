@@ -127,6 +127,10 @@ class GuiService:
             return
         target_text = window.connection_state.format_target()
         target_input_text = window.connection_state.values["target"].strip()
+        is_range = len(hosts) > 1 and system_net_targets.is_range_address(
+            options.target
+        )
+        range_line = "范围处理：先扫描在线主机，只向在线主机发送\n" if is_range else ""
         if kind == "device":
             action = {"r": "重启", "s": "关机", "l": "注销", "b": "蓝屏"}[options.extra]
             commands = {
@@ -139,12 +143,13 @@ class GuiService:
                 else ""
             )
             content = (
-                "目标：%s\nUDP 端口：%d\n设备数量：%d\n操作：%s%s\n"
+                "目标：%s\nUDP 端口：%d\n设备数量：%d\n%s操作：%s%s\n"
                 "发送：%d 轮，间隔 %.3g 秒"
                 % (
                     target_text,
                     options.port,
                     len(hosts),
+                    range_line,
                     action,
                     method,
                     options.loops,
@@ -161,13 +166,14 @@ class GuiService:
                 return
         if kind == "command":
             content = (
-                "目标：%s\nUDP 端口：%d\n设备数量：%d\n"
+                "目标：%s\nUDP 端口：%d\n设备数量：%d\n%s"
                 "执行方式：SYSTEM 计划任务\n命令：%s\n"
                 "发送：%d 轮，间隔 %.3g 秒"
                 % (
                     target_text,
                     options.port,
                     len(hosts),
+                    range_line,
                     options.command.strip(),
                     options.loops,
                     options.interval,

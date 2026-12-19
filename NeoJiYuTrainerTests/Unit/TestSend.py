@@ -122,6 +122,120 @@ class SendTests(OfflineCase):
         self.assertEqual(len(outcome.deliveries), 2)
         self.assertTrue(all(item.ok for item in outcome.deliveries))
 
+    def test_range_prescan_filters_online_targets(self):
+        options = send_data.SendOptions("192.168.1.1-3", message="通知")
+        reports = []
+        captured = {}
+
+        def fake_scan(start, end, progress=None, cancel=None, on_host=None):
+            captured["range"] = (start, end)
+            if progress is not None:
+                progress(3, 3)
+            return {"hosts": [{"ip": "192.168.1.2", "mac": "AA"}], "total": 3}
+
+        def fake_send(
+            packets,
+            target_ip,
+            port=4705,
+            loops=1,
+            interval=22,
+            report=None,
+            cancel_event=None,
+            hosts=None,
+        ):
+            captured["hosts"] = hosts
+            captured["target"] = target_ip
+            return net_data.SendOutcome(
+                sent=len(packets),
+                deliveries=(
+                    net_data.Delivery(
+                        "192.168.1.2", len(packets), net_data.DeliveryState.DELIVERED
+                    ),
+                ),
+            )
+
+        with (
+            patch.object(send_service, "send_tracked", side_effect=fake_send),
+            patch.object(
+                send_service.scan_service, "scan", side_effect=fake_scan
+            ) as scan,
+        ):
+            outcome = send_service.execute_send_report(options, reports.append)
+        self.assertEqual(captured["range"], ("192.168.1.1", "192.168.1.3"))
+        self.assertEqual(captured["hosts"], ["192.168.1.2"])
+        self.assertEqual(captured["target"], "192.168.1.1-3")
+        self.assertEqual(len(outcome.deliveries), 1)
+        scan.assert_called_once()
+        self.assertTrue(any("先扫描范围内在线主机" in m for m in reports))
+        self.assertTrue(any("范围内发现 1 台在线主机" in m for m in reports))
+        self.assertTrue(any("目标数量：1，报文数量：1" in m for m in reports))
+
+    def test_range_prescan_applies_to_command_and_device_targets(self):
+        for options in (
+            send_data.SendOptions("192.168.1.1-3", command="whoami"),
+            send_data.SendOptions("192.168.1.1-3", extra="r"),
+        ):
+            with self.subTest(options=options):
+
+                def fake_scan(start, end, progress=None, cancel=None, on_host=None):
+                    return {"hosts": [{"ip": "192.168.1.2", "mac": "AA"}], "total": 3}
+
+                captured = {}
+
+                def fake_send(
+                    packets,
+                    target_ip,
+                    port=4705,
+                    loops=1,
+                    interval=22,
+                    report=None,
+                    cancel_event=None,
+                    hosts=None,
+                    captured=captured,
+                ):
+                    captured["hosts"] = hosts
+                    return net_data.SendOutcome(sent=1, deliveries=())
+
+                with (
+                    patch.object(send_service, "prepare_packets", return_value=[[1]]),
+                    patch.object(send_service, "send_tracked", side_effect=fake_send),
+                    patch.object(
+                        send_service.scan_service, "scan", side_effect=fake_scan
+                    ),
+                ):
+                    send_service.execute_send_report(options)
+                self.assertEqual(captured["hosts"], ["192.168.1.2"])
+
+    def test_range_without_online_hosts_does_not_prepare_or_send(self):
+        options = send_data.SendOptions("192.168.1.1-3", message="通知")
+        with (
+            patch.object(
+                send_service.scan_service,
+                "scan",
+                return_value={"hosts": [], "total": 3},
+            ),
+            patch.object(send_service, "prepare_packets") as prepare,
+            patch.object(send_service, "send_tracked") as send,
+            self.assertRaisesRegex(RuntimeError, "没有发现.*在线主机"),
+        ):
+            send_service.execute_send_report(options)
+        prepare.assert_not_called()
+        send.assert_not_called()
+
+    def test_single_target_does_not_scan_or_pass_explicit_hosts(self):
+        options = send_data.SendOptions("192.168.1.10", message="通知")
+        with (
+            patch.object(send_service.scan_service, "scan") as scan,
+            patch.object(
+                send_service,
+                "send_tracked",
+                return_value=net_data.SendOutcome(sent=0, deliveries=()),
+            ) as send,
+        ):
+            send_service.execute_send_report(options)
+        scan.assert_not_called()
+        self.assertNotIn("hosts", send.call_args.kwargs)
+
     def test_cancellation_before_send_opens_no_socket(self):
         stopped = Event()
         stopped.set()
@@ -215,6 +329,31 @@ class SendTests(OfflineCase):
         self.addCleanup(second_blue.close)
         self.addCleanup(first_elevated.close)
         self.addCleanup(second_elevated.close)
+
+    def test_send_tracked_uses_explicit_hosts_without_expanding_target(self):
+        rows = [{"host": "10.0.0.2", "sent": 1, "state": 0, "detail": ""}]
+        with (
+            patch.object(udp, "get_ip") as get_ip,
+            patch.object(
+                udp.native, "send_tracked", return_value=(1, rows)
+            ) as native_send,
+        ):
+            outcome = udp.send_tracked(
+                [[1]], "192.168.1.1-3", hosts=["10.0.0.2"], interval=0
+            )
+        get_ip.assert_not_called()
+        self.assertEqual(native_send.call_args.args[1], ["10.0.0.2"])
+        self.assertEqual([item.host for item in outcome.deliveries], ["10.0.0.2"])
+
+    def test_send_uses_explicit_hosts_without_expanding_target(self):
+        with (
+            patch.object(udp, "get_ip") as get_ip,
+            patch.object(udp.native, "send", return_value=1) as native_send,
+        ):
+            sent = udp.send([[1]], "192.168.1.1-3", hosts=["10.0.0.2"])
+        self.assertEqual(sent, 1)
+        get_ip.assert_not_called()
+        self.assertEqual(native_send.call_args.args[1], ["10.0.0.2"])
 
     def test_send_tracked_marks_rejected_and_unreachable_targets(self):
         rejected = MagicMock()

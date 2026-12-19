@@ -3,7 +3,7 @@
 
 import threading
 
-from PySide6.QtCore import QObject, QTimer, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 import NeoJiYuTrainer.System.Net.Scanner as net_scanner
 from NeoJiYuTrainer.Features.Scan import Service as scan_service
@@ -14,11 +14,12 @@ CATEGORY = "局域网扫描"
 PROGRESS_STEP = 8
 
 
-def _scan_task(start, end, report, cancel=None):
+def _scan_task(start, end, report, cancel=None, on_host=None):
     """后台执行的扫描任务；把 ``(已完成, 总数)`` 换算成进度文字。
 
-    C++ 扫描线程会并发回调进度，这里用锁把「判断是否够一格」与 ``report``
-    串行化，避免多个线程同时改 ``last`` 或并发 emit。
+    原生库可能并发回调进度，这里用锁把「判断是否够一格」与 ``report``
+    串行化，避免多个线程同时改 ``last`` 或并发 emit。发现一台主机就通过
+    ``on_host`` 立即上报一次，不等待整段扫描结束。
     """
     last = {"done": 0}
     lock = threading.Lock()
@@ -29,7 +30,9 @@ def _scan_task(start, end, report, cancel=None):
                 last["done"] = done
                 report("已扫描 %d/%d" % (done, total))
 
-    return scan_service.scan(start, end, progress=progress, cancel=cancel)
+    return scan_service.scan(
+        start, end, progress=progress, cancel=cancel, on_host=on_host
+    )
 
 
 class ScanService(QObject):
@@ -39,6 +42,8 @@ class ScanService(QObject):
         window: 主窗口，用来写日志、弹提示与读写共享的目标地址。
         page: 扫描页；``attach`` 之后才有值。
     """
+
+    hostFound = Signal(object)
 
     def __init__(self, window):
         super().__init__(window)
@@ -54,6 +59,7 @@ class ScanService(QObject):
         page.cancelRequested.connect(self.cancel_scan)
         page.targetRequested.connect(self.use_as_target)
         page.localRangeRequested.connect(self.fill_local_range)
+        self.hostFound.connect(page.add_host, Qt.QueuedConnection)
         self.fill_local_range()
 
     @Slot()
@@ -110,6 +116,7 @@ class ScanService(QObject):
             start,
             end,
             cancel=self._cancel,
+            on_host=self.hostFound.emit,
             logs=window.logs,
             category=CATEGORY,
         )

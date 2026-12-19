@@ -87,6 +87,8 @@ class ScanPage(Page):
         title_row.addWidget(self.use_button)
         self.content_card.body.addLayout(title_row)
 
+        self._host_keys = set()
+        self._busy = False
         self.table = table_widget(["IP 地址", "MAC 地址"], self.content_card)
         self.table.verticalHeader().setDefaultSectionSize(36)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -128,6 +130,43 @@ class ScanPage(Page):
             )
         return result
 
+    @staticmethod
+    def _ip_sort_key(ip):
+        """把地址转成可比较的四段数字，保证实时插入的行也按地址排序。"""
+        parts = str(ip).split(".")
+        if len(parts) == 4 and all(part.isdigit() for part in parts):
+            return tuple(int(part) for part in parts)
+        return (999, 999, 999, 999)
+
+    def add_host(self, host):
+        """实时追加一条扫描发现的主机，按地址插入到对应行。
+
+        扫描线程每发现一台在线主机就调用一次；重复回调直接忽略。
+        """
+        ip = str(host.get("ip") or "").strip()
+        if not ip or ip in self._host_keys:
+            return
+        mac = str(host.get("mac") or "")
+        key = self._ip_sort_key(ip)
+        row = 0
+        while row < self.table.rowCount():
+            item = self.table.item(row, 0)
+            if item is not None and self._ip_sort_key(item.text()) > key:
+                break
+            row += 1
+        self.table.setUpdatesEnabled(False)
+        try:
+            self.table.insertRow(row)
+            self.table.setItem(row, 0, QTableWidgetItem(ip))
+            self.table.setItem(row, 1, QTableWidgetItem(mac))
+        finally:
+            self.table.setUpdatesEnabled(True)
+        self._host_keys.add(ip)
+        count = self.table.rowCount()
+        self.count_label.setText("发现 %d 台在线" % count)
+        self._count_tone = "ok"
+        apply_tone(self.count_label, self._count_tone)
+
     def set_hosts(self, hosts, total=0, completed=None):
         """用扫描结果重建列表，并更新数量提示。
 
@@ -136,6 +175,7 @@ class ScanPage(Page):
             total: 本次扫描的地址数量；为 0 时只显示在线台数。
             completed: 实际完成的地址数；取消时小于 total，None 表示全部完成。
         """
+        self._host_keys = {str(item["ip"]) for item in hosts}
         self.table.setUpdatesEnabled(False)
         try:
             self.table.setRowCount(len(hosts))
@@ -174,6 +214,7 @@ class ScanPage(Page):
 
     def set_busy(self, busy, cancellable=False, queueable=False):
         """扫描期间锁住范围输入，并按需放开取消按钮。"""
+        self._busy = bool(busy)
         self.start_edit.setEnabled(not busy)
         self.end_edit.setEnabled(not busy)
         self.local_button.setEnabled(not busy)
@@ -186,6 +227,7 @@ class ScanPage(Page):
         self.count_label.setText("正在扫描…")
         self._count_tone = None
         apply_tone(self.count_label, None)
+        self._host_keys.clear()
         self.table.setRowCount(0)
         self.use_button.setEnabled(False)
 
@@ -200,7 +242,7 @@ class ScanPage(Page):
 
     @Slot()
     def _on_selection_changed(self):
-        self.use_button.setEnabled(bool(self.selected_host()))
+        self.use_button.setEnabled(bool(self.selected_host()) and not self._busy)
 
     @Slot()
     def _emit_selected(self):
