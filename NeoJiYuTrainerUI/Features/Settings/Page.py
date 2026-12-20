@@ -281,11 +281,12 @@ class SettingsPage(Page):
         card_heading(
             driver_card,
             "本软件驱动（可选）",
-            "驱动可能不适用于较新的系统，出现蓝屏等故障时勾选「禁用内核驱动」。",
+            "默认禁用内核驱动；需要时手动关闭「禁用内核驱动」并开启「驱动层自我保护」，"
+            "或点下方「安装并启用」。驱动可能不适用于较新的系统。",
             driver_card,
         )
         self.driver_status_label = CaptionLabel(
-            "未启用。驱动需要管理员权限与测试签名环境。", driver_card
+            "未启用（默认禁用）。驱动需要管理员权限与测试签名环境。", driver_card
         )
         self.driver_status_label.setWordWrap(True)
         driver_card.body.addWidget(self.driver_status_label)
@@ -351,12 +352,14 @@ class SettingsPage(Page):
         (
             "disable_driver",
             "禁用内核驱动",
-            "启动时跳过自动安装与自动保护；已安装的服务仍可用于内核强杀",
+            "默认开启：启动时跳过自动安装与自动保护；关闭后还需开启"
+            "「驱动层自我保护」才会自动安装；已安装的服务仍可用于内核强杀",
         ),
         (
             "self_protect",
             "驱动层自我保护",
-            "启动时自动安装驱动并保护本进程；关闭后不再自动安装",
+            "默认关闭：开启后启动时自动安装驱动并保护本进程；"
+            "需同时关闭「禁用内核驱动」",
         ),
     )
 

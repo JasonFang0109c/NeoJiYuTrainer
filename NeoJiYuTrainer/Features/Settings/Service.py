@@ -51,7 +51,8 @@ def advanced_options(data_dir=None):
     """读取「高级配置」里的全部开关，供启动与界面共用。
 
     这些开关与 JiYuTrainer 配置窗口里的同名项对应：驱动、自保护、托盘图标、
-    心跳、注入目标与结束进程方式。
+    心跳、注入目标与结束进程方式。内核驱动相关开关（``disable_driver``、
+    ``self_protect``）在本项目中默认禁用，需要用户手动开启。
 
     Args:
         data_dir: 数据目录，测试可指向临时目录；None 用默认数据目录。

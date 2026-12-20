@@ -148,9 +148,16 @@ class ClassroomGuardPage(ClassroomPane):
         """课堂防护卡片：把只读策略注入学生端进程。"""
         card = SectionCard(parent)
         header = QHBoxLayout()
+        header.setSpacing(8)
         title = BodyLabel("课堂防护", card)
         setFont(title, 16)
         header.addWidget(title)
+        header.addStretch()
+        self.guard_status = CaptionLabel("未启用", card)
+        self._guard_tone = "neutral"
+        apply_tone(self.guard_status, self._guard_tone)
+        qconfig.themeChanged.connect(self._refresh_theme_tones)
+        header.addWidget(self.guard_status)
         header.addWidget(
             info_button(
                 "启用后向学生端加载 guard DLL，可拦截监视、控制、关闭窗口和结束进程；"
@@ -160,12 +167,6 @@ class ClassroomGuardPage(ClassroomPane):
                 card,
             )
         )
-        header.addStretch()
-        self.guard_status = CaptionLabel("未启用", card)
-        self._guard_tone = "neutral"
-        apply_tone(self.guard_status, self._guard_tone)
-        qconfig.themeChanged.connect(self._refresh_theme_tones)
-        header.addWidget(self.guard_status)
         card.body.addLayout(header)
 
         self._guard_switches = []

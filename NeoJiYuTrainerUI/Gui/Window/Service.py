@@ -248,8 +248,9 @@ class WindowService:
         raw = window.settings.value(WINDOW_GEOMETRY_SETTINGS_KEY, "")
         if not isinstance(raw, str) or not raw.strip():
             window.logs.debug("应用", "没有可恢复的窗口位置，使用默认大小")
-            # 默认 1180×1000 在 768p/150% 缩放下可能高于工作区，先按屏幕
-            # 收窄再居中，避免首次启动底部按钮落在屏幕外。
+            # 默认 1024×768（WinUI 3 空白模板尺寸）在 150% 缩放的 1080p
+            # 屏幕上可能高于工作区，先按屏幕收窄再居中，避免首次启动底部按钮
+            # 落在屏幕外。
             window._clamp_to_screen()
             window._center_on_screen()
             return

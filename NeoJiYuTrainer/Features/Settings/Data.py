@@ -79,13 +79,15 @@ SWITCH_TRUE_VALUES = ("true", "1", "yes", "on")
 
 SWITCH_FALSE_VALUES = ("false", "0", "no", "off")
 
-DEFAULT_DISABLE_DRIVER = False
+# 内核驱动属于可选组件：本项目默认禁用，需要时由用户在设置页手动开启。
+DEFAULT_DISABLE_DRIVER = True
 
 DISABLE_DRIVER_SETTINGS_KEY = "core/app/disable_driver"
 
 SELF_PROTECT_SETTINGS_KEY = "core/app/self_protect"
 
-DEFAULT_SELF_PROTECT = True
+# 启动时自动安装驱动并保护本进程；默认关闭，需手动开启。
+DEFAULT_SELF_PROTECT = False
 
 AUTO_FORCE_KILL_SETTINGS_KEY = "core/app/auto_force_kill"
 

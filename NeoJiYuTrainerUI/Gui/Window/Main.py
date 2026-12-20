@@ -116,6 +116,10 @@ from NeoJiYuTrainerUI.Gui.Window.Data import (
     CAPTION_BUTTON_MARGIN,
     STUDENT_POLL_INTERVAL,
     TAB_GROUPS,
+    WINDOW_DEFAULT_HEIGHT,
+    WINDOW_DEFAULT_WIDTH,
+    WINDOW_MIN_HEIGHT,
+    WINDOW_MIN_WIDTH,
 )
 from NeoJiYuTrainerUI.Gui.Window.Service import WindowService
 from NeoJiYuTrainerUI.Gui.Window.Tray import TrayService
@@ -312,8 +316,8 @@ class MainWindow(FluentWindow):
         self.system_accent_color = QColor()
         # 页面按最终主题色创建，建好后不必再整页重绘一次。
         self._window_service.prepare_theme_accent(self.theme_accent)
-        self.setMinimumSize(960, 640)
-        self.resize(1180, 1000)
+        self.setMinimumSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
+        self.resize(WINDOW_DEFAULT_WIDTH, WINDOW_DEFAULT_HEIGHT)
         self._restore_window_geometry()
         self.stackedWidget.setAnimationEnabled(False)
         self._classroom_service = ClassroomService(self)
@@ -1486,7 +1490,7 @@ class MainWindow(FluentWindow):
         self.window_material = DEFAULT_WINDOW_MATERIAL
         self.apply_window_material(self.window_material)
         self.pages["settings"].set_window_material(self.window_material)
-        self.resize(1180, 1000)
+        self.resize(WINDOW_DEFAULT_WIDTH, WINDOW_DEFAULT_HEIGHT)
         self._clamp_to_screen()
         self._center_on_screen()
         self.logs.warning(

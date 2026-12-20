@@ -1822,7 +1822,7 @@ class GuiTests(unittest.TestCase):
 
     def test_network_cards_keep_intrinsic_rows_when_resized(self):
         self.window.show()
-        for width, height in ((960, 640), (1180, 800), (960, 640)):
+        for width, height in ((960, 640), (1024, 768), (960, 640)):
             self.window.resize(width, height)
             for page in self.window.network_pages:
                 self.window.show_page(page.objectName())
@@ -2129,6 +2129,73 @@ class GuiTests(unittest.TestCase):
                 any(tip.text() == button.toolTip() for tip in visible_tips), key
             )
             self.leave(button)
+
+    def test_info_buttons_align_to_right_edge(self):
+        self.window.show()
+
+        def assert_flush_right(button, container, label):
+            # 信息按钮必须贴住所在标题行或卡片内容区的最右端，而不是紧跟标题。
+            self.assertLessEqual(
+                abs((button.geometry().right() + 1) - container), 1, label
+            )
+
+        # 卡片标题行：card_heading 把 ⓘ 放在 addStretch() 之后。
+        self.window.show_page("settings")
+        self.application.processEvents()
+        settings_page = self.window.pages["settings"]
+        for button in settings_page.findChildren(
+            components.ToolButton, "pageInfoButton"
+        ):
+            parent = button.parentWidget()
+            self.assertIsNotNone(parent)
+            self.assertGreater(parent.width(), button.width())
+            assert_flush_right(button, parent.width(), "settings card")
+        self.window.show_page("scan")
+        self.application.processEvents()
+        scan_card = self.window.pages["scan"].range_card
+        scan_info = scan_card.findChild(components.ToolButton, "pageInfoButton")
+        self.assertIsNotNone(scan_info)
+        scan_holder = scan_info.parentWidget()
+        assert_flush_right(scan_info, scan_holder.width(), "scan card")
+
+        # 文件传送：ⓘ 在工具按钮之后、贴住卡片内容区右端。
+        self.window.show_page("file")
+        self.application.processEvents()
+        file_page = self.window.pages["file"]
+        self.assertGreater(
+            file_page.info_button.geometry().left(),
+            file_page.choose_folder_button.geometry().left(),
+        )
+        assert_flush_right(
+            file_page.info_button,
+            file_page.content_card.body.contentsRect().right() + 1,
+            "file card",
+        )
+
+        # 课堂防护：状态文字之后的最右端。
+        self.window.show_page("classroomguard")
+        self.application.processEvents()
+        guard_page = self.window.pages["classroomguard"]
+        guard_info = guard_page.findChild(components.ToolButton, "pageInfoButton")
+        self.assertIsNotNone(guard_info)
+        self.assertGreater(
+            guard_info.geometry().left(), guard_page.guard_status.geometry().left()
+        )
+        guard_card = guard_info.parentWidget()
+        assert_flush_right(
+            guard_info,
+            guard_card.body.contentsRect().right() + 1,
+            "classroom guard card",
+        )
+
+        # 设备备注：页标题右侧操作区里的 ⓘ 同样贴右。
+        self.window.show_page("aliases")
+        self.application.processEvents()
+        alias_page = self.window.pages["aliases"]
+        alias_parent = alias_page.info_button.parentWidget()
+        assert_flush_right(
+            alias_page.info_button, alias_parent.width(), "aliases heading"
+        )
 
     def test_file_tree_toggles_icon_and_checkbox_on_hover(self):
         page = self.window.pages["file"]
@@ -3035,6 +3102,22 @@ class GuiTests(unittest.TestCase):
         self.assertFalse(window_effect.apply_mica(None, False))
         window_effect.clear_material(None)
 
+    def test_default_window_size_matches_winui_blank_template_and_clamps(self):
+        # WinUI 3 空白模板的默认主窗口尺寸约为 1024×768（4:3），比 16:9 更窄。
+        self.assertEqual(
+            (gui_data.WINDOW_DEFAULT_WIDTH, gui_data.WINDOW_DEFAULT_HEIGHT),
+            (1024, 768),
+        )
+        screen = self.window.screen() or QApplication.primaryScreen()
+        bounds = screen.availableGeometry()
+        self.assertEqual(
+            (self.window.width(), self.window.height()),
+            (
+                min(gui_data.WINDOW_DEFAULT_WIDTH, bounds.width()),
+                min(gui_data.WINDOW_DEFAULT_HEIGHT, bounds.height()),
+            ),
+        )
+
     def test_window_geometry_is_remembered_across_restarts(self):
         self.window.resize(1000, 700)
         self.window.move(120, 90)
@@ -3197,19 +3280,22 @@ class GuiTests(unittest.TestCase):
 
     def test_advanced_switch_persists_and_updates_driver_state(self):
         settings_page = self.window.pages["settings"]
-        # 默认值与上游一致：自我保护开、强制不用驱动关。
-        self.assertTrue(settings_page.advanced_switches["self_protect"].isChecked())
-        self.assertFalse(settings_page.advanced_switches["disable_driver"].isChecked())
-        settings_page.advanced_switches["disable_driver"].setChecked(True)
+        # 本项目默认禁用内核驱动：禁用开关开、驱动层自我保护关，需手动开启。
+        self.assertFalse(settings_page.advanced_switches["self_protect"].isChecked())
+        self.assertTrue(settings_page.advanced_switches["disable_driver"].isChecked())
+        settings_page.advanced_switches["disable_driver"].setChecked(False)
         store = settings_service.portable_settings(self.data_dir)
-        self.assertTrue(
+        self.assertFalse(
             store.value(
                 settings_data.DISABLE_DRIVER_SETTINGS_KEY,
                 settings_data.DEFAULT_DISABLE_DRIVER,
             )
         )
-        # 关掉驱动后要立刻反映到设置页的驱动状态文案。
+        # 只关掉禁用开关、未开启自我保护时仍不自动安装，状态文案要同步更新。
         self.assertIn("已按高级配置停用驱动", settings_page.driver_status_label.text())
+        with patch.object(self.window, "_start_self_protect") as start:
+            settings_page.advanced_switches["self_protect"].setChecked(True)
+        start.assert_called_once_with()
 
     def test_advanced_kill_mode_defaults_to_nt_and_persists(self):
         settings_page = self.window.pages["settings"]
@@ -3247,6 +3333,13 @@ class GuiTests(unittest.TestCase):
         with patch.object(self.window, "_start_self_protect") as start:
             self.window.start_background_tasks()
         start.assert_called_once_with()
+
+    def test_start_self_protect_skips_by_default(self):
+        self.window._start_self_protect()
+        self.assertIsNone(self.window._driver_worker)
+        self.assertTrue(
+            any("跳过启动自保护" in entry.message for entry in self.window.logs.entries)
+        )
 
     def test_auto_guard_defaults_to_on_and_waits_for_student(self):
         self.assertTrue(self.window.advanced["auto_guard"])

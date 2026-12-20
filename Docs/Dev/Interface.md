@@ -46,6 +46,21 @@
 | 选中指示条 | 16×3，下缘留 4 | `PivotHeaderItem` 模板的 `SelectedPipe`（`setIndicatorLength(16)`） |
 | 导航栏宽度 | 自身 `sizeHint` | `addWidget(pivot, 0, Qt.AlignLeft)`；不另加 `addStretch()` 平分多余宽度 |
 
+### 窗口尺寸
+
+| 项 | 值 | 依据 |
+| --- | --- | --- |
+| 默认窗口 | 1024×768（`WINDOW_DEFAULT_WIDTH`、`WINDOW_DEFAULT_HEIGHT`） | WinUI 3 空白模板的默认主窗口尺寸（4:3），比 16:9 更窄 |
+| 最小窗口 | 960×640（`WINDOW_MIN_WIDTH`、`WINDOW_MIN_HEIGHT`） | 现有页面布局能完整容纳的最小尺寸，离线布局测试按此校验 |
+
+WinUI 3 空白模板未显式设置窗口尺寸时默认约 1024×768（[winappCli WinUI 3 design guidance](https://github.com/microsoft/winappCli/blob/main/plugins/winui/agent-plugin/skills/winui-design/SKILL.md)）；窗口大小可由 `AppWindow.Resize` 显式设置（[Manage app windows](https://learn.microsoft.com/en-us/windows/apps/develop/ui/manage-app-windows)）。本项目直接采用空白模板的默认尺寸 1024×768，不再使用偏宽的 16:9；该尺寸比 16:9 更窄，适合侧边导航加内容卡片的桌面工具。WinUI Gallery 也建议启动窗口不要过大（[WinUI-Gallery #1606](https://github.com/microsoft/WinUI-Gallery/issues/1606)）。默认与最小尺寸常量都在 `Gui/Window/Data.py`，首次显示与“清除数据”重置都从这里取值；有窗口位置记录时优先恢复记录，没有记录或记录损坏时才使用默认尺寸，并按当前屏幕可用区域收窄、居中。
+
+### 信息按钮
+
+- 所有说明入口统一用 `info_button()` 的 ⓘ 图标，放在所在标题行或卡片头部的最右端（`addStretch()` 之后），不紧跟标题靠左；同一行还有状态文字或工具按钮时，ⓘ 位于最右侧。
+- 页面标题行用 `page_heading()` 的右侧操作区放 ⓘ；卡片标题行用 `card_heading()`（传入说明时自动把 ⓘ 放到卡片头部右端，整体加入卡片，不用 `addLayout`）；列表控件行（如文件传送的“待传送文件”）把 ⓘ 放在该行工具按钮之后。
+- 解释收进 `info_button()` 的悬停提示，同一处只留一句常读提示。依据 Windows 11 设置卡片（`SettingsCard`）把动作与帮助控件对齐到卡片右侧的布局惯例，以及 WinUI 3 卡片头部“标题在左、操作在右”的布局：[Guidelines for app settings](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings)、[SettingsCard](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/windows/settingscontrols/settingscard)。
+
 ### 侧边导航
 
 左侧 `SidebarPanel` 与右侧内容区共用顶部基线，返回与菜单按钮叠在面板左上角，图标与标题排在按钮右侧；侧边栏收展不改变按钮与标题栏位置，页面路由变化时按返回按钮显隐切换菜单与标题栏横向位置：
@@ -87,6 +102,6 @@
 - 浮出层圆角覆盖到 `OVERLAY_CORNER_RADIUS`：`FluentDialog` 覆盖 `#centerWidget` 圆角；菜单用 `round_menu()` 把 9 像素改成 8（`FluentComboBox`、托盘菜单创建后调用）。`ToolTip` 保留组件库 4 像素；描边与阴影仍由组件库绘制。
 - 数据表格表头统一由 `table_widget()` 安装 `ResizableHeader`：列边界两侧各 6 像素都可拖动并显示左右拖动光标；表格不直接用 `QHeaderView`，数据列不设 `Stretch`（文件树首列例外），末列默认跟随剩余宽度（日志表以内容列自适应为例外）。
 - 状态文字颜色走 `tone_color()`，滚动条走 `scroll_colors()`，不写 `#c42b1c` 等字面量；状态圆点与文字使用同一 `tone`。
-- 页面标题用 `page_heading()`，卡片标题用 `card_heading()`（传入说明时标题右侧带 ⓘ，整体加入卡片，不用 `addLayout`）；解释收进 `info_button()` 的悬停提示，同一处只留一句常读提示。
+- 页面标题用 `page_heading()`，卡片标题用 `card_heading()`（传入说明时标题行最右端带 ⓘ，整体加入卡片，不用 `addLayout`）；所有 ⓘ 信息按钮统一右端对齐，见[信息按钮](#信息按钮)；解释收进 `info_button()` 的悬停提示，同一处只留一句常读提示。
 - 强调色走 `accent_color(accent)`，由 `WindowService.apply_theme_accent` 调组件库 `setThemeColor`；`system_accent_color()` 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（ABGR），读不到再试 `DWM\AccentColor`，最后回落 `#0078d4`。选择存 `NeoJiYuTrainer.ini` 的 `[Gui] ThemeAccent`，默认蓝色。
 - 云母与亚克力材质开启时窗口必须全透明，只有实色材质使用窗口底色；`MainWindow._normalBackgroundColor` 按材质返回底色，`apply_window_material` 委托 `WindowService` 统一应用材质。

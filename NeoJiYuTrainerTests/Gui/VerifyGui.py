@@ -18,6 +18,7 @@ from NeoJiYuTrainer.Features.Settings.Data import FIRST_CLOSE_PROMPT_SETTINGS_KE
 from NeoJiYuTrainer.Features.Settings.Service import portable_settings
 from NeoJiYuTrainer.Shared.Paths import DATA_DIRECTORY_NAME
 from NeoJiYuTrainerUI.Gui import Application as startup
+from NeoJiYuTrainerUI.Gui.Window import Data as window_data
 from NeoJiYuTrainerUI.Gui.Window import Main as gui
 
 
@@ -54,8 +55,8 @@ def main():
     parser.add_argument("--theme", choices=["light", "dark"], default="light")
     parser.add_argument("--sample", action="store_true")
     parser.add_argument("--select-all", action="store_true")
-    parser.add_argument("--width", type=int, default=1180)
-    parser.add_argument("--height", type=int, default=1000)
+    parser.add_argument("--width", type=int, default=window_data.WINDOW_DEFAULT_WIDTH)
+    parser.add_argument("--height", type=int, default=window_data.WINDOW_DEFAULT_HEIGHT)
     args = parser.parse_args()
     Path(args.screenshot).parent.mkdir(parents=True, exist_ok=True)
 

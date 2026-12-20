@@ -127,12 +127,12 @@ SETTINGS_COMMENTS = {
         "课堂助手是否把与屏幕同大的其它窗口一并修复",
     ),
     "core/app/disable_driver": (
-        "高级配置：true 时本次运行跳过启动自动安装与自动保护；"
-        "已安装的服务仍可用于内核强杀",
+        "高级配置：默认 true，启动时跳过自动安装与自动保护；"
+        "false 且 SelfProtect=true 时才会自动安装；已安装的服务仍可用于内核强杀",
     ),
     "core/app/self_protect": (
-        "高级配置：true 时启动后自动安装驱动并保护本程序进程，"
-        "false 时连启动自动安装一并跳过",
+        "高级配置：默认 false；true 且 DisableDriver=false 时启动后自动安装驱动"
+        "并保护本程序进程，否则跳过启动自动安装",
     ),
     "core/app/auto_force_kill": (
         "高级配置：对应上游 AutoForceKill；true 时与主程序失联后自动重启并退出注入端，"

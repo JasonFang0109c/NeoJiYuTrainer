@@ -256,7 +256,7 @@ def page_heading(layout, title, action=None):
 def card_heading(card, title, hint=None, parent=None):
     """在卡片顶部插入“标题 + 可选信息图标”的一行。
 
-    ``hint`` 不为空时，说明文字收进标题右侧的信息图标，鼠标悬停才展开，
+    ``hint`` 不为空时，说明文字收进标题行最右端的信息图标，鼠标悬停才展开，
     卡片里只留控件本身，避免每张卡都先摆一段解释。整行装成单独控件再加
     进 ``card.body``，这样 ``body`` 的布局项仍是控件而不是子布局，按布局
     项取标签的既有页面测试不受影响。返回标题标签本身，方便调用方改字号。
@@ -267,10 +267,10 @@ def card_heading(card, title, hint=None, parent=None):
     row.setSpacing(8)
     label = BodyLabel(title, holder)
     row.addWidget(label)
+    row.addStretch()
     if hint:
         holder.info_button = info_button(hint, holder)
         row.addWidget(holder.info_button)
-    row.addStretch()
     card.body.addWidget(holder)
     return label
 

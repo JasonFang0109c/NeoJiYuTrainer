@@ -26,14 +26,14 @@ class AdvancedOptionsTests(unittest.TestCase):
         path = self.data_dir / settings_data.SETTINGS_FILE_NAME
         return path.read_text(encoding="utf-16")
 
-    def test_defaults_match_the_upstream_config_window(self):
+    def test_defaults_disable_kernel_driver_and_keep_other_upstream_defaults(self):
         options = settings_service.advanced_options(self.data_dir)
 
         self.assertEqual(
             options,
             {
-                "disable_driver": False,
-                "self_protect": True,
+                "disable_driver": True,
+                "self_protect": False,
                 "auto_force_kill": False,
                 "show_tray_icon": True,
                 "disable_watchdog": False,
@@ -48,8 +48,8 @@ class AdvancedOptionsTests(unittest.TestCase):
 
     def test_saved_values_round_trip(self):
         for key, value in (
-            (settings_data.SELF_PROTECT_SETTINGS_KEY, False),
-            (settings_data.DISABLE_DRIVER_SETTINGS_KEY, True),
+            (settings_data.SELF_PROTECT_SETTINGS_KEY, True),
+            (settings_data.DISABLE_DRIVER_SETTINGS_KEY, False),
             (settings_data.SHOW_TRAY_ICON_SETTINGS_KEY, False),
             (settings_data.DISABLE_WATCHDOG_SETTINGS_KEY, True),
             (settings_data.INJECT_MASTER_HELPER_SETTINGS_KEY, True),
@@ -66,8 +66,8 @@ class AdvancedOptionsTests(unittest.TestCase):
             result = settings_service.save_advanced_option(key, value, self.data_dir)
             self.assertTrue(result["ok"], result["message"])
         options = settings_service.advanced_options(self.data_dir)
-        self.assertFalse(options["self_protect"])
-        self.assertTrue(options["disable_driver"])
+        self.assertTrue(options["self_protect"])
+        self.assertFalse(options["disable_driver"])
         self.assertFalse(options["show_tray_icon"])
         self.assertTrue(options["disable_watchdog"])
         self.assertTrue(options["inject_master_helper"])
@@ -147,16 +147,16 @@ class AdvancedOptionsTests(unittest.TestCase):
 
     def test_ini_uses_upstream_key_names(self):
         for key, value in (
-            (settings_data.DISABLE_DRIVER_SETTINGS_KEY, True),
-            (settings_data.SELF_PROTECT_SETTINGS_KEY, False),
+            (settings_data.DISABLE_DRIVER_SETTINGS_KEY, False),
+            (settings_data.SELF_PROTECT_SETTINGS_KEY, True),
             (settings_data.KILL_MODE_SETTINGS_KEY, settings_data.KILL_MODE_NT),
         ):
             result = settings_service.save_advanced_option(key, value, self.data_dir)
             self.assertTrue(result["ok"], result["message"])
         text = self._ini_text()
         self.assertIn("[JTSettings]", text)
-        self.assertIn("DisableDriver=TRUE", text)
-        self.assertIn("SelfProtect=FALSE", text)
+        self.assertIn("DisableDriver=FALSE", text)
+        self.assertIn("SelfProtect=TRUE", text)
         self.assertIn("KillProcess=NtTerminateProcess", text)
 
     def test_guard_flags_stay_in_four_upstream_switches(self):
@@ -183,11 +183,11 @@ class AdvancedOptionsTests(unittest.TestCase):
 
     def test_saved_option_only_writes_ini(self):
         result = settings_service.save_advanced_option(
-            settings_data.DISABLE_DRIVER_SETTINGS_KEY, True, self.data_dir
+            settings_data.SELF_PROTECT_SETTINGS_KEY, True, self.data_dir
         )
         self.assertTrue(result["ok"], result["message"])
         store = settings_service.portable_settings(self.data_dir)
-        self.assertTrue(store.value(settings_data.DISABLE_DRIVER_SETTINGS_KEY))
+        self.assertTrue(store.value(settings_data.SELF_PROTECT_SETTINGS_KEY))
         self.assertTrue((self.data_dir / "NeoJiYuTrainer.ini").is_file())
         self.assertFalse((self.data_dir / "settings.json").exists())
 
