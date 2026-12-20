@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""构建变体与产物形态：正常/调试版本，完整/纯命令行/纯界面形态。
+"""构建变体与产物形态：正常/调试版本，完整/纯命令行形态。
 
 打包脚本把变体名写进 ``variant.txt``、产物形态写进 ``edition.txt`` 打进产物，
 运行时由本模块读取；源码运行没有这些文件，一律按正常版本、完整形态处理。
@@ -14,8 +14,7 @@ RELEASE = "release"
 DEBUG = "debug"
 FULL = "full"
 CLI = "cli"
-GUI = "gui"
-EDITIONS = (FULL, CLI, GUI)
+EDITIONS = (FULL, CLI)
 
 
 def _bundled_text(file_name):
@@ -47,7 +46,7 @@ def build_edition():
     """返回当前产物的形态。
 
     Returns:
-        str: ``full``、``cli`` 或 ``gui``；读不到标记时按 ``full`` 处理。
+        str: ``full`` 或 ``cli``；读不到标记时按 ``full`` 处理。
     """
     edition = _bundled_text(EDITION_FILE_NAME)
     return edition if edition in EDITIONS else FULL
@@ -57,4 +56,3 @@ VARIANT = build_variant()
 IS_DEBUG = VARIANT == DEBUG
 EDITION = build_edition()
 IS_CLI_EDITION = EDITION == CLI
-IS_GUI_EDITION = EDITION == GUI

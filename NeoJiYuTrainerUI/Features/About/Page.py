@@ -4,7 +4,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontMetrics, QIcon
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -23,7 +23,7 @@ from qfluentwidgets import (
 from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Shared.BuildInfo import build_time_text, version_text
-from NeoJiYuTrainer.Shared.Resources import resource_path
+from NeoJiYuTrainerUI.Gui.Resources import app_icon
 from NeoJiYuTrainerUI.Gui.Widgets.Common import SectionCard, page_heading
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
@@ -180,9 +180,9 @@ class AboutPage(Page):
         hero_body.setSpacing(10)
         icon = QApplication.windowIcon()
         if icon.isNull():
-            icon = QIcon(str(resource_path("Icons", "App.svg")))
+            icon = app_icon()
         icon_label = QLabel(hero)
-        # 首页隐藏时不必光栅化 96px SVG；showEvent 首次显示前再取图。
+        # 首页隐藏时不必提前光栅化图标；showEvent 首次显示前再取图。
         self._hero_icon_source = icon
         self._hero_icon_label = icon_label
         self._hero_icon_loaded = False

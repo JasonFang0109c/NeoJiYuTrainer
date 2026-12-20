@@ -51,22 +51,19 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertIn("channel: nightly", self.workflow)
         self.assertNotIn("Build.ps1", self.workflow)
 
-    def test_shared_build_produces_six_editions(self):
+    def test_shared_build_produces_four_editions(self):
         self.assertIn("runs-on: windows-latest", self.build)
         self.assertIn("Pack\\Build.ps1 -Clean", self.build)
-        # 不再按 variants 选择子集：只要工作流触发，就固定构建三种形态的
-        # 正常与调试版本共六个产物，再由发布流程一起上传。
+        # 不再按 variants 选择子集：只要工作流触发，就固定构建两种形态的
+        # 正常与调试版本共四个产物，再由发布流程一起上传。
         self.assertNotIn("variants:", self.build)
         self.assertNotIn("-Variant", self.build)
         self.assertIn("$targets = @(", self.build)
-        for name in (
-            "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Gui",
-        ):
+        for name in ("NeoJiYuTrainer", "NeoJiYuTrainer_Cli"):
             with self.subTest(name=name):
                 self.assertIn(f'Name = "{name}"', self.build)
-        self.assertEqual(self.build.count('Suffix = "_debug"'), 3)
+        self.assertEqual(self.build.count('Suffix = "_debug"'), 2)
+        self.assertNotIn("NeoJiYuTrainer_Gui", self.build)
         self.assertIn(
             '$fileName = $target.Name + "-v" + $env:VERSION + $target.Suffix + ".exe"',
             self.build,
@@ -133,17 +130,16 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
     def test_workflow_notes_keep_assets_line_plain(self):
-        # 三个形态的正常与调试版本各占一行，说明保持简短且不再重复日志等级。
+        # 两种形态的正常与调试版本各占一行，说明保持简短且不再重复日志等级。
         for line in (
             "- \\`NeoJiYuTrainer-v${DISPLAY}.exe\\`（完整版）",
             "- \\`NeoJiYuTrainer-v${DISPLAY}_debug.exe\\`（完整版调试版）",
             "- \\`NeoJiYuTrainer_Cli-v${DISPLAY}.exe\\`（纯 CLI 版）",
             "- \\`NeoJiYuTrainer_Cli-v${DISPLAY}_debug.exe\\`（纯 CLI 版调试版）",
-            "- \\`NeoJiYuTrainer_Gui-v${DISPLAY}.exe\\`（纯 GUI 版）",
-            "- \\`NeoJiYuTrainer_Gui-v${DISPLAY}_debug.exe\\`（纯 GUI 版调试版）",
         ):
             with self.subTest(line=line):
                 self.assertIn(line, self.workflow)
+        self.assertNotIn("NeoJiYuTrainer_Gui", self.workflow)
         self.assertNotIn("从 DEBUG 起记录日志", self.workflow)
         self.assertNotIn("正常版本", self.workflow)
         self.assertNotIn("CLI 与 GUI 二合一", self.workflow)
@@ -199,7 +195,7 @@ class NightlyWorkflowTests(unittest.TestCase):
         pattern = re.compile(expression)
         for path in (
             "NeoJiYuTrainer/Start/Service.py",
-            "NeoJiYuTrainer/Resources/Icons/App.svg",
+            "NeoJiYuTrainer/Resources/Icons/App.ico",
             "NeoJiYuTrainerHost/Build.ps1",
             "NeoJiYuTrainerHooks/Build.ps1",
             "NeoJiYuTrainerNet/Build.ps1",
@@ -230,20 +226,17 @@ class NightlyWorkflowTests(unittest.TestCase):
             "target_commitish: ${{ needs.build.outputs.build_commit }}", self.workflow
         )
 
-    def test_workflow_publishes_six_editions(self):
+    def test_workflow_publishes_four_editions(self):
         self.assertIn("files: |", self.workflow)
         files_block = self.workflow.split("files: |", 1)[1]
-        for name in (
-            "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Gui",
-        ):
+        for name in ("NeoJiYuTrainer", "NeoJiYuTrainer_Cli"):
             for suffix in ("", "_debug"):
                 expected = (
                     f"dist/{name}-v${{{{ needs.build.outputs.display }}}}{suffix}.exe"
                 )
                 with self.subTest(name=name, suffix=suffix):
                     self.assertIn(expected, files_block)
+        self.assertNotIn("NeoJiYuTrainer_Gui", self.workflow)
         self.assertNotIn("dist/NeoJiYuTrainer.exe", files_block)
         self.assertNotIn("_Debug", files_block)
         self.assertNotIn("variants: both", self.workflow)
@@ -252,11 +245,10 @@ class NightlyWorkflowTests(unittest.TestCase):
             "EXE (Debug):",
             "CLI:",
             "CLI (Debug):",
-            "GUI:",
-            "GUI (Debug):",
         ):
             with self.subTest(label=label):
                 self.assertIn(label, self.workflow)
+        self.assertNotIn("GUI:", self.workflow)
 
     def test_workflow_reuses_same_day_release_and_deletes_on_new_day(self):
         # 同一天只在原预发布上更新资产与说明，跨天才删除重建：
@@ -285,14 +277,11 @@ class NightlyWorkflowTests(unittest.TestCase):
         # 发布后统一清理，只保留本次构建的正常与调试两个文件。
         self.assertIn("name: Prune unexpected nightly assets", self.workflow)
         self.assertIn("expected_names=(", self.workflow)
-        for name in (
-            "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Gui",
-        ):
+        for name in ("NeoJiYuTrainer", "NeoJiYuTrainer_Cli"):
             for suffix in ("", "_debug"):
                 with self.subTest(name=name, suffix=suffix):
                     self.assertIn(f'"{name}-v${{DISPLAY}}{suffix}.exe"', self.workflow)
+        self.assertNotIn("NeoJiYuTrainer_Gui", self.workflow)
         self.assertNotIn("_Debug", self.workflow)
         self.assertIn(
             "gh release view nightly --json assets --jq '.assets[].name'",
@@ -385,11 +374,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("## Changes", self.workflow)
         self.assertIn("## SHA256", self.workflow)
 
-    def test_release_publishes_six_editions(self):
+    def test_release_publishes_four_editions(self):
         self.assertIn(
-            "for base in NeoJiYuTrainer NeoJiYuTrainer_Cli NeoJiYuTrainer_Gui; do",
+            "for base in NeoJiYuTrainer NeoJiYuTrainer_Cli; do",
             self.workflow,
         )
+        self.assertNotIn("NeoJiYuTrainer_Gui", self.workflow)
         self.assertIn(
             'cp "dist/${base}-v${version}.exe" "dist/${base}.exe"', self.workflow
         )
@@ -397,11 +387,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             'cp "dist/${base}-v${version}_debug.exe" "dist/${base}_debug.exe"',
             self.workflow,
         )
-        for name in (
-            "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Gui",
-        ):
+        for name in ("NeoJiYuTrainer", "NeoJiYuTrainer_Cli"):
             for suffix in ("", "_debug"):
                 with self.subTest(name=name, suffix=suffix):
                     self.assertIn(f"dist/{name}{suffix}.exe", self.workflow)
@@ -411,7 +397,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     )
         self.assertIn("EXE:", self.workflow)
         self.assertIn("CLI:", self.workflow)
-        self.assertIn("GUI:", self.workflow)
+        self.assertNotIn("GUI:", self.workflow)
         self.assertNotIn("NeoJiYuTrainer-cli", self.workflow)
         self.assertNotIn("_Debug", self.workflow)
 
@@ -422,11 +408,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "- \\`NeoJiYuTrainer_debug.exe\\`（完整版调试版）",
             "- \\`NeoJiYuTrainer_Cli.exe\\`（纯 CLI 版）",
             "- \\`NeoJiYuTrainer_Cli_debug.exe\\`（纯 CLI 版调试版）",
-            "- \\`NeoJiYuTrainer_Gui.exe\\`（纯 GUI 版）",
-            "- \\`NeoJiYuTrainer_Gui_debug.exe\\`（纯 GUI 版调试版）",
         ):
             with self.subTest(line=line):
                 self.assertIn(line, self.workflow)
+        self.assertNotIn("NeoJiYuTrainer_Gui", self.workflow)
         self.assertNotIn("从 DEBUG 起记录日志", self.workflow)
         self.assertNotIn("正常版本", self.workflow)
         self.assertNotIn("CLI 与 GUI 二合一", self.workflow)

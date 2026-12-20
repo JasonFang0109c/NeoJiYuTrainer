@@ -8,8 +8,8 @@ param(
     # 版本类别：all/both 同时产出 release 与 debug，也可只选一种。
     [ValidateSet("all", "both", "release", "debug")]
     [string]$Variant = "all",
-    # 产物形态：all 同时产出完整版、纯 CLI 版与纯 GUI 版，也可只选一种。
-    [ValidateSet("all", "full", "cli", "gui")]
+    # 产物形态：all 同时产出完整版与纯 CLI 版，也可只选一种。
+    [ValidateSet("all", "full", "cli")]
     [string]$Edition = "all",
     [switch]$Clean
 )
@@ -24,18 +24,16 @@ try {
     $pythonExe = (Resolve-Path -LiteralPath $Python).Path
     $buildRoot = Join-Path $projectRoot "Build"
     $outputRoot = Join-Path $projectRoot "Output"
-    # 六种产物：完整版 / 纯 CLI 版 / 纯 GUI 版各自分正常与调试版本。
+    # 四种产物：完整版 / 纯 CLI 版各自分正常与调试版本。
     # 文件名在显示版本前加 v 前缀，调试版在显示版本后追加 _debug 后缀。
     $allTargets = @(
         @{ Edition = "full"; Variant = "release"; Dir = "FullRelease"; Name = "NeoJiYuTrainer"; Suffix = "" },
         @{ Edition = "full"; Variant = "debug"; Dir = "FullDebug"; Name = "NeoJiYuTrainer"; Suffix = "_debug" },
         @{ Edition = "cli"; Variant = "release"; Dir = "CliRelease"; Name = "NeoJiYuTrainer_Cli"; Suffix = "" },
-        @{ Edition = "cli"; Variant = "debug"; Dir = "CliDebug"; Name = "NeoJiYuTrainer_Cli"; Suffix = "_debug" },
-        @{ Edition = "gui"; Variant = "release"; Dir = "GuiRelease"; Name = "NeoJiYuTrainer_Gui"; Suffix = "" },
-        @{ Edition = "gui"; Variant = "debug"; Dir = "GuiDebug"; Name = "NeoJiYuTrainer_Gui"; Suffix = "_debug" }
+        @{ Edition = "cli"; Variant = "debug"; Dir = "CliDebug"; Name = "NeoJiYuTrainer_Cli"; Suffix = "_debug" }
     )
     $variantFilter = if ($Variant -eq "all" -or $Variant -eq "both") { @("release", "debug") } else { @($Variant) }
-    $editionFilter = if ($Edition -eq "all") { @("full", "cli", "gui") } else { @($Edition) }
+    $editionFilter = if ($Edition -eq "all") { @("full", "cli") } else { @($Edition) }
     $targets = @(
         $allTargets | Where-Object {
             ($variantFilter -contains $_.Variant) -and ($editionFilter -contains $_.Edition)
@@ -104,14 +102,7 @@ try {
     & $cleanupScript -ProjectRoot $projectRoot
 
     New-Item -ItemType Directory -Path (Join-Path $buildRoot "Assets") -Force | Out-Null
-    if ($needsQt) {
-        $iconScript = "from PySide6.QtGui import QGuiApplication, QIcon; from PySide6.QtCore import QSize; app = QGuiApplication([]); icon = QIcon('NeoJiYuTrainer/Resources/Icons/App.svg'); ok = icon.pixmap(QSize(256, 256)).save('Build/Assets/app.ico', 'ICO'); raise SystemExit(0 if ok else 1)"
-        & $pythonExe -X utf8 -c $iconScript
-        if ($LASTEXITCODE -ne 0) {
-            throw "图标转换失败，退出码：$LASTEXITCODE"
-        }
-    }
-    $buildTimeScript = "from NeoJiYuTrainer.Shared.BuildInfo import write_build_time; write_build_time('Build/Assets/build_time.txt')"
+    $buildTimeScript ="from NeoJiYuTrainer.Shared.BuildInfo import write_build_time; write_build_time('Build/Assets/build_time.txt')"
     & $pythonExe -X utf8 -c $buildTimeScript
     if ($LASTEXITCODE -ne 0) {
         throw "构建时间写入失败，退出码：$LASTEXITCODE"

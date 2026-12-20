@@ -8,31 +8,30 @@ from PyInstaller.utils.hooks import copy_metadata
 
 
 root = Path(SPECPATH).parent.parent
-icon = root / "Build" / "Assets" / "app.ico"
+icon = root / "NeoJiYuTrainer" / "Resources" / "Icons" / "App.ico"
+# 界面按逻辑尺寸从这些 PNG 取图标；1024px 只供 README 展示，不随 EXE 打包。
+ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512)
 build_time = root / "Build" / "Assets" / "build_time.txt"
 version_file = root / "Build" / "Assets" / "version.txt"
 version_info = root / "Build" / "Assets" / "version_info.txt"
 variant_file = root / "Build" / "Assets" / "variant.txt"
 edition_file = root / "Build" / "Assets" / "edition.txt"
 # 构建脚本通过环境变量声明日志变体、产物形态与产物名：
-# full 同时含 CLI/GUI，cli 只含命令行且不含 Qt，gui 只含界面且不含命令行入口。
+# full 同时含 CLI/GUI，cli 只含命令行且不含 Qt。
 variant = os.environ.get("JY_BUILD_VARIANT", "release").strip().lower()
 edition = os.environ.get("JY_BUILD_EDITION", "full").strip().lower()
-if edition not in ("full", "cli", "gui"):
+if edition not in ("full", "cli"):
     edition = "full"
 is_cli = edition == "cli"
-is_gui = edition == "gui"
 base_names = {
     "full": "NeoJiYuTrainer",
     "cli": "NeoJiYuTrainer_Cli",
-    "gui": "NeoJiYuTrainer_Gui",
 }
 default_name = base_names[edition] + ("_debug" if variant == "debug" else "")
 exe_name = os.environ.get("JY_BUILD_NAME", "").strip() or default_name
 entry_scripts = {
     "full": root / "NeoJiYuTrainer" / "__main__.py",
     "cli": root / "NeoJiYuTrainer" / "Start" / "CliEntry.py",
-    "gui": root / "NeoJiYuTrainerUI" / "Gui" / "__main__.py",
 }
 entry_script = entry_scripts[edition]
 
@@ -56,9 +55,15 @@ datas += [
     )
 ]
 if not is_cli:
-    datas.append(
-        (str(root / "NeoJiYuTrainer" / "Resources" / "Icons" / "App.svg"), "NeoJiYuTrainer/Resources/Icons")
-    )
+    datas += [
+        (
+            str(root / "NeoJiYuTrainer" / "Resources" / "Icons" / f"App-{size}.png"),
+            "NeoJiYuTrainer/Resources/Icons",
+        )
+        for size in ICON_SIZES
+    ]
+if not icon.is_file():
+    raise SystemExit(f"缺少图标文件：{icon}")
 for required_asset in (build_time, version_file, variant_file, edition_file):
     if not required_asset.is_file():
         raise SystemExit(f"缺少构建元数据：{required_asset}（请通过 Pack/Build.ps1 构建）")
@@ -93,29 +98,26 @@ if is_cli:
         "qfluentwidgets",
         "qframelesswindow",
     ]
-elif is_gui:
-    # 纯 GUI 产物不携带命令行入口、参数解析与各功能 Cli 模块。
-    excludes += [
-        "NeoJiYuTrainer.Start.Cli",
-        "NeoJiYuTrainer.Start.CliEntry",
-        "NeoJiYuTrainer.Start.Console",
-        "NeoJiYuTrainer.Start.Parser",
-        "NeoJiYuTrainer.Start.Service",
-        "NeoJiYuTrainer.Shared.Logs.Cli",
-        "NeoJiYuTrainer.Features.Classroom.Cli",
-        "NeoJiYuTrainer.Features.Command.Cli",
-        "NeoJiYuTrainer.Features.Debug.Cli",
-        "NeoJiYuTrainer.Features.Device.Cli",
-        "NeoJiYuTrainer.Features.Files.Cli",
-        "NeoJiYuTrainer.Features.Logs.Cli",
-        "NeoJiYuTrainer.Features.Message.Cli",
-        "NeoJiYuTrainer.Features.Names.Cli",
-        "NeoJiYuTrainer.Features.Scan.Cli",
-        "NeoJiYuTrainer.Features.Send.Cli",
-        "NeoJiYuTrainer.Features.Settings.Cli",
-        "NeoJiYuTrainer.Features.Shell.Cli",
-        "NeoJiYuTrainer.Features.Student.Cli",
-    ]
+# 项目只用 hashlib 做 SHA 校验，运行期不使用 HTTPS/FTP/XML-RPC/XML SAX。
+# pathlib 仅在 from_uri 惰性导入 urllib.request；http.client 对 ssl 使用
+# try/except ImportError；multiprocessing.connection 仅在 XmlListener/XmlClient
+# 中惰性导入 xmlrpc；排除这些模块与对应扩展后面向运行期无功能影响。
+# http.server -> http.client 仍需要 email 解析头字段，因此保留全部 email 模块。
+excludes += [
+    "ssl",
+    "urllib.request",
+    "urllib.error",
+    "urllib.response",
+    "http.cookiejar",
+    "ftplib",
+    "netrc",
+    "xml",
+    "xml.parsers",
+    "xml.parsers.expat",
+    "xml.sax",
+    "xmlrpc",
+    "xmlrpc.client",
+]
 
 a = Analysis(
     [str(entry_script)],
@@ -127,6 +129,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=excludes,
     noarchive=False,
+    optimize=2,
 )
 pure_names = {
     entry[0] if isinstance(entry, (tuple, list)) else str(entry) for entry in a.pure
@@ -141,25 +144,10 @@ if is_cli:
     )
     if leaked:
         raise SystemExit("纯 CLI 构建混入界面模块：" + ", ".join(leaked[:8]))
-elif is_gui:
-    leaked = sorted(
-        name
-        for name in pure_names
-        if name in ("NeoJiYuTrainer.Start.Service", "NeoJiYuTrainer.Start.CliEntry")
-        or name.startswith("NeoJiYuTrainer.Start.Cli")
-        or name.startswith("NeoJiYuTrainer.Start.Parser")
-        or name.startswith("NeoJiYuTrainer.Start.Console")
-        or (
-            name.startswith("NeoJiYuTrainer.Features.")
-            and name.endswith(".Cli")
-        )
-        or name == "NeoJiYuTrainer.Shared.Logs.Cli"
-    )
-    if leaked:
-        raise SystemExit("纯 GUI 构建混入命令行模块：" + ", ".join(leaked[:8]))
 # 用不上的 Qt 组件：软件 OpenGL 渲染器、QML/Quick 运行时、PDF 模块、
 # 虚拟键盘，以及只服务于这些模块的插件。界面只用 Widgets，运行期不会
-# 加载 QML，也不会显示 PDF。
+# 加载 QML，也不会显示 PDF。qmodernwindowsstyle.dll 提供 Windows 11
+# 默认样式，缺少它 Qt 会退回旧样式，因此保留。
 QT_UNUSED_BINARIES = {
     "opengl32sw.dll",
     "qt6opengl.dll",
@@ -190,6 +178,25 @@ QT_UNUSED_PLUGINS = {
     "qtuiotouchplugin.dll",
     "qtvirtualkeyboardplugin.dll",
     "qwebp.dll",
+    # 项目只显示 PNG/SVG/ICO，不加载 JPEG/WBMP 图片。
+    "qjpeg.dll",
+    "qwbmp.dll",
+    # QtNetwork 只用于 QLocalServer 单实例，没有 TLS/HTTPS；本机
+    # QSslSocket 的 OpenSSL 后端插件与 schannel/cert-only 均不加载。
+    "qopensslbackend.dll",
+    "qschannelbackend.dll",
+    "qcertonlybackend.dll",
+}
+# Python 仅 hashlib 需要自带的 libcrypto-3.dll；libssl 与 Qt hook 从构建机
+# PATH 误收集的 x64 OpenSSL 副本（以及 _ssl/pyexpat 扩展）都不需要。
+UNUSED_OPENSSL_BINARIES = {
+    "libcrypto-3-x64.dll",
+    "libssl-3-x64.dll",
+    "libssl-3.dll",
+}
+UNUSED_PYTHON_EXTENSIONS = {
+    "_ssl.pyd",
+    "pyexpat.pyd",
 }
 # Build hosts can expose incompatible ICU DLLs (for example via Poppler).
 # PySide6 uses the Windows system ICU DLL; keep unrelated PATH copies out.
@@ -208,6 +215,8 @@ a.binaries = [
     if Path(entry[0]).name.casefold() not in ICU_UNUSED
     and Path(entry[0]).name.casefold() not in QT_UNUSED_BINARIES
     and Path(entry[0]).name.casefold() not in QT_UNUSED_PLUGINS
+    and Path(entry[0]).name.casefold() not in UNUSED_OPENSSL_BINARIES
+    and Path(entry[0]).name.casefold() not in UNUSED_PYTHON_EXTENSIONS
     and not _is_qt_translation(entry[0])
 ]
 # Qt 翻译由 PyInstaller 的 Qt hook 放进 datas，同样按路径过滤掉。
@@ -225,13 +234,13 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    # 完整版与纯 GUI 版使用窗口化子系统，双击不创建控制台窗口；带参数运行时
-    # 由 Console.py 把输出接回调用方的控制台。纯 CLI 版直接使用控制台子系统。
+    # 完整版使用窗口化子系统，双击不创建控制台窗口；带参数运行时由
+    # Console.py 把输出接回调用方的控制台。纯 CLI 版直接使用控制台子系统。
     console=is_cli,
     # 不随程序启动请求管理员权限，避免终端启动时另开提升的控制台；
     # 需要管理员权限的操作由用户自行以管理员身份运行，或由目标程序清单触发 UAC，
     # 不再自动启动隐藏助手。
     uac_admin=False,
-    icon=str(icon) if icon.exists() else None,
+    icon=str(icon),
     version=str(version_info) if version_info.exists() else None,
 )

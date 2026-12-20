@@ -3,6 +3,7 @@
 
 import re
 import shutil
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -103,30 +104,27 @@ class VersionTests(unittest.TestCase):
         for value, expected in (
             ("full\n", build_variant.FULL),
             ("cli", build_variant.CLI),
-            ("GUI", build_variant.GUI),
+            ("GUI", build_variant.FULL),
             ("unknown", build_variant.FULL),
         ):
             target.write_text(value, encoding="utf-8")
             with patch.object(sys, "_MEIPASS", str(target.parent), create=True):
                 self.assertEqual(build_variant.build_edition(), expected)
 
-    def test_build_script_contains_six_edition_targets(self):
+    def test_build_script_contains_four_edition_targets(self):
         project_root = Path(__file__).resolve().parents[2]
         script = (project_root / "Pack" / "Build.ps1").read_text(encoding="utf-8")
-        for name in (
-            "NeoJiYuTrainer",
-            "NeoJiYuTrainer_Cli",
-            "NeoJiYuTrainer_Gui",
-        ):
+        for name in ("NeoJiYuTrainer", "NeoJiYuTrainer_Cli"):
             with self.subTest(name=name):
                 self.assertIn(f'Name = "{name}"', script)
-        self.assertEqual(script.count('Suffix = "_debug"'), 3)
+        self.assertEqual(script.count('Suffix = "_debug"'), 2)
         self.assertIn('$fileNameVersion = "v$displayVersion"', script)
         self.assertIn(
             '$exeName = $target.Name + "-" + $fileNameVersion + $target.Suffix',
             script,
         )
         self.assertNotIn("NeoJiYuTrainer_Debug", script)
+        self.assertNotIn("NeoJiYuTrainer_Gui", script)
         self.assertIn("JY_BUILD_EDITION", script)
         spec = (project_root / "Pack" / "Packaging" / "NeoJiYuTrainer.spec").read_text(
             encoding="utf-8"
@@ -134,8 +132,37 @@ class VersionTests(unittest.TestCase):
         self.assertIn('("_debug" if variant == "debug" else "")', spec)
         self.assertIn("CliEntry.py", spec)
         self.assertIn("NeoJiYuTrainerUI", spec)
-        self.assertIn('root / "NeoJiYuTrainerUI" / "Gui" / "__main__.py"', spec)
+        self.assertNotIn('"NeoJiYuTrainerUI" / "Gui" / "__main__.py"', spec)
         self.assertIn("console=is_cli", spec)
+        self.assertIn("optimize=2", spec)
+
+    def test_spec_filters_unused_openssl_tls_and_plugins(self):
+        project_root = Path(__file__).resolve().parents[2]
+        spec = (project_root / "Pack" / "Packaging" / "NeoJiYuTrainer.spec").read_text(
+            encoding="utf-8"
+        )
+        for token in (
+            '"qopensslbackend.dll"',
+            '"qschannelbackend.dll"',
+            '"qcertonlybackend.dll"',
+            '"qjpeg.dll"',
+            '"qwbmp.dll"',
+            '"libcrypto-3-x64.dll"',
+            '"libssl-3-x64.dll"',
+            '"libssl-3.dll"',
+            '"_ssl.pyd"',
+            '"pyexpat.pyd"',
+            '"ssl"',
+            '"urllib.request"',
+            '"http.cookiejar"',
+            '"xmlrpc"',
+            '"ftplib"',
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, spec)
+        # hashlib 仍需一份 libcrypto，Windows 11 默认样式插件也需保留。
+        self.assertNotIn('"libcrypto-3.dll"', spec)
+        self.assertIn("qmodernwindowsstyle.dll 提供 Windows 11", spec)
 
     def test_build_does_not_force_admin_on_startup(self):
         project_root = Path(__file__).resolve().parents[2]
@@ -200,20 +227,76 @@ class UvProjectTests(unittest.TestCase):
 
 
 class BuildResourceTests(unittest.TestCase):
+    ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512)
+    README_ICON_SIZE = 1024
+
+    @property
+    def icons(self):
+        project_root = Path(__file__).resolve().parents[2]
+        return project_root / "NeoJiYuTrainer" / "Resources" / "Icons"
+
     def test_source_and_bundle_use_the_same_icon_layout(self):
         from NeoJiYuTrainer.Shared.Resources import resource_path
 
         project_root = Path(__file__).resolve().parents[2]
-        expected = project_root / "NeoJiYuTrainer" / "Resources" / "Icons" / "App.svg"
+        icons = self.icons
+        expected = icons / "App-512.png"
         with patch.object(sys, "_MEIPASS", None, create=True):
-            self.assertEqual(resource_path("Icons", "App.svg"), expected)
-            self.assertTrue(expected.is_file())
+            self.assertEqual(resource_path("Icons", "App-512.png"), expected)
+            for size in (*self.ICON_SIZES, self.README_ICON_SIZE):
+                self.assertTrue((icons / f"App-{size}.png").is_file(), size)
+            self.assertTrue((icons / "App.ico").is_file())
+            self.assertFalse((icons / "App.svg").exists())
         bundle_root = project_root / "Build" / "resource-fixture"
         with patch.object(sys, "_MEIPASS", str(bundle_root), create=True):
             self.assertEqual(
-                resource_path("Icons", "App.svg"),
-                bundle_root / "NeoJiYuTrainer" / "Resources" / "Icons" / "App.svg",
+                resource_path("Icons", "App-512.png"),
+                bundle_root / "NeoJiYuTrainer" / "Resources" / "Icons" / "App-512.png",
             )
+        readme = (project_root / "README.md").read_text(encoding="utf-8")
+        self.assertIn('src="NeoJiYuTrainer/Resources/Icons/App-1024.png"', readme)
+
+    def test_icon_assets_have_expected_sizes_and_frames(self):
+        icons = self.icons
+        for size in (*self.ICON_SIZES, self.README_ICON_SIZE):
+            data = (icons / f"App-{size}.png").read_bytes()
+            self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"), size)
+            self.assertEqual(data[12:16], b"IHDR", size)
+            width, height = struct.unpack_from(">II", data, 16)
+            self.assertEqual((width, height), (size, size), size)
+            # 8 位 RGBA、非隔行，保持透明背景与原始清晰度。
+            self.assertEqual(data[24:29], b"\x08\x06\x00\x00\x00", size)
+
+        data = (icons / "App.ico").read_bytes()
+        reserved, kind, count = struct.unpack_from("<HHH", data, 0)
+        self.assertEqual((reserved, kind, count), (0, 1, 10))
+        frame_sizes = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
+        payload_start = 6 + 16 * count
+        for index, size in enumerate(frame_sizes):
+            (
+                width,
+                height,
+                colors,
+                reserved,
+                planes,
+                bpp,
+                length,
+                offset,
+            ) = struct.unpack_from("<BBBBHHII", data, 6 + 16 * index)
+            self.assertEqual(width or 256, size)
+            self.assertEqual(height or 256, size)
+            self.assertEqual((colors, reserved, planes, bpp), (0, 0, 1, 32))
+            self.assertGreaterEqual(offset, payload_start)
+            self.assertLessEqual(offset + length, len(data))
+            payload = data[offset : offset + length]
+            if size <= 64:
+                # 小尺寸用 32 位 BMP/DIB 帧，避免部分 Windows 场景不识别 PNG 帧。
+                self.assertEqual(payload[:4], b"\x28\x00\x00\x00")
+                header_width, doubled_height = struct.unpack_from("<ii", payload, 4)
+                self.assertEqual((header_width, doubled_height), (size, size * 2))
+            else:
+                self.assertTrue(payload.startswith(b"\x89PNG\r\n\x1a\n"), size)
+                self.assertEqual(struct.unpack_from(">II", payload, 16), (size, size))
 
     def test_packaging_uses_the_resource_icon_and_preserves_script_encoding(self):
         project_root = Path(__file__).resolve().parents[2]
@@ -221,14 +304,21 @@ class BuildResourceTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn(
-            'root / "NeoJiYuTrainer" / "Resources" / "Icons" / "App.svg"', spec
+            'root / "NeoJiYuTrainer" / "Resources" / "Icons" / "App.ico"', spec
         )
         self.assertIn('"NeoJiYuTrainer/Resources/Icons"', spec)
+        self.assertIn('f"App-{size}.png"', spec)
+        self.assertIn(
+            "ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512)", spec
+        )
+        self.assertIn("icon=str(icon)", spec)
+        self.assertNotIn("App.svg", spec)
         script_bytes = (project_root / "Pack" / "Build.ps1").read_bytes()
         self.assertTrue(script_bytes.startswith(b"\xef\xbb\xbf"))
         self.assertNotIn(b"\n", script_bytes.replace(b"\r\n", b""))
         script = script_bytes.decode("utf-8-sig")
-        self.assertIn("QIcon('NeoJiYuTrainer/Resources/Icons/App.svg')", script)
+        self.assertNotIn("App.svg", script)
+        self.assertNotIn("QIcon(", script)
         self.assertIn(
             "from NeoJiYuTrainer.Shared.BuildInfo import write_build_time", script
         )

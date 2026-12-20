@@ -85,6 +85,7 @@ from NeoJiYuTrainer.Shared.BuildInfo import version_text
 from NeoJiYuTrainer.Shared.Logs import Levels as levels
 from NeoJiYuTrainerUI.Features.Files import Service as files_service
 from NeoJiYuTrainerUI.Gui import Application as startup
+from NeoJiYuTrainerUI.Gui import Resources as gui_resources
 from NeoJiYuTrainerUI.Gui import Service as gui_service
 from NeoJiYuTrainerUI.Gui import Splash as splash
 from NeoJiYuTrainerUI.Gui import Theme as theme
@@ -1561,6 +1562,18 @@ class GuiTests(unittest.TestCase):
             )
         finally:
             dialog.deleteLater()
+
+    def test_application_icon_provides_all_runtime_sizes(self):
+        icon = self.application.windowIcon()
+        self.assertFalse(icon.isNull())
+        self.assertEqual(
+            sorted((size.width(), size.height()) for size in icon.availableSizes()),
+            [(size, size) for size in gui_resources.ICON_SIZES],
+        )
+        for size in (16, 32, 128, 512):
+            pixmap = icon.pixmap(QSize(size, size), 1.0)
+            self.assertFalse(pixmap.isNull())
+            self.assertEqual((pixmap.width(), pixmap.height()), (size, size))
 
     def test_runtime_logs_are_persisted_and_loaded(self):
         self.window.logs.clear()

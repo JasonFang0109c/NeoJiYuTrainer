@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ needs.build.outputs.version }}"
-          for base in NeoJiYuTrainer NeoJiYuTrainer_Cli NeoJiYuTrainer_Gui; do
+          for base in NeoJiYuTrainer NeoJiYuTrainer_Cli; do
             cp "dist/${base}-v${version}.exe" "dist/${base}.exe"
             cp "dist/${base}-v${version}_debug.exe" "dist/${base}_debug.exe"
           done
@@ -84,8 +84,6 @@ jobs:
           debug_sha256="$(sha256sum dist/NeoJiYuTrainer_debug.exe | awk '{print $1}')"
           cli_sha256="$(sha256sum dist/NeoJiYuTrainer_Cli.exe | awk '{print $1}')"
           cli_debug_sha256="$(sha256sum dist/NeoJiYuTrainer_Cli_debug.exe | awk '{print $1}')"
-          gui_sha256="$(sha256sum dist/NeoJiYuTrainer_Gui.exe | awk '{print $1}')"
-          gui_debug_sha256="$(sha256sum dist/NeoJiYuTrainer_Gui_debug.exe | awk '{print $1}')"
           built_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           previous_tag="$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)"
           if [[ -n "${previous_tag}" ]]; then
@@ -114,8 +112,6 @@ jobs:
           - \`NeoJiYuTrainer_debug.exe\`（完整版调试版）
           - \`NeoJiYuTrainer_Cli.exe\`（纯 CLI 版）
           - \`NeoJiYuTrainer_Cli_debug.exe\`（纯 CLI 版调试版）
-          - \`NeoJiYuTrainer_Gui.exe\`（纯 GUI 版）
-          - \`NeoJiYuTrainer_Gui_debug.exe\`（纯 GUI 版调试版）
 
           ## SHA256
 
@@ -123,8 +119,6 @@ jobs:
           - EXE (Debug): \`${debug_sha256}\`
           - CLI: \`${cli_sha256}\`
           - CLI (Debug): \`${cli_debug_sha256}\`
-          - GUI: \`${gui_sha256}\`
-          - GUI (Debug): \`${gui_debug_sha256}\`
           EOF
 
       - name: Publish Release
@@ -148,9 +142,5 @@ jobs:
             dist/NeoJiYuTrainer_Cli-v${{ needs.build.outputs.version }}.exe
             dist/NeoJiYuTrainer_Cli_debug.exe
             dist/NeoJiYuTrainer_Cli-v${{ needs.build.outputs.version }}_debug.exe
-            dist/NeoJiYuTrainer_Gui.exe
-            dist/NeoJiYuTrainer_Gui-v${{ needs.build.outputs.version }}.exe
-            dist/NeoJiYuTrainer_Gui_debug.exe
-            dist/NeoJiYuTrainer_Gui-v${{ needs.build.outputs.version }}_debug.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

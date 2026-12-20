@@ -1,6 +1,6 @@
 <div align="center">
 <h1>NeoJiYuTrainer</h1>
-<img src="NeoJiYuTrainer/Resources/Icons/App.svg" width="150" height="150" alt="NeoJiYuTrainer">
+<img src="NeoJiYuTrainer/Resources/Icons/App-1024.png" width="150" height="150" alt="NeoJiYuTrainer">
 <p>
    <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer"><img alt="GitHub stars" src="https://img.shields.io/github/stars/JasonFang0109c/NeoJiYuTrainer?style=flat&color=orange"></a>
    <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/JasonFang0109c/NeoJiYuTrainer?style=flat&color=green&include_prereleases"></a>
@@ -30,16 +30,16 @@
 - **重放攻击**：文本消息（多行、超长分条）、远程命令（SYSTEM 执行，长度不受报文限制）、文件传送（传送文件或文件夹到目标桌面）、设备操作（重启、关机、注销、蓝屏）、局域网扫描（同网段 ARP 扫描并设为当前目标）。
 - **反弹终端**：本机监听、目标连回的交互式命令行会话。
 - **设备备注、运行日志、设置与调试**：IPv4 地址映射易读名称；日志按功能/等级/关键词筛选并导出或删除；主题材质、快捷键、驱动与高级配置；复刻上游调试控制台与应急操作。
-- **六种构建产物**：完整版同一个 EXE 同时提供 GUI 与 CLI（无参数打开 GUI，带参数运行 CLI），另提供纯 CLI 版与纯 GUI 版，每种都分正常版和调试版；目标地址与端口在相关页面间共享。
+- **四种构建产物**：完整版同一个 EXE 同时提供 GUI 与 CLI（无参数打开 GUI，带参数运行 CLI），另提供纯 CLI 版，每种都分正常版和调试版；目标地址与端口在相关页面间共享。
 
 ## 操作模式
 
 | 模式 | 启动方式 | 说明 |
 | --- | --- | --- |
 | GUI | 双击 EXE；源码 `python -m NeoJiYuTrainer` | 首次启动显示使用须知，确认后进入图形界面 |
-| CLI | 完整版 `NeoJiYuTrainer-v<显示版本>.exe <分组> <子命令> ...`，或纯 CLI 版 `NeoJiYuTrainer_Cli-v<显示版本>.exe ...`；源码 `python -m NeoJiYuTrainer ...` | 在终端执行并按条目输出；分组为 `remote`、`classroom`、`names`、`logs`、`settings`、`debug`。纯 CLI 版无参数时显示帮助；纯 GUI 版只打开图形界面。 |
+| CLI | 完整版 `NeoJiYuTrainer-v<显示版本>.exe <分组> <子命令> ...`，或纯 CLI 版 `NeoJiYuTrainer_Cli-v<显示版本>.exe ...`；源码 `python -m NeoJiYuTrainer ...` | 在终端执行并按条目输出；分组为 `remote`、`classroom`、`names`、`logs`、`settings`、`debug`。纯 CLI 版无参数时显示帮助。 |
 
-完整版与纯 GUI 版为窗口化程序：双击不创建控制台窗口；完整版带参数运行时把输出写回启动它的终端而不另开窗口，提示符会立即返回，需要等待时使用 `start /wait`。纯 CLI 版为控制台程序，直接在终端输出并等待结束。PowerShell 需写 `.\` 前缀，cmd 可直接写文件名；详细参数与示例见 [CLI 使用说明](Docs/Usage/Cli.md) 与 [CLI 示例](Docs/Usage/CliExamples.md)。
+完整版为窗口化程序：双击不创建控制台窗口；完整版带参数运行时把输出写回启动它的终端而不另开窗口，提示符会立即返回，需要等待时使用 `start /wait`。纯 CLI 版为控制台程序，直接在终端输出并等待结束。PowerShell 需写 `.\` 前缀，cmd 可直接写文件名；详细参数与示例见 [CLI 使用说明](Docs/Usage/Cli.md) 与 [CLI 示例](Docs/Usage/CliExamples.md)。
 
 ## 下载
 
@@ -47,8 +47,8 @@
 
 | 通道 | 触发 | 资产与版本 | 下载 |
 | --- | --- | --- | --- |
-| nightly | 推送到 `main` 且改动涉及构建路径时自动更新；纯文档不触发 | 六种产物（完整版、纯 CLI 版、纯 GUI 版各含正常版与调试版），文件名 `<名称>-v<显示版本>[_debug].exe`；发布标题 `Nightly Build vX.Y.Z`，说明中的 `Version` 为 `vX.Y.Z-<7位提交哈希>` | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
-| 正式版 | 在 Actions 页面手动运行 `Release`，当前暂无发布 | 六种固定名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_debug.exe`、`NeoJiYuTrainer_Cli.exe`、`NeoJiYuTrainer_Cli_debug.exe`、`NeoJiYuTrainer_Gui.exe`、`NeoJiYuTrainer_Gui_debug.exe`，另附各自带 `vX.Y.Z` 版本号副本；标签 `vX.Y.Z` | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) |
+| nightly | 推送到 `main` 且改动涉及构建路径时自动更新；纯文档不触发 | 四种产物（完整版、纯 CLI 版各含正常版与调试版），文件名 `<名称>-v<显示版本>[_debug].exe`；发布标题 `Nightly Build vX.Y.Z`，说明中的 `Version` 为 `vX.Y.Z-<7位提交哈希>` | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
+| 正式版 | 在 Actions 页面手动运行 `Release`，当前暂无发布 | 四种固定名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_debug.exe`、`NeoJiYuTrainer_Cli.exe`、`NeoJiYuTrainer_Cli_debug.exe`，另附各自带 `vX.Y.Z` 版本号副本；标签 `vX.Y.Z` | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest) |
 
 版本号与发布流程见[版本规范](Docs/Dev/Versioning.md)；工作流机制与触发路径见[工作流说明](Docs/Dev/Workflows.md)。
 
@@ -130,7 +130,7 @@ uv run python -m NeoJiYuTrainer
 | `Pack` | [MIT](Pack/LICENSE) | 打包、构建与驱动签名脚本 |
 | `Scripts` | [MIT](Scripts/LICENSE) | 启动与人工冒烟脚本 |
 
-`NeoJiYuTrainerTests/Gui/` 随界面模块使用 GPL-3.0-or-later，其余测试文件随对应模块使用 MIT；文档、工作流与根目录配置默认沿用根目录 [GPL-3.0-or-later](LICENSE)。`NeoJiYuTrainerUI` 与核心包、原生组件一起打包进完整版或纯 GUI 版 EXE 时，整个 EXE 成品按 GPL-3.0-or-later 分发；纯 CLI 版只包含 `NeoJiYuTrainer`、原生项目与打包构建模块，按 MIT 授权；单独使用、修改或再分发 `NeoJiYuTrainer`、原生项目、`Pack`、`Scripts` 等 MIT 模块时，按各自目录中的 MIT 许可证授权。源文件头的 SPDX 标识用于进一步明确文件所属许可。
+`NeoJiYuTrainerTests/Gui/` 随界面模块使用 GPL-3.0-or-later，其余测试文件随对应模块使用 MIT；文档、工作流与根目录配置默认沿用根目录 [GPL-3.0-or-later](LICENSE)。`NeoJiYuTrainerUI` 与核心包、原生组件一起打包进完整版 EXE 时，整个 EXE 成品按 GPL-3.0-or-later 分发；纯 CLI 版只包含 `NeoJiYuTrainer`、原生项目与打包构建模块，按 MIT 授权；单独使用、修改或再分发 `NeoJiYuTrainer`、原生项目、`Pack`、`Scripts` 等 MIT 模块时，按各自目录中的 MIT 许可证授权。源文件头的 SPDX 标识用于进一步明确文件所属许可。
 
 向本仓库提交 Pull Request 即视为同意按对应模块的许可证授权你的贡献。
 

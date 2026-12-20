@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""允许通过 ``python -m NeoJiYuTrainerUI.Gui`` 与纯 GUI 构建启动图形界面。"""
+"""允许通过 ``python -m NeoJiYuTrainerUI.Gui`` 启动图形界面。"""
 
 import sys
 from multiprocessing import freeze_support

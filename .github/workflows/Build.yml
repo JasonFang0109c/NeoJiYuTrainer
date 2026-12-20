@@ -43,7 +43,7 @@ jobs:
           fetch-depth: 0
 
       # 一次推送可能「代码提交 + 文档提交」同时进来，tip 往往是文档那一笔。
-      # nightly 用最后一次改动构建路径的提交来命名与打包，避免六个产物看起来都
+      # nightly 用最后一次改动构建路径的提交来命名与打包，避免四个产物看起来都
       # 来自文档改动；同时把工作区切到该提交，保证测试与打包内容一致。
       - name: Select build commit
         if: ${{ inputs.channel == 'nightly' }}
@@ -117,7 +117,7 @@ jobs:
       - name: Build EXE
         shell: pwsh
         run: |
-          # 默认一次产出完整版、纯 CLI 版、纯 GUI 版的正常与调试版本共六个产物。
+          # 默认一次产出完整版、纯 CLI 版的正常与调试版本共四个产物。
           powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Clean `
             -Version "${{ steps.version.outputs.version }}" `
             -Commit "${{ steps.version.outputs.commit }}"
@@ -131,9 +131,7 @@ jobs:
             @{ Name = "NeoJiYuTrainer"; Suffix = "" },
             @{ Name = "NeoJiYuTrainer"; Suffix = "_debug" },
             @{ Name = "NeoJiYuTrainer_Cli"; Suffix = "" },
-            @{ Name = "NeoJiYuTrainer_Cli"; Suffix = "_debug" },
-            @{ Name = "NeoJiYuTrainer_Gui"; Suffix = "" },
-            @{ Name = "NeoJiYuTrainer_Gui"; Suffix = "_debug" }
+            @{ Name = "NeoJiYuTrainer_Cli"; Suffix = "_debug" }
           )
           New-Item -ItemType Directory -Path "dist" -Force | Out-Null
           foreach ($target in $targets) {

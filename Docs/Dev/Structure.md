@@ -35,7 +35,7 @@ NeoJiYuTrainer/
 |   |   |-- {HttpServer,Crash,Settings,Paths,Resources,Version,BuildInfo,BuildVariant,NativeLoader}.py
 |   |   `-- Logs/{Cli,Levels,Rotation,Runtime}.py   # 无 Qt 命令行日志、等级、5 MiB 轮转与运行日志出口
 |   `-- Resources/
-|       |-- Icons/App.svg
+|       |-- Icons/App.ico、App-{16,20,24,32,40,48,64,96,128,256,512,1024}.png
 |       `-- Native/                    # 随包 DLL、注入器、SYS、许可证与 README.md；Driver/ 放驱动与 .sha256
 |-- NeoJiYuTrainerHooks/               # 课堂防护与广播窗口菜单 DLL（C++，独立构建）
 |   |-- Src/{Hooks,Menu}.cpp / {Menu,NeoJiYuTrainerHooks,Policy,Remote,Status}.h
@@ -75,7 +75,7 @@ NeoJiYuTrainer/
 
 ### 入口与命令行
 
-- `__main__.py` 交给 `Start/Service.py` 分流：无参数延迟导入 `NeoJiYuTrainerUI/Gui/Application.py` 打开 GUI；带参数进入 `Start/Cli.py`，命令行路径不导入 Qt 或界面项目。纯 CLI 构建直接以 `Start/CliEntry.py` 为入口（不引用界面），纯 GUI 构建直接以 `NeoJiYuTrainerUI/Gui/__main__.py` 为入口（忽略命令行参数，仅识别 `-r1`/`-r2`/`-r3` 启动提示）；共享的启动提示解析在 `Start/StartupNotice.py`。`Start/Console.py` 把完整版 CLI 的标准流接回调用方终端或重定向目标，不新建控制台窗口。
+- `__main__.py` 交给 `Start/Service.py` 分流：无参数延迟导入 `NeoJiYuTrainerUI/Gui/Application.py` 打开 GUI；带参数进入 `Start/Cli.py`，命令行路径不导入 Qt 或界面项目。纯 CLI 构建直接以 `Start/CliEntry.py` 为入口（不引用界面）；`NeoJiYuTrainerUI/Gui/__main__.py` 供 `python -m NeoJiYuTrainerUI.Gui` 直接启动图形界面；共享的启动提示解析在 `Start/StartupNotice.py`。`Start/Console.py` 把完整版 CLI 的标准流接回调用方终端或重定向目标，不新建控制台窗口。
 - `NeoJiYuTrainerUI/Gui/Application.py` 负责 QApplication、单实例、使用须知、主题与窗口材质、启动遮罩、异常日志与事件循环；主窗口与页面从 `NeoJiYuTrainerUI/` 其他模块取。核心包全部模块不导入 Qt，也不反向依赖界面项目；唯一例外是 `Start/Service.py` 在无参数启动时延迟导入上述界面入口，由 `NeoJiYuTrainerTests/Integration/TestLayout.py` 断言。
 - `Start/Parser.py` 装配解析器与分组子命令，显式调用各功能 `Features/*/Cli.py` 的 `register()`；`Start/Cli.py` 管理解析、日志生命周期和分发。业务逻辑放 `Service.py`，不放进参数解析器。
 
@@ -92,7 +92,7 @@ NeoJiYuTrainer/
 | `System/Net/` | 目标地址解析与计数、扫描范围展开、本机出口地址选择、ICMP/ARP 探测、UDP 发送与送达结果采集均由 `NeoJiYuTrainerNet` 的 Rust 实现 `Network/NetAux.rs`/`Network/JyUdpAttack.rs` 提供；`Native.py` 封装 `NeoJiYuTrainerNetX64.dll`（旧 DLL 缺导出时按可回退范围处理，x86 修饰名自动解析），`Targets.py`、`Local.py`、`Scanner.py`、`Reachability.py` 仅做中文错误映射与调用转发。 |
 | `System/Windows/` | `Process/` 放进程、权限与启动适配：`Command.py`（Windows 命令执行）、`Process.py`（进程枚举/路径/存活与结束）、`Privileges.py`（管理员判定与启动特权）、`Relaunch.py`（崩溃后 `-r1` 拉起）；根层放 `Ports.py`（`iphlpapi` 端口映射）、`Guard.py`（课堂防护监控侧）、`DriverLoader.py`（驱动服务与策略查询）、`Hotkey.py`（热键解析与注册转发）。进程、端口、管理员特权、Guard 共享内存/远程注入/PE 解析及驱动服务（SCM API）/注册表清理/设备 IOCTL 均由 Host Rust 实现并经 `System/Windows/Native.py` 调用；Python 保留路径、任务编排与中文提示。驱动安装把 SYS 复制到 EXE 同级 `Data\Driver\`，卸载清理服务与 `Enum\Root\LEGACY_*`；内核强杀走 JiyuGuard 设备。 |
 | `Shared/` | 配置 `NeoJiYuTrainer.ini`（UTF-16 BOM，`[JTSettings]` 上游键名 + `[JTArgeement]`/`[Gui]`/`[DeviceAliases]` 扩展段，跨进程锁内重读合并）、路径与资源定位、版本与构建信息、HTTP 临时服务、崩溃报告与日志基础（`Logs/Runtime.py` 为无 Qt 日志出口，`Rotation.py` 做 5 MiB 轮转与五份备份）。 |
-| `Resources/` | 静态资源：`Icons/App.svg`；`Native/` 放预编译 DLL、`NeoJiYuTrainerInject32.exe`、可选驱动 `Driver/JiYuGuardDriver.sys` 与 `.sha256`、上游许可证及说明。 |
+| `Resources/` | 静态资源：`Icons/` 放 Windows 多帧 `App.ico`（16–256px，作为四个 EXE 的图标）与界面按尺寸加载的 `App-16.png`–`App-512.png`（`App-1024.png` 只供 README，不随 EXE 打包）；`Native/` 放预编译 DLL、`NeoJiYuTrainerInject32.exe`、可选驱动 `Driver/JiYuGuardDriver.sys` 与 `.sha256`、上游许可证及说明。 |
 | `NeoJiYuTrainerHooks/` | C++ 独立项目，第一方源码在 `Src/`：注入自检、39 个钩子、策略与远程命令确认、状态窗、失联处理、广播窗口右键菜单与假全屏。`WM_COPYDATA` 用目标进程专属令牌与发送方窗口/进程/路径校验来源；策略优先读 INI、共享内存作注入参数与兜底。`GuardX86/X64.dll` 由 `Build.ps1` 在容器内构建后同步到 `Resources/Native/`；第三方 `DisasmLib/`、`Mhook/` 保留并统一排版。 |
 | `NeoJiYuTrainerHost/` | Rust crate：无界面宿主、热键线程与消息循环（`App.rs`）、课堂助手状态机与窗口修复（`TrainerWorker.rs`）、32 位注入/卸载/远程调用器（`Inject32.rs`）、导出 RVA 解析（`PeHelper.rs`）、`WM_COPYDATA` 认证通道（`MsgCenter.rs`）与旧课堂助手 C ABI（`JiYuApi.rs`）。新增系统导出（`JiYuSystemApi.rs`）承载进程、端口、管理员特权、Guard 策略/远程命令/心跳/状态共享内存、远程进程注入与导出解析、发送方隐藏窗口和驱动服务/注册表/设备 IOCTL；宿主是课堂防护唯一注入方，并在设置重读时重写策略共享内存，`JiyuClassroomHostBye` 供一次性 CLI 注入解除托管。既有 x86 导出保留 `_Name@N` 修饰名，新系统导出使用无修饰符号。 |
 | `NeoJiYuTrainerNet/` | Rust crate：UDP 批量发送与逐目标送达判定、ARP 扫描（`Network/JyUdpAttack.rs`：UDP 触发 ARP 后轮询系统 ARP 缓存并流式回调发现的主机，UDP 不可用时回退 SendARP）、脚本/文件临时 HTTP 服务（`Server/HttpServer.rs`）、反弹终端 TCP 会话（`Server/ShellServer.rs`）、Winsock/IP Helper 封装（`Network/NetUtils.rs`）、目标解析/扫描范围/本机地址/ICMP 可达性（`Network/NetAux.rs`）与 C ABI（`JiYuNetApi.rs`：`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP`、`JiyuNetScanARPEx`、`JiyuNetVersion`、`JiyuNetNormalizeListenIpv4`、`JiyuNetTargetCount`、`JiyuNetTargetEnumerate`、`JiyuNetExpandRange`、`JiyuNetDetectLocalIp`、`JiyuNetPingHosts` 与脚本/文件/终端服务导出）。外部依赖 `windows-sys`、`parking_lot`、`httparse` 由 `Cargo.lock` 锁定。 |

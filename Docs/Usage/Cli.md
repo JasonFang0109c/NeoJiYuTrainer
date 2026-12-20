@@ -2,7 +2,7 @@
 
 [返回首页](../../README.md) 丨 [CLI 示例](CliExamples.md) 丨 [GUI 模式使用说明](Gui.md) 丨 [GUI 设置与调试](GuiSettings.md)
 
-发布提供三种形态、每种含正常版与调试版，共六个 EXE：完整版（同时含 GUI 与 CLI；无参数打开 GUI，带参数进入 CLI）名为 `NeoJiYuTrainer-v<显示版本>.exe` / `NeoJiYuTrainer-v<显示版本>_debug.exe`；纯 CLI 版名为 `NeoJiYuTrainer_Cli-v<显示版本>.exe` / `NeoJiYuTrainer_Cli-v<显示版本>_debug.exe`，使用控制台子系统、不包含 Qt/界面，无参数时显示帮助；纯 GUI 版名为 `NeoJiYuTrainer_Gui-v<显示版本>.exe` / `NeoJiYuTrainer_Gui-v<显示版本>_debug.exe`，只启动图形界面。正式版另提供对应的六个固定名文件（如 `NeoJiYuTrainer_Cli.exe`、调试版 `NeoJiYuTrainer_Cli_debug.exe`）。调试版代码相同，默认记录 `DEBUG` 日志。使用本页命令时完整版与纯 CLI 版均可；纯 CLI 版不依赖 PySide6。
+发布提供两种形态、每种含正常版与调试版，共四个 EXE：完整版（同时含 GUI 与 CLI；无参数打开 GUI，带参数进入 CLI）名为 `NeoJiYuTrainer-v<显示版本>.exe` / `NeoJiYuTrainer-v<显示版本>_debug.exe`；纯 CLI 版名为 `NeoJiYuTrainer_Cli-v<显示版本>.exe` / `NeoJiYuTrainer_Cli-v<显示版本>_debug.exe`，使用控制台子系统、不包含 Qt/界面，无参数时显示帮助。正式版另提供对应的四个固定名文件（如 `NeoJiYuTrainer_Cli.exe`、调试版 `NeoJiYuTrainer_Cli_debug.exe`）。调试版代码相同，默认记录 `DEBUG` 日志。使用本页命令时完整版与纯 CLI 版均可；纯 CLI 版不依赖 PySide6。
 
 > 仅用于已获授权的教学环境测试与安全研究。命令模式不显示使用须知；图形界面首次启动会要求确认声明，见 [GUI 模式使用说明](Gui.md#快速开始)。
 
