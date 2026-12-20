@@ -227,7 +227,24 @@ class UvProjectTests(unittest.TestCase):
 
 
 class BuildResourceTests(unittest.TestCase):
-    ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512)
+    ICON_SIZES = (
+        16,
+        20,
+        24,
+        30,
+        32,
+        36,
+        40,
+        48,
+        60,
+        64,
+        72,
+        80,
+        96,
+        128,
+        256,
+        512,
+    )
     README_ICON_SIZE = 1024
 
     @property
@@ -269,8 +286,8 @@ class BuildResourceTests(unittest.TestCase):
 
         data = (icons / "App.ico").read_bytes()
         reserved, kind, count = struct.unpack_from("<HHH", data, 0)
-        self.assertEqual((reserved, kind, count), (0, 1, 10))
-        frame_sizes = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
+        self.assertEqual((reserved, kind, count), (0, 1, 15))
+        frame_sizes = (16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256)
         payload_start = 6 + 16 * count
         for index, size in enumerate(frame_sizes):
             (
@@ -308,9 +325,8 @@ class BuildResourceTests(unittest.TestCase):
         )
         self.assertIn('"NeoJiYuTrainer/Resources/Icons"', spec)
         self.assertIn('f"App-{size}.png"', spec)
-        self.assertIn(
-            "ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512)", spec
-        )
+        expected_sizes = "\n".join(f"    {size}," for size in self.ICON_SIZES)
+        self.assertIn(f"ICON_SIZES = (\n{expected_sizes}\n)", spec)
         self.assertIn("icon=str(icon)", spec)
         self.assertNotIn("App.svg", spec)
         script_bytes = (project_root / "Pack" / "Build.ps1").read_bytes()

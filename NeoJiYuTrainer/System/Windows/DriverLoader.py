@@ -267,11 +267,13 @@ class DriverSession:
 
     def _create_service(self, image_path: Path) -> None:
         """创建内核服务；遇到「标记删除」残留时清理后重试一次。"""
+        # 宿主通过 CreateServiceW 直接创建服务，路径不能带引号；引号会被原样
+        # 写进 ImagePath，StartService 会报 123（文件名语法不正确）。
         args = (
             "create",
             SERVICE_NAME,
             "binPath=",
-            f'"{image_path}"',
+            str(image_path),
             "type=",
             "kernel",
             "start=",

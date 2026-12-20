@@ -343,6 +343,29 @@ namespace
         return true;
     }
 
+    bool HasRunningMainHost(const std::wstring& main_exe)
+    {
+        for (HWND window = nullptr;;)
+        {
+            window = FindWindowExW(nullptr, window, kHostClass, kHostTitle);
+            if (window == nullptr)
+            {
+                return false;
+            }
+            DWORD pid = 0;
+            GetWindowThreadProcessId(window, &pid);
+            if (pid == 0)
+            {
+                continue;
+            }
+            std::wstring image;
+            if (GetProcessImagePath(pid, image) && SameExecutablePath(image, main_exe))
+            {
+                return true;
+            }
+        }
+    }
+
     enum class GuardSenderKind
     {
         ExternalHost,
@@ -453,9 +476,11 @@ namespace
             if (path.empty() || !SameExecutablePath(sender.imagePath, path))
                 return false;
             const std::wstring current = MainExePath();
-            // 主程序路径首次写入后固定下来，防止其它进程在运行期把
-            // 自己声明成主程序再接管后续控制消息。
-            return current.empty() || SameExecutablePath(current, path);
+            if (current.empty() || SameExecutablePath(current, path))
+                return true;
+            // 模块映射在宿主退出后继续留在学生端；升级后新宿主路径会变化。
+            // 旧主程序仍在运行时拒绝抢占，旧宿主已退出则允许新宿主接管。
+            return !HasRunningMainHost(current);
         }
         const std::wstring main = MainExePath();
         if (main.empty() || !SameExecutablePath(sender.imagePath, main))

@@ -19,6 +19,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Threading::PROCESS_ALL_ACCESS;
 use windows_sys::Win32::System::WindowsProgramming::CLIENT_ID;
 
+/// 目标进程已经处于退出过程；结束请求视为已达成目的，不当作错误。
+pub const STATUS_PROCESS_IS_TERMINATING: NTSTATUS = 0xC000_010A_u32 as NTSTATUS;
+
 /// Windows 约定：非负 NTSTATUS 表示成功。
 pub fn nt_success(status: NTSTATUS) -> bool {
     status >= 0
@@ -57,7 +60,7 @@ pub fn terminate_process_nt(pid: u32, handle: HANDLE) -> NTSTATUS {
     if !handle.is_null() {
         // SAFETY: 句柄由调用方提供且有效。
         let status = unsafe { NtTerminateProcess(handle, 0) };
-        if !nt_success(status) {
+        if !nt_success(status) && status != STATUS_PROCESS_IS_TERMINATING {
             logger::error(format!("TerminateProcess failed NTSTATUS : 0x{status:08X}"));
         }
         return status;
@@ -77,7 +80,7 @@ pub fn terminate_process_nt(pid: u32, handle: HANDLE) -> NTSTATUS {
             NtClose(process);
         }
     }
-    if !nt_success(status) {
+    if !nt_success(status) && status != STATUS_PROCESS_IS_TERMINATING {
         logger::error(format!(
             "TerminateProcess failed : (PID : {pid}) NTSTATUS : 0x{status:08X}"
         ));

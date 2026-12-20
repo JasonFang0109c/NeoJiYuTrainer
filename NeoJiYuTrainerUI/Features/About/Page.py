@@ -3,7 +3,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QApplication,
@@ -309,4 +309,7 @@ class AboutPage(Page):
         super().showEvent(event)
         if not self._hero_icon_loaded:
             self._hero_icon_loaded = True
-            self._hero_icon_label.setPixmap(self._hero_icon_source.pixmap(96, 96))
+            ratio = self.devicePixelRatioF()
+            self._hero_icon_label.setPixmap(
+                self._hero_icon_source.pixmap(QSize(96, 96), ratio)
+            )

@@ -154,7 +154,7 @@ class GuiTests(unittest.TestCase):
         )
         # 自动看护会在窗口构造后枚举真实学生端；测试统一按“没有学生端”
         # 处理，避免向本机正在运行的 StudentMain 注入防护或在退出流程中
-        # 走“杀死极域退出”分支误结束它。需要验证自动启用的用例自行覆盖。
+        # 走“重启极域退出”分支误结束或重启它。需要验证自动启用的用例自行覆盖。
         student_pid = patch.object(gui, "student_pid", return_value=0)
         student_pid.start()
         self.addCleanup(student_pid.stop)
@@ -169,9 +169,9 @@ class GuiTests(unittest.TestCase):
         self.notify = notify.start()
         self.addCleanup(notify.stop)
         # 退出三分支会弹模态框；用例里只关心关闭流程本身，统一按“取消”之外的
-        # “杀死极域退出”处理，避免模态框阻塞事件循环。
+        # “重启极域退出”处理，避免模态框阻塞事件循环。
         exit_choice = patch.object(
-            self.window, "_ask_student_exit_choice", return_value="kill"
+            self.window, "_ask_student_exit_choice", return_value="restart"
         )
         self.exit_choice = exit_choice.start()
         self.addCleanup(exit_choice.stop)
@@ -2794,8 +2794,10 @@ class GuiTests(unittest.TestCase):
             if not label.pixmap().isNull()
         ]
         self.assertTrue(pixmaps)
-        expected = QApplication.windowIcon().pixmap(96, 96)
+        ratio = about.devicePixelRatioF()
+        expected = QApplication.windowIcon().pixmap(QSize(96, 96), ratio)
         self.assertEqual(pixmaps[0].toImage(), expected.toImage())
+        self.assertAlmostEqual(pixmaps[0].devicePixelRatio(), ratio, places=2)
 
     def test_settings_show_close_behavior_above_log_level(self):
         settings_page = self.window.pages["settings"]
@@ -3572,6 +3574,79 @@ class GuiTests(unittest.TestCase):
             window._quit_requested = True
             window.close()
             window.deleteLater()
+
+    def test_close_restart_student_exit_action_restarts_after_classroom_stop(self):
+        # qWait 空转时后台探针线程拿不到 GIL，先等它结束再走关闭事件。
+        probe = self.window._auto_guard_probe
+        if probe is not None:
+            probe.wait(10000)
+            self.application.processEvents()
+        self.assertIsNone(self.window._auto_guard_probe)
+        calls = []
+        with (
+            patch.object(self.window, "_student_controlled", return_value=True),
+            patch.object(
+                self.window, "_ask_student_exit_choice", return_value="restart"
+            ),
+            patch.object(
+                self.window._student_service,
+                "kill_before_exit",
+                side_effect=lambda: calls.append("kill") or True,
+            ),
+            patch.object(
+                self.window._classroom_service,
+                "stop",
+                side_effect=lambda: calls.append("stop_classroom") or True,
+            ),
+            patch.object(
+                self.window._student_service,
+                "start_before_exit",
+                side_effect=lambda: calls.append("start") or True,
+            ),
+        ):
+            self.window.close()
+            self.wait_for(lambda: self.window._quit_finished)
+        self.assertEqual(calls, ["kill", "stop_classroom", "start"])
+        self.assertTrue(
+            any("退出前重启极域" in entry.message for entry in self.window.logs.entries)
+        )
+
+    def test_start_before_exit_reports_success_and_failure(self):
+        with (
+            patch.object(
+                student_service,
+                "start_student_process",
+                return_value=[
+                    {
+                        "path": "C:/x/StudentMain.exe",
+                        "pid": 4321,
+                        "success": True,
+                        "confirmed": True,
+                        "output": "已启动",
+                    }
+                ],
+            ) as start,
+        ):
+            self.assertTrue(self.window._student_service.start_before_exit())
+        start.assert_called_once_with(None)
+        self.assertTrue(
+            any(
+                "退出前已重启学生端" in entry.message
+                for entry in self.window.logs.entries
+            )
+        )
+        with patch.object(
+            student_service,
+            "start_student_process",
+            side_effect=RuntimeError("没有找到学生端安装位置"),
+        ):
+            self.assertFalse(self.window._student_service.start_before_exit())
+        self.assertTrue(
+            any(
+                "退出前重启学生端失败" in entry.message
+                for entry in self.window.logs.entries
+            )
+        )
 
     def test_cancel_student_exit_restores_window_and_quit_state(self):
         self.window.close_behavior = settings_data.CLOSE_BEHAVIOR_TRAY

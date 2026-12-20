@@ -266,6 +266,9 @@ class MainWindow(FluentWindow):
         # 受控时先问三选一；后台工作都空闲时在本次关闭里立即执行，否则等
         # 这些工作收尾、重新走关闭流程时再执行，避免半清理状态。
         self._pending_exit_student_action = None
+        # 选择“重启极域退出”时先结束旧学生端，待课堂宿主停掉后再启动新进程，
+        # 避免宿主在退出过程中又把防护注入到刚启动的学生端。
+        self._restart_student_after_exit = False
         self._poll_errors = set()
         self.tray_icon = None
         self.tray_menu = None
@@ -1134,30 +1137,30 @@ class MainWindow(FluentWindow):
         return self._gui_service._dialog(title, content, confirm_text)
 
     def _ask_student_exit_choice(self):
-        """极域正在运行时询问退出方式，返回 ``kill``/``detach``/``cancel``。
+        """极域正在运行时询问退出方式，返回 ``restart``/``detach``/``cancel``。
 
-        文案、按钮顺序与主次样式对齐上游退出提示：杀死极域退出、分离极域
-        退出(不推荐)、取消；取消是默认按钮，避免误按回车结束学生端。
+        沿用上游退出提示的三选一布局、按钮顺序与主次样式，首项改为“重启极域
+        退出”；取消是默认按钮，避免误按回车重启学生端。
         """
         dialog = self._dialog(
             "极域正在运行，您是否还要退出？",
             "当前正在控制极域，退出软件会非常不安全。\n"
             "你可以选择强制分离极域，但会导致极域脱离控制(不推荐)；"
-            "也可以选择退出本软件，并杀死极域。",
+            "也可以选择退出本软件，并重启极域。",
         )
         # 上游是窗口内提示，只有一行标题；这里隐藏重复的窗口标题，
         # 让正文与上游的标题/说明保持一致。
         dialog.setTitleBarVisible(False)
         # 组件库自带的确认/取消按钮顺序与主次样式和上游相反，隐藏后按
-        # 上游的“杀死、分离、取消”重新排一行。
+        # 上游的“首项、分离、取消”顺序重新排一行。
         dialog.buttonLayout.removeWidget(dialog.yesButton)
         dialog.buttonLayout.removeWidget(dialog.cancelButton)
         dialog.yesButton.hide()
         dialog.cancelButton.hide()
-        kill = PushButton("杀死极域退出", dialog)
+        restart = PushButton("重启极域退出", dialog)
         detach = PushButton("分离极域退出(不推荐)", dialog)
         cancel = PrimaryPushButton("取消", dialog)
-        for index, button in enumerate((kill, detach, cancel)):
+        for index, button in enumerate((restart, detach, cancel)):
             dialog.buttonLayout.insertWidget(index, button, 1)
         choice = {"value": "cancel"}
 
@@ -1165,7 +1168,7 @@ class MainWindow(FluentWindow):
             choice["value"] = value
             dialog.accept()
 
-        kill.clicked.connect(lambda: choose("kill"))
+        restart.clicked.connect(lambda: choose("restart"))
         detach.clicked.connect(lambda: choose("detach"))
         cancel.clicked.connect(lambda: choose("cancel"))
         cancel.setFocus()
@@ -1591,9 +1594,9 @@ class MainWindow(FluentWindow):
         if action is None:
             return
         self._pending_exit_student_action = None
-        if action == "kill":
-            self.logs.info("应用", "退出前结束学生端", "按用户选择杀死极域")
-            self._student_service.kill_before_exit()
+        if action == "restart":
+            self.logs.info("应用", "退出前重启极域", "按用户选择结束并重新启动学生端")
+            self._restart_student_after_exit = self._student_service.kill_before_exit()
         elif action == "detach":
             self.logs.info("应用", "退出前分离极域", "按用户选择只卸载课堂防护")
             self._classroom_service.detach_guard()
@@ -1647,8 +1650,8 @@ class MainWindow(FluentWindow):
                         self.show_from_tray()
                 event.ignore()
                 return
-            if self._exit_student_choice == "kill":
-                self._pending_exit_student_action = "kill"
+            if self._exit_student_choice == "restart":
+                self._pending_exit_student_action = "restart"
             else:
                 self._pending_exit_student_action = "detach"
         self._quit_requested = True
@@ -1727,6 +1730,9 @@ class MainWindow(FluentWindow):
             self.logs.warning("应用", "课堂助手线程仍在运行，延后退出", "")
             event.ignore()
             return
+        if self._restart_student_after_exit:
+            self._restart_student_after_exit = False
+            self._student_service.start_before_exit()
         self.pages["shell"].stop_listen()
         for page in self.task_pages:
             page.footer.ring.stop()

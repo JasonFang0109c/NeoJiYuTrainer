@@ -204,8 +204,15 @@ pub fn validate_guard_auth_message(
     parse_auth_payload(text, &token, payload)
 }
 
-/// 向注入端状态窗口发送带认证令牌的 `WM_COPYDATA`。
-pub fn send_to_virus(text: &[u16], form: HWND) -> bool {
+/// 向注入端发送消息的结果：传输成功且注入端接受。
+pub const VIRUS_SEND_OK: u8 = 1;
+/// 消息已送达但注入端拒绝（例如来源校验未通过或处理函数返回失败）。
+pub const VIRUS_SEND_REJECTED: u8 = 2;
+/// 找不到窗口、认证失败或发送超时。
+pub const VIRUS_SEND_FAILED: u8 = 0;
+
+/// 向注入端状态窗口发送带认证令牌的 `WM_COPYDATA`，返回结果分类。
+pub fn send_to_virus_result(text: &[u16], form: HWND) -> u8 {
     let receive_window = {
         let class = to_wide_nul(GUARD_STATUS_CLASS);
         let title = to_wide_nul(GUARD_STATUS_TITLE);
@@ -213,7 +220,7 @@ pub fn send_to_virus(text: &[u16], form: HWND) -> bool {
         unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) }
     };
     if receive_window.is_null() {
-        return false;
+        return VIRUS_SEND_FAILED;
     }
     let mut guard_pid = 0u32;
     // SAFETY: receive_window 是刚找到的有效窗口句柄。
@@ -221,12 +228,12 @@ pub fn send_to_virus(text: &[u16], form: HWND) -> bool {
         || guard_pid == 0
         || !ensure_guard_auth_channel(guard_pid)
     {
-        return false;
+        return VIRUS_SEND_FAILED;
     }
     let token = {
         let auth = auth_channel().lock();
         if auth.data.is_null() || auth.pid != guard_pid {
-            return false;
+            return VIRUS_SEND_FAILED;
         }
         // SAFETY: auth.data 是有效映射视图。
         unsafe { (*auth.data).token }
@@ -257,7 +264,18 @@ pub fn send_to_virus(text: &[u16], form: HWND) -> bool {
             &mut result,
         )
     };
-    sent != 0 && result != 0
+    if sent == 0 {
+        VIRUS_SEND_FAILED
+    } else if result != 0 {
+        VIRUS_SEND_OK
+    } else {
+        VIRUS_SEND_REJECTED
+    }
+}
+
+/// 向注入端状态窗口发送带认证令牌的 `WM_COPYDATA`。
+pub fn send_to_virus(text: &[u16], form: HWND) -> bool {
+    send_to_virus_result(text, form) == VIRUS_SEND_OK
 }
 
 static ILLEGAL_WINDOWS: Mutex<Vec<usize>> = Mutex::new(Vec::new());

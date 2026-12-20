@@ -7,6 +7,7 @@ use crate::logger;
 use crate::msg_center;
 use crate::nt_hlp;
 use crate::path_helper;
+use crate::process_hlp;
 use crate::reg_hlp;
 use crate::string_hlp::{
     concat_wide, format_pointer, from_wide_buffer, to_wide, wide_contains,
@@ -1120,9 +1121,13 @@ impl TrainerWorker {
         app::set_controlled_flag(value);
     }
 
-    fn send_message_to_virus(&self, text: &[u16]) -> bool {
+    fn send_message_to_virus_result(&self, text: &[u16]) -> u8 {
         let hwnd = self.state().h_wnd_main;
-        msg_center::send_to_virus(text, hwnd)
+        msg_center::send_to_virus_result(text, hwnd)
+    }
+
+    fn send_message_to_virus(&self, text: &[u16]) -> bool {
+        self.send_message_to_virus_result(text) == msg_center::VIRUS_SEND_OK
     }
 
     fn update_student_main_info(&self) {
@@ -1549,6 +1554,32 @@ impl TrainerWorker {
         }
     }
 
+    fn wait_student_process_gone(&self, pid: u32, timeout_ms: u32) -> bool {
+        let attempts = timeout_ms.div_ceil(50).max(1);
+        for _ in 0..attempts {
+            if !process_hlp::is_process_alive(pid, None) {
+                return true;
+            }
+            // SAFETY: Sleep 只挂起当前线程。
+            unsafe {
+                Sleep(50);
+            }
+        }
+        !process_hlp::is_process_alive(pid, None)
+    }
+
+    fn clear_student_target_state(&self) {
+        {
+            let mut state = self.state_mut();
+            state.student_main_pid = 0;
+            state.student_main_controlled = false;
+            state.virus_installed = false;
+            state.auto_inject_pending = false;
+        }
+        app::set_controlled_flag(false);
+        self.update_student_main_info();
+    }
+
     /// 结束学生端；非自动模式会弹出确认框，失败后保留给上层走驱动强杀。
     pub fn kill(&self, auto_work: bool) -> bool {
         let pid = self.student_main_pid();
@@ -1578,8 +1609,15 @@ impl TrainerWorker {
                     use_virus = true;
                 }
             }
-            if use_virus && self.send_message_to_virus(&to_wide("ss2:0")) {
-                return true;
+            if use_virus {
+                let _ = self.send_message_to_virus(&to_wide("ss2:0"));
+                // 注入端处理 ss2:0 时会直接 ExitProcess，同步消息可能因为目标
+                // 正在退出而返回失败；以进程是否真正消失为准，避免再调用
+                // NtTerminateProcess 产生 STATUS_PROCESS_IS_TERMINATING 误报。
+                if self.wait_student_process_gone(pid, 2000) {
+                    self.clear_student_target_state();
+                    return true;
+                }
             }
         }
         let current_pid = self.state().student_main_pid;
@@ -1587,13 +1625,7 @@ impl TrainerWorker {
             Ok(handle) => handle,
             Err(status) => {
                 if status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE {
-                    {
-                        let mut state = self.state_mut();
-                        state.student_main_pid = 0;
-                        state.student_main_controlled = false;
-                    }
-                    app::set_controlled_flag(false);
-                    self.update_student_main_info();
+                    self.clear_student_target_state();
                     return true;
                 }
                 logger::error(format!("打开进程错误：0x{status:08X}，请手动结束"));
@@ -1602,13 +1634,16 @@ impl TrainerWorker {
         };
         let status = nt_hlp::terminate_process_nt(0, process);
         if nt_hlp::nt_success(status) {
-            {
-                let mut state = self.state_mut();
-                state.student_main_pid = 0;
-                state.student_main_controlled = false;
+            self.clear_student_target_state();
+            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+            unsafe {
+                CloseHandle(process);
             }
-            app::set_controlled_flag(false);
-            self.update_student_main_info();
+            return true;
+        }
+        if status == nt_hlp::STATUS_PROCESS_IS_TERMINATING {
+            let _ = self.wait_student_process_gone(current_pid, 2000);
+            self.clear_student_target_state();
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
                 CloseHandle(process);
@@ -1647,13 +1682,7 @@ impl TrainerWorker {
             }
             return false;
         }
-        {
-            let mut state = self.state_mut();
-            state.student_main_pid = 0;
-            state.student_main_controlled = false;
-        }
-        app::set_controlled_flag(false);
-        self.update_student_main_info();
+        self.clear_student_target_state();
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
             CloseHandle(process);
@@ -1687,9 +1716,15 @@ impl TrainerWorker {
         let full_path = app::full_path();
         let message = concat_wide("hk:path:", &full_path);
         let mut sent = false;
+        let mut rejected = false;
         for _ in 0..100 {
-            if self.send_message_to_virus(&message) {
+            let result = self.send_message_to_virus_result(&message);
+            if result == msg_center::VIRUS_SEND_OK {
                 sent = true;
+                break;
+            }
+            if result == msg_center::VIRUS_SEND_REJECTED {
+                rejected = true;
                 break;
             }
             // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
@@ -1701,6 +1736,8 @@ impl TrainerWorker {
             let ini = app::part_path(PART_INI);
             let message = concat_wide("hk:inipath:", &ini);
             self.send_message_to_virus(&message);
+        } else if rejected {
+            logger::error("注入端拒绝主程序路径消息，日志目录未送达");
         } else {
             logger::warn("注入端状态窗未就绪，日志目录未送达");
         }
@@ -2400,7 +2437,19 @@ impl TrainerWorker {
         unsafe {
             windows_sys::Win32::System::Threading::ResetEvent(done);
         }
-        if !self.send_message_to_virus(&to_wide("hk:ckend")) {
+        let send_result = self.send_message_to_virus_result(&to_wide("hk:ckend"));
+        if send_result != msg_center::VIRUS_SEND_OK {
+            if send_result == msg_center::VIRUS_SEND_REJECTED {
+                // 注入端明确拒绝卸载命令，说明状态窗线程仍在运行且没有执行
+                // 卸载，不再等 3 秒兜底，避免退出流程被系统判定为无响应。
+                // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+                unsafe {
+                    CloseHandle(guard_thread);
+                    CloseHandle(done);
+                }
+                logger::error("注入端拒绝卸载请求，保留 DLL");
+                return false;
+            }
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             let exited =
                 unsafe { WaitForSingleObject(guard_thread, 3000) == WAIT_OBJECT_0 };
@@ -2721,6 +2770,20 @@ impl TrainerWorker {
     /// 强制卸载当前受控学生端的 Hook DLL。
     pub fn unload_all_virus(&self) -> bool {
         let pid = self.student_main_pid();
+        if pid <= 4 {
+            // 学生端已退出或宿主还没锁定目标：没有可卸载的注入端实体，
+            // 直接按已清理返回，避免退出流程把“没有学生端”误报成卸载失败。
+            let controlled = {
+                let state = self.state();
+                state.student_main_controlled || state.virus_installed
+            };
+            if controlled {
+                logger::error("当前没有有效的学生端 PID，保留 DLL 等待学生端重新出现");
+                return false;
+            }
+            app::set_controlled_flag(false);
+            return true;
+        }
         let mut unloaded = false;
         if pid > 4 {
             // 已确认卸载且没有残留状态区、状态窗时才直接成功返回：退出阶段

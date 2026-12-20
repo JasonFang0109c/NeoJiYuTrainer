@@ -2,6 +2,7 @@
 """StudentService 的界面协调逻辑。"""
 
 from functools import partial
+from pathlib import Path
 
 import NeoJiYuTrainer.Features.Student.Service as student_service
 from NeoJiYuTrainer.Features.Student.Data import (
@@ -18,6 +19,7 @@ class StudentService:
     def __init__(self, window):
         self.window = window
         self._snapshot_signature = None
+        self._exit_restart_path = ""
 
     def refresh_student_processes(self, purpose="poll"):
         """刷新学生端状态。
@@ -351,13 +353,24 @@ class StudentService:
             )
 
     def kill_before_exit(self):
-        """退出前结束本机学生端，不再询问，只写日志。
+        """退出前先结束本机学生端，供“重启极域退出”流程使用，只写日志。
 
-        对应上游“杀死极域退出”分支；连提权都失败时也不阻塞退出。
+        结束后课堂宿主会继续存在一小段时间，因此这里先记住原学生端路径，
+        待课堂宿主停止后再由 :meth:`start_before_exit` 启动新进程；连提权
+        都失败时也不阻塞退出。
 
         Returns:
             bool: 所有发现的进程都已结束时为 True。
         """
+        self._exit_restart_path = ""
+        try:
+            for item in student_service.operable_student_processes():
+                path = str(item.get("path") or "")
+                if path and Path(path).is_file():
+                    self._exit_restart_path = path
+                    break
+        except (OSError, RuntimeError, ValueError) as error:
+            self.window.logs.debug("课堂助手", "读取待重启学生端路径失败", str(error))
         try:
             success = bool(student_service.kill_before_exit())
         except Exception as error:
@@ -376,6 +389,50 @@ class StudentService:
                 "学生端可能仍在运行，需要管理员权限或启用驱动",
             )
         return success
+
+    def start_before_exit(self):
+        """退出前重新启动学生端，供“重启极域退出”流程使用，只写日志。
+
+        Returns:
+            bool: 启动成功且检测到学生端进程时为 True。
+        """
+        path = self._exit_restart_path or None
+        self._exit_restart_path = ""
+        try:
+            results = student_service.start_student_process(path)
+        except Exception as error:
+            import traceback
+
+            self.window.logs.error(
+                "课堂助手",
+                "退出前重启学生端失败",
+                "%s\n%s" % (error, traceback.format_exc().rstrip()),
+            )
+            return False
+        results = results or []
+        failed = [item for item in results if not item.get("success")]
+        if failed:
+            self.window.logs.warning(
+                "课堂助手",
+                "退出前重启学生端失败",
+                "；".join(str(item.get("output") or "启动失败") for item in failed),
+            )
+            return False
+        path = results[0].get("path", "") if results else ""
+        if not all(item.get("confirmed", True) for item in results):
+            self.window.logs.warning(
+                "课堂助手",
+                "退出前已请求重启学生端但未检测到进程",
+                "程序：%s" % path,
+            )
+            return False
+        pid = results[0].get("pid", 0) if results else 0
+        self.window.logs.info(
+            "课堂助手",
+            "退出前已重启学生端",
+            "程序：%s；PID：%s" % (path, pid),
+        )
+        return True
 
     def copy_student_port(self):
         """把学生端固定的 UDP 端口复制到剪贴板。"""

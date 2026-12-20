@@ -6,9 +6,27 @@ from PySide6.QtGui import QIcon
 
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
-# 界面最大请求是 128px 启动遮罩在 400% 缩放下的 512px 物理像素；
+# 覆盖 Windows 11 标题栏/系统托盘、任务栏与开始屏幕的常见缩放尺寸；
+# 128px 供启动遮罩，512px 供 128px 在 400% 缩放下的物理像素；
 # 1024px 只供 README 展示，不随 EXE 打包。
-ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512)
+ICON_SIZES = (
+    16,
+    20,
+    24,
+    30,
+    32,
+    36,
+    40,
+    48,
+    60,
+    64,
+    72,
+    80,
+    96,
+    128,
+    256,
+    512,
+)
 
 _APP_ICON = None
 

@@ -222,7 +222,8 @@ class DriverProtocolTests(unittest.TestCase):
             session.install()
         self.assertEqual(calls[0][0], "create")
         self.assertIn(str(install_path), " ".join(calls[0]))
-        self.assertIn(f'"{install_path}"', calls[0])
+        self.assertEqual(calls[0][3], str(install_path))
+        self.assertNotIn(f'"{install_path}"', calls[0])
         self.assertEqual(calls[1], ("start", "JiyuGuardDriver"))
 
     def test_install_retries_after_marked_for_delete(self):

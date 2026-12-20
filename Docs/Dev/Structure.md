@@ -35,7 +35,7 @@ NeoJiYuTrainer/
 |   |   |-- {HttpServer,Crash,Settings,Paths,Resources,Version,BuildInfo,BuildVariant,NativeLoader}.py
 |   |   `-- Logs/{Cli,Levels,Rotation,Runtime}.py   # 无 Qt 命令行日志、等级、5 MiB 轮转与运行日志出口
 |   `-- Resources/
-|       |-- Icons/App.ico、App-{16,20,24,32,40,48,64,96,128,256,512,1024}.png
+|       |-- Icons/App.ico、App-{16,20,24,30,32,36,40,48,60,64,72,80,96,128,256,512,1024}.png
 |       `-- Native/                    # 随包 DLL、注入器、SYS、许可证与 README.md；Driver/ 放驱动与 .sha256
 |-- NeoJiYuTrainerHooks/               # 课堂防护与广播窗口菜单 DLL（C++，独立构建）
 |   |-- Src/{Hooks,Menu}.cpp / {Menu,NeoJiYuTrainerHooks,Policy,Remote,Status}.h
