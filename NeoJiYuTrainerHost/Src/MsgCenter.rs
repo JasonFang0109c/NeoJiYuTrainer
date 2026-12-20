@@ -238,6 +238,13 @@ pub fn send_to_virus(text: &[u16], form: HWND) -> bool {
         lpData: payload.as_ptr() as *mut c_void,
     };
     let mut result: usize = 0;
+    // 卸载请求会在注入端同步撤钩子、停线程并等待远程命令线程退出，
+    // 不能沿用上游对轻量消息的 500ms 超时，否则会误判清理失败。
+    let timeout = if crate::string_hlp::wide_eq_str(text, "hk:ckend") {
+        15000
+    } else {
+        500
+    };
     // SAFETY: copy_data 与 payload 在 SendMessageTimeoutW 期间保持有效。
     let sent = unsafe {
         SendMessageTimeoutW(
@@ -246,7 +253,7 @@ pub fn send_to_virus(text: &[u16], form: HWND) -> bool {
             form as WPARAM,
             &mut copy_data as *mut COPYDATASTRUCT as LPARAM,
             SMTO_ABORTIFHUNG | SMTO_NORMAL,
-            500,
+            timeout,
             &mut result,
         )
     };

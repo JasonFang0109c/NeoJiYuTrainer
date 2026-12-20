@@ -70,9 +70,16 @@ def main():
     settings = portable_settings(data_dir)
     settings.set_value(FIRST_CLOSE_PROMPT_SETTINGS_KEY, True)
     settings.sync()
-    # 截图验证不应触碰本机真实学生端：关掉自动看护的进程枚举入口。
+    # 截图验证不应触碰本机真实学生端：关掉自动看护的进程枚举入口，并跳过
+    # 原生宿主启动；宿主读取 INI 的 AutoGuard 默认开启，会真实注入学生端。
     pid_patch = patch.object(gui, "student_pid", return_value=0)
     pid_patch.start()
+    host_patches = (
+        patch.object(gui.ClassroomService, "_start_classroom_host", return_value=False),
+        patch.object(gui.ClassroomService, "_stop_classroom_host", return_value=None),
+    )
+    for current_patch in host_patches:
+        current_patch.start()
     alias_store = gui.DeviceAliasStore(settings=settings)
     window = gui.MainWindow(alias_store=alias_store, data_dir=data_dir)
     # 主窗口构造时会按设置重设主题，暗色要在窗口建好之后再切，截图才是暗色。
@@ -134,6 +141,8 @@ def main():
     window.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     app.processEvents()
+    for current_patch in reversed(host_patches):
+        current_patch.stop()
     pid_patch.stop()
     return result
 

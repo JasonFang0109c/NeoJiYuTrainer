@@ -157,16 +157,12 @@ Get-Content -Raw "notice.txt" -Encoding UTF8 | .\NeoJiYuTrainer.exe remote messa
 .\NeoJiYuTrainer.exe classroom guard --block-terminate on
 .\NeoJiYuTrainer.exe classroom guard --allow-control off --band-all on
 
-# 学生端启动时自动加载替换桩（仅 32 位）；关闭并恢复原组件
-.\NeoJiYuTrainer.exe classroom guard --startup-hook on
-.\NeoJiYuTrainer.exe classroom guard --startup-hook off
-
 # 读取密码；强制按 Knock1 解密
 .\NeoJiYuTrainer.exe classroom password
 .\NeoJiYuTrainer.exe classroom password --force-knock
 ```
 
-`--start` 退出后防护继续运行，用 `--stop` 停止；`--startup-hook` 会改动极域安装目录并需要写权限，恢复方式见 [CLI 模式使用说明](Cli.md#classroom-guard课堂防护)。
+`--start` 退出后防护继续运行，用 `--stop` 停止。
 
 ## 本机 IP 测试
 

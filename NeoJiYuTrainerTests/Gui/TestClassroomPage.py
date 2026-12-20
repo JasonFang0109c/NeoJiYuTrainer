@@ -21,7 +21,6 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
 )
-from NeoJiYuTrainer.Features.Settings.Data import STARTUP_HOOK_SETTINGS_KEY
 from NeoJiYuTrainerUI.Features.Classroom import Service as classroom_ui_service
 from NeoJiYuTrainerUI.Features.Classroom.Page import (
     ClassroomGuardPage,
@@ -142,15 +141,6 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertTrue(self.guard_page.guard_stop_button.isEnabled())
         self.guard_page.set_guard_state(False)
         self.assertIn("未启用", self.guard_page.guard_status.text())
-
-    def test_startup_hook_switch_round_trips(self):
-        self.guard_page.set_options({"startup_hook": True})
-        self.assertTrue(self.guard_page.startup_hook_switch.isChecked())
-        self.emitted.clear()
-        self.guard_page.startup_hook_switch.setChecked(False)
-        self.assertIn((STARTUP_HOOK_SETTINGS_KEY, False), self.emitted)
-        self.guard_page.set_options({"startup_hook": False})
-        self.assertFalse(self.guard_page.startup_hook_switch.isChecked())
 
     def test_hide_control_window_switch_round_trips(self):
         self.guard_page.set_options({"hide_control_window": True})
@@ -468,6 +458,19 @@ class HostGuardNoticeTests(unittest.TestCase):
             # 同一 PID 的重复通知不重复 attach。
             service._host_notice("inject_ok:4321")
             self.assertEqual(len(created), 1)
+
+    def test_inject_ok_waits_for_active_guard_start_worker(self):
+        service = self._service()
+
+        class Action:
+            def objectName(self):
+                return "classroom-guard"
+
+        service._action = Action()
+        with patch.object(service, "_attach_guard_monitor") as attach:
+            service._host_notice("inject_ok:4321")
+        attach.assert_not_called()
+        self.assertIsNone(service._guard)
 
     def test_inject_failed_clears_monitor_without_spamming(self):
         service = self._service()

@@ -715,9 +715,40 @@ fn tick_now() -> u64 {
     unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
 }
 
+fn read_guard_status_words(pid: u32) -> Option<[u32; 9]> {
+    let mut error = 0u32;
+    // SAFETY: error 可写；返回句柄在下方关闭，读取只访问映射内固定结构。
+    let handle = unsafe { crate::guard_channel::guard_status_open(pid, &mut error) };
+    if handle.is_null() {
+        return None;
+    }
+    let mut words = [0u32; 9];
+    // SAFETY: handle 有效，words 至少可写 9 个 u32。
+    let valid = unsafe {
+        crate::guard_channel::guard_status_read(
+            handle,
+            words.as_mut_ptr(),
+            words.len() as i32,
+        )
+    };
+    // SAFETY: handle 由 guard_status_open 返回且只关闭一次。
+    unsafe {
+        crate::guard_channel::guard_status_close(handle);
+    }
+    (valid == 1).then_some(words)
+}
+
+fn is_guard_status_present(pid: u32) -> bool {
+    read_guard_status_words(pid).is_some()
+}
+
+fn is_guard_installed(pid: u32) -> bool {
+    read_guard_status_words(pid).is_some_and(|words| words[7] & 0x8000_0000 == 0)
+}
+
 fn wait_for_guard_status(pid: u32) -> bool {
     for _ in 0..50 {
-        if is_guard_status_present(pid) {
+        if is_guard_installed(pid) {
             return true;
         }
         // SAFETY: 注入发生在宿主消息线程，短暂等待目标完成 DllMain。
@@ -726,26 +757,6 @@ fn wait_for_guard_status(pid: u32) -> bool {
         }
     }
     false
-}
-
-fn is_guard_status_present(pid: u32) -> bool {
-    let name = to_wide_nul_simple(&format!("Local\\JiyuGuardStatus_{pid}"));
-    // SAFETY: 名称有效。
-    let mapping = unsafe {
-        windows_sys::Win32::System::Memory::OpenFileMappingW(
-            windows_sys::Win32::System::Memory::FILE_MAP_READ,
-            0,
-            name.as_ptr(),
-        )
-    };
-    if mapping.is_null() {
-        return false;
-    }
-    // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-    unsafe {
-        CloseHandle(mapping);
-    }
-    true
 }
 
 #[expect(
@@ -2036,7 +2047,7 @@ impl TrainerWorker {
                 }
                 app::set_controlled_flag(false);
             }
-            let has_guard = is_guard_status_present(new_pid);
+            let has_guard = is_guard_installed(new_pid);
             let retry_due = self.inject_retry_due(new_pid, now);
             let should_attempt = pid_changed || auto_pending || retry_due;
             if should_attempt || (pid_changed && has_guard) {
@@ -2161,7 +2172,7 @@ impl TrainerWorker {
         } else {
             self.state_mut().auto_inject_pending = false;
         }
-        if is_guard_status_present(new_pid) {
+        if is_guard_installed(new_pid) {
             {
                 let mut state = self.state_mut();
                 state.virus_installed = true;
@@ -2399,6 +2410,12 @@ impl TrainerWorker {
                 CloseHandle(done);
             }
             if exited {
+                if is_guard_status_present(pid)
+                    || !find_guard_window_for_process(pid).is_null()
+                {
+                    logger::error("注入端未确认卸载且仍有残留，保留 DLL 等待重试");
+                    return false;
+                }
                 if pid == self.state().student_main_pid {
                     {
                         let mut state = self.state_mut();
@@ -2409,7 +2426,7 @@ impl TrainerWorker {
                 }
                 return true;
             }
-            logger::error("注入端状态窗已消失且线程未退出，保留 DLL");
+            logger::error("向注入端发送卸载请求失败，状态窗线程未退出，保留 DLL");
             return false;
         }
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
@@ -2442,6 +2459,13 @@ impl TrainerWorker {
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
             CloseHandle(guard_thread);
+        }
+        if is_guard_status_present(pid) || !find_guard_window_for_process(pid).is_null()
+        {
+            logger::error(
+                "注入端卸载不完整：防护状态区或状态窗仍在，保留 DLL 等待重试",
+            );
+            return false;
         }
         if !exited {
             logger::error("注入端状态窗线程未退出，保留 DLL");
@@ -2699,6 +2723,20 @@ impl TrainerWorker {
         let pid = self.student_main_pid();
         let mut unloaded = false;
         if pid > 4 {
+            // 已确认卸载且没有残留状态区、状态窗时才直接成功返回：退出阶段
+            // 会先主动卸载一次，宿主关闭前还会再请求一次；部分失败时状态区
+            // 仍在，必须允许再次尝试清理。
+            let (controlled, installed) = {
+                let state = self.state();
+                (state.student_main_controlled, state.virus_installed)
+            };
+            if !controlled
+                && !installed
+                && !is_guard_status_present(pid)
+                && find_guard_window_for_process(pid).is_null()
+            {
+                return true;
+            }
             let module = hooker_module_name(pid);
             if self.uninject_dll(pid, &module, false) {
                 unloaded = true;

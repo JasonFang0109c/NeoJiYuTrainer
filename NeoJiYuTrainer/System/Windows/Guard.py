@@ -92,6 +92,8 @@ REMOTE_SIZE = REMOTE_HEADER_SIZE + REMOTE_ENTRY_SIZE * REMOTE_SLOTS
 STATUS_MAGIC = 0x3153474A
 STATUS_VERSION = 1
 STATUS_SIZE = 36
+# reserved 高位：注入端卸载不完整，钩子仍有残留。
+STATUS_RESIDUAL_FLAG = 0x80000000
 AUTH_MAGIC = 0x3141554A
 AUTH_VERSION = 1
 AUTH_SIZE = 40
@@ -571,6 +573,7 @@ class StatusChannel:
             "reserved": int(reserved),
             "source": int(source),
             "source_label": POLICY_SOURCE_LABELS.get(int(source), "未知"),
+            "installed": not (int(reserved) & STATUS_RESIDUAL_FLAG),
         }
 
     def close(self):

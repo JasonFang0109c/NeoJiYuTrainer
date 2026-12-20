@@ -59,7 +59,6 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     LOG_LEVEL_SETTINGS_KEY,
     SELF_PROTECT_SETTINGS_KEY,
     SHOW_TRAY_ICON_SETTINGS_KEY,
-    STARTUP_HOOK_SETTINGS_KEY,
     THEME_ACCENT_SETTINGS_KEY,
     THEME_ACCENTS,
     TOP_MOST_SETTINGS_KEY,
@@ -99,7 +98,6 @@ BOOL_KEYS = frozenset(
         INJECT_MASTER_HELPER_SETTINGS_KEY,
         INJECT_PROC_HELPER_SETTINGS_KEY,
         AUTO_GUARD_SETTINGS_KEY,
-        STARTUP_HOOK_SETTINGS_KEY,
         SETTINGS_AUTO_REPAIR,
         SETTINGS_ALLOW_TOP,
         SETTINGS_INCLUDE_FULLSCREEN,
@@ -524,9 +522,7 @@ def _normalize_set_value(key, raw):
 
 
 def _save_setting_update(key, value):
-    """按设置所属模块保存；课堂键走课堂服务以同步宿主派生键与启动桩。"""
-    if key == STARTUP_HOOK_SETTINGS_KEY:
-        return classroom.set_startup_hook(bool(value))
+    """按设置所属模块保存；课堂键走课堂服务以同步宿主派生键。"""
     if key in CLASSROOM_OPTION_KEYS:
         return classroom.save_option(key, value)
     return save_advanced_option(key, value)
@@ -539,9 +535,6 @@ def run_command(arguments):
         advanced = advanced_options()
         advanced.pop("top_most", None)
         classroom_values = classroom.load_options()
-        # startup_hook 属于 core/app，高级配置里已经输出，不能在课堂助手
-        # 段重复打印一个不存在的 core/classroom/startup_hook。
-        classroom_values.pop("startup_hook", None)
         values = {
             "advanced": advanced,
             "classroom": classroom_values,

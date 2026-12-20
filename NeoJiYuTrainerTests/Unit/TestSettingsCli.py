@@ -148,27 +148,6 @@ class SettingsCliTests(unittest.TestCase):
         self.assertEqual(_DRIVER_INSTANCES[0].protected, [])
         self.assertTrue(_DRIVER_INSTANCES[0].closed)
 
-    def test_show_lists_startup_hook_under_advanced_not_classroom(self):
-        store = SimpleNamespace(
-            value=lambda _key, default=None: default,
-        )
-        with (
-            patch.object(settings_cli, "portable_settings", return_value=store),
-            patch.object(
-                settings_cli, "advanced_options", return_value={"startup_hook": True}
-            ),
-            patch.object(
-                settings_cli.classroom,
-                "load_options",
-                return_value={"startup_hook": True, "interval": 3},
-            ),
-            patch.object(settings_cli, "FORCED_LEVEL", None),
-        ):
-            code, output = self._run(command="show", json=False)
-        self.assertEqual(code, 0)
-        self.assertIn("core/app/startup_hook", output)
-        self.assertNotIn("core/classroom/startup_hook", output)
-
     def test_set_rejects_unknown_key(self):
         with self.assertRaises(RuntimeError):
             settings_cli.run_command(

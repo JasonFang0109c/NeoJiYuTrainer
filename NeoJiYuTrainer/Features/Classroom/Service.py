@@ -9,7 +9,7 @@
 import sys
 import threading
 
-from NeoJiYuTrainer.Features.Classroom import Native, StartupHook
+from NeoJiYuTrainer.Features.Classroom import Native
 from NeoJiYuTrainer.Features.Classroom.Data import (
     DEFAULT_ALLOW_RUN,
     DEFAULT_ALLOW_TOP,
@@ -139,9 +139,7 @@ def load_options(data_dir=None):
         dict: ``auto_repair``、``interval``、``allow_top``、
         ``include_fullscreen`` 与 ``guard_flags`` 等课堂助手设置。
     """
-    options = _options_from_store(portable_settings(data_dir))
-    options["startup_hook"] = bool(advanced_options(data_dir).get("startup_hook"))
-    return options
+    return _options_from_store(portable_settings(data_dir))
 
 
 def save_option(key, value, data_dir=None):
@@ -215,27 +213,17 @@ def write_host_ini(data_dir=None):
     return _write_host_values(store, _options_from_store(store))
 
 
-def set_startup_hook(enabled, data_dir=None):
-    """启用或关闭学生端启动时自动加载防护。
-
-    Returns:
-        dict: ``ok``、``message`` 与保存后的 ``enabled``。
-    """
-    return StartupHook.set_enabled(bool(enabled), data_dir)
-
-
-def ensure_startup_hook(data_dir=None):
-    """程序启动时按设置修复或恢复自加载通道。"""
-    return StartupHook.ensure(data_dir)
-
-
-def sync_repair_interval(data_dir=None):
+def sync_repair_interval(data_dir=None, write_host=True):
     """把「自动看护间隔」下推给宿主的 CKInterval 定时器。
 
     上游在 ``InitSettings`` 里读 ``CKInterval`` 后 ``SetTimer``；这里同时写
     宿主的 INI，再让它重读，保证窗口规则与界面开关一致。
+
+    Args:
+        data_dir: 数据目录；None 使用默认数据目录。
+        write_host: 是否先写入宿主设置；调用方刚写过时可跳过重复落盘。
     """
-    written = write_host_ini(data_dir)
+    written = write_host_ini(data_dir) if write_host else True
     options = load_options(data_dir)
     milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
     reloaded = Native.reload_settings()
@@ -596,6 +584,7 @@ def guard_status(pid=None):
         "flags": 0,
         "reserved": 0,
         "policy_source": "",
+        "installed": False,
     }
     target = int(pid or student_pid())
     if not target:
@@ -655,6 +644,7 @@ def guard_status(pid=None):
                 "flags": status["flags"],
                 "reserved": status["reserved"],
                 "policy_source": status["source_label"],
+                "installed": bool(status.get("installed")),
             }
         )
     return result

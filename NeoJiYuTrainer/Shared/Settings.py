@@ -74,7 +74,6 @@ KEY_SPECS = {
         SECTION_SETTINGS, "InjectProcHelper64", "bool"
     ),
     "core/app/inject_mode": _KeySpec(SECTION_SETTINGS, "InjectMode", "str"),
-    "core/app/startup_hook": _KeySpec(SECTION_SETTINGS, "StartupHook", "bool"),
     "core/app/kill_mode": _KeySpec(SECTION_SETTINGS, "KillProcess", "str"),
     "core/app/log_level": _KeySpec(SECTION_SETTINGS, "LogLevel", "str"),
     "core/student/exe_path": _KeySpec(SECTION_SETTINGS, "StudentMainPath", "str"),
@@ -126,10 +125,6 @@ SETTINGS_COMMENTS = {
     "core/classroom/allow_top": ("课堂助手是否允许课堂窗口保持置顶",),
     "core/classroom/include_fullscreen": (
         "课堂助手是否把与屏幕同大的其它窗口一并修复",
-    ),
-    "core/app/startup_hook": (
-        "学生端启动时自动加载防护：true 时把 GuardX86.dll 安装为极域目录下的 "
-        "LibTDAjust.dll，关闭时恢复原组件",
     ),
     "core/app/disable_driver": (
         "高级配置：true 时本次运行跳过启动自动安装与自动保护；"

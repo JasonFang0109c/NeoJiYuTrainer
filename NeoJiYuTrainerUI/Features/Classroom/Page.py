@@ -37,7 +37,6 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
-from NeoJiYuTrainer.Features.Settings.Data import STARTUP_HOOK_SETTINGS_KEY
 from NeoJiYuTrainerUI.Gui.Theme import apply_tone, refresh_tone
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     ReadableSpinBox,
@@ -206,16 +205,6 @@ class ClassroomGuardPage(ClassroomPane):
             lambda checked: self._emit_option(SETTINGS_BAND_ALL_RUN, bool(checked))
         )
         self._option_row(card, "禁止极域运行进程", self.band_all_run_switch)
-        self.startup_hook_switch = SwitchButton(card)
-        self.startup_hook_switch.setToolTip(
-            "对应上游的替换桩：把 GuardX86.dll 安装为极域目录下的 LibTDAjust.dll，"
-            "学生端下次启动时自动带防护。通常可直接启用，若旧桩正被学生端加载而"
-            "无法替换，请先结束学生端再试；关闭开关会恢复原组件。"
-        )
-        self.startup_hook_switch.checkedChanged.connect(
-            lambda checked: self._emit_option(STARTUP_HOOK_SETTINGS_KEY, bool(checked))
-        )
-        self._option_row(card, "学生端启动时自动加载防护", self.startup_hook_switch)
 
         card.body.addWidget(CaptionLabel("启停防护", card))
         primary = QHBoxLayout()
@@ -317,9 +306,6 @@ class ClassroomGuardPage(ClassroomPane):
             )
             self.band_all_run_switch.setChecked(
                 bool(options.get("band_all_run_operations", True))
-            )
-            self.startup_hook_switch.setChecked(
-                bool(options.get("startup_hook", False))
             )
         finally:
             self._suspend_options = False

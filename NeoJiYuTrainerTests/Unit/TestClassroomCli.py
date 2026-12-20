@@ -31,7 +31,6 @@ def _arguments(**overrides):
         "boom": False,
         "force_stop": False,
         "unload_netfilter": False,
-        "startup_hook": None,
         "status": False,
         "unlock_keyboard": False,
     }

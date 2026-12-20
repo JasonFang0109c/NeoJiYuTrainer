@@ -25,7 +25,6 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
 )
-from NeoJiYuTrainer.Features.Settings.Data import STARTUP_HOOK_SETTINGS_KEY
 from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 
@@ -184,15 +183,6 @@ class ClassroomService:
         # 上游主程序启动时就运行窗口修复定时器；这里同步改成程序启动即常驻，
         # 宿主会在 2 秒探测后自动注入 64 位学生端。
         self._start_classroom_host()
-        # 上一次启用的“启动时自动加载”在这里修复或恢复；失败只写日志，
-        # 不阻断程序启动，用户可以在课堂防护页重新开关。
-        hook = classroom.ensure_startup_hook(self.window.data_dir)
-        if hook and not hook.get("ok"):
-            self.window.logs.warning(
-                CATEGORY,
-                "检查学生端启动时自动加载失败",
-                hook.get("message") or "未知原因",
-            )
 
     def stop(self):
         """窗口关闭前停掉定时器，避免回调打到已销毁的页面。
@@ -448,7 +438,7 @@ class ClassroomService:
                 classroom.Native.missing_message(),
             )
             return False
-        classroom.write_host_ini(self.window.data_dir)
+        written = classroom.write_host_ini(self.window.data_dir)
         name = "GuardX86.dll" if ctypes.sizeof(ctypes.c_void_p) == 4 else "GuardX64.dll"
         hooker = resource_path("Native", name)
         if not classroom.Native.watch(self.window.data_dir, hooker=hooker):
@@ -460,7 +450,9 @@ class ClassroomService:
             return False
         if self._notice_callback is not None:
             classroom.Native.set_notify_callback(self._notice_callback)
-        if not classroom.sync_repair_interval(self.window.data_dir):
+        if not classroom.sync_repair_interval(
+            self.window.data_dir, write_host=not written
+        ):
             self.window.logs.warning(CATEGORY, "下推窗口扫描间隔失败")
         return True
 
@@ -566,6 +558,11 @@ class ClassroomService:
         if self._quit or self.page is None or pid <= 0:
             return
         if self._guard is not None and int(self._guard.pid) == pid:
+            return
+        action = getattr(self, "_action", None)
+        if action is not None and action.objectName() == "classroom-guard":
+            # 启用动作线程稍后会用它自己的会话回报结果，这里再连一次只会
+            # 多建一份句柄并立刻释放，日志看起来像刚启用就被断开。
             return
         self._attach_guard_monitor(pid, notify=True)
 
@@ -1197,9 +1194,6 @@ class ClassroomService:
 
     def set_option(self, key, value):
         """保存单项设置；防护位变化立即下发给已注入的 DLL。"""
-        if key == STARTUP_HOOK_SETTINGS_KEY:
-            self._set_startup_hook(bool(value))
-            return
         result = classroom.save_option(key, value, self.window.data_dir)
         if not result["ok"]:
             self.window.logs.warning(
@@ -1224,24 +1218,3 @@ class ClassroomService:
             if key == SETTINGS_GUARD_FLAGS and self.page is not None:
                 flags = int(self.options.get("guard_flags") or 0)
                 self.page.set_guard_state(True, flags)
-
-    def _set_startup_hook(self, enabled):
-        """启用/关闭学生端启动时自动加载；失败时把开关拨回原状态。"""
-        result = classroom.set_startup_hook(enabled, self.window.data_dir)
-        if not result.get("ok"):
-            message = result.get("message") or "设置失败"
-            self.window.logs.warning(CATEGORY, "设置启动时自动加载失败", message)
-            self.window._notify("课堂助手", message, "警告")
-            if self.page is not None:
-                self.page.set_options(self.options)
-            return
-        self.options["startup_hook"] = bool(enabled)
-        if self.page is not None:
-            self.page.set_options(self.options)
-        message = (
-            "已启用学生端启动时自动加载防护"
-            if enabled
-            else "已关闭学生端启动时自动加载防护"
-        )
-        self.window.logs.info(CATEGORY, message, result.get("message") or "")
-        self.window._notify("课堂助手", message, "成功")

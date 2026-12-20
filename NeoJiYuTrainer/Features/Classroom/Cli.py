@@ -164,21 +164,6 @@ def _guard_command(arguments, data_dir):
         else:
             print(result["message"])
         return 0 if result["ok"] else 1
-    if arguments.startup_hook is not None:
-        enabled = _on_off(arguments.startup_hook)
-        result = classroom.set_startup_hook(enabled, data_dir)
-        level = "info" if result.get("ok") else "warning"
-        getattr(cli_log.LOG, level)(
-            "设置启动时自动加载防护",
-            GUARD_CATEGORY,
-            "%s；结果：%s"
-            % ("启用" if enabled else "关闭", result.get("message") or ""),
-        )
-        if arguments.json:
-            _print_json(result)
-        else:
-            print(result.get("message") or ("已启用" if enabled else "已关闭"))
-        return 0 if result.get("ok") else 1
     if arguments.stop:
         pid = classroom.student_pid()
         if not pid:
@@ -484,11 +469,6 @@ def register(commands, defaults):
     )
     guard_actions.add_argument(
         "--unload-netfilter", action="store_true", help="停止并删除 TDNetFilter"
-    )
-    guard_actions.add_argument(
-        "--startup-hook",
-        choices=("on", "off"),
-        help="学生端启动时自动加载防护（把 GuardX86.dll 安装为 LibTDAjust.dll）",
     )
     guard_command.add_argument("--flags", type=int, help="直接指定防护位掩码")
     guard_command.add_argument("--allow-monitor", choices=("on", "off"))

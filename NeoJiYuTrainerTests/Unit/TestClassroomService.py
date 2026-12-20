@@ -72,7 +72,6 @@ class ClassroomServiceTests(OfflineCase):
                 "hide_control_window": True,
                 "allow_run_operations": False,
                 "band_all_run_operations": True,
-                "startup_hook": False,
             },
         )
 
@@ -361,6 +360,25 @@ class ClassroomServiceTests(OfflineCase):
         self.assertEqual(store.value("core/classroom/host_interval"), 0)
         classroom.save_option(SETTINGS_AUTO_REPAIR, True, self.data_dir)
         self.assertEqual(store.value("core/classroom/host_interval"), 5000)
+
+    def test_sync_repair_interval_can_skip_duplicate_host_ini_write(self):
+        with (
+            patch.object(classroom, "write_host_ini", return_value=True) as write,
+            patch.object(
+                classroom,
+                "load_options",
+                return_value={"interval": 3, "auto_repair": True},
+            ),
+            patch.object(classroom.Native, "reload_settings", return_value=True),
+            patch.object(
+                classroom.Native, "set_interval", return_value=True
+            ) as set_interval,
+        ):
+            self.assertTrue(
+                classroom.sync_repair_interval(self.data_dir, write_host=False)
+            )
+        write.assert_not_called()
+        set_interval.assert_called_once_with(3000)
 
     def test_guard_status_reports_not_loaded_when_module_missing(self):
         with (

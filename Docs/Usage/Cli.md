@@ -34,7 +34,7 @@
 | `remote shell` | 反弹终端 | 本机监听、目标连回的交互会话（仅单目标） |
 | `remote scan` | 局域网扫描 | 扫描同网段在线主机的 IP 与 MAC |
 | `classroom student` | 启停学生端 | 查看、启动或结束本机极域学生端，管理 4705 端口 |
-| `classroom guard` | 课堂防护 | 启动/停止/查看防护，调整策略位与启动桩 |
+| `classroom guard` | 课堂防护 | 启动/停止/查看防护，调整策略位 |
 | `classroom window` | 课堂窗口 | 查看/保存自动修复、扫描间隔、置顶与全屏处理配置，切换假全屏 |
 | `classroom password` | 破解密码 | 读取本机极域解锁/安装密码 |
 | `names list / add / update / remove / resolve` | 设备备注 | 管理备注名；`-ip` 也可直接写备注名 |
@@ -147,7 +147,6 @@
 | `--force-stop` | — | 强制卸载注入端 |
 | `--unlock-keyboard` | — | 让注入端调用 LibTDMaster 解锁被锁定的键盘与鼠标 |
 | `--unload-netfilter` | — | 停止并删除极域网络过滤驱动 `TDNetFilter` |
-| `--startup-hook on/off` | 不改 | 学生端启动时自动加载防护：安装/恢复极域目录下的 `LibTDAjust.dll` 替换桩（仅 32 位） |
 | `--flags MASK` | 已保存值 | 直接指定防护位掩码 |
 | `--allow-monitor on/off`、`--allow-control on/off` | 不改 | 允许屏幕监视（位 1 取反）、允许输入控制（位 2 取反） |
 | `--block-close on/off`、`--block-terminate on/off` | 不改 | 阻止关闭学生端窗口（位 4）、阻止结束学生端进程（位 8） |
@@ -156,8 +155,6 @@
 | `--auto-repair on/off` | 不改 | 是否自动修复课堂窗口；`off` 时宿主停止窗口扫描 |
 | `--hide-window on/off` | 不改 | 是否隐藏注入端状态窗口 |
 | `--json` | 关 | 以 JSON 输出结果 |
-
-`--startup-hook on` 会修改极域安装目录：把 `GuardX86.dll` 复制为 `LibTDAjust.dll`、原组件备份为 `LibTDAjust.dll.bak.dll`，并写入 `NeoJiYuTrainerGuard.ini` 侧车记录。需要该目录写权限，可能触发杀毒软件；旧桩正被学生端加载而无法替换时需先结束学生端。**恢复**：执行 `--startup-hook off`，程序按哈希确认后删除桩并恢复原组件；若桩被占用需先结束学生端。关闭防护或退出程序不会恢复该替换桩，需要手动关闭。
 
 ### classroom window（课堂窗口）
 
@@ -212,7 +209,7 @@
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
 | `--json` | 关 | `settings show` 以 JSON 输出 |
-| `settings set KEY VALUE` | — | 只接受已知的 `core` 配置键，先执行 `settings show` 查看可用键名；`gui/*` 字段不能直接设置，请用下方专用子命令。课堂键（`core/classroom/*`）走课堂服务并同步宿主派生键，`core/app/startup_hook` 走启动桩服务 |
+| `settings set KEY VALUE` | — | 只接受已知的 `core` 配置键，先执行 `settings show` 查看可用键名；`gui/*` 字段不能直接设置，请用下方专用子命令。课堂键（`core/classroom/*`）走课堂服务并同步宿主派生键 |
 | `settings set --kill-mode terminate/nt/kernel` | 不改 | 结束进程方式 |
 | `settings set --inject-mode auto/remote/nt/apc` | 不改 | 命令行 attach 后导出调用的注入方式 |
 | `settings set --auto-guard/--disable-watchdog/--auto-force-kill/--disable-driver/--self-protect on/off` | 不改 | 对应高级配置、调试与驱动开关 |

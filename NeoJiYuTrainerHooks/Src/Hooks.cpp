@@ -51,9 +51,8 @@ namespace
     volatile LONG g_is_gb_founded = 0;
     HWND g_fake_desktop = nullptr;
     volatile LONG g_installed = 0;
-    // 同一进程可能同时加载启动桩（LibTDAjust.dll）与桌面端注入的
-    // GuardX86.dll 两个副本。只允许第一个实例安装钩子，后来的副本保持
-    // 惰性，避免两套钩子互相串联、同一条命令被评估两次。
+    // 同一进程可能加载多个本项目防护副本。只允许第一个实例安装钩子，
+    // 后来的副本保持惰性，避免两套钩子互相串联、同一条命令被评估两次。
     HANDLE g_instance_mutex = nullptr;
     bool g_duplicate_instance = false;
     // 助手进程只装上游 VirusModeMaster 的钩子子集，不启动状态窗、菜单、
@@ -115,14 +114,6 @@ namespace
         AcquireSRWLockExclusive(&g_path_lock);
         g_ini_path = path;
         ReleaseSRWLockExclusive(&g_path_lock);
-    }
-
-    bool IniPathEmpty()
-    {
-        AcquireSRWLockShared(&g_path_lock);
-        const bool empty = g_ini_path.empty();
-        ReleaseSRWLockShared(&g_path_lock);
-        return empty;
     }
 
     // 消息来源认证：桌面端与注入端共享一段目标进程专属的随机令牌，
@@ -501,17 +492,12 @@ namespace
     // 策略来源：INI 优先，读不到时退回注入方写的共享内存。来源写进状态
     // 共享内存，界面与命令行用它判断当前生效的是哪一份设置。
     volatile LONG g_policy_source = JIYU_GUARD_POLICY_SOURCE_NONE;
-    // 以 LibTDAjust.dll 身份随学生端启动时，真实极域组件在其 .bak.dll 里。
-    using TDAjustCreateInstanceFn = HRESULT(__cdecl*)(CLSID*, LPUNKNOWN, DWORD, IID*,
-                                                      LPVOID*);
-    TDAjustCreateInstanceFn g_true_td_adjust_create = nullptr;
-    void LoadStubEnvironment();
     // 钩子安装结果与策略快照，Python 侧通过 Local\JiyuGuardStatus_<pid> 读取。
     HANDLE g_status_mapping = nullptr;
     JiyuGuardStatus* g_status = nullptr;
     void WriteGuardStatus();
     // 模块身份标记与安装状态分开：卸载钩子后仍保留，桌面端据此确认
-    // 目标里的 LibTDAjust.dll 是本项目副本（启动桩）而不是极域原组件。
+    // 找到的是本项目加载的模块，而不是进程里的其它模块。
     HANDLE g_module_mapping = nullptr;
     JiyuGuardModule* g_module_identity = nullptr;
     void EnsureGuardIdentityChannel()
@@ -2603,19 +2589,31 @@ namespace
                             kSendTimeout, &ignored);
     }
 
-    // 源码运行时主程序路径是 python.exe，直接 ShellExecute -r2/-r3 只会拉起
-    // 一个空解释器；这种场景不自动重启，交给用户手动处理。
-    bool CanRestartMain()
+    bool IsSourceMain(const std::wstring& main_exe)
     {
-        const std::wstring main_exe = MainExePath();
         if (main_exe.empty())
         {
             return false;
         }
         const wchar_t* name = wcsrchr(main_exe.c_str(), L'\\');
         name = name != nullptr ? name + 1 : main_exe.c_str();
-        return _wcsicmp(name, L"python.exe") != 0 &&
-               _wcsicmp(name, L"pythonw.exe") != 0;
+        return _wcsicmp(name, L"python.exe") == 0 ||
+               _wcsicmp(name, L"pythonw.exe") == 0;
+    }
+
+    // 源码运行时主程序路径是 python.exe，直接 ShellExecute -r2/-r3 只会拉起
+    // 一个空解释器；这种场景不自动重启，交给用户手动处理。旧版本 EXE
+    // 被清理后路径也会失效，先确认文件仍存在再尝试拉起。
+    bool CanRestartMain()
+    {
+        const std::wstring main_exe = MainExePath();
+        if (main_exe.empty() || IsSourceMain(main_exe))
+        {
+            return false;
+        }
+        const DWORD attributes = GetFileAttributesW(main_exe.c_str());
+        return attributes != INVALID_FILE_ATTRIBUTES &&
+               (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
     }
 
     // 上游失联对话框的 7 秒倒计时：倒计时归零按“重启主程序”处理。
@@ -2801,8 +2799,13 @@ namespace
         {
             if (CanRestartMain())
             {
-                ShellExecuteW(g_guard_hwnd, L"open", main_exe.c_str(), L"-r2", nullptr,
-                              SW_NORMAL);
+                const HINSTANCE launched =
+                    ShellExecuteW(g_guard_hwnd, L"open", main_exe.c_str(), L"-r2",
+                                  nullptr, SW_NORMAL);
+                if (reinterpret_cast<INT_PTR>(launched) <= 32)
+                {
+                    GuardLog(L"强制重启时拉起主程序失败", L'W');
+                }
             }
             ExitProcess(0);
         }
@@ -2811,14 +2814,36 @@ namespace
         {
             if (CanRestartMain())
             {
-                ShellExecuteW(g_guard_hwnd, L"open", main_exe.c_str(), L"-r3", nullptr,
-                              SW_NORMAL);
+                const HINSTANCE launched =
+                    ShellExecuteW(g_guard_hwnd, L"open", main_exe.c_str(), L"-r3",
+                                  nullptr, SW_NORMAL);
+                if (reinterpret_cast<INT_PTR>(launched) > 32)
+                {
+                    InterlockedExchange(&g_disconnect_handled, 0);
+                }
+                else
+                {
+                    // 启动失败时保留已处理标记，否则看门狗每个周期都会再弹一次。
+                    GuardLog(L"自动重启主程序失败，未复位失联处理标记", L'W');
+                }
             }
             else
             {
-                GuardLog(L"主程序是源码运行，未自动重启", L'W');
+                // 无法拉起主程序时同样保留标记，避免倒计时归零后无限重复弹窗；
+                // 用户手动启动主程序后新宿主会重新接管并复位该标记。
+                if (main_exe.empty())
+                {
+                    GuardLog(L"未记录主程序路径，未自动重启", L'W');
+                }
+                else if (IsSourceMain(main_exe))
+                {
+                    GuardLog(L"主程序是源码运行，未自动重启", L'W');
+                }
+                else
+                {
+                    GuardLog(L"主程序文件不存在，未自动重启", L'W');
+                }
             }
-            InterlockedExchange(&g_disconnect_handled, 0);
         }
         else if (choice == IDNO)
         {
@@ -3558,57 +3583,6 @@ namespace
         WriteGuardStatus();
     }
 
-    void LoadStubEnvironment()
-    {
-        wchar_t module[MAX_PATH] = {};
-        if (GetModuleFileNameW(g_module, module, MAX_PATH) == 0)
-        {
-            return;
-        }
-        const std::wstring path(module);
-        const size_t slash = path.find_last_of(L"\\/");
-        if (slash == std::wstring::npos)
-        {
-            return;
-        }
-        const std::wstring name = path.substr(slash + 1);
-        const std::wstring directory = path.substr(0, slash);
-        if (_wcsicmp(name.c_str(), L"LibTDAjust.dll") != 0)
-        {
-            return;
-        }
-        // 安装方把本项目 DLL 复制成极域的 LibTDAjust.dll，原组件改名为
-        // LibTDAjust.dll.bak.dll。这里加载真实组件并转发它唯一的导出，
-        // 保证极域自己的“调整”功能不受影响。
-        const std::wstring backup = directory + L"\\LibTDAjust.dll.bak.dll";
-        HMODULE real = LoadLibraryW(backup.c_str());
-        if (real != nullptr)
-        {
-            g_true_td_adjust_create = reinterpret_cast<TDAjustCreateInstanceFn>(
-                GetProcAddress(real, "TDAjustCreateInstance"));
-        }
-        // 侧车 INI 由安装方写入，提供主程序与 NeoJiYuTrainer.ini 的路径；
-        // 没有桌面端运行时，DLL 仍能按 INI 读取最新策略并写日志。
-        const std::wstring sidecar = directory + L"\\NeoJiYuTrainerGuard.ini";
-        wchar_t value[1024] = {};
-        GetPrivateProfileStringW(L"Guard", L"IniPath", L"", value, 1024,
-                                 sidecar.c_str());
-        if (IniPathEmpty() && value[0] != L'\0')
-        {
-            SetIniPath(value);
-        }
-        value[0] = L'\0';
-        GetPrivateProfileStringW(L"Guard", L"MainExe", L"", value, 1024,
-                                 sidecar.c_str());
-        if (MainExePath().empty() && value[0] != L'\0')
-        {
-            SetMainExePath(value);
-        }
-        GuardLog(g_true_td_adjust_create != nullptr
-                     ? L"以 LibTDAjust.dll 启动：已转发真实组件"
-                     : L"以 LibTDAjust.dll 启动：未找到真实组件备份，转发不可用");
-    }
-
     bool EnsureRemoteChannel()
     {
         if (InterlockedCompareExchange(&g_remote_shutdown, 0, 0) != 0)
@@ -3653,22 +3627,35 @@ namespace
         g_remote_header = reinterpret_cast<JiyuGuardRemoteHeader*>(view);
         g_remote_entries = reinterpret_cast<JiyuGuardRemoteEntry*>(
             view + sizeof(JiyuGuardRemoteHeader));
-        if (g_remote_header->magic != JIYU_GUARD_REMOTE_MAGIC ||
-            g_remote_header->version != JIYU_GUARD_REMOTE_VERSION)
-        {
-            // 新建或旧版本残留的映射整体清零后再写头部，避免旧槽位被当成本次请求。
-            ZeroMemory(view, JiyuGuardRemoteSize());
-            g_remote_header->magic = JIYU_GUARD_REMOTE_MAGIC;
-            g_remote_header->version = JIYU_GUARD_REMOTE_VERSION;
-            g_remote_header->slots = JIYU_GUARD_REMOTE_SLOTS;
-            g_remote_header->reserved = 0;
-        }
+        // 每次重新安装都从空槽位开始：其他进程可能仍持有旧映射句柄，
+        // 不能把上一次卸载前的待确认命令留给新会话。
+        ZeroMemory(view, JiyuGuardRemoteSize());
+        g_remote_header->magic = JIYU_GUARD_REMOTE_MAGIC;
+        g_remote_header->version = JIYU_GUARD_REMOTE_VERSION;
+        g_remote_header->slots = JIYU_GUARD_REMOTE_SLOTS;
+        g_remote_header->reserved = 0;
         return true;
     }
 
     void CloseRemoteChannel()
     {
         InterlockedExchange(&g_remote_shutdown, 1);
+        // 先拒绝所有仍挂起的请求，让等待用户确认的钩子线程尽快退出；
+        // 否则它们会占着 g_remote_users 让卸载一直等到超时。
+        if (g_remote_entries != nullptr)
+        {
+            for (unsigned int index = 0; index < JIYU_GUARD_REMOTE_SLOTS; ++index)
+            {
+                JiyuGuardRemoteEntry* entry = &g_remote_entries[index];
+                if (InterlockedCompareExchange(&entry->state, JIYU_GUARD_REMOTE_PENDING,
+                                               JIYU_GUARD_REMOTE_DENY) ==
+                    JIYU_GUARD_REMOTE_PENDING)
+                {
+                    entry->resolve_generation = entry->generation;
+                    MemoryBarrier();
+                }
+            }
+        }
         // 等待所有正在轮询槽位的线程退出（每 25ms 检查一次关停位），
         // 最长 3 秒；超时说明线程被挂起，保留下映射交给进程退出回收。
         for (int wait = 0;
@@ -5769,6 +5756,39 @@ namespace
         ReleaseSRWLockExclusive(&g_status_lock);
     }
 
+    // 部分卸载失败时保留状态区，并用 reserved 高位标记未安装/仍有残留；
+    // 宿主据此知道防护已不完整，必须重装或再次清理，同时保持 v1 布局兼容。
+    void MarkGuardStatusUninstalled()
+    {
+        AcquireSRWLockExclusive(&g_status_lock);
+        if (g_status != nullptr)
+        {
+            g_status->reserved = static_cast<unsigned int>(InterlockedCompareExchange(
+                                     &g_policy_reserved, 0, 0)) |
+                                 JIYU_GUARD_STATUS_RESIDUAL;
+            g_status->hooked_low = static_cast<unsigned int>(g_hooked & 0xFFFFFFFFull);
+            g_status->hooked_high = static_cast<unsigned int>(g_hooked >> 32);
+            g_status->failed_low =
+                static_cast<unsigned int>(g_hook_failed & 0xFFFFFFFFull);
+            g_status->failed_high = static_cast<unsigned int>(g_hook_failed >> 32);
+            MemoryBarrier();
+        }
+        ReleaseSRWLockExclusive(&g_status_lock);
+    }
+
+    void SignalHostUnloadDone()
+    {
+        wchar_t name[80] = {};
+        swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu",
+                   static_cast<unsigned long>(g_current_pid));
+        HANDLE done = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+        if (done != nullptr)
+        {
+            SetEvent(done);
+            CloseHandle(done);
+        }
+    }
+
     void EnsureLocks()
     {
         if (!g_window_lock_ready)
@@ -5802,19 +5822,6 @@ namespace
 extern "C" __declspec(dllexport) const char* JiyuGuardVersion()
 {
     return "1.5.0";
-}
-
-// 以 LibTDAjust.dll 身份随学生端启动时，极域会调用这个导出创建它自己的
-// “调整”组件。这里转发给改名备份的真实 DLL；普通注入路径没有真实组件，
-// 返回失败即可，防护本身不受影响。
-extern "C" __declspec(dllexport) HRESULT __cdecl TDAjustCreateInstance(
-    CLSID* rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsContext, IID* riid, LPVOID* ppv)
-{
-    if (g_true_td_adjust_create != nullptr)
-    {
-        return g_true_td_adjust_create(rclsid, pUnkOuter, dwClsContext, riid, ppv);
-    }
-    return static_cast<HRESULT>(0x80004005L);
 }
 
 // 上游 DllMain 的自检：宿主必须是极域主程序或它加载的助手进程，且同目录有
@@ -5884,9 +5891,6 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
             LeaveCriticalSection(&g_lifecycle_lock);
         }
     } release;
-    // 以 LibTDAjust.dll 随学生端启动时，先恢复真实组件与侧车配置；
-    // 普通注入路径没有这两个文件，函数会直接返回。
-    LoadStubEnvironment();
     if (g_instance_mutex == nullptr)
     {
         g_duplicate_instance = false;
@@ -6004,9 +6008,14 @@ extern "C" __declspec(dllexport) BOOL JiyuGuardInstall()
                                          JIYU_GUARD_POLICY_SOURCE_SHARED
                                      ? L"共享内存"
                                      : L"默认";
-    swprintf_s(summary, L"防护已安装：钩子 %d/%d，失败 %d 个（0x%llX），策略来源 %s",
-               CountBits(g_hooked), kGuardHookTotal, CountBits(g_hook_failed),
-               static_cast<unsigned long long>(g_hook_failed), source_name);
+    const int hooked = CountBits(g_hooked);
+    const int failed = CountBits(g_hook_failed);
+    const int optional = kGuardHookTotal - hooked - failed;
+    swprintf_s(
+        summary,
+        L"防护已安装：钩子 %d/%d，失败 %d 个（0x%llX），按需跳过 %d 个，策略来源 %s",
+        hooked, kGuardHookTotal, failed, static_cast<unsigned long long>(g_hook_failed),
+        optional, source_name);
     GuardLog(summary, L'I');
     return TRUE;
 }
@@ -6094,10 +6103,15 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     {
         // 卸载不完整时不能关闭共享内存/设备/状态通道：残留钩子和仍在运行的
         // 窗口/确认线程还会访问它们。清掉 g_installed 让残留回调立即旁路，
-        // 下次 Install 会先重试 UnhookAll，不会假成功。
+        // 并用 reserved 高位在状态区标记残留，宿主据此知道仍需重装或清理。
         InterlockedExchange(&g_installed, 0);
+        MarkGuardStatusUninstalled();
         GuardLog(summary, L'E');
         GuardLog(L"防护卸载不完整，保留策略状态、共享资源与实例锁等待重试", L'E');
+        if (!g_helper_mode)
+        {
+            SignalHostUnloadDone();
+        }
         return 0;
     }
     CloseProtectedDeviceHandles();
@@ -6119,22 +6133,15 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     // 进程重新启用防护后仍会保持静默拒绝。
     InterlockedExchange(&g_band_all_run_override, 0);
     CloseGuardStatusChannel();
-    // 清理全部结束后再通知宿主；宿主收到后才释放模块，保证 FreeLibrary
-    // 触发的 DLL_PROCESS_DETACH 里没有需要等待的线程。用命名事件而不是
+    // 清理全部结束后再通知宿主；宿主收到后才继续后续清理，保证
+    // DLL_PROCESS_DETACH 里没有需要等待的线程。用命名事件而不是
     // WM_COPYDATA，是因为宿主等待期间不能处理窗口消息，发消息会互相等。
     GuardLog(summary, L'I');
     InterlockedExchange(&g_installed, 0);
     GuardLog(L"防护已卸载", L'I');
-    if (was_installed && !g_helper_mode)
+    if (!g_helper_mode)
     {
-        wchar_t name[80] = {};
-        swprintf_s(name, L"Local\\JiyuGuardUnloadDone_%lu", g_current_pid);
-        HANDLE done = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
-        if (done != nullptr)
-        {
-            SetEvent(done);
-            CloseHandle(done);
-        }
+        SignalHostUnloadDone();
     }
     // 兜底清掉策略位：卸载后钩子回调即使被在飞线程再进一次，也不会
     // 按旧策略继续拦截。
@@ -6153,7 +6160,7 @@ extern "C" __declspec(dllexport) void JiyuGuardRefresh()
 {
     if (g_duplicate_instance)
     {
-        // 惰性副本收到策略刷新时，转给真正安装钩子的实例（启动桩），
+        // 惰性副本收到策略刷新时，转给真正安装钩子的实例，
         // 让桌面端的设置热更新仍然生效。
         HWND window = FindWindowW(kGuardClass, kGuardTitle);
         unsigned char token[32] = {};

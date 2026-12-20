@@ -38,7 +38,7 @@ uv sync
 ```
 
 - `NeoJiYuTrainerTests/Unit/` 覆盖报文、业务、配置与系统辅助；`NeoJiYuTrainerTests/Integration/` 覆盖入口、CLI 生命周期与跨模块协作；`NeoJiYuTrainerTests/Gui/` 覆盖窗口、页面与日志；`NeoJiYuTrainerTests/Pack/` 覆盖版本、工作流与打包配置。共用离线替身在 `NeoJiYuTrainerTests/Fixtures/Offline.py`。
-- 截图命令：`.\.venv\Scripts\python.exe -B -m NeoJiYuTrainerTests.Gui.VerifyGui --page <页面> --screenshot <路径>`，深色主题加 `--theme dark`。验证数据固定在 `Build/VerifyGuiData`，测试临时目录在 `Build/TestData`，不碰 `Output/Data`；测试截图结束由 `Pack/CleanBuild.ps1` 清理。
+- 截图命令：`.\.venv\Scripts\python.exe -B -m NeoJiYuTrainerTests.Gui.VerifyGui --page <页面> --screenshot <路径>`，深色主题加 `--theme dark`。验证数据固定在 `Build/VerifyGuiData`，测试临时目录在 `Build/TestData`，不碰 `Output/Data`；截图工具不启动原生宿主，不会向真实学生端注入防护；测试截图结束由 `Pack/CleanBuild.ps1` 清理。
 - `compileall` 只在无法运行测试时使用（例如入口脚本或打包钩子）；测试能跑起来就不必单独执行。
 - 测试不稳定时先确认是否与本次改动相关；无关失败如实报告，不反复重跑掩盖。
 

@@ -138,12 +138,6 @@ INJECT_MODE_SETTINGS_KEY = "core/app/inject_mode"
 
 # 注入方式的常量、标签表与规范化函数统一来自 Guard.py，设置层直接复用。
 
-# 学生端启动时自动加载防护：把 GuardX86.dll 复制成极域目录里的
-# LibTDAjust.dll，学生端下次启动就会带着防护起来（对应上游的替换桩）。
-STARTUP_HOOK_SETTINGS_KEY = "core/app/startup_hook"
-
-DEFAULT_STARTUP_HOOK = False
-
 TOP_MOST_SETTINGS_KEY = "gui/window/top_most"
 
 DEFAULT_TOP_MOST = False

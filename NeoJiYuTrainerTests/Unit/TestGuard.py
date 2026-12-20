@@ -72,6 +72,65 @@ class GuardProtocolTests(unittest.TestCase):
         self.assertEqual(guard.supported(), sys.platform == "win32")
         self.assertEqual(guard.GUARD_HOOK_TOTAL, 39)
 
+    def test_status_channel_reads_installed_flag(self):
+        words = (
+            guard.STATUS_MAGIC,
+            guard.STATUS_VERSION,
+            0x3F,
+            0x3F,
+            0,
+            0,
+            5,
+            0,
+            guard.POLICY_SOURCE_INI,
+        )
+        with (
+            patch.object(guard.Native, "guard_status_open", return_value=66),
+            patch.object(guard.Native, "guard_status_read", return_value=words),
+            patch.object(guard.Native, "guard_status_close") as close,
+        ):
+            channel = guard.StatusChannel(17600)
+            status = channel.read()
+            self.assertTrue(status["installed"])
+            channel.close()
+        close.assert_called_once_with(66)
+        self.assertEqual(guard.STATUS_SIZE, 36)
+        self.assertEqual(guard.STATUS_VERSION, 1)
+
+    def test_status_channel_marks_residual_uninstall(self):
+        words = (
+            guard.STATUS_MAGIC,
+            guard.STATUS_VERSION,
+            0x3F,
+            0x3F,
+            0,
+            0,
+            5,
+            guard.STATUS_RESIDUAL_FLAG | (1 << 2),
+            guard.POLICY_SOURCE_INI,
+        )
+        with (
+            patch.object(guard.Native, "guard_status_open", return_value=66),
+            patch.object(guard.Native, "guard_status_read", return_value=words),
+            patch.object(guard.Native, "guard_status_close"),
+        ):
+            channel = guard.StatusChannel(17600)
+            status = channel.read()
+            self.assertFalse(status["installed"])
+            self.assertEqual(status["hooked"], 0x3F | (0x3F << 32))
+            channel.close()
+
+    def test_status_channel_rejects_old_layout(self):
+        words = (guard.STATUS_MAGIC, 0, 0, 0, 0, 0, 0, 0, 0)
+        with (
+            patch.object(guard.Native, "guard_status_open", return_value=66),
+            patch.object(guard.Native, "guard_status_read", return_value=words),
+            patch.object(guard.Native, "guard_status_close"),
+        ):
+            channel = guard.StatusChannel(17600)
+            self.assertIsNone(channel.read())
+            channel.close()
+
     def test_auth_name_and_payload(self):
         self.assertEqual(guard.auth_name(17600), "Local\\JiyuGuardAuth_17600")
         token = bytes(range(32))
@@ -354,18 +413,18 @@ class GuardSessionTests(unittest.TestCase):
             session.update(1)
 
     def test_loaded_module_prefers_recorded_base(self):
-        """有身份标记时只认标记里的基址，不能按文件名找 LibTDAjust。"""
+        """有身份标记时只认标记里的基址，不按文件名猜测。"""
         session = object.__new__(guard.GuardSession)
         session.pid = 123
         session.dll_path = "C:/x/GuardX86.dll"
         with (
             patch.object(guard, "guard_module_base", return_value=0x1000),
-            patch.object(guard, "_module_at", return_value="LibTDAjust.dll"),
+            patch.object(guard, "_module_at", return_value="GuardX86.dll"),
             patch.object(guard, "_module_base") as by_name,
         ):
             self.assertEqual(
                 session._loaded_module(),
-                ("LibTDAjust.dll", 0x1000),
+                ("GuardX86.dll", 0x1000),
             )
         by_name.assert_not_called()
 
@@ -380,8 +439,8 @@ class GuardSessionTests(unittest.TestCase):
             self.assertEqual(session._loaded_module(), ("GuardX86.dll", 0x2000))
         by_name.assert_called_once_with(123, "GuardX86.dll")
 
-    def test_loaded_module_ignores_foreign_stub_when_unmarked(self):
-        """没有本项目标记时，绝不能调用进程里极域原版 LibTDAjust.dll。"""
+    def test_loaded_module_does_not_fall_back_to_other_module(self):
+        """没有本项目标记时，找不到自身同名模块就返回空，不能调用其它模块。"""
         session = object.__new__(guard.GuardSession)
         session.pid = 123
         session.dll_path = "C:/x/GuardX86.dll"
@@ -580,7 +639,7 @@ class InjectModeTests(unittest.TestCase):
 
 
 class GuardArtifactTests(unittest.TestCase):
-    """打包进 Resources 的 Guard DLL 必须包含新增协议与自加载通道。"""
+    """打包进 Resources 的 Guard DLL 必须包含新增协议与核心功能。"""
 
     def test_bundled_dlls_recognize_helper_processes(self):
         root = Path(__file__).resolve().parents[2] / "NeoJiYuTrainer" / "Resources"
@@ -590,12 +649,11 @@ class GuardArtifactTests(unittest.TestCase):
                 with self.subTest(dll=name, text=text):
                     self.assertIn(text.encode("utf-16-le"), data)
 
-    def test_bundled_dlls_include_status_and_stub_channel(self):
+    def test_bundled_dlls_include_status_and_core_features(self):
         root = Path(__file__).resolve().parents[2] / "NeoJiYuTrainer" / "Resources"
         for name in ("GuardX64.dll", "GuardX86.dll"):
             data = (root / "Native" / name).read_bytes()
             for text in (
-                b"TDAjustCreateInstance",
                 b"CreateProcessAsUserW",
                 b"CreateProcessWithTokenW",
             ):
@@ -603,8 +661,6 @@ class GuardArtifactTests(unittest.TestCase):
                     self.assertIn(text, data)
             for text in (
                 "JiyuGuardStatus_",
-                "LibTDAjust.dll.bak.dll",
-                "NeoJiYuTrainerGuard.ini",
                 "策略已更新",
                 "远程命令（",
                 "最小化",

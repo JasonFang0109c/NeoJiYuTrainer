@@ -16,10 +16,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainer.Features.Settings import Service as settings_service
-from NeoJiYuTrainer.Features.Settings.Data import (
-    AUTO_GUARD_SETTINGS_KEY,
-    STARTUP_HOOK_SETTINGS_KEY,
-)
+from NeoJiYuTrainer.Features.Settings.Data import AUTO_GUARD_SETTINGS_KEY
 
 
 def _set_arguments(key, value):
@@ -67,17 +64,6 @@ class SettingsRoutingTests(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         saved.assert_called_once_with("core/classroom/hide_control_window", False)
-        advanced.assert_not_called()
-
-    def test_startup_hook_routes_to_startup_hook_service(self):
-        saved = MagicMock(return_value={"ok": True, "message": "ok"})
-        with (
-            patch.object(settings_cli.classroom, "set_startup_hook", saved),
-            patch.object(settings_cli, "save_advanced_option") as advanced,
-        ):
-            code, _output = self._run(_set_arguments(STARTUP_HOOK_SETTINGS_KEY, "on"))
-        self.assertEqual(code, 0)
-        saved.assert_called_once_with(True)
         advanced.assert_not_called()
 
     def test_general_key_routes_to_advanced_service(self):
