@@ -101,7 +101,7 @@ def run_command(arguments):
                 from NeoJiYuTrainer.System.Net.Targets import count_targets
 
                 count_targets(resolved)
-            except ValueError:
+            except OSError, ValueError:
                 cli_log.LOG.warning(
                     "解析设备备注失败", CATEGORY, "未知备注：%s" % arguments.target
                 )

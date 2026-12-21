@@ -79,16 +79,6 @@ SWITCH_TRUE_VALUES = ("true", "1", "yes", "on")
 
 SWITCH_FALSE_VALUES = ("false", "0", "no", "off")
 
-# 内核驱动属于可选组件：本项目默认禁用，需要时由用户在设置页手动开启。
-DEFAULT_DISABLE_DRIVER = True
-
-DISABLE_DRIVER_SETTINGS_KEY = "core/app/disable_driver"
-
-SELF_PROTECT_SETTINGS_KEY = "core/app/self_protect"
-
-# 启动时自动安装驱动并保护本进程；默认关闭，需手动开启。
-DEFAULT_SELF_PROTECT = False
-
 AUTO_FORCE_KILL_SETTINGS_KEY = "core/app/auto_force_kill"
 
 DEFAULT_AUTO_FORCE_KILL = False
@@ -124,19 +114,20 @@ KILL_MODE_TERMINATE = "TerminateProcess"
 
 KILL_MODE_NT = "NtTerminateProcess"
 
-KILL_MODE_KERNEL = "KernelMode"
-
-KILL_MODES = (KILL_MODE_TERMINATE, KILL_MODE_NT, KILL_MODE_KERNEL)
+KILL_MODES = (KILL_MODE_TERMINATE, KILL_MODE_NT)
 
 KILL_MODE_LABELS = {
     KILL_MODE_TERMINATE: "TerminateProcess（用户态，最温和）",
     KILL_MODE_NT: "NtTerminateProcess（原生调用，推荐）",
-    KILL_MODE_KERNEL: "KernelMode（内核驱动强杀）",
 }
 
 DEFAULT_KILL_MODE = KILL_MODE_NT
 
 INJECT_MODE_SETTINGS_KEY = "core/app/inject_mode"
+
+USER_SELF_PROTECT_SETTINGS_KEY = "core/app/user_self_protect"
+
+DEFAULT_USER_SELF_PROTECT = False
 
 # 注入方式的常量、标签表与规范化函数统一来自 Guard.py，设置层直接复用。
 

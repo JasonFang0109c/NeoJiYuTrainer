@@ -7,13 +7,12 @@ import time
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout
+from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import (
-    CaptionLabel,
     LineEdit,
     PushButton,
     TextEdit,
 )
-from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Features.Debug.Data import HELP_WARNING
 from NeoJiYuTrainer.Features.Debug.Service import help_text
@@ -36,8 +35,6 @@ QUICK_BUTTONS = (
     ("ckend", "分离本程序与极域", FIF.CUT),
     ("unload-netfilter", "解除网络控制", FIF.DELETE),
     ("fuljydrv", "卸载极域保护驱动", FIF.REMOVE),
-    ("unloaddrv", "停止本软件驱动", FIF.CANCEL_MEDIUM),
-    ("floaddrv", "加载本软件驱动", FIF.PLAY),
     ("crash", "写入调试崩溃报告", FIF.SAVE),
     ("rerunst", "启动学生端", FIF.PLAY),
     ("killst", "结束学生端", FIF.POWER_BUTTON),
@@ -68,7 +65,7 @@ class DebugPage(Page):
         card_heading(
             card,
             "程序输出和调试命令",
-            "命令与上游 JiYuTrainer 调试控制台一致；ssss/sssr 不提供。",
+            "可输入命令查看状态或执行维护操作。危险操作会再次确认。",
             card,
         )
         self.output = TextEdit(card)
@@ -105,7 +102,7 @@ class DebugPage(Page):
         card_heading(
             card,
             "调试操作",
-            "包括从其它页面复制的功能按钮，原页面仍保留；危险操作会在执行前二次确认。",
+            "提供常用的课堂助手操作；危险操作会再次确认。",
             card,
         )
         row = QGridLayout()
@@ -119,29 +116,7 @@ class DebugPage(Page):
             row.addWidget(button, index // 4, index % 4)
         row.setColumnStretch(4, 1)
         card.body.addLayout(row)
-        pid_row = QHBoxLayout()
-        pid_row.setSpacing(8)
-        pid_row.addWidget(CaptionLabel("按 PID 内核强杀", card))
-        self.kill_pid_input = LineEdit(card)
-        self.kill_pid_input.setPlaceholderText("PID")
-        self.kill_pid_input.setFixedWidth(90)
-        pid_row.addWidget(self.kill_pid_input)
-        self.kill_pid_button = PushButton(FIF.CANCEL_MEDIUM, "内核强杀", card)
-        self.kill_pid_button.clicked.connect(self._emit_kill_pid)
-        pid_row.addWidget(self.kill_pid_button)
-        pid_row.addStretch()
-        card.body.addLayout(pid_row)
         self.vbox.addWidget(card)
-
-    def _emit_kill_pid(self):
-        """把 PID 输入框里的进程号转成内核强杀命令。"""
-        text = self.kill_pid_input.text().strip()
-        try:
-            pid = int(text)
-        except ValueError:
-            return
-        if pid > 0:
-            self.quickCommandRequested.emit("kill %d kernel" % pid)
 
     def _submit(self):
         """把输入框里的命令发出去，并记入上下键历史。"""

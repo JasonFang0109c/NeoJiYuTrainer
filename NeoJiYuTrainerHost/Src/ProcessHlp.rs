@@ -6,7 +6,9 @@ use crate::privilege_hlp;
 use crate::system_hlp::{write_wide_text, write_wide_units};
 use std::ffi::c_void;
 use std::mem::size_of;
-use windows_sys::Wdk::System::Threading::NtTerminateProcess;
+use windows_sys::Wdk::System::Threading::{
+    NtQueryInformationProcess, NtTerminateProcess,
+};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, ERROR_NOT_FOUND,
     FILETIME, GetLastError, HANDLE, HWND, LPARAM, WAIT_TIMEOUT,
@@ -17,8 +19,9 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
-    TerminateProcess, WaitForSingleObject,
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+    WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
@@ -33,6 +36,8 @@ pub const TERMINATE_CALLED: i32 = 1;
 pub const TERMINATE_OPEN_ACCESS_DENIED: i32 = 3;
 pub const TERMINATE_OPEN_FAILED: i32 = 4;
 pub const TERMINATE_CALL_FAILED: i32 = 5;
+/// 目标被标记为关键系统进程，拒绝结束以避免蓝屏。
+pub const TERMINATE_CRITICAL: i32 = 6;
 
 /// 终止结果输出结构，字段与 Python 侧字典一一对应。
 #[repr(C)]
@@ -79,6 +84,102 @@ pub fn process_path(pid: u32) -> Option<Vec<u16>> {
 fn open_process(pid: u32, access: u32) -> HANDLE {
     // SAFETY: PID 与访问权限由调用方提供，返回句柄由调用方关闭。
     unsafe { OpenProcess(access, 0, pid) }
+}
+
+fn query_break_on_termination(handle: HANDLE) -> Option<bool> {
+    let mut critical: u32 = 0;
+    let mut returned = 0u32;
+    // SAFETY: handle 有效，ProcessBreakOnTermination 需要 4 字节可写缓冲区，returned 可写。
+    let status = unsafe {
+        NtQueryInformationProcess(
+            handle,
+            29,
+            &mut critical as *mut u32 as *mut c_void,
+            size_of::<u32>() as u32,
+            &mut returned,
+        )
+    };
+    if status >= 0 {
+        Some(critical != 0)
+    } else {
+        None
+    }
+}
+
+fn process_image_name(pid: u32) -> Option<String> {
+    // SAFETY: 快照参数固定，返回句柄在下方关闭。
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot as isize == -1 {
+        return None;
+    }
+    // SAFETY: PROCESSENTRY32W 全零是合法初始值，dwSize 随后填写。
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+    // SAFETY: snapshot 有效，entry 可写。
+    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+    let mut found = None;
+    while ok {
+        if entry.th32ProcessID == pid {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&value| value == 0)
+                .unwrap_or(entry.szExeFile.len());
+            found = Some(
+                String::from_utf16_lossy(&entry.szExeFile[..end]).to_ascii_lowercase(),
+            );
+            break;
+        }
+        // SAFETY: snapshot 与 entry 有效，返回 0 表示枚举结束。
+        ok = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+    }
+    // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
+    unsafe {
+        CloseHandle(snapshot);
+    }
+    found
+}
+
+fn is_critical_process_name(name: &str) -> bool {
+    matches!(
+        name,
+        "system"
+            | "registry"
+            | "secure system"
+            | "memory compression"
+            | "csrss.exe"
+            | "wininit.exe"
+            | "smss.exe"
+            | "services.exe"
+            | "lsass.exe"
+            | "lsaiso.exe"
+            | "winlogon.exe"
+    )
+}
+
+/// 判断目标是否为关键系统进程（ProcessBreakOnTermination）。
+///
+/// 查询成功时按系统标记判断；查询失败时只按关键系统进程名单保守判断，
+/// 其余进程交给后续打开/结束路径（权限不足会返回拒绝访问，而不是误报关键进程）。
+pub fn process_is_critical(pid: u32) -> bool {
+    if pid <= 4 {
+        return true;
+    }
+    for access in [PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_QUERY_INFORMATION] {
+        let handle = open_process(pid, access);
+        if handle.is_null() {
+            continue;
+        }
+        let result = query_break_on_termination(handle);
+        // SAFETY: handle 由 OpenProcess 打开。
+        unsafe {
+            CloseHandle(handle);
+        }
+        if let Some(value) = result {
+            return value;
+        }
+    }
+    process_image_name(pid).is_some_and(|name| is_critical_process_name(&name))
 }
 
 /// 读取进程创建时间（FILETIME 整数）。
@@ -278,6 +379,16 @@ fn terminate_ordinary(
             elevatable: 0,
         };
     }
+    if process_is_critical(pid) {
+        return TerminateOutcome {
+            status: TERMINATE_CRITICAL,
+            error_code: 0,
+            success: 0,
+            forced: 0,
+            gone: 0,
+            elevatable: 0,
+        };
+    }
     let _ = privilege_hlp::enable_privilege_for_current("SeDebugPrivilege");
     let access = PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
     let handle = open_process(pid, access);
@@ -357,6 +468,16 @@ fn terminate_nt(
             success: 1,
             forced: 0,
             gone: 1,
+            elevatable: 0,
+        };
+    }
+    if process_is_critical(pid) {
+        return TerminateOutcome {
+            status: TERMINATE_CRITICAL,
+            error_code: 0,
+            success: 0,
+            forced: 0,
+            gone: 0,
             elevatable: 0,
         };
     }

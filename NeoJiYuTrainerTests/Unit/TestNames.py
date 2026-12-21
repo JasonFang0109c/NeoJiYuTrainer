@@ -53,6 +53,23 @@ class DeviceAliasTests(unittest.TestCase):
         reloaded = names.DeviceAliasService(settings=portable_settings(self.data_dir))
         self.assertEqual(reloaded.match("讲台机"), ("讲台机", "10.0.0.5"))
 
+    def test_missing_network_library_does_not_crash_on_load(self):
+        self.settings.set_value(
+            names.DeviceAliasService.SETTINGS_KEY, {"旧机": "10.0.0.8"}
+        )
+        self.settings.sync()
+        with patch.object(
+            names.system_net_targets,
+            "count_targets",
+            side_effect=OSError("缺少原生网络库"),
+        ):
+            service = names.DeviceAliasService(
+                settings=portable_settings(self.data_dir)
+            )
+        self.assertTrue(service.readonly)
+        self.assertIn("缺少原生网络库", service.load_error)
+        self.assertEqual(service.items(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

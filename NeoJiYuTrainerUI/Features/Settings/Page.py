@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
 )
 from qfluentwidgets import (
     BodyLabel,
-    CaptionLabel,
     LineEdit,
     Pivot,
     PushButton,
@@ -65,7 +64,7 @@ def setting_label(text, parent):
 
 
 class ThemeCard(SectionCard):
-    """界面主题卡片：标题行加颜色模式、窗口材质两项设置。
+    """界面主题卡片：标题行加颜色模式、窗口材质、主题色三项设置。
 
     样式对齐关于页的仓库信息卡片，标题与设置行之间留出固定间距。
     """
@@ -73,7 +72,7 @@ class ThemeCard(SectionCard):
     HEADING_GAP = 6
 
     def __init__(self, parent=None):
-        # 行间距比普通卡片大一些，把颜色模式与窗口材质分成两组。
+        # 行间距比普通卡片大一些，把三项设置分成清晰的行。
         super().__init__(parent, spacing=16, margins=(18, 12, 18, 12))
         self.setObjectName("settingsThemeCard")
         self.heading = BodyLabel("界面主题", self)
@@ -92,7 +91,6 @@ class SettingsPage(Page):
     clearDataRequested = Signal()
     uninstallRequested = Signal()
     hotkeyRequested = Signal(str, str)
-    driverRequested = Signal(str, int)
     advancedRequested = Signal(str, object)
 
     def __init__(
@@ -194,7 +192,7 @@ class SettingsPage(Page):
         card_heading(
             settings_card,
             "程序配置",
-            "关掉窗口以后怎么走，以及记多少日志。",
+            "设置关闭窗口后的行为和日志记录等级。",
             self,
         )
         close_row = QHBoxLayout()
@@ -243,7 +241,7 @@ class SettingsPage(Page):
         card_heading(
             hotkey_card,
             "快捷键",
-            "留空表示禁用，格式如 Ctrl+Alt+D，保存后立即生效。",
+            "留空可禁用快捷键；修改后立即生效。",
             hotkey_card,
         )
         self.fake_full_hotkey_edit = LineEdit(hotkey_card)
@@ -276,45 +274,6 @@ class SettingsPage(Page):
         hotkey_card.body.addLayout(show_hide_row)
         content.addWidget(hotkey_card)
 
-        driver_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
-        driver_card.setObjectName("settingsDriverCard")
-        card_heading(
-            driver_card,
-            "本软件驱动（可选）",
-            "默认禁用内核驱动；需要时手动关闭「禁用内核驱动」并开启「驱动层自我保护」，"
-            "或点下方「安装并启用」。驱动可能不适用于较新的系统。",
-            driver_card,
-        )
-        self.driver_status_label = CaptionLabel(
-            "未启用（默认禁用）。驱动需要管理员权限与测试签名环境。", driver_card
-        )
-        self.driver_status_label.setWordWrap(True)
-        driver_card.body.addWidget(self.driver_status_label)
-        self._add_switch_rows(driver_card.body, self.DRIVER_SWITCHES, driver_card)
-        driver_row = QHBoxLayout()
-        self.driver_start_button = PushButton("安装并启用", driver_card)
-        self.driver_start_button.setIcon(FIF.PLAY)
-        self.driver_start_button.clicked.connect(
-            lambda checked=False: self.driverRequested.emit("start", 0)
-        )
-        self.driver_stop_button = PushButton("停止并卸载", driver_card)
-        self.driver_stop_button.setIcon(FIF.CANCEL_MEDIUM)
-        self.driver_stop_button.clicked.connect(
-            lambda checked=False: self.driverRequested.emit("stop", 0)
-        )
-        driver_row.addWidget(self.driver_start_button)
-        driver_row.addWidget(self.driver_stop_button)
-        driver_row.addStretch()
-        self.driver_pid_edit = LineEdit(driver_card)
-        self.driver_pid_edit.setPlaceholderText("PID")
-        self.driver_pid_edit.setFixedWidth(90)
-        self.driver_kill_button = PushButton("强杀", driver_card)
-        self.driver_kill_button.clicked.connect(self._emit_driver_kill)
-        driver_row.addWidget(self.driver_pid_edit)
-        driver_row.addWidget(self.driver_kill_button)
-        driver_card.body.addLayout(driver_row)
-        content.addWidget(driver_card)
-
         content.addWidget(self._build_options_card())
 
         self.data_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
@@ -323,7 +282,7 @@ class SettingsPage(Page):
         card_heading(
             data_card,
             "本地数据",
-            "删除设备备注、界面设置与运行日志所在的 Data 文件夹。",
+            "清除操作会删除设备备注、设置和运行日志。",
             data_card,
         )
         data_row = QHBoxLayout()
@@ -348,21 +307,6 @@ class SettingsPage(Page):
         clear_scroll_background(scroll)
         self.vbox.addWidget(scroll)
 
-    DRIVER_SWITCHES = (
-        (
-            "disable_driver",
-            "禁用内核驱动",
-            "默认开启：启动时跳过自动安装与自动保护；关闭后还需开启"
-            "「驱动层自我保护」才会自动安装；已安装的服务仍可用于内核强杀",
-        ),
-        (
-            "self_protect",
-            "驱动层自我保护",
-            "默认关闭：开启后启动时自动安装驱动并保护本进程；"
-            "需同时关闭「禁用内核驱动」",
-        ),
-    )
-
     ADVANCED_SWITCHES = (
         (
             "auto_force_kill",
@@ -375,19 +319,26 @@ class SettingsPage(Page):
             "关掉后托盘里不显示图标，仍可用快捷键唤出窗口",
         ),
         ("top_most", "本窗口置顶", "主窗口始终压在最前面，不会被其他窗口盖住"),
+        (
+            "user_self_protect",
+            "启用用户态自保护（可选）",
+            "在已注入防护的极域学生端/助手进程中拦截对本程序的结束操作，并由独立看门狗在异常退出后重启；"
+            "防不了驱动级结束、管理员直接操作、直接系统调用或未被注入的进程",
+        ),
     )
 
     DEBUG_SWITCHES = (
         (
             "inject_master_helper",
-            "同时注入 MasterHelper",
-            "注入防护时一并处理 MasterHelper 进程；需同目录有 LibTDMaster.dll，"
-            "失败只写日志，属于调试用途",
+            "同时处理 MasterHelper 会话",
+            "命令行连接课堂防护会话时一并处理已加载防护的 MasterHelper 进程；"
+            "需同目录有 LibTDMaster.dll；启用用户态自保护时宿主也会自动注入助手进程",
         ),
         (
             "inject_proc_helper",
-            "同时注入 ProcHelper64",
-            "注入防护时一并处理 64 位助手进程；校验与失败行为同上",
+            "同时处理 ProcHelper64 会话",
+            "命令行连接课堂防护会话时一并处理已加载防护的 64 位助手进程；"
+            "校验与处理方式同上；启用用户态自保护时宿主也会自动注入助手进程",
         ),
         (
             "disable_watchdog",
@@ -443,7 +394,7 @@ class SettingsPage(Page):
         card_heading(
             card,
             "软件高级配置",
-            "按“高级配置 / 调试”两个标签页分组，改动立即保存。",
+            "调整软件行为的选项分为高级配置和调试两类。",
             card,
         )
         pivot = Pivot(card)
@@ -592,21 +543,6 @@ class SettingsPage(Page):
             return
         with QSignalBlocker(self.log_level_box):
             self.log_level_box.setCurrentIndex(levels.index(normalized))
-
-    def _emit_driver_kill(self):
-        text = self.driver_pid_edit.text().strip()
-        try:
-            pid = int(text)
-        except ValueError:
-            return
-        if pid > 0:
-            self.driverRequested.emit("kill", pid)
-
-    def set_driver_status(self, text, active=False):
-        """更新驱动状态文案与按钮可用性。"""
-        self.driver_status_label.setText(text)
-        self.driver_start_button.setEnabled(not active)
-        self.driver_stop_button.setEnabled(active)
 
     def set_hotkeys(self, show_hide, fake_full):
         """同步热键输入框，供设置被外部重置后刷新界面。"""

@@ -60,8 +60,7 @@ class FilePage(Page):
         row.addWidget(self.count_label)
         # 说明挂在控件行最右端：放进页标题行会被顶部导航容器整行隐藏。
         self.info_button = info_button(
-            "可一次添加多个文件或整个文件夹，勾选后点击“传送文件”。"
-            "勾选项发送到目标桌面并保留文件夹结构；目标需支持远程命令和 curl。",
+            "可添加多个文件或文件夹；选中后发送到目标电脑，并保留文件夹结构。",
             self.content_card,
         )
         row.addStretch()

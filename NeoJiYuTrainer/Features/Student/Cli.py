@@ -25,7 +25,7 @@ def register(commands, defaults):
         help="启停学生端：按当前状态启动或结束本机极域学生端",
         description="启停本机极域学生端。不带选项时按当前状态决定方向："
         "有学生端在运行就结束它、腾出被独占的 4705 端口；没有就启动它、"
-        "恢复课堂管理。普通权限结束失败时会提示需要管理员权限或启用驱动。",
+        "恢复课堂管理。普通权限结束失败时会提示需要管理员权限。",
         epilog="示例：classroom student 按状态切换；"
         "classroom student --list 只查看；classroom student --path 查看安装位置；"
         "classroom student --start 强制启动。",
@@ -152,27 +152,20 @@ def _interactive_choice(question, default=True):
 
 
 def _stop_student(pids, guardian=True):
-    """结束学生端，返回退出码；交互终端里按上游先确认爆破与驱动。"""
+    """结束学生端，返回退出码；交互终端里按上游先确认是否爆破注入端。"""
     log = cli_log.LOG
     allow_blast = True
-    allow_driver = True
     if getattr(sys.stdin, "isatty", lambda: False)():
         from NeoJiYuTrainer.Features.Classroom import Service as classroom
-        from NeoJiYuTrainer.System.Windows.DriverLoader import driver_ready
 
         if classroom.guard_status().get("loaded"):
             allow_blast = _interactive_choice(
                 "课堂防护已经接管学生端，是否使用注入端爆破结束？", True
             )
-        if driver_ready():
-            allow_driver = _interactive_choice(
-                "普通结束被拒绝时，是否允许使用内核驱动强杀？", False
-            )
     results = stop_student_processes(
         pids,
         guardian=guardian,
         allow_blast=allow_blast,
-        allow_driver=allow_driver,
     )
     for item in results:
         if item.get("respawned"):

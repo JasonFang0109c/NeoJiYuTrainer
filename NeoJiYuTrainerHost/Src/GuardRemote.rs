@@ -29,7 +29,7 @@ use windows_sys::Win32::System::Threading::{
     CreateRemoteThread, GetExitCodeThread, IsWow64Process, LPTHREAD_START_ROUTINE,
     OpenProcess, OpenThread, PROCESS_CREATE_THREAD, PROCESS_QUERY_INFORMATION,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ,
-    PROCESS_VM_WRITE, QueueUserAPC, THREAD_ALL_ACCESS, THREAD_SET_CONTEXT,
+    PROCESS_VM_WRITE, QueueUserAPC, Sleep, THREAD_ALL_ACCESS, THREAD_SET_CONTEXT,
     WaitForSingleObject,
 };
 
@@ -176,10 +176,22 @@ pub type ModuleEnumCallback =
     Option<unsafe extern "system" fn(*const u16, u64, *mut c_void)>;
 
 fn module_base_internal(pid: u32, name: &str) -> Result<u64, RemoteError> {
-    // SAFETY: 快照参数固定，返回句柄在下方关闭。
-    let snapshot = unsafe { CreateToolhelp32Snapshot(MODULE_ACCESS, pid) };
-    if snapshot as isize == -1 {
-        return Err(RemoteError::ModuleSnapshot(current_error()));
+    let mut snapshot = ptr::null_mut();
+    for attempt in 0..5 {
+        // SAFETY: 快照参数固定，返回句柄在下方关闭。
+        snapshot = unsafe { CreateToolhelp32Snapshot(MODULE_ACCESS, pid) };
+        if snapshot as isize != -1 {
+            break;
+        }
+        let error = current_error();
+        // 目标进程刚启动时模块表可能尚未就绪（ERROR_PARTIAL_COPY），短暂重试。
+        if error != 299 || attempt == 4 {
+            return Err(RemoteError::ModuleSnapshot(error));
+        }
+        // SAFETY: Sleep 只挂起当前线程。
+        unsafe {
+            Sleep(20);
+        }
     }
     // SAFETY: MODULEENTRY32W 全零是合法初始值，dwSize 随后填写。
     let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
@@ -687,6 +699,212 @@ fn call_thread(
         remote_thread_call(process, address, parameter, timeout_ms, cancel)
     } else {
         native_thread_call(process, address, parameter, timeout_ms, cancel)
+    }
+}
+
+fn create_native_thread_raw(
+    process: &RemoteProcess,
+    address: u64,
+    parameter: *mut c_void,
+) -> Result<HANDLE, RemoteError> {
+    let ntdll = to_wide_nul("ntdll.dll");
+    // SAFETY: 名称有效，返回模块句柄可能为空。
+    let module = unsafe { GetModuleHandleW(ntdll.as_ptr()) };
+    if module.is_null() {
+        return Err(RemoteError::Win32(current_error()));
+    }
+    let proc_name = b"NtCreateThreadEx\0";
+    // SAFETY: 模块有效，过程名 NUL 结尾。
+    let proc = unsafe { GetProcAddress(module, proc_name.as_ptr()) };
+    let Some(raw) = proc else {
+        return Err(RemoteError::Win32(127));
+    };
+    // SAFETY: raw 来自 ntdll 的 NtCreateThreadEx 导出，签名按系统调用约定转换。
+    let function = unsafe {
+        std::mem::transmute::<unsafe extern "system" fn() -> isize, NtCreateThreadExFn>(
+            raw,
+        )
+    };
+    let mut thread: HANDLE = ptr::null_mut();
+    // SAFETY: 函数指针来自 ntdll，参数与原生线程创建调用对应。
+    let status = unsafe {
+        function(
+            &mut thread,
+            THREAD_ALL_ACCESS,
+            ptr::null(),
+            process.process,
+            address as usize as *const c_void,
+            parameter as *const c_void,
+            0,
+            0,
+            0,
+            0,
+            ptr::null(),
+        )
+    };
+    if status < 0 {
+        return Err(RemoteError::NtCreateThreadFailed(status));
+    }
+    Ok(thread)
+}
+
+fn start_remote_exit(
+    process: &RemoteProcess,
+    address: u64,
+    exit_code: u32,
+) -> Result<(), RemoteError> {
+    let parameter = exit_code as usize as *mut c_void;
+    match process.inject_mode {
+        2 => {
+            let targets = thread_ids_internal(process.pid);
+            if targets.is_empty() {
+                return Err(RemoteError::NoThreads);
+            }
+            // PAPCFUNC 接收一个 usize 参数；退出码按参数传递。
+            let apc: unsafe extern "system" fn(usize) =
+                // SAFETY: address 是合法函数地址，与 PAPCFUNC 调用约定一致。
+                unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(usize)>(address as usize) };
+            let mut queued = 0usize;
+            for tid in targets {
+                // SAFETY: tid 来自线程快照，只请求设置上下文权限。
+                let thread = unsafe { OpenThread(THREAD_SET_CONTEXT, 0, tid) };
+                if thread.is_null() {
+                    continue;
+                }
+                // SAFETY: thread 有效，apc 函数地址与参数由调用方提供。
+                let ok = unsafe { QueueUserAPC(Some(apc), thread, exit_code as usize) };
+                if ok != 0 {
+                    queued += 1;
+                }
+                // SAFETY: thread 由 OpenThread 打开。
+                unsafe {
+                    CloseHandle(thread);
+                }
+            }
+            if queued == 0 {
+                return Err(RemoteError::ApcNotAccepted);
+            }
+            Ok(())
+        }
+        1 => {
+            let thread = create_native_thread_raw(process, address, parameter)?;
+            // SAFETY: thread 由 NtCreateThreadEx 返回。
+            unsafe {
+                CloseHandle(thread);
+            }
+            Ok(())
+        }
+        _ => {
+            let start: LPTHREAD_START_ROUTINE = if address == 0 {
+                None
+            } else {
+                // SAFETY: address 来自导出解析，签名与远程线程入口一致。
+                Some(unsafe {
+                    std::mem::transmute::<
+                        usize,
+                        unsafe extern "system" fn(*mut c_void) -> u32,
+                    >(address as usize)
+                })
+            };
+            // SAFETY: process 有效，start 为解析出的函数地址，parameter 为退出码。
+            let thread = unsafe {
+                CreateRemoteThread(
+                    process.process,
+                    ptr::null::<SECURITY_ATTRIBUTES>(),
+                    0,
+                    start,
+                    parameter,
+                    0,
+                    ptr::null_mut(),
+                )
+            };
+            if thread.is_null() {
+                return Err(RemoteError::Win32(current_error()));
+            }
+            // SAFETY: thread 由 CreateRemoteThread 返回。
+            unsafe {
+                CloseHandle(thread);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn module_export_address(
+    pid: u32,
+    module: &str,
+    name: &str,
+) -> Result<u64, RemoteError> {
+    let base = module_base_internal(pid, module)?;
+    let wow64 = is_wow64_internal(pid)?;
+    let folder = if wow64 { "SysWOW64" } else { "System32" };
+    let windir = std::env::var("SYSTEMROOT")
+        .or_else(|_| std::env::var("WINDIR"))
+        .unwrap_or_else(|_| "C:\\Windows".to_owned());
+    let path = Path::new(&windir).join(folder).join(module);
+    // SAFETY: 路径来自系统目录变量，文件读取失败按原始错误码返回。
+    let data = std::fs::read(path).map_err(|error| {
+        RemoteError::FileRead(error.raw_os_error().unwrap_or(1) as u32)
+    })?;
+    let rva = guard_pe::export_rva(&data, name, false).map_err(RemoteError::Pe)?;
+    base.checked_add(u64::from(rva))
+        .ok_or(RemoteError::InvalidArgument)
+}
+
+/// 让目标进程通过远程线程或 APC 自行退出（注入退出兜底）。
+///
+/// # Safety
+/// `out_error` 可为空指针或可写 `u32` 指针。
+pub unsafe fn exit_remote_process(
+    pid: u32,
+    inject_mode: i32,
+    exit_code: u32,
+    out_error: *mut u32,
+) -> i32 {
+    if pid <= 4 {
+        if !out_error.is_null() {
+            // SAFETY: 调用方保证 out_error 可写。
+            unsafe {
+                *out_error = 87;
+            }
+        }
+        return 11;
+    }
+    // SAFETY: OpenProcess 参数为 PID 与固定访问权限。
+    let process_handle = unsafe { OpenProcess(PROCESS_ACCESS, 0, pid) };
+    if process_handle.is_null() {
+        let error = current_error();
+        if !out_error.is_null() {
+            // SAFETY: 调用方保证 out_error 可写。
+            unsafe {
+                *out_error = error;
+            }
+        }
+        return 1;
+    }
+    let process = RemoteProcess {
+        pid,
+        process: process_handle,
+        inject_mode,
+    };
+    let address = module_export_address(pid, "ntdll.dll", "RtlExitUserProcess")
+        .or_else(|_| module_export_address(pid, "kernel32.dll", "ExitProcess"));
+    let result = match address {
+        Ok(value) => start_remote_exit(&process, value, exit_code),
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            let (status, code) = error.status();
+            if !out_error.is_null() {
+                // SAFETY: 调用方保证 out_error 可写。
+                unsafe {
+                    *out_error = code;
+                }
+            }
+            status
+        }
     }
 }
 

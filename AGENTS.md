@@ -11,8 +11,8 @@
 | 开发环境、验证范围、截图与运行日志 | [开发与验证](Docs/Dev/Contributing.md) |
 | 提交类型、作用域、格式与本地 Git 配置 | [提交规范](Docs/Dev/Commits.md) |
 | 环境准备、源码运行、EXE 构建、体积控制、输出与清理、运行数据 | [构建说明](Docs/Dev/Build.md) |
-| 原生构建容器、四个原生项目构建与驱动签名 | [原生构建](Docs/Dev/Native.md) |
-| Windows 11 26H2 兼容性（驱动策略、HVCI、SAC/SMAA、Qt、内核特征码） | [兼容性说明](Docs/Dev/Compatibility.md) |
+| 原生构建容器、三个原生项目构建 | [原生构建](Docs/Dev/Native.md) |
+| Windows 11 26H2 兼容性（SAC/SMAA、Qt） | [兼容性说明](Docs/Dev/Compatibility.md) |
 | GitHub Actions 构建与发布工作流 | [工作流说明](Docs/Dev/Workflows.md) |
 | 版本号格式、递增规则、唯一来源与发布流程 | [版本规范](Docs/Dev/Versioning.md) |
 | 目录结构、模块职责与新增功能接入 | [项目结构](Docs/Dev/Structure.md) |
@@ -35,7 +35,7 @@
 | 改 `NeoJiYuTrainerUI/Gui/`（含 `Application.py` 启动入口）或 `NeoJiYuTrainerUI/Features/*/` | [GUI 文档](Docs/Usage/Gui.md)、[界面规范](Docs/Dev/Interface.md)、[项目结构](Docs/Dev/Structure.md)、对应页面与服务、涉及的测试 |
 | 改功能业务、报文、系统适配或公共基础 | [项目结构](Docs/Dev/Structure.md)、对应 `NeoJiYuTrainer/Features/`、`NeoJiYuTrainer/Packets/`、`NeoJiYuTrainer/System/`、`NeoJiYuTrainer/Shared/` 模块与调用方 |
 | 改构建、打包或工作流 | [构建说明](Docs/Dev/Build.md)、[原生构建](Docs/Dev/Native.md)、[工作流说明](Docs/Dev/Workflows.md)、[项目结构](Docs/Dev/Structure.md) |
-| 改 `NeoJiYuTrainerHooks/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/` 或 `NeoJiYuTrainer/Resources/Native/` 产物 | [原生构建](Docs/Dev/Native.md)、对应原生项目 README 与源码、涉及的测试 |
+| 改 `NeoJiYuTrainerHooks/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerNet/` 或 `NeoJiYuTrainer/Resources/Native/` 产物 | [原生构建](Docs/Dev/Native.md)、对应原生项目 README 与源码、涉及的测试 |
 | 改代码风格、注释或 Docstring | [代码风格规范](Docs/Dev/Style.md)、涉及的模块 |
 | 改版本或发布流程 | [版本规范](Docs/Dev/Versioning.md)、[工作流说明](Docs/Dev/Workflows.md) |
 | 改提交或协作规范 | 本文件、[提交规范](Docs/Dev/Commits.md) |
@@ -54,7 +54,7 @@
 | 用户数据 | `Data/` 与 `Output/Data/`（分别为源码运行与 EXE 运行的数据目录）保存用户的备注、设置与日志；人工操作任何时候不删，清理脚本只按[清理脚本](Docs/Dev/Build.md#清理脚本)删除其中的 `Log/` 并保留 `NeoJiYuTrainer.ini` 与备注 |
 | 提交 | 一个任务一次提交，验证通过后立即提交，不集中到任务收尾时处理，见[提交粒度](#协作流程) |
 | 构建时机 | 先提交再构建：EXE 文件名带的是构建那一刻 `HEAD` 的短哈希，提交前构建只会得到上一轮的版本号。顺序为改完 → 跑测试 → 提交 → 构建 → 冒烟；构建或冒烟发现问题就补一个提交再重新构建，见[EXE 构建](Docs/Dev/Build.md#构建-exe) |
-| 构建 | 改动 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`NeoJiYuTrainerDriver/` 的逻辑、`Pack/`、`Scripts/` 或依赖清单时必须构建并冒烟，命令见[EXE 构建](Docs/Dev/Build.md#构建-exe)与[原生构建](Docs/Dev/Native.md#原生构建容器) |
+| 构建 | 改动 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/` 的逻辑、`Pack/`、`Scripts/` 或依赖清单时必须构建并冒烟，命令见[EXE 构建](Docs/Dev/Build.md#构建-exe)与[原生构建](Docs/Dev/Native.md#原生构建容器) |
 | 验证 | 只跑这次改动真正能打断的检查，见[验证](Docs/Dev/Contributing.md#验证) |
 | 联网查证 | 开发、排查与思考过程中遇到不确定或不清楚的内容就主动多联网搜索，不必等用户提醒或确认；工具优先级、`numResults: 15`、来源标注与汇报要求见[联网查证](#联网查证) |
 | 格式化 | 每改完一处 Python 立即执行 `ruff format` 与 `ruff check`；每改完一处 C/C++ 在 `jiyu-native` 容器内执行 `clang-format`；每改完一处 Rust 在容器内执行 `cargo fmt` 与 `cargo clippy`。提交前必须再跑 `ruff format --check .`、`ruff check .`、`clang-format --dry-run --Werror`、`cargo fmt --all -- --check` 与 `cargo clippy --locked --release --target x86_64-pc-windows-msvc -- -D warnings`，未通过不得提交；纯排版改动按 `style` 单独提交，见[格式化命令](Docs/Dev/Style.md#格式化命令) |
@@ -86,12 +86,12 @@
 汇报前逐条检查所有“遗留”和未执行项：
 
 - 能在当前权限、工作区与安全边界内自行解决的（可复现缺陷、缺失日志/测试/文档、依赖升级、离线或回环验证、可逆清理等）立即解决并验证，不留给用户；循环处理直到没有可自行解决的遗留。
-- 只有必须由项目负责人决定或提供外部条件的事项才保留在“遗留”：破坏性或对外/系统范围操作、需要管理员授权并影响系统的操作（安装/加载驱动、关闭安全启动或测试签名、改系统策略）、真机/特定网络/硬件环境、账号与外部服务、产品取舍。每条写清不能自行解决的原因、需要用户做什么或确认什么、风险与恢复方式。
+- 只有必须由项目负责人决定或提供外部条件的事项才保留在“遗留”：破坏性或对外/系统范围操作、需要管理员授权并影响系统的操作（改系统策略等）、真机/特定网络/硬件环境、账号与外部服务、产品取舍。每条写清不能自行解决的原因、需要用户做什么或确认什么、风险与恢复方式。
 - 未执行但可安全运行的检查（如离线测试、可逆冒烟）不能作为遗留保留。
 
 ### 待办清单（TODO.md）
 
-- 根目录 [TODO.md](TODO.md) 集中记录已评估、**暂时不修复**的已知事项；每条写明状态、暂不修复原因、影响范围、后续处理前提，以及涉及驱动或系统设置时的风险与恢复方式。
+- 根目录 [TODO.md](TODO.md) 集中记录已评估、**暂时不修复**的已知事项；每条写明状态、暂不修复原因、影响范围、后续处理前提，以及涉及系统设置时的风险与恢复方式。
 - 查询或汇报“遗留”前先核对 TODO.md：已登记且仍决定暂不修复的事项注明“见 TODO.md”，不当作本次新增遗留；只有需要项目负责人决定或提供外部条件的新事项才按[遗留处理](#遗留处理)判断。
 - 决定修复 TODO.md 中的某项时，完成后删除对应条目，同步相关源码注释、文档与测试，并随该项任务提交；不要把未完成的高风险改动从 TODO.md 中悄悄移除。
 - 新增暂不修复事项前须先确认不能在本轮安全解决，并经项目负责人确认后写入 TODO.md；规则变化同步更新本文件。
@@ -133,6 +133,8 @@
 ## 文档规则
 
 - 文档按受众分层：AI 协作规则放本文件，项目事实与开发方法放 `Docs/Dev/`，用户操作说明放 `Docs/Usage/`；不要把 Agent 操作规则写进用户文档或开发事实文档。
+- 只供 AI 智能体遵循的提示词、任务指令、内部工作流程与约束只写入本文件；不要把这些内容写进 `Docs/Dev/`、`Docs/Usage/` 或应用界面文案，除非项目负责人明确要求公开说明。
+- 信息按钮的悬停提示面向普通用户，只解释功能、使用条件和结果；不出现代码标识、内部实现细节或仅开发者理解的术语。文案优先用简短的一句话，尽量控制在 50 个汉字以内；确需补充时用换行分成短句，不把长说明拼成一行。
 - 需要读者执行或定位的路径可以保留，例如构建产物、运行数据目录、验证截图位置；说明用途时按需写出具体路径。
 - 纯内部缓存（字节码、工具缓存、覆盖率）不在文档中列举，统一写“由 `.gitignore` 排除”；只有[清理脚本](Docs/Dev/Build.md#清理脚本)这类需要点名删除对象的段落才写出具体路径。
 - 命令中的解释器路径（如 `.\.venv\Scripts\python.exe`）按原样书写。
@@ -147,7 +149,7 @@
 - 术语第一次出现时用一句白话解释，例如把“竞态”解释成“两个操作同时发生时可能互相覆盖”；不要只摆缩写、类名、文件名或“看源码”。
 - 把“我已完成”“需要你做”“尚未完成/待决定”分开放。没跑的测试、没实机验证的步骤要明确说，不要用“应该可以”掩盖。
 - 给选择时先给推荐方案和理由，再给备选；只把真正需要项目负责人拍板的事留成问题，其余自行判断并执行。
-- 涉及驱动、签名、系统设置、卸载、删除数据等操作时，单独写“前提条件”“可能影响”“怎么恢复”，不要埋在大段文字里。
+- 涉及系统设置、卸载、删除数据等操作时，单独写“前提条件”“可能影响”“怎么恢复”，不要埋在大段文字里。
 - 多文件、多步骤任务优先用表格汇报；每条结论尽量带可核对的结果（测试数量、构建产物名、日志位置、截图路径）。
 - 不要假设读者记得前文或懂项目结构；必要背景用一两句话补齐。读者要的是“结果和下一步”，不是代码讲解。
 

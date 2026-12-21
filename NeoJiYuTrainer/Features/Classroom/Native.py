@@ -260,7 +260,7 @@ def locate() -> int:
 
 
 def kill() -> bool:
-    """结束学生端，走上游的 NtTerminateProcess 与驱动兜底，不弹提示框。"""
+    """结束学生端，走宿主的上游 NtTerminateProcess 路径，不弹提示框。"""
     library = _load()
     if library is None:
         return False

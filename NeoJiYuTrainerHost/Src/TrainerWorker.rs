@@ -66,6 +66,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const TIMER_RESET_PID: usize = 40115;
+const HELPER_RETRY_MS: u64 = 15_000;
 const TIMER_CK: usize = 40116;
 const TIMER_REJECT_UNLOAD: usize = 40117;
 const INJECT_RETRY_LIMIT: u32 = 6;
@@ -241,29 +242,36 @@ fn run_inject32_process(pid: u32, hooker_path: &[u16]) -> bool {
     true
 }
 
-/// 在当前已加载防护模块的 64 位目标里远程调用导出的 JiyuGuardInstall。
-fn call_guard_install_x64(pid: u32, dll_path: &[u16], module_name: &[u16]) -> bool {
+/// 在当前已加载防护模块的 64 位目标里远程调用指定导出。
+fn call_guard_export_x64(
+    pid: u32,
+    dll_path: &[u16],
+    module_name: &[u16],
+    export_name: &str,
+) -> bool {
     let base = find_remote_module_base(pid, module_name);
     if base == 0 {
         logger::error(format!(
-            "重新安装防护钩子失败：目标未加载 {}",
+            "调用防护导出失败：目标未加载 {}",
             wide_to_string(module_name)
         ));
         return false;
     }
     let Some(data) = crate::pe_helper::read_whole_file(dll_path) else {
-        logger::error("重新安装防护钩子失败：读取防护 DLL 失败");
+        logger::error("调用防护导出失败：读取防护 DLL 失败");
         return false;
     };
-    let Some(rva) = crate::pe_helper::export_rva(&data, "JiyuGuardInstall") else {
-        logger::error("重新安装防护钩子失败：防护 DLL 缺少 JiyuGuardInstall 导出");
+    let Some(rva) = crate::pe_helper::export_rva(&data, export_name) else {
+        logger::error(format!(
+            "调用防护导出失败：防护 DLL 缺少 {export_name} 导出"
+        ));
         return false;
     };
     let process = match nt_hlp::open_process_nt(pid) {
         Ok(handle) => handle,
         Err(status) => {
             logger::error2(format!(
-                "重新安装防护钩子失败：打开目标进程失败 0x{status:08X}"
+                "调用防护导出失败：打开目标进程失败 0x{status:08X}"
             ));
             return false;
         }
@@ -294,9 +302,7 @@ fn call_guard_install_x64(pid: u32, dll_path: &[u16], module_name: &[u16]) -> bo
     if thread.is_null() {
         // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
         let error = unsafe { GetLastError() };
-        logger::error2(format!(
-            "重新安装防护钩子失败：CreateRemoteThread 错误 {error}"
-        ));
+        logger::error2(format!("调用防护导出失败：CreateRemoteThread 错误 {error}"));
         // SAFETY: process 句柄有效且尚未关闭。
         unsafe {
             CloseHandle(process);
@@ -317,14 +323,18 @@ fn call_guard_install_x64(pid: u32, dll_path: &[u16], module_name: &[u16]) -> bo
         CloseHandle(process);
     }
     if waited != WAIT_OBJECT_0 {
-        logger::error("重新安装防护钩子失败：等待远程导出调用超时");
+        logger::error("调用防护导出失败：等待远程导出调用超时");
         return false;
     }
     if exit_code == 0 {
-        logger::error("重新安装防护钩子失败：JiyuGuardInstall 返回失败");
+        logger::error(format!("调用防护导出失败：{export_name} 返回失败"));
         return false;
     }
     true
+}
+
+fn call_guard_install_x64(pid: u32, dll_path: &[u16], module_name: &[u16]) -> bool {
+    call_guard_export_x64(pid, dll_path, module_name, "JiyuGuardInstall")
 }
 
 /// 通过 32 位注入器在已加载模块的目标进程里调用指定导出。
@@ -775,6 +785,8 @@ fn write_host_policy(
     band_all_run: bool,
     disable_watch_dog: bool,
     auto_force_kill: bool,
+    self_protect: bool,
+    self_protect_only: bool,
 ) -> bool {
     if mapping.is_null() {
         logger::error("写入课堂防护策略失败：共享内存映射句柄为空");
@@ -825,6 +837,12 @@ fn write_host_policy(
     if band_all_run {
         reserved |= 1 << 5;
     }
+    if self_protect {
+        reserved |= 1 << 6;
+    }
+    if self_protect_only {
+        reserved |= 1 << 7;
+    }
     // SAFETY: 共享内存大小至少 16 字节，可写四个 DWORD。
     unsafe {
         let policy = view.Value as *mut u32;
@@ -852,6 +870,8 @@ fn create_host_policy(
     band_all_run: bool,
     disable_watch_dog: bool,
     auto_force_kill: bool,
+    self_protect: bool,
+    self_protect_only: bool,
 ) -> HANDLE {
     let name = format!("Local\\JiyuGuardPolicy_{pid}");
     let mapping = crate::guard_channel::create_medium_mapping_handle(&name, 16);
@@ -874,6 +894,8 @@ fn create_host_policy(
         band_all_run,
         disable_watch_dog,
         auto_force_kill,
+        self_protect,
+        self_protect_only,
     ) {
         logger::warn(format!("初始化课堂防护策略共享内存失败：pid={pid}"));
     }
@@ -976,6 +998,48 @@ fn parse_process_entries(words: &[u64]) -> Vec<ProcessEntry> {
     entries
 }
 
+fn helper_process_pids(words: &[u64]) -> Vec<u32> {
+    let mut result = Vec::new();
+    for entry in parse_process_entries(words) {
+        if entry.pid <= 4 {
+            continue;
+        }
+        if (wide_eq_ignore_ascii_case(&entry.image, "MasterHelper.exe")
+            || wide_eq_ignore_ascii_case(&entry.image, "ProcHelper64.exe"))
+            && !result.contains(&entry.pid)
+        {
+            result.push(entry.pid);
+        }
+    }
+    result
+}
+
+struct HelperGuard {
+    pid: u32,
+    policy_mapping: HANDLE,
+}
+
+/// 卸载指定助手进程里的自保护防护；进程已退出或未加载状态区视为已清理。
+fn uninstall_helper_guard(pid: u32) -> bool {
+    if !process_hlp::is_process_alive(pid, None) || !is_guard_status_present(pid) {
+        return true;
+    }
+    let hooker = app::part_path(PART_HOOKER);
+    let module_name = hooker_module_name(pid);
+    let uninstalled = if is_wow64_target(pid) {
+        let dll = join_wide(&directory_of(&hooker), "GuardX86.dll");
+        run_call_export32_process(pid, &dll, "GuardX86.dll", "JiyuGuardUninstall")
+    } else {
+        call_guard_export_x64(pid, &hooker, &module_name, "JiyuGuardUninstall")
+    };
+    if uninstalled {
+        logger::text(format!("用户态自保护已从助手进程 [{pid}] 卸载"));
+    } else {
+        logger::warn(format!("用户态自保护从助手进程 [{pid}] 卸载失败"));
+    }
+    uninstalled
+}
+
 struct WorkerState {
     h_wnd_main: HWND,
     h_desktop: HDESK,
@@ -983,6 +1047,10 @@ struct WorkerState {
     running: bool,
     virus_installed: bool,
     policy_mapping: HANDLE,
+    helper_guards: Vec<HelperGuard>,
+    helper_failed: Vec<(u32, u64)>,
+    helper_cleanup_done: bool,
+    user_self_protect: bool,
     student_main_pid: u32,
     rejected_pid: u32,
     injecting: bool,
@@ -1035,6 +1103,10 @@ impl WorkerState {
             running: false,
             virus_installed: false,
             policy_mapping: std::ptr::null_mut(),
+            helper_guards: Vec::new(),
+            helper_failed: Vec::new(),
+            helper_cleanup_done: false,
+            user_self_protect: false,
             student_main_pid: 0,
             rejected_pid: 0,
             injecting: false,
@@ -1220,6 +1292,7 @@ impl TrainerWorker {
         let band_all_run = app::get_setting_bool("BandAllRunOp", true);
         let force_disable = app::get_setting_bool("ForceDisableWatchDog", false);
         let auto_force_kill = app::get_setting_bool("AutoForceKill", false);
+        let user_self_protect = app::get_setting_bool("UserSelfProtect", false);
         let previous_auto_guard = self.state().auto_guard;
         let auto_guard = app::get_setting_bool("AutoGuard", true);
         let pid = self.state().student_main_pid;
@@ -1241,6 +1314,7 @@ impl TrainerWorker {
             state.band_all_run_op = band_all_run;
             state.force_disable_watch_dog = force_disable;
             state.auto_force_kill = auto_force_kill;
+            state.user_self_protect = user_self_protect;
             state.auto_guard = auto_guard;
             if !previous_auto_guard && auto_guard && pid > 4 {
                 state.auto_inject_pending = true;
@@ -1257,6 +1331,7 @@ impl TrainerWorker {
             }
         }
         self.refresh_host_policy();
+        self.sync_helper_guards();
         let (controlled, installed) = {
             let state = self.state();
             (state.student_main_controlled, state.virus_installed)
@@ -1281,6 +1356,7 @@ impl TrainerWorker {
                     state.band_all_run_op,
                     state.force_disable_watch_dog,
                     state.auto_force_kill,
+                    state.user_self_protect,
                 ),
             )
         };
@@ -1290,7 +1366,7 @@ impl TrainerWorker {
         }
         if write_host_policy(
             mapping, settings.0, settings.1, settings.2, settings.3, settings.4,
-            settings.5, settings.6, settings.7, settings.8,
+            settings.5, settings.6, settings.7, settings.8, settings.9, false,
         ) {
             logger::info("已按当前设置重写课堂防护策略共享内存");
         } else {
@@ -1580,7 +1656,7 @@ impl TrainerWorker {
         self.update_student_main_info();
     }
 
-    /// 结束学生端；非自动模式会弹出确认框，失败后保留给上层走驱动强杀。
+    /// 结束学生端；非自动模式会弹出确认框，失败后由上层继续尝试用户态结束。
     pub fn kill(&self, auto_work: bool) -> bool {
         let pid = self.student_main_pid();
         if pid <= 4 {
@@ -1653,7 +1729,7 @@ impl TrainerWorker {
         if status == windows_sys::Win32::Foundation::STATUS_ACCESS_DENIED {
             let current_pid = self.student_main_pid();
             logger::warn(format!(
-                "用户态结束学生端失败（PID {current_pid}），交由上层决定是否使用 JiyuGuard 驱动"
+                "用户态结束学生端失败（PID {current_pid}），需要管理员权限或更高权限"
             ));
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
@@ -2177,6 +2253,167 @@ impl TrainerWorker {
             logger::text("极域主进程 StudentMain.exe 已退出");
             self.update_student_main_info();
         }
+        self.sync_helper_guards();
+    }
+
+    /// 宿主关闭前卸载所有由自保护自动注入的助手防护。
+    pub fn shutdown_helper_guards(&self) {
+        let guards: Vec<HelperGuard> = {
+            let mut state = self.state_mut();
+            std::mem::take(&mut state.helper_guards)
+        };
+        for entry in guards {
+            let _ = uninstall_helper_guard(entry.pid);
+            // SAFETY: policy_mapping 由 create_host_policy 返回且只关闭一次。
+            unsafe {
+                CloseHandle(entry.policy_mapping);
+            }
+        }
+        self.state_mut().helper_failed.clear();
+    }
+
+    fn sync_helper_guards(&self) {
+        let (enabled, all_pids, pids, cleanup_needed) = {
+            let state = self.state();
+            let all_pids = helper_process_pids(&state.system_processes);
+            let enabled = state.user_self_protect;
+            let pids = if enabled {
+                all_pids.clone()
+            } else {
+                Vec::new()
+            };
+            let cleanup_needed = !enabled
+                && !state.helper_cleanup_done
+                && !state.system_processes.is_empty();
+            (enabled, all_pids, pids, cleanup_needed)
+        };
+        let tracked: Vec<u32> = self
+            .state()
+            .helper_guards
+            .iter()
+            .map(|item| item.pid)
+            .collect();
+        for pid in tracked {
+            if enabled && pids.contains(&pid) {
+                continue;
+            }
+            let removed = {
+                let mut state = self.state_mut();
+                let index = state.helper_guards.iter().position(|item| item.pid == pid);
+                index.map(|value| state.helper_guards.remove(value))
+            };
+            let Some(entry) = removed else {
+                continue;
+            };
+            let _ = uninstall_helper_guard(pid);
+            // SAFETY: policy_mapping 由 create_host_policy 返回且只关闭一次。
+            unsafe {
+                CloseHandle(entry.policy_mapping);
+            }
+        }
+        let now = tick_now();
+        {
+            let mut state = self.state_mut();
+            state
+                .helper_failed
+                .retain(|&(pid, retry_at)| pids.contains(&pid) && now < retry_at);
+        }
+        if !enabled {
+            if cleanup_needed {
+                // 上一次宿主异常退出可能在助手进程里留下仅自保护的防护副本；
+                // 自保护已关闭时清掉这些残留（只认带仅自保护策略位的副本）。
+                let mut cleaned = true;
+                for pid in all_pids {
+                    if let Some(words) = read_guard_status_words(pid)
+                        && words[7] & (1 << 7) != 0
+                    {
+                        cleaned &= uninstall_helper_guard(pid);
+                    }
+                }
+                self.state_mut().helper_cleanup_done = cleaned;
+            }
+            return;
+        }
+        self.state_mut().helper_cleanup_done = true;
+        for pid in pids {
+            let already_tracked = self
+                .state()
+                .helper_guards
+                .iter()
+                .any(|item| item.pid == pid);
+            if already_tracked
+                || self
+                    .state()
+                    .helper_failed
+                    .iter()
+                    .any(|&(failed_pid, _)| failed_pid == pid)
+            {
+                continue;
+            }
+            let settings = {
+                let state = self.state();
+                (
+                    state.allow_monitor,
+                    state.allow_control,
+                    state.prohibit_close_window,
+                    state.prohibit_kill_process,
+                    state.do_not_show_virus_window,
+                    state.allow_all_run_op,
+                    state.band_all_run_op,
+                    state.force_disable_watch_dog,
+                    state.auto_force_kill,
+                    state.user_self_protect,
+                )
+            };
+            let mapping = create_host_policy(
+                pid, settings.0, settings.1, settings.2, settings.3, settings.4,
+                settings.5, settings.6, settings.7, settings.8, settings.9, true,
+            );
+            if mapping.is_null() {
+                self.state_mut()
+                    .helper_failed
+                    .push((pid, now + HELPER_RETRY_MS));
+                continue;
+            }
+            let hooker = app::part_path(PART_HOOKER);
+            let loaded = if is_wow64_target(pid) {
+                let dll = join_wide(&directory_of(&hooker), "GuardX86.dll");
+                let module_name = to_wide("GuardX86.dll");
+                if find_remote_module_base(pid, &module_name) != 0 {
+                    run_call_export32_process(
+                        pid,
+                        &dll,
+                        "GuardX86.dll",
+                        "JiyuGuardInstall",
+                    )
+                } else {
+                    run_inject32_process(pid, &hooker)
+                }
+            } else {
+                let module_name = hooker_module_name(pid);
+                if find_remote_module_base(pid, &module_name) != 0 {
+                    call_guard_install_x64(pid, &hooker, &module_name)
+                } else {
+                    inject_dll(pid, &hooker)
+                }
+            };
+            if loaded && wait_for_guard_status(pid) {
+                self.state_mut().helper_guards.push(HelperGuard {
+                    pid,
+                    policy_mapping: mapping,
+                });
+                logger::text(format!("用户态自保护已注入助手进程 [{pid}]"));
+            } else {
+                // SAFETY: mapping 由 create_host_policy 返回且只关闭一次。
+                unsafe {
+                    CloseHandle(mapping);
+                }
+                self.state_mut()
+                    .helper_failed
+                    .push((pid, now + HELPER_RETRY_MS));
+                logger::warn(format!("用户态自保护注入助手进程 [{pid}] 失败"));
+            }
+        }
     }
 
     /// 手动触发一次宿主注入；课堂防护的唯一注入入口。
@@ -2271,6 +2508,7 @@ impl TrainerWorker {
                     state.band_all_run_op,
                     state.force_disable_watch_dog,
                     state.auto_force_kill,
+                    state.user_self_protect,
                 ),
             )
         };
@@ -2286,7 +2524,7 @@ impl TrainerWorker {
         }
         let mapping = create_host_policy(
             pid, settings.0, settings.1, settings.2, settings.3, settings.4,
-            settings.5, settings.6, settings.7, settings.8,
+            settings.5, settings.6, settings.7, settings.8, settings.9, false,
         );
         self.state_mut().policy_mapping = mapping;
         let hooker = app::part_path(PART_HOOKER);
@@ -3345,6 +3583,12 @@ impl Drop for TrainerWorker {
                 CloseHandle(state.policy_mapping);
             }
             state.policy_mapping = std::ptr::null_mut();
+        }
+        for helper in state.helper_guards.drain(..) {
+            // SAFETY: 句柄由 create_host_policy 返回且只关闭一次。
+            unsafe {
+                CloseHandle(helper.policy_mapping);
+            }
         }
         if state.running {
             state.running = false;

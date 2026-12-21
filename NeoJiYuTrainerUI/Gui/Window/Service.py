@@ -238,9 +238,12 @@ class WindowService:
         if applied is False:
             window.logs.warning(
                 "设置",
-                "应用窗口材质失败，已保留纯色背景",
+                "应用窗口材质失败，已回退纯色背景",
                 "材质：%s；深色：%s" % (material, dark_theme),
             )
+            clear_material(window)
+            window.setBackgroundColor(window_background(dark_theme))
+            window.window_material = MATERIAL_SOLID
 
     def _restore_window_geometry(self):
         """恢复上次退出时的窗口位置与大小，越界时夹回当前屏幕。"""
@@ -382,6 +385,21 @@ class WindowService:
         previous = window.window_material
         window.window_material = target
         window.apply_window_material(target)
+        if window.window_material != target:
+            # 系统调用失败时 apply_window_material 已回退纯色；把回退结果
+            # 写进设置并同步下拉框，避免界面仍显示失效材质或下次启动重复失败。
+            window.settings.set_value(
+                WINDOW_MATERIAL_SETTINGS_KEY, window.window_material
+            )
+            window.settings.sync()
+            window.pages["settings"].set_window_material(window.window_material)
+            window.logs.error(
+                "设置",
+                "窗口材质应用失败，已回退纯色",
+                "原材质：%s；目标：%s" % (previous, target),
+            )
+            window._notify("设置", "无法应用所选窗口材质，已回退纯色", "错误")
+            return
         window.settings.set_value(WINDOW_MATERIAL_SETTINGS_KEY, target)
         window.settings.sync()
         if window.settings.status() != STATUS_NO_ERROR:
@@ -416,7 +434,7 @@ class WindowService:
                 "设置", "关闭窗口行为保存失败", "输入：%s；异常：%s" % (behavior, error)
             )
             window._notify("设置保存失败", str(error), "错误")
-            return
+            return False
         previous = window.close_behavior
         window.close_behavior = normalized
         window.settings.set_value(CLOSE_BEHAVIOR_SETTINGS_KEY, normalized)
@@ -431,9 +449,10 @@ class WindowService:
             window.close_behavior = previous
             window.pages["settings"].set_close_behavior(previous)
             window._notify("设置保存失败", "无法写入设置文件", "错误")
-            return
+            return False
         window.logs.info(
             "设置",
             "关闭窗口行为已更新",
             "原行为：%s；新行为：%s" % (previous, normalized),
         )
+        return True

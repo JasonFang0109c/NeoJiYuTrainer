@@ -52,13 +52,24 @@ class DeviceAliasService:
             return
         aliases = {}
         invalid = 0
-        for name, address in data.items():
-            try:
-                aliases[self._normalize_name(name)] = self._normalize_address(address)
-            except TypeError, ValueError:
-                # 一条坏数据不该让整张备注表不可用，跳过它并在界面提示
-                # 这些条目被忽略，避免手工修复前被静默吞掉。
-                invalid += 1
+        try:
+            for name, address in data.items():
+                try:
+                    aliases[self._normalize_name(name)] = self._normalize_address(
+                        address
+                    )
+                except TypeError, ValueError:
+                    # 一条坏数据不该让整张备注表不可用，跳过它并在界面提示
+                    # 这些条目被忽略，避免手工修复前被静默吞掉。
+                    invalid += 1
+        except OSError as error:
+            # 缺少原生网络库时地址校验无法进行；按只读空表启动，避免整个
+            # 主窗口在构造阶段崩溃，也不覆盖用户已保存的备注。
+            self._aliases = {}
+            self.load_error = "设备备注读取失败：%s" % error
+            self._readonly = True
+            runtime.warning("设备备注", "读取设备备注失败，已转为只读", self.load_error)
+            return
         self._aliases = aliases
         if invalid:
             self.load_error = (

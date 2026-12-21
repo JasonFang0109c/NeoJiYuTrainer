@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 """设置命令行：查看与修改 CLI 与 GUI 共用的配置。
 
-外观、快捷键、日志等级与驱动操作与图形界面使用同一份
-``NeoJiYuTrainer.ini``；设置写入后由 GUI 下次启动时生效，驱动操作则立即执行。
+外观、快捷键、日志等级与设置项与图形界面使用同一份
+``NeoJiYuTrainer.ini``；设置写入后由 GUI 下次启动时生效。
 """
 
 from __future__ import annotations
@@ -41,7 +41,6 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     DEFAULT_THEME_ACCENT,
     DEFAULT_TOP_MOST,
     DEFAULT_WINDOW_MATERIAL,
-    DISABLE_DRIVER_SETTINGS_KEY,
     DISABLE_WATCHDOG_SETTINGS_KEY,
     HOTKEY_FAKE_FULL_SETTINGS_KEY,
     HOTKEY_SHOW_HIDE_SETTINGS_KEY,
@@ -52,21 +51,21 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     INJECT_MODE_REMOTE_THREAD,
     INJECT_MODE_SETTINGS_KEY,
     INJECT_PROC_HELPER_SETTINGS_KEY,
-    KILL_MODE_KERNEL,
+    KILL_MODE_LABELS,
     KILL_MODE_NT,
     KILL_MODE_SETTINGS_KEY,
     KILL_MODE_TERMINATE,
+    KILL_MODES,
     LOG_LEVEL_SETTINGS_KEY,
-    SELF_PROTECT_SETTINGS_KEY,
     SHOW_TRAY_ICON_SETTINGS_KEY,
     THEME_ACCENT_SETTINGS_KEY,
     THEME_ACCENTS,
     TOP_MOST_SETTINGS_KEY,
+    USER_SELF_PROTECT_SETTINGS_KEY,
     WINDOW_MATERIAL_SETTINGS_KEY,
     WINDOW_MATERIALS,
     normalize_close_behavior,
     normalize_inject_mode,
-    normalize_kill_mode,
     normalize_theme_accent,
     normalize_window_material,
 )
@@ -79,24 +78,17 @@ from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
 from NeoJiYuTrainer.Shared.Paths import clear_data_dir, portable_data_dir
-from NeoJiYuTrainer.System.Windows.DriverLoader import (
-    DriverSession,
-    default_driver_path,
-    driver_policy_note,
-    kernel_kill,
-)
 from NeoJiYuTrainer.System.Windows.Hotkey import parse_hotkey
 
 CATEGORY = "设置"
 BOOL_KEYS = frozenset(
     (
-        DISABLE_DRIVER_SETTINGS_KEY,
-        SELF_PROTECT_SETTINGS_KEY,
         AUTO_FORCE_KILL_SETTINGS_KEY,
         SHOW_TRAY_ICON_SETTINGS_KEY,
         DISABLE_WATCHDOG_SETTINGS_KEY,
         INJECT_MASTER_HELPER_SETTINGS_KEY,
         INJECT_PROC_HELPER_SETTINGS_KEY,
+        USER_SELF_PROTECT_SETTINGS_KEY,
         AUTO_GUARD_SETTINGS_KEY,
         SETTINGS_AUTO_REPAIR,
         SETTINGS_ALLOW_TOP,
@@ -131,7 +123,6 @@ CLASSROOM_OPTION_KEYS = frozenset(
 KILL_MODE_ALIASES = {
     "terminate": KILL_MODE_TERMINATE,
     "nt": KILL_MODE_NT,
-    "kernel": KILL_MODE_KERNEL,
 }
 INJECT_MODE_ALIASES = {
     "auto": INJECT_MODE_AUTO,
@@ -168,14 +159,13 @@ def register(commands, defaults):
     setter.set_defaults(**dict(defaults))
     setter.add_argument("key", nargs="?", help="设置键，例如 core/app/kill_mode")
     setter.add_argument("value", nargs="?", help="设置值")
-    setter.add_argument("--kill-mode", choices=("terminate", "nt", "kernel"))
+    setter.add_argument("--kill-mode", choices=("terminate", "nt"))
     setter.add_argument("--inject-mode", choices=("auto", "remote", "nt", "apc"))
     for name, text in (
         ("auto-guard", "启动时自动启用课堂防护"),
         ("disable-watchdog", "禁用防护心跳"),
         ("auto-force-kill", "失联时自动重启主程序并退出注入端"),
-        ("disable-driver", "禁用内核驱动"),
-        ("self-protect", "驱动层自我保护"),
+        ("user-self-protect", "启用用户态自保护与看门狗"),
     ):
         setter.add_argument("--" + name, choices=("on", "off"), help=text)
 
@@ -199,20 +189,11 @@ def register(commands, defaults):
     log_level.set_defaults(**dict(defaults))
     log_level.add_argument("level", choices=tuple(str(level) for level in LOG_LEVELS))
 
-    driver = commands.add_parser("driver", help="安装、停止驱动或内核强杀")
-    driver.set_defaults(**dict(defaults))
-    driver_actions = driver.add_mutually_exclusive_group(required=True)
-    driver_actions.add_argument("--start", action="store_true", help="安装并启用驱动")
-    driver_actions.add_argument("--stop", action="store_true", help="停止并卸载驱动")
-    driver_actions.add_argument("--kill", type=int, metavar="PID", help="内核强杀进程")
-
     clear_data = commands.add_parser("clear-data", help="删除本地 Data 数据目录")
     clear_data.set_defaults(**dict(defaults))
     clear_data.add_argument("--yes", action="store_true", help="确认删除，不能撤销")
 
-    uninstall = commands.add_parser(
-        "uninstall", help="卸载软件：停止防护与驱动并删除 EXE"
-    )
+    uninstall = commands.add_parser("uninstall", help="卸载软件：停止防护并删除 EXE")
     uninstall.set_defaults(**dict(defaults))
     uninstall.add_argument("--yes", action="store_true", help="确认卸载，不能撤销")
 
@@ -313,73 +294,8 @@ def _run_log_level(arguments):
     return 0
 
 
-def _run_driver(arguments):
-    """安装/停止驱动或执行内核强杀。"""
-    cli_log.LOG.debug(
-        "驱动操作开始",
-        CATEGORY,
-        "动作：%s；PID：%s"
-        % (
-            "start" if arguments.start else ("stop" if arguments.stop else "kill"),
-            getattr(arguments, "kill", None),
-        ),
-    )
-    try:
-        if arguments.start:
-            path = default_driver_path()
-            if not path.is_file():
-                raise OSError("驱动文件不存在：%s" % path)
-            session = DriverSession()
-            try:
-                session.install()
-                session.open()
-                status = session.status()
-            finally:
-                session.close()
-            cli_log.LOG.info(
-                "驱动已启用",
-                CATEGORY,
-                "受保护进程：%d；回调：%s；清理：%s"
-                % (
-                    status.protected_count,
-                    status.callback_active,
-                    status.monitor_active,
-                ),
-            )
-            print(
-                "已启用驱动：保护 %d 个进程，回调=%s，清理=%s"
-                % (
-                    status.protected_count,
-                    status.callback_active,
-                    status.monitor_active,
-                )
-            )
-        elif arguments.stop:
-            DriverSession().uninstall()
-            cli_log.LOG.info("驱动已停止并卸载", CATEGORY)
-            print("已停止并卸载驱动服务")
-        else:
-            pid = int(arguments.kill)
-            if pid <= 0:
-                raise ValueError("PID 必须大于 0")
-            if not kernel_kill(pid):
-                raise OSError("驱动未加载或进程仍在运行")
-            cli_log.LOG.info("内核强杀已确认", CATEGORY, "PID：%d" % pid)
-            print("已确认结束 PID %d" % pid)
-    except (OSError, ValueError) as error:
-        note = driver_policy_note()
-        cli_log.LOG.error(
-            "驱动操作失败",
-            CATEGORY,
-            "%s%s" % (error, "；策略：" + note if note else ""),
-        )
-        print("[-] %s%s" % (error, "（%s）" % note if note else ""))
-        return 1
-    return 0
-
-
 def _run_clear_data(arguments):
-    """删除本地 Data 目录里的用户数据，保留已安装的驱动副本。"""
+    """删除本地 Data 目录里的全部用户数据。"""
     target = portable_data_dir()
     if not target.exists():
         cli_log.LOG.debug("清除数据跳过", CATEGORY, "数据目录不存在：%s" % target)
@@ -400,8 +316,6 @@ def _run_clear_data(arguments):
     with suppress(OSError):
         cli_log.LOG.close()
     Crash.close()
-    driver_copy = resolved / "Driver" / "JiYuGuardDriver.sys"
-    keeps_driver = driver_copy.is_file()
     try:
         clear_data_dir(resolved)
     except OSError as error:
@@ -412,18 +326,16 @@ def _run_clear_data(arguments):
         return 1
     cli_log.configure(None)
     print("已清除数据目录：%s" % resolved)
-    if keeps_driver:
-        print("已安装的内核驱动副本保留在：%s" % driver_copy.parent)
     return 0
 
 
 def _run_uninstall(arguments):
-    """停止课堂防护与驱动，并在退出后删除 EXE；Data 目录保留。"""
+    """停止课堂防护，并在退出后删除 EXE；Data 目录保留。"""
     frozen = bool(getattr(sys, "frozen", False))
     exe = Path(sys.executable).resolve() if frozen else None
     if not arguments.yes:
         cli_log.LOG.warning("卸载软件未确认", CATEGORY, "EXE：%s" % exe)
-        print("将停止课堂防护与 JiyuGuard 驱动服务")
+        print("将停止课堂防护")
         if exe is not None:
             print("并在本命令退出后删除：%s" % exe)
         else:
@@ -443,12 +355,6 @@ def _run_uninstall(arguments):
     except (OSError, RuntimeError) as error:
         errors.append("停止课堂防护失败：%s" % error)
     try:
-        DriverSession().uninstall()
-        cli_log.LOG.info("卸载软件停止驱动服务", CATEGORY)
-        print("已停止并卸载驱动服务")
-    except OSError as error:
-        errors.append("卸载驱动服务失败：%s" % error)
-    try:
         classroom.Native.close()
     except Exception as error:
         cli_log.LOG.debug("卸载软件关闭原生组件失败", CATEGORY, str(error))
@@ -456,12 +362,14 @@ def _run_uninstall(arguments):
         script = Path(tempfile.gettempdir()) / "NeoJiYuTrainer-uninstall.bat"
         lines = [
             "@echo off",
+            "chcp 65001 >nul",
             "ping -n 3 127.0.0.1 >nul",
             'del /f /q "%s"' % exe,
             'del /f /q "%%~f0"',
         ]
         try:
-            script.write_text("\r\n".join(lines) + "\r\n", encoding="mbcs")
+            # 批处理改用 UTF-8 并在脚本内切到 65001，路径含非 ANSI 字符也能删除。
+            script.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
                 subprocess, "DETACHED_PROCESS", 0x8
             )
@@ -471,7 +379,7 @@ def _run_uninstall(arguments):
                 close_fds=True,
             )
             print("已安排退出后删除 EXE：%s" % exe)
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
             errors.append("安排删除 EXE 失败：%s" % error)
     elif not frozen:
         print("源码运行，不删除解释器")
@@ -489,7 +397,15 @@ def _normalize_set_value(key, raw):
     """按设置键校验并规范化通用 set 的值。"""
     if key == KILL_MODE_SETTINGS_KEY:
         text = str(raw).strip()
-        return normalize_kill_mode(KILL_MODE_ALIASES.get(text.casefold(), text))
+        candidate = KILL_MODE_ALIASES.get(text.casefold(), text)
+        known = {mode.casefold(): mode for mode in KILL_MODES}
+        known.update(
+            {label.casefold(): mode for mode, label in KILL_MODE_LABELS.items()}
+        )
+        mode = known.get(candidate.casefold())
+        if mode is None:
+            raise ValueError("结束进程方式无效：%s（可选 terminate 或 nt）" % text)
+        return mode
     if key == INJECT_MODE_SETTINGS_KEY:
         text = str(raw).strip()
         return normalize_inject_mode(INJECT_MODE_ALIASES.get(text.casefold(), text))
@@ -582,8 +498,6 @@ def run_command(arguments):
         return _run_hotkey(arguments)
     if arguments.command == "log-level":
         return _run_log_level(arguments)
-    if arguments.command == "driver":
-        return _run_driver(arguments)
 
     updates = []
     if arguments.key:
@@ -602,8 +516,7 @@ def run_command(arguments):
         ("auto_guard", AUTO_GUARD_SETTINGS_KEY),
         ("disable_watchdog", DISABLE_WATCHDOG_SETTINGS_KEY),
         ("auto_force_kill", AUTO_FORCE_KILL_SETTINGS_KEY),
-        ("disable_driver", DISABLE_DRIVER_SETTINGS_KEY),
-        ("self_protect", SELF_PROTECT_SETTINGS_KEY),
+        ("user_self_protect", USER_SELF_PROTECT_SETTINGS_KEY),
     ):
         value = getattr(arguments, attr, None)
         if value is None:

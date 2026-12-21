@@ -2,15 +2,16 @@
 
 本目录对应 JiYuTrainer 上游的 `NeoJiYuTrainerHooks` 工程,是独立的原生项目边界:只放课堂防护 DLL、广播窗口菜单的 C++ 源码,不依赖 Python 代码即可编译。第一方源码位于 `Src/`，第三方 `Mhook/` 与 `DisasmLib/` 保留根目录原位。
 
-`GuardX64.dll` / `GuardX86.dll`（构建时先产出 `Hooks.dll` 再按位数改名）是课堂助手的可选进程内防护模块，提供五类窄接口拦截与一个广播窗口菜单（完整模式共 39 个钩子）：
+`GuardX64.dll` / `GuardX86.dll`（构建时先产出 `Hooks.dll` 再按位数改名）是课堂助手的可选进程内防护模块，提供五类窄接口拦截与一个广播窗口菜单（完整模式共 42 个钩子）：
 
 - 阻止屏幕监视：伪造桌面窗口、桌面 DC 与显示 DC，拒绝 JPEG 编码、桌面切换与关闭桌面合成。
 - 阻止远程控制：拦截低级鼠标、键盘、CBT 钩子与 `SendInput`/`mouse_event`，拒绝极域键鼠与网络过滤驱动句柄。
 - 禁止关闭窗口：拒绝其它进程发来的 `WM_CLOSE` / `WM_DESTROY`，并拦截关闭菜单与 `CS_NOCLOSE` 清除。
 - 禁止结束进程：拒绝其它进程对本进程调用 `TerminateProcess`。
+- 用户态自保护：启用 `UserSelfProtect` 时，在已注入的极域学生端/助手进程里拦截对本程序 PID 的 `OpenProcess`、`NtOpenProcess`、`TerminateProcess`、`NtTerminateProcess` 调用，拒绝带结束/写内存/创建线程/挂起权限的访问；宿主为自保护自动注入助手时会通过共享策略位 `reserved bit7` 只安装这 4 个自保护钩子，不启用助手的关机/进程启动/输入钩子子集。
 - 监控远程命令：拦截 `CreateProcessW/A`、`WinExec`、`CreateProcessAsUserW` 与 `CreateProcessWithTokenW`，在被控进程内弹出确认窗口；同一时刻只显示一个对话框，30 秒无人处理会自动按拒绝收尾。判定顺序与上游一致（AllowAllRunOp 最先），每次允许/拒绝/等待确认都会写一行“远程命令（API）：路径 → 结果”，静默拒绝也能在 `Guard-<pid>.log` 里查到。`CreateProcessAsUserW` 等令牌启动路径是上游没有覆盖的补充，用于服务/跨会话启动。
 - 运行白名单：确认窗口的“允许全部运行”会写入主程序目录的 `JiYuKillerOpWhiteList.txt`；拿不到主程序路径时优先使用 INI 所在目录（`Data/` 的上一级），最后才退回 DLL 目录。
-- 广播窗口右键菜单：在注入进程内子类化标题含“广播/演示/共享”的窗口，提供全屏、还原、置顶与关闭；窗口的枚举、修复、假全屏与置顶由主程序宿主 `TrainerWorker.cpp` 执行，与上游分工一致。
+- 广播窗口右键菜单：在注入进程内子类化标题含“广播/演示/共享”的窗口，提供全屏、还原、置顶与关闭；窗口的枚举、修复、假全屏与置顶由主程序宿主（`NeoJiYuTrainerHost` 的 Rust `TrainerWorker.rs`）执行，与上游分工一致。
 
 策略优先读取 `NeoJiYuTrainer.ini` 的 `[JTSettings]`（与上游 `VInitSettings` 同一组键），读不到时才使用命名共享内存 `Local\JiyuGuardPolicy_<pid>`；`Src/Status.h` 另外定义 `Local\JiyuGuardStatus_<pid>`，记录钩子安装位图与生效策略来源，Python 侧见 `NeoJiYuTrainer/System/Windows/Guard.py`。DLL 不安装驱动、不写注册表、不改系统设置。
 

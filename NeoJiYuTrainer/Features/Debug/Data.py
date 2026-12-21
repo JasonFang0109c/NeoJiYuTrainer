@@ -17,11 +17,11 @@ class DebugCommand:
     danger: bool = False
 
 
-# 顺序与上游调试帮助一致；ssss/sssr 明确不提供，故不在此表。
+# 顺序与上游调试帮助一致；ssss/sssr 与随内核驱动移除的 unloaddrv/floaddrv 不在此表。
 COMMANDS = (
     DebugCommand("killst", "", "结束极域电子教室", True),
     DebugCommand("rerunst", "", "重新运行极域电子教室"),
-    DebugCommand("kill", "<pid> [force|kernel]", "结束指定 pid 的进程", True),
+    DebugCommand("kill", "<pid>", "结束指定 pid 的进程", True),
     DebugCommand("findps", "<processName>", "查找指定名称的进程 pid"),
     DebugCommand("ss", "", "通知极域病毒端强制爆破", True),
     DebugCommand("sss", "", "立即关机", True),
@@ -35,9 +35,7 @@ COMMANDS = (
     DebugCommand("crash", "", "写入一份调试崩溃报告", True),
     DebugCommand("exit", "", "退出程序", True),
     DebugCommand("hide", "", "隐藏主界面"),
-    DebugCommand("jypasswd", "", "破解极域电子教室密码"),
-    DebugCommand("unloaddrv", "", "停止并卸载本软件驱动", True),
-    DebugCommand("floaddrv", "", "安装并加载本软件驱动", True),
+    DebugCommand("jypasswd", "[--force-knock]", "破解极域电子教室密码"),
     DebugCommand("fuljydrv", "", "停止并删除极域保护驱动 TDFileFilter", True),
     DebugCommand("unload-netfilter", "", "停止并删除极域网络驱动 TDNetFilter", True),
     DebugCommand("uj", "", "爆破并强制卸载注入端", True),

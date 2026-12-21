@@ -9,7 +9,6 @@ from NeoJiYuTrainer.Features.Student.Data import (
     STUDENT_PORT,
     process_snapshot_signature,
 )
-from NeoJiYuTrainer.System.Windows.DriverLoader import driver_ready
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
 
 
@@ -206,7 +205,7 @@ class StudentService:
         )
 
     def _stop(self, snapshot):
-        """最终确认后结束快照里的学生端进程；提权与驱动强杀按上游确认。"""
+        """最终确认后结束快照里的学生端进程；是否爆破注入端按上游确认。"""
         window = self.window
         page = window.pages["studentproc"]
         processes = (
@@ -252,8 +251,8 @@ class StudentService:
         if not window._confirm(
             "结束学生端",
             "结束本机学生端进程（%s）？%s\n"
-            "普通权限下可能无法结束受保护的学生端；需要时请以管理员身份运行本程序，"
-            "或在设置中启用内核驱动。" % (names, port_note),
+            "普通权限下可能无法结束受保护的学生端；需要时请以管理员身份运行本程序。"
+            % (names, port_note),
             "结束",
         ):
             window.logs.info("课堂助手", "用户取消了结束学生端", "目标：%s" % names)
@@ -268,24 +267,10 @@ class StudentService:
                 "是否使用注入端爆破方式结束？选择取消将直接强制结束进程。",
                 "爆破结束",
             )
-        # 与上游一致：普通结束被拒绝且驱动已运行时，先问是否允许驱动强杀。
-        allow_driver = False
-        if driver_ready():
-            allow_driver = window._confirm(
-                "结束学生端",
-                "普通方式无法结束学生端时，是否允许使用内核驱动强杀？\n"
-                "驱动强杀有导致系统不稳定的风险，请确认后再使用。",
-                "使用驱动强杀",
-            )
         window.logs.info(
             "课堂助手",
             "开始结束学生端进程",
-            "目标：%s；爆破：%s；驱动：%s"
-            % (
-                names,
-                "允许" if allow_blast else "跳过",
-                "允许" if allow_driver else "跳过",
-            ),
+            "目标：%s；爆破：%s" % (names, "允许" if allow_blast else "跳过"),
         )
         page.set_busy(True)
         window._begin_task(
@@ -294,7 +279,6 @@ class StudentService:
                 student_service.stop_student_processes,
                 [item["pid"] for item in processes],
                 allow_blast=allow_blast,
-                allow_driver=allow_driver,
             ),
             window._stop_student_finished,
             window._local_failed,
@@ -386,7 +370,7 @@ class StudentService:
             self.window.logs.warning(
                 "课堂助手",
                 "退出前结束学生端失败",
-                "学生端可能仍在运行，需要管理员权限或启用驱动",
+                "学生端可能仍在运行，需要管理员权限",
             )
         return success
 

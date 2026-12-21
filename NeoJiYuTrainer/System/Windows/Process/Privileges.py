@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: MIT
-"""启动时请求上游同样的三项特权。
+"""启动时请求调试与关机特权。
 
-上游 ``App.cpp`` 在进入主循环前调用 ``EnableDebugPrivilege``、
-``EnableShutdownPrivilege`` 与 ``EnableLoadDriverPrivilege``；普通权限启动时
-这些调用会失败，但不影响界面和纯用户态功能，所以这里只返回每项是否成功，
-由启动层写日志，不弹窗、不阻止启动。
+上游 ``App.cpp`` 在进入主循环前会启用多项特权；本项目只启用调试与关机两项。
+普通权限启动时这些调用会失败，但不影响界面和纯用户态功能，所以这里只返回
+每项是否成功，由启动层写日志，不弹窗、不阻止启动。
 """
 
 import sys
@@ -18,7 +17,6 @@ __all__ = ["enable_startup_privileges", "is_admin"]
 STARTUP_PRIVILEGES = (
     "SeDebugPrivilege",
     "SeShutdownPrivilege",
-    "SeLoadDriverPrivilege",
 )
 
 
@@ -38,7 +36,7 @@ def enable_startup_privileges(names=STARTUP_PRIVILEGES):
     """尝试启用启动特权。
 
     Args:
-        names: 要启用的特权名，默认与上游一致。
+        names: 要启用的特权名，默认启用调试与关机两项（``STARTUP_PRIVILEGES``）。
 
     Returns:
         dict[str, bool]: 每个特权是否启用成功；非 Windows 返回空字典。

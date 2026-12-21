@@ -136,7 +136,7 @@ def main(argv=None):
         parse_error = error
     try:
         start_logging()
-        # 与 GUI 启动一致：尝试启用上游的调试/关机/加载驱动特权，失败只记日志。
+        # 与 GUI 启动一致：尝试启用调试与关机特权，失败只记日志。
         privileges = Privileges.enable_startup_privileges()
         failed = [name for name, enabled in privileges.items() if not enabled]
         if failed:

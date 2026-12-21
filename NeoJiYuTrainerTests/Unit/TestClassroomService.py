@@ -193,7 +193,7 @@ class ClassroomServiceTests(OfflineCase):
 
         created = []
 
-        def factory(pid, dll_path, inject_mode=None):
+        def factory(pid, dll_path, inject_mode=None, **_kwargs):
             session = FakeSession(pid, dll_path, inject_mode)
             created.append(session)
             return session
@@ -213,15 +213,16 @@ class ClassroomServiceTests(OfflineCase):
         self.assertEqual(result["pid"], 17600)
         self.assertEqual(result["flags"], 15)
         self.assertEqual(result["inject_path"], "Host")
+        self.assertEqual(result["inject_mode"], settings_data.DEFAULT_INJECT_MODE)
         self.assertEqual(len(created), 1)
         self.assertTrue(created[0].attached)
         self.assertEqual(result["session"], created[0])
 
     def test_start_guard_starts_host_when_none_running(self):
         class FakeSession:
-            def __init__(self, pid, dll_path):
+            def __init__(self, pid, dll_path, inject_mode=None, **_kwargs):
                 self.pid = pid
-                self.inject_mode = "Auto"
+                self.inject_mode = inject_mode or "Auto"
 
             def attach(self):
                 return self
@@ -241,13 +242,46 @@ class ClassroomServiceTests(OfflineCase):
             patch.object(
                 classroom.guard,
                 "GuardSession",
-                side_effect=lambda p, d: FakeSession(p, d),
+                side_effect=lambda p, d, **kwargs: FakeSession(p, d, **kwargs),
             ),
             patch.object(classroom, "guard_extend", return_value=0),
         ):
             result = classroom.start_guard(1, self.data_dir)
         watch.assert_called_once()
         self.assertEqual(result["flags"], 1)
+
+    def test_configured_inject_mode_reaches_guard_sessions(self):
+        settings_service.save_advanced_option(
+            settings_data.INJECT_MODE_SETTINGS_KEY,
+            settings_data.INJECT_MODE_QUEUE_APC,
+            self.data_dir,
+        )
+        seen = []
+
+        class FakeSession:
+            def __init__(self, pid, dll_path, inject_mode=None, role="student"):
+                self.pid = pid
+                self.inject_mode = inject_mode
+                self.role = role
+                seen.append(self)
+
+            def attach(self, role="student"):
+                return self
+
+        with (
+            patch.object(classroom, "student_pid", return_value=17600),
+            patch.object(
+                classroom,
+                "_inject_targets",
+                return_value=[(17600, "学生端")],
+            ),
+            patch.object(classroom, "_guard_dll", return_value="GuardX64.dll"),
+            patch.object(classroom.guard, "GuardSession", side_effect=FakeSession),
+        ):
+            sessions = classroom.attach_guard_sessions(self.data_dir)
+        self.assertEqual(len(sessions), 1)
+        self.assertEqual(seen[0].inject_mode, settings_data.INJECT_MODE_QUEUE_APC)
+        self.assertEqual(seen[0].role, "student")
 
     def test_start_guard_reports_host_injection_failure(self):
         with (
@@ -281,6 +315,7 @@ class ClassroomServiceTests(OfflineCase):
     def test_fake_full_returns_the_host_toggle_state(self):
         with (
             patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=True),
             patch.object(classroom.Native, "toggle_fake_full", return_value=True),
         ):
             self.assertEqual(
@@ -288,11 +323,61 @@ class ClassroomServiceTests(OfflineCase):
             )
         with (
             patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=True),
             patch.object(classroom.Native, "toggle_fake_full", return_value=False),
         ):
             self.assertEqual(
                 classroom.toggle_fake_full(self.data_dir), {"enabled": False}
             )
+
+    def test_fake_full_initializes_host_for_one_shot_cli(self):
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=False),
+            patch.object(classroom.Native, "init", return_value=True) as init,
+            patch.object(classroom.Native, "toggle_fake_full", return_value=True),
+        ):
+            self.assertEqual(
+                classroom.toggle_fake_full(self.data_dir), {"enabled": True}
+            )
+        init.assert_called_once_with(self.data_dir)
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=False),
+            patch.object(classroom.Native, "init", return_value=False),
+            self.assertRaisesRegex(RuntimeError, "初始化课堂助手宿主"),
+        ):
+            classroom.toggle_fake_full(self.data_dir)
+
+    def test_guard_extend_includes_self_protect_when_enabled(self):
+        settings_service.save_advanced_option(
+            settings_data.USER_SELF_PROTECT_SETTINGS_KEY, True, self.data_dir
+        )
+        self.assertTrue(
+            classroom.guard_extend(self.data_dir)
+            & classroom.guard.GUARD_EXT_SELF_PROTECT
+        )
+        settings_service.save_advanced_option(
+            settings_data.USER_SELF_PROTECT_SETTINGS_KEY, False, self.data_dir
+        )
+        self.assertFalse(
+            classroom.guard_extend(self.data_dir)
+            & classroom.guard.GUARD_EXT_SELF_PROTECT
+        )
+
+    def test_save_option_does_not_push_failed_write_to_host(self):
+        with (
+            patch.object(
+                classroom, "_write_host_values", return_value=False
+            ) as write_host,
+            patch.object(classroom.Native, "reload_settings") as reload_settings,
+            patch.object(classroom.Native, "set_interval") as set_interval,
+        ):
+            result = classroom.save_option(SETTINGS_INTERVAL, 6, self.data_dir)
+        self.assertFalse(result["ok"])
+        write_host.assert_called_once()
+        reload_settings.assert_not_called()
+        set_interval.assert_not_called()
 
     def test_read_password_uses_the_native_layer(self):
         with (

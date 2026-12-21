@@ -9,7 +9,7 @@
 ## 运行环境与终端
 
 - 支持 Windows 10/11；EXE 已包含运行时。源码运行 `python -m NeoJiYuTrainer ...` 需 Python 3.14，命令行路径不使用 PySide6。
-- 程序默认普通权限；需要管理员权限的操作（安装/启动驱动、结束受保护学生端等）会失败并提示提权。启动时会尝试启用调试与关机/加载驱动特权，失败不阻止命令执行。
+- 程序默认普通权限；需要管理员权限的操作（结束受保护学生端等）会失败并提示提权。启动时会尝试启用调试与关机特权，失败不阻止命令执行。
 - 完整版为窗口化程序：双击无参数只开 GUI，不创建控制台窗口；在终端带参数运行时程序把输出写回当前终端，暂时接管标准流但不独占控制台，因此提示符会立即返回。需要等待命令结束时使用 `start /wait NeoJiYuTrainer-v<显示版本>.exe ...`；输出重定向与管道仍有效。纯 CLI 版为控制台程序，在终端直接运行并等待命令结束。
 - PowerShell 需加 `.\` 前缀（或使用绝对路径）；cmd 可直接写文件名。EXE 首次启动会解压单文件运行时，可能需要数秒。
 
@@ -39,7 +39,7 @@
 | `classroom password` | 破解密码 | 读取本机极域解锁/安装密码 |
 | `names list / add / update / remove / resolve` | 设备备注 | 管理备注名；`-ip` 也可直接写备注名 |
 | `logs tail / export / clear / delete` | 运行日志 | 查看、导出、清空或按条件删除日志 |
-| `settings show / set / appearance / hotkey / log-level / driver / clear-data / uninstall` | 设置 | 查看修改配置、外观、快捷键、日志等级、驱动与本地数据 |
+| `settings show / set / appearance / hotkey / log-level / clear-data / uninstall` | 设置 | 查看修改配置、外观、快捷键、日志等级与本地数据 |
 | `debug <命令>` | 调试 | 复刻上游调试控制台命令，见[调试](#debug调试) |
 
 ### 通用参数
@@ -132,7 +132,7 @@
 | `--pid PID` | 无 | 只结束指定进程，可重复 |
 | `--no-guardian` | 关 | 结束后不等待 2 秒复查，直接返回 |
 
-结束时若课堂防护已接管，交互终端会先询问是否爆破注入端；若驱动服务正在运行，再询问是否允许内核驱动强杀。非交互环境（管道、脚本）不提问，默认允许这两条路径。普通权限可能无法结束学生端，需要时以管理员身份运行。
+结束时若课堂防护已接管，交互终端会先询问是否爆破注入端；非交互环境（管道、脚本）不提问，默认允许爆破。普通权限可能无法结束学生端，需要时以管理员身份运行；原生结束被拒绝且目标仍在运行时，会尝试通过注入线程/APC 让目标自行退出，关键系统进程会被拒绝。
 
 ### classroom guard（课堂防护）
 
@@ -210,35 +210,33 @@
 | --- | --- | --- |
 | `--json` | 关 | `settings show` 以 JSON 输出 |
 | `settings set KEY VALUE` | — | 只接受已知的 `core` 配置键，先执行 `settings show` 查看可用键名；`gui/*` 字段不能直接设置，请用下方专用子命令。课堂键（`core/classroom/*`）走课堂服务并同步宿主派生键 |
-| `settings set --kill-mode terminate/nt/kernel` | 不改 | 结束进程方式 |
-| `settings set --inject-mode auto/remote/nt/apc` | 不改 | 命令行 attach 后导出调用的注入方式 |
-| `settings set --auto-guard/--disable-watchdog/--auto-force-kill/--disable-driver/--self-protect on/off` | 不改 | 对应高级配置、调试与驱动开关 |
+| `settings set --kill-mode terminate/nt` | 不改 | 结束进程方式 |
+| `settings set --inject-mode auto/remote/nt/apc` | 不改 | Python 连接已注入防护后调用导出时使用的线程方式；宿主注入本身不受影响 |
+| `settings set --auto-guard/--disable-watchdog/--auto-force-kill/--user-self-protect on/off` | 不改 | 对应高级配置与调试开关；`--user-self-protect` 开启用户态自保护与看门狗 |
 | `settings appearance --accent system/blue/orange` | 不改 | 主题色；GUI 下次启动生效 |
 | `settings appearance --material mica/acrylic/solid` | 不改 | 窗口材质；GUI 下次启动生效 |
 | `settings appearance --close-behavior tray/quit` | 不改 | 关闭窗口行为 |
 | `settings appearance --top-most on/off` | 不改 | 主窗口置顶 |
 | `settings hotkey --show-hide TEXT` / `--fake-full TEXT` | 不改 | 设置或清空（留空字符串）两个全局热键；GUI 下次启动生效 |
 | `settings log-level LEVEL` | 不改 | GUI 运行日志等级；GUI 下次启动生效 |
-| `settings driver --start/--stop/--kill PID` | 无 | 安装启用、停止卸载或内核强杀；需要管理员权限 |
 | `settings clear-data --yes` / `settings uninstall --yes` | 关 | 删除本地数据或卸载软件的确认开关 |
 
-`settings clear-data --yes` 删除 `Data/` 目录（备注、设置、日志），不可撤销；已安装的驱动副本保留，需移除请用 `settings driver --stop`。`settings uninstall --yes` 停止课堂防护与驱动服务，仅在 EXE 运行时于命令退出后删除 EXE，源码运行不删除，`Data/` 始终保留。GUI 同时运行时执行这些命令是安全的，保存时会在跨进程锁内重读并只合并本次改动的键。配置文件位置与编码见[运行数据](GuiSettings.md#运行数据)。
+`settings clear-data --yes` 删除 `Data/` 目录（备注、设置、日志），不可撤销。`settings uninstall --yes` 停止课堂防护，仅在 EXE 运行时于命令退出后删除 EXE，源码运行不删除，`Data/` 始终保留。GUI 同时运行时执行这些命令是安全的，保存时会在跨进程锁内重读并只合并本次改动的键。配置文件位置与编码见[运行数据](GuiSettings.md#运行数据)。
 
 ### debug（调试）
 
-复刻上游调试控制台命令集，所有命令在本机执行；`attack`、`config`、`hide` 需要图形界面，命令行会提示改用界面。`ssss` / `sssr`（内核关机/重启）不提供。
+复刻上游调试控制台命令集，所有命令在本机执行；`attack`、`config`、`hide` 需要图形界面，命令行会提示改用界面。`ssss` / `sssr`（内核关机/重启）以及随本项目内核驱动移除的 `unloaddrv` / `floaddrv`、`kill` 的强制/内核选项不提供。
 
 | 子命令 | 作用 |
 | --- | --- |
 | `debug help [命令]` | 列出全部调试命令；带命令名时只显示该命令的用法与说明，未知命令返回非零退出码 |
 | `debug killst` / `rerunst` | 结束 / 重新运行极域学生端 |
-| `debug kill <pid> [--force\|--kernel]` | 结束指定进程；`--force` 失败后走内核强杀，`--kernel` 直接走内核驱动 |
+| `debug kill <pid>` | 结束指定进程；拒绝关键系统进程，原生结束被拒绝时尝试注入线程/APC 退出兜底 |
 | `debug findps <进程名>` | 按进程名查找 PID |
 | `debug ss` / `ckend` / `uj` | 通知注入端爆破 / 分离本程序与极域（撤掉钩子，DLL 映射保留）/ 爆破并强制卸载 |
 | `debug ukt` | 让注入端调用 LibTDMaster 解锁被锁定的键盘与鼠标 |
 | `debug sss` / `ssr` | 立即关机 / 重启（先尝试停止防护） |
 | `debug sst <秒>`、`debug sst --cancel` | 定时关机 / 取消 |
-| `debug unloaddrv` / `floaddrv` | 停止并卸载 / 安装并加载本软件驱动 |
 | `debug fuljydrv` | 停止并删除极域保护驱动 `TDFileFilter` |
 | `debug unload-netfilter` | 停止并删除极域网络驱动 `TDNetFilter` |
 | `debug jypasswd [--force-knock]` | 读取极域解锁密码 |
@@ -266,5 +264,4 @@
 | 长消息只显示部分或顺序不一致 | 被拆成独立报文，无接收端合并与可靠交付 | 核对目标端实际显示；分条发送不保证合并 |
 | `--msg-file` 无法读取 | 文件不存在或不是 UTF-8 编码 | 核对路径并保存为 UTF-8（含 BOM 也可） |
 | 命令/蓝屏/文件/终端在目标端不生效 | 目标端无法访问发送端 IP 或临时端口，或学生端权限不足、不允许远程命令 | 核对日志中的发送端地址与端口、目标端能否访问；命令与终端需目标端管理员/SYSTEM；文件传送需 `curl.exe` |
-| 驱动安装/启动失败 | Windows 11 26H2 起驱动策略、HVCI、未开启测试签名或权限不足 | 以管理员身份运行并查看提示；用 `CiTool.exe -lp -json` 或事件日志 3076/3077 核对，详见[兼容性说明](../Dev/Compatibility.md#windows-driver-policy) |
 | 想验证发送流程但只有一台机器 | 无第二台测试设备 | 把 `-ip` 指向本机 IPv4 口试，或运行 `Scripts/TestLocalIp.py`；见[本机 IP 自测](../Dev/Contributing.md#本机-ip-自测) |

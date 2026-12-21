@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""核心模块行为回归：托管服务、设置兼容、原生封装、扫描进度与驱动强杀保护。"""
+"""核心模块行为回归：托管服务、设置兼容、原生封装与扫描进度。"""
 
 import ctypes
 import tempfile
@@ -13,7 +13,6 @@ import NeoJiYuTrainer.Features.Settings.Data as settings_data
 import NeoJiYuTrainer.Shared.HttpServer as http_server
 import NeoJiYuTrainer.Shared.Settings as settings_module
 import NeoJiYuTrainer.System.Net.Native as net_native
-import NeoJiYuTrainer.System.Windows.DriverLoader as driver
 import NeoJiYuTrainer.System.Windows.Native as win_native
 
 
@@ -198,17 +197,6 @@ class NativeWrapperRegressionTests(unittest.TestCase):
         for name, stack in expected.items():
             with self.subTest(name=name):
                 self.assertEqual(net_native._EXPORT_STACK.get(name), stack)
-
-    def test_driver_kernel_kill_refuses_without_creation_time_when_alive(self):
-        with (
-            patch.object(driver, "process_creation_time", return_value=None),
-            patch.object(driver, "is_process_alive", return_value=True),
-            patch.object(driver, "DriverSession") as session,
-            patch.object(driver.runtime, "warning") as warning,
-        ):
-            self.assertFalse(driver.kernel_kill(123))
-        session.assert_not_called()
-        warning.assert_called_once()
 
 
 class ScanProgressRegressionTests(unittest.TestCase):

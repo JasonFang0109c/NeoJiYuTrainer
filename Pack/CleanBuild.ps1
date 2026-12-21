@@ -41,7 +41,7 @@ function Remove-CleanupTarget {
     }
 }
 
-# Check all old executables before removing any of them, so six-product builds
+# Check all old executables before removing any of them, so four-product builds
 # cannot be left half cleaned when one of them is still running.
 if (-not $KeepExecutables -and (Test-Path -LiteralPath $outputRoot -PathType Container)) {
     $oldExecutables = @(
@@ -69,8 +69,8 @@ if (-not $KeepExecutables -and (Test-Path -LiteralPath $outputRoot -PathType Con
 }
 
 # The whole Build directory is generated: PyInstaller work directories, generated
-# assets, test scratch space, screenshots and the driver signing scratch files.
-# Removing it as a whole cannot miss a new target added later.
+# assets, test scratch space and screenshots. Removing it as a whole cannot miss
+# a new target added later.
 Remove-CleanupTarget -LiteralPath (Join-Path $root "Build")
 
 # Remove logs while preserving NeoJiYuTrainer.ini and all other user data.

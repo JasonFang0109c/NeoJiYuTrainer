@@ -23,6 +23,13 @@ def _record(pid=17600, path="", ports=(4705,), genuine=True, creation=123):
 
 
 class StudentTests(OfflineCase):
+    def setUp(self):
+        # 结束/启动学生端会记住运行中的程序路径；测试必须隔离，避免改写
+        # 源码运行目录下真实的 Data/NeoJiYuTrainer.ini。
+        saver = patch.object(student_service, "save_executable", return_value=True)
+        saver.start()
+        self.addCleanup(saver.stop)
+
     def test_find_student_processes_reports_listening_ports(self):
         exe = self._install_dir()
         rows = [
@@ -144,37 +151,6 @@ class StudentTests(OfflineCase):
         self.assertTrue(results[0]["success"])
         self.assertTrue(results[0]["forced"])
 
-    def test_stop_student_processes_falls_back_to_kernel_driver(self):
-        denied = {
-            "pid": 17600,
-            "code": 5,
-            "output": "拒绝访问",
-            "success": False,
-            "forced": True,
-            "gone": False,
-            "elevatable": False,
-        }
-        with (
-            patch.object(
-                student_service, "find_student_processes", side_effect=[[_record()], []]
-            ),
-            patch.object(student_service, "close_main_windows"),
-            patch.object(student_service, "_wait_gone", return_value=False),
-            patch.object(
-                student_service, "terminate_process", return_value=dict(denied)
-            ),
-            patch.object(
-                student_service, "nt_terminate_process", return_value=dict(denied)
-            ),
-            patch.object(student_service, "kernel_kill", return_value=True) as kill,
-            patch.object(student_service, "is_process_alive", return_value=False),
-        ):
-            results = student_service.stop_student_processes([17600], guardian=False)
-        kill.assert_called_once_with(17600, creation=123)
-        self.assertTrue(results[0]["success"])
-        self.assertTrue(results[0]["kernel"])
-        self.assertEqual(results[0]["output"], "已通过内核驱动强制结束")
-
     def test_stop_student_processes_respects_blast_choice(self):
         forced = {
             "pid": 17600,
@@ -240,67 +216,6 @@ class StudentTests(OfflineCase):
         respawn.assert_called_once_with({17600, 18000})
         self.assertTrue(any(item.get("respawned") for item in results))
 
-    def test_stop_student_processes_respects_driver_choice(self):
-        denied = {
-            "pid": 17600,
-            "code": 5,
-            "output": "拒绝访问",
-            "success": False,
-            "forced": True,
-            "gone": False,
-            "elevatable": False,
-        }
-        with (
-            patch.object(
-                student_service,
-                "find_student_processes",
-                side_effect=[[_record()], [_record()]],
-            ),
-            patch.object(student_service, "close_main_windows"),
-            patch.object(student_service, "_wait_gone", return_value=False),
-            patch.object(
-                student_service, "terminate_process", return_value=dict(denied)
-            ),
-            patch.object(
-                student_service, "nt_terminate_process", return_value=dict(denied)
-            ),
-            patch.object(student_service, "kernel_kill") as kill,
-        ):
-            results = student_service.stop_student_processes(
-                [17600], guardian=False, allow_driver=False
-            )
-        kill.assert_not_called()
-        self.assertFalse(results[0]["success"])
-        self.assertIn("用户取消驱动强杀", results[0]["output"])
-
-    def test_stop_kernel_mode_without_driver_consent_uses_user_mode(self):
-        done = {
-            "pid": 17600,
-            "code": 0,
-            "output": "已强制结束",
-            "success": True,
-            "forced": True,
-            "gone": True,
-        }
-        with (
-            patch.object(
-                student_service, "find_student_processes", side_effect=[[_record()], []]
-            ),
-            patch.object(student_service, "close_main_windows"),
-            patch.object(student_service, "_wait_gone", return_value=False),
-            patch.object(student_service, "kill_mode", return_value="KernelMode"),
-            patch.object(student_service, "kernel_kill") as kill,
-            patch.object(
-                student_service, "nt_terminate_process", return_value=dict(done)
-            ),
-        ):
-            results = student_service.stop_student_processes(
-                [17600], guardian=False, allow_driver=False
-            )
-        kill.assert_not_called()
-        self.assertTrue(results[0]["success"])
-        self.assertIn("用户取消驱动强杀", results[0]["output"])
-
     def test_stop_student_processes_treats_graceful_exit_as_success(self):
         with (
             patch.object(
@@ -314,6 +229,42 @@ class StudentTests(OfflineCase):
         terminate.assert_not_called()
         self.assertTrue(results[0]["success"])
         self.assertFalse(results[0]["forced"])
+
+    def test_stop_student_processes_rejects_nonpositive_pid(self):
+        for value in (0, "0", -1):
+            with (
+                self.subTest(value=value),
+                patch.object(
+                    student_service, "find_student_processes", return_value=[]
+                ),
+                self.assertRaisesRegex(ValueError, "必须大于 0"),
+            ):
+                student_service.stop_student_processes([value], guardian=False)
+
+    def test_stop_student_processes_final_exit_clears_admin_warning(self):
+        denied = {
+            "pid": 17600,
+            "code": 5,
+            "output": "拒绝访问",
+            "success": False,
+            "forced": True,
+            "gone": False,
+        }
+        reported = []
+        with (
+            patch.object(
+                student_service,
+                "find_student_processes",
+                side_effect=[[_record()], []],
+            ),
+            patch.object(student_service, "_terminate", return_value=dict(denied)),
+        ):
+            results = student_service.stop_student_processes(
+                [17600], report=reported.append, guardian=False
+            )
+        self.assertTrue(results[0]["success"])
+        self.assertNotIn("管理员", results[0]["output"])
+        self.assertFalse(any("管理员" in text for text in reported))
 
     def test_stop_student_processes_reports_admin_required_without_elevation(self):
         denied = {
@@ -339,7 +290,6 @@ class StudentTests(OfflineCase):
             patch.object(
                 student_service, "nt_terminate_process", return_value=dict(denied)
             ),
-            patch.object(student_service, "kernel_kill", return_value=False),
         ):
             results = student_service.stop_student_processes([17600], guardian=False)
         self.assertFalse(results[0]["success"])
@@ -720,6 +670,108 @@ class WindowsProcessTests(OfflineCase):
         self.assertFalse(result["success"])
         self.assertTrue(result["elevatable"])
         self.assertIn("管理员权限", result["output"])
+
+    def test_terminate_process_reports_critical_process_refusal(self):
+        outcome = {
+            "status": 6,
+            "error_code": 0,
+            "success": False,
+            "forced": False,
+            "gone": False,
+            "elevatable": False,
+        }
+        with (
+            patch.object(windows_process, "is_process_alive", return_value=True),
+            patch.object(windows_process, "enable_debug_privilege"),
+            patch.object(
+                windows_process.Native, "terminate_process", return_value=outcome
+            ),
+        ):
+            result = windows_process.terminate_process(17600)
+        self.assertFalse(result["success"])
+        self.assertTrue(result["critical"])
+        self.assertIn("关键", result["output"])
+
+    def test_nt_terminate_process_reports_critical_process_refusal(self):
+        outcome = {
+            "status": 6,
+            "error_code": 0,
+            "success": False,
+            "forced": False,
+            "gone": False,
+            "elevatable": False,
+        }
+        with (
+            patch.object(windows_process, "is_process_alive", return_value=True),
+            patch.object(windows_process, "enable_debug_privilege"),
+            patch.object(
+                windows_process.Native, "terminate_process", return_value=outcome
+            ),
+        ):
+            result = windows_process.nt_terminate_process(17600)
+        self.assertFalse(result["success"])
+        self.assertTrue(result["critical"])
+        self.assertIn("关键", result["output"])
+
+    def test_remote_exit_process_uses_native_injection(self):
+        with (
+            patch.object(
+                windows_process,
+                "is_process_alive",
+                side_effect=[True, False, False],
+            ),
+            patch.object(
+                windows_process.Native, "process_is_critical", return_value=False
+            ),
+            patch.object(windows_process, "enable_debug_privilege"),
+            patch.object(windows_process.Native, "guard_wow64", return_value=False),
+            patch.object(
+                windows_process.Native, "process_terminate_injected"
+            ) as inject,
+        ):
+            result = windows_process.remote_exit_process(
+                17600, 123, timeout=0.1, inject_mode="NtCreateThread"
+            )
+        inject.assert_called_once_with(17600, 1, 1)
+        self.assertTrue(result["success"])
+        self.assertTrue(result["injected"])
+
+    def test_remote_exit_process_rejects_critical_without_injection(self):
+        with (
+            patch.object(windows_process, "is_process_alive", return_value=True),
+            patch.object(
+                windows_process.Native, "process_is_critical", return_value=True
+            ),
+            patch.object(
+                windows_process.Native, "process_terminate_injected"
+            ) as inject,
+        ):
+            result = windows_process.remote_exit_process(4)
+        inject.assert_not_called()
+        self.assertTrue(result["critical"])
+        self.assertFalse(result["success"])
+
+    def test_remote_exit_process_routes_32bit_to_inject32(self):
+        completed = SimpleNamespace(returncode=0)
+        with (
+            patch.object(
+                windows_process,
+                "is_process_alive",
+                side_effect=[True, False, False],
+            ),
+            patch.object(
+                windows_process.Native, "process_is_critical", return_value=False
+            ),
+            patch.object(windows_process, "enable_debug_privilege"),
+            patch.object(windows_process.Native, "guard_wow64", return_value=True),
+            patch.object(windows_process, "resource_path", return_value=Path(__file__)),
+            patch.object(
+                windows_process.subprocess, "run", return_value=completed
+            ) as run,
+        ):
+            result = windows_process.remote_exit_process(17600, 123, timeout=0.1)
+        self.assertEqual(run.call_args.args[0][1:], ["--exit", "17600", "1"])
+        self.assertTrue(result["success"])
 
     def test_terminate_process_returns_success_when_already_gone(self):
         with patch.object(windows_process, "is_process_alive", return_value=False):

@@ -773,6 +773,12 @@ class TaskFooter(QWidget):
         self._keep_status = bool(text)
         self.log_button.setVisible(bool(text))
 
+    def set_temporary_status(self, text=""):
+        """显示临时状态；已有保留的任务结果时不要把它和日志按钮抹掉。"""
+        if self._keep_status:
+            return
+        self.set_status(text)
+
     def finish_status(self):
         """任务结束后清空进度文字；最终结果由 ``set_result`` 保留。"""
         if self._keep_status:

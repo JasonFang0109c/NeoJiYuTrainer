@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 """原生宿主新增系统接口的 ctypes 绑定。
 
-Python 侧的权限、进程、端口、驱动与课堂防护模块只通过这里调用 Rust 宿主；
-Win32 句柄、共享内存视图和远程进程内存的生命周期统一由宿主管理。
+Python 侧的权限、进程、端口、服务清理与课堂防护模块只通过这里调用 Rust
+宿主；Win32 句柄、共享内存视图和远程进程内存的生命周期统一由宿主管理。
 """
 
 from __future__ import annotations
@@ -105,6 +105,8 @@ def _declare(library) -> None:
     library.JiyuProcessIsAlive.restype = ctypes.c_int
     library.JiyuProcessCloseMainWindows.argtypes = [ctypes.c_uint32]
     library.JiyuProcessCloseMainWindows.restype = ctypes.c_int
+    library.JiyuProcessIsCritical.argtypes = [ctypes.c_uint32]
+    library.JiyuProcessIsCritical.restype = ctypes.c_int
     library.JiyuProcessTerminate.argtypes = [
         ctypes.c_uint32,
         ctypes.c_int,
@@ -115,6 +117,13 @@ def _declare(library) -> None:
         ctypes.POINTER(_TerminateOut),
     ]
     library.JiyuProcessTerminate.restype = ctypes.c_int
+    library.JiyuProcessTerminateInjected.argtypes = [
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    library.JiyuProcessTerminateInjected.restype = ctypes.c_int
     library.JiyuProcessEnumerate.argtypes = [
         ctypes.c_int,
         ctypes.c_void_p,
@@ -128,36 +137,8 @@ def _declare(library) -> None:
     ]
     library.JiyuPortsEnumerate.restype = ctypes.c_uint32
 
-    library.JiyuDriverServiceRun.argtypes = [
-        ctypes.c_wchar_p,
-        ctypes.c_wchar_p,
-        ctypes.c_wchar_p,
-        ctypes.POINTER(ctypes.c_wchar),
-        ctypes.c_int,
-    ]
-    library.JiyuDriverServiceRun.restype = ctypes.c_uint32
-    library.JiyuDriverReadImagePath.argtypes = [
-        ctypes.c_wchar_p,
-        ctypes.POINTER(ctypes.c_wchar),
-        ctypes.c_int,
-    ]
-    library.JiyuDriverReadImagePath.restype = ctypes.c_uint32
     library.JiyuRegistryDeleteTree.argtypes = [ctypes.c_wchar_p]
     library.JiyuRegistryDeleteTree.restype = ctypes.c_uint32
-    library.JiyuDriverDeviceOpen.argtypes = [ctypes.POINTER(ctypes.c_uint32)]
-    library.JiyuDriverDeviceOpen.restype = ctypes.c_void_p
-    library.JiyuDriverDeviceClose.argtypes = [ctypes.c_void_p]
-    library.JiyuDriverDeviceClose.restype = None
-    library.JiyuDriverDeviceIoctl.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_uint32),
-    ]
-    library.JiyuDriverDeviceIoctl.restype = ctypes.c_uint32
 
     library.JiyuGuardReadAuthToken.argtypes = [
         ctypes.c_uint32,
@@ -417,6 +398,12 @@ def close_main_windows(pid: int) -> int:
     return int(library.JiyuProcessCloseMainWindows(int(pid)))
 
 
+def process_is_critical(pid: int) -> bool:
+    """目标是否被系统标记为关键进程；查询失败时按关键处理。"""
+    library = _load()
+    return bool(library.JiyuProcessIsCritical(int(pid)))
+
+
 def terminate_process(
     pid: int, creation, timeout_ms: int, exit_code: int, use_nt: bool
 ) -> dict:
@@ -440,6 +427,25 @@ def terminate_process(
         "gone": bool(out.gone),
         "elevatable": bool(out.elevatable),
     }
+
+
+def process_terminate_injected(pid: int, exit_code: int, inject_mode: int) -> None:
+    """让目标进程通过远程线程或 APC 自行退出；失败时抛 OSError。"""
+    library = _load()
+    error = ctypes.c_uint32(0)
+    status = int(
+        library.JiyuProcessTerminateInjected(
+            int(pid),
+            int(exit_code),
+            int(inject_mode),
+            ctypes.byref(error),
+        )
+    )
+    if status:
+        raise OSError(
+            int(error.value) or status,
+            "注入退出失败（状态 %d，错误码 %d）" % (status, int(error.value)),
+        )
 
 
 def enumerate_processes(include_path=False) -> list[tuple[int, str, str]]:
@@ -480,78 +486,10 @@ def read_port_table(kind: int) -> list[tuple[int, int, int, int]]:
     return rows
 
 
-def driver_service_command(*args) -> tuple[int, str]:
-    """执行 sc 风格的驱动服务动作并返回 `(退出码, 输出)`。"""
-    library = _load()
-    if len(args) < 2:
-        raise ValueError("缺少服务动作或服务名")
-    action = str(args[0])
-    service = str(args[1])
-    image_path = ""
-    if action.lower() == "create":
-        for index, value in enumerate(args):
-            if str(value) == "binPath=" and index + 1 < len(args):
-                image_path = str(args[index + 1])
-                break
-    message = ctypes.create_unicode_buffer(4096)
-    code = int(
-        library.JiyuDriverServiceRun(action, service, image_path, message, len(message))
-    )
-    return code, message.value
-
-
-def driver_image_path(service_name: str):
-    """读取服务 ImagePath，失败返回 None。"""
-    library = _load()
-    buffer = ctypes.create_unicode_buffer(32768)
-    error = int(library.JiyuDriverReadImagePath(str(service_name), buffer, len(buffer)))
-    if error:
-        return None
-    return buffer.value
-
-
 def delete_registry_tree(subkey: str) -> int:
     """递归删除 HKLM 下的注册表键，返回 Win32 错误码。"""
     library = _load()
     return int(library.JiyuRegistryDeleteTree(str(subkey)))
-
-
-def driver_open() -> int:
-    """打开驱动设备并返回不透明句柄；失败抛 OSError。"""
-    library = _load()
-    error = ctypes.c_uint32(0)
-    handle = library.JiyuDriverDeviceOpen(ctypes.byref(error))
-    if not handle:
-        raise OSError(int(error.value), "打开驱动设备失败")
-    return int(handle)
-
-
-def driver_close(handle: int) -> None:
-    """关闭驱动设备句柄。"""
-    if handle:
-        _load().JiyuDriverDeviceClose(ctypes.c_void_p(int(handle)))
-
-
-def driver_ioctl(handle: int, code: int, payload: bytes, out_size: int = 0) -> bytes:
-    """执行驱动 DeviceIoControl，返回输出字节。"""
-    library = _load()
-    in_buffer = ctypes.create_string_buffer(payload, max(len(payload), 1))
-    out_buffer = ctypes.create_string_buffer(max(int(out_size), 1))
-    returned = ctypes.c_uint32(0)
-    error = int(
-        library.JiyuDriverDeviceIoctl(
-            ctypes.c_void_p(int(handle)),
-            int(code),
-            ctypes.cast(in_buffer, ctypes.c_void_p),
-            len(payload),
-            ctypes.cast(out_buffer, ctypes.c_void_p),
-            int(out_size),
-            ctypes.byref(returned),
-        )
-    )
-    if error:
-        raise OSError(error, "驱动 IOCTL 失败")
-    return out_buffer.raw[: returned.value]
 
 
 def guard_read_auth_token(pid: int):

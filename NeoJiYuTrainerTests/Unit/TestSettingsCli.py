@@ -29,44 +29,7 @@ class _Saved:
         return {"ok": True, "message": ""}
 
 
-_DRIVER_INSTANCES = []
-
-
-class _FakeDriver:
-    def __init__(self, *args, **kwargs):
-        self.protected = []
-        self.killed = []
-        self.closed = False
-        _DRIVER_INSTANCES.append(self)
-
-    def install(self):
-        pass
-
-    def open(self):
-        pass
-
-    def protect(self, pid):
-        self.protected.append(pid)
-
-    def kill(self, pid):
-        self.killed.append(pid)
-
-    def status(self):
-        return SimpleNamespace(
-            protected_count=1, callback_active=True, monitor_active=True
-        )
-
-    def close(self):
-        self.closed = True
-
-    def uninstall(self):
-        pass
-
-
 class SettingsCliTests(unittest.TestCase):
-    def setUp(self):
-        _DRIVER_INSTANCES.clear()
-
     def _run(self, **values):
         output = io.StringIO()
         with redirect_stdout(output):
@@ -130,24 +93,6 @@ class SettingsCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(saved.calls, [(LOG_LEVEL_SETTINGS_KEY, "WARNING")])
 
-    def test_driver_start_install_and_protect(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "fake-driver.sys"
-            path.write_bytes(b"MZ")
-            with (
-                patch.object(settings_cli, "DriverSession", _FakeDriver),
-                patch.object(settings_cli, "default_driver_path", return_value=path),
-                patch.object(settings_cli, "driver_policy_note", return_value=""),
-            ):
-                code, output = self._run(
-                    command="driver", start=True, stop=False, kill=None
-                )
-        self.assertEqual(code, 0)
-        self.assertIn("已启用驱动", output)
-        # CLI 进程安装完成后就退出，不能保护这个短命 PID。
-        self.assertEqual(_DRIVER_INSTANCES[0].protected, [])
-        self.assertTrue(_DRIVER_INSTANCES[0].closed)
-
     def test_set_rejects_unknown_key(self):
         with self.assertRaises(RuntimeError):
             settings_cli.run_command(
@@ -162,13 +107,13 @@ class SettingsCliTests(unittest.TestCase):
             code, _ = self._run(
                 command="set",
                 key="core/app/kill_mode",
-                value="kernel",
+                value="terminate",
                 kill_mode=None,
             )
         self.assertEqual(code, 0)
         self.assertEqual(
             saved.calls,
-            [(settings_cli.KILL_MODE_SETTINGS_KEY, settings_cli.KILL_MODE_KERNEL)],
+            [(settings_cli.KILL_MODE_SETTINGS_KEY, settings_cli.KILL_MODE_TERMINATE)],
         )
 
     def test_set_rejects_debug_log_level_in_normal_build(self):
@@ -183,29 +128,83 @@ class SettingsCliTests(unittest.TestCase):
                 kill_mode=None,
             )
 
-    def test_driver_kill_rejects_non_positive_pid(self):
-        code, output = self._run(command="driver", start=False, stop=False, kill=0)
-        self.assertEqual(code, 1)
-        self.assertIn("PID", output)
+    def test_set_rejects_removed_kernel_kill_mode(self):
+        with (
+            patch.object(settings_cli, "save_advanced_option", _Saved()),
+            self.assertRaises(ValueError),
+        ):
+            self._run(
+                command="set",
+                key="core/app/kill_mode",
+                value="kernel",
+                kill_mode=None,
+            )
+
+    def test_user_self_protect_flag_saves_setting(self):
+        saved = _Saved()
+        with patch.object(settings_cli, "save_advanced_option", saved):
+            code, _ = self._run(
+                command="set",
+                key=None,
+                value=None,
+                kill_mode=None,
+                inject_mode=None,
+                auto_guard=None,
+                disable_watchdog=None,
+                auto_force_kill=None,
+                user_self_protect="on",
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            saved.calls,
+            [(settings_cli.USER_SELF_PROTECT_SETTINGS_KEY, True)],
+        )
 
     def test_uninstall_requires_yes(self):
         code, output = self._run(command="uninstall", yes=False)
         self.assertEqual(code, 1)
         self.assertIn("--yes", output)
 
-    def test_uninstall_source_run_stops_services_without_deleting_python(self):
-        fake_driver = _FakeDriver()
+    def test_uninstall_source_run_stops_guard_without_deleting_python(self):
         with (
             patch.object(
                 settings_cli.classroom, "guard_status", return_value={"loaded": False}
             ),
-            patch.object(settings_cli, "DriverSession", return_value=fake_driver),
             patch.object(settings_cli.classroom.Native, "close"),
             patch.object(settings_cli.sys, "frozen", False, create=True),
         ):
             code, output = self._run(command="uninstall", yes=True)
         self.assertEqual(code, 0)
         self.assertIn("源码运行", output)
+
+    def test_uninstall_script_uses_utf8_for_unicode_exe_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            exe = root / "NeoJiYuTrainer-中文.exe"
+            exe.write_bytes(b"MZ")
+            temp = root / "tmp"
+            temp.mkdir()
+            with (
+                patch.object(
+                    settings_cli.classroom,
+                    "guard_status",
+                    return_value={"loaded": False},
+                ),
+                patch.object(settings_cli.classroom.Native, "close"),
+                patch.object(settings_cli.sys, "frozen", True, create=True),
+                patch.object(settings_cli.sys, "executable", str(exe)),
+                patch.object(
+                    settings_cli.tempfile, "gettempdir", return_value=str(temp)
+                ),
+                patch.object(settings_cli.subprocess, "Popen") as popen,
+            ):
+                code, _output = self._run(command="uninstall", yes=True)
+            self.assertEqual(code, 0)
+            script = temp / "NeoJiYuTrainer-uninstall.bat"
+            text = script.read_text(encoding="utf-8")
+            self.assertIn("chcp 65001", text)
+            self.assertIn("NeoJiYuTrainer-中文.exe", text)
+            popen.assert_called_once()
 
     def test_clear_data_requires_yes_and_removes_directory(self):
         with tempfile.TemporaryDirectory() as directory:

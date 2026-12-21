@@ -160,10 +160,8 @@ class ClassroomGuardPage(ClassroomPane):
         header.addWidget(self.guard_status)
         header.addWidget(
             info_button(
-                "启用后向学生端加载 guard DLL，可拦截监视、控制、关闭窗口和结束进程；"
-                "“监控极域运行进程”开启时，教师启动程序会按“禁止极域运行进程”"
-                "静默拒绝或弹确认框。"
-                "不加载驱动，退出课堂助手或点“停止防护”即可卸载。",
+                "在学生端启用防护，减少教师端的监视、控制和结束操作。\n"
+                "退出课堂助手或点击“停止防护”即可解除。",
                 card,
             )
         )
@@ -526,8 +524,8 @@ class ClassroomViews:
         for page in self.pages:
             page.set_busy(busy)
 
-    def set_guard_state(self, enabled, flags=0, pid=0, detail=""):
-        """刷新课堂防护页的启用状态。"""
+    def set_guard_state(self, enabled, flags=0, pid=None, detail=None):
+        """刷新课堂防护页的启用状态；未传入的 PID/详情沿用上次值。"""
         self.guard.set_guard_state(enabled, flags, pid, detail)
 
     def set_action_status(self, text):

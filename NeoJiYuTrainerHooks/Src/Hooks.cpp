@@ -58,6 +58,7 @@ namespace
     // 助手进程只装上游 VirusModeMaster 的钩子子集，不启动状态窗、菜单、
     // 看门狗、伪桌面等学生端专用子系统。
     bool g_helper_mode = false;
+    bool g_self_protect_only = false;
     HMODULE g_module = nullptr;
     DWORD g_current_pid = 0;
 
@@ -80,6 +81,7 @@ namespace
     thread_local bool t_uninstall_from_host = false;
 
     HWND g_host_hwnd = nullptr;
+    volatile LONG g_self_protect_pid = 0;
     std::wstring g_main_exe_path;
     std::wstring g_ini_path;
     // 路径在状态窗线程写入，进程启动钩子/日志/失联处理在任意线程读取；
@@ -585,6 +587,17 @@ namespace
         return g_host_hwnd;
     }
 
+    void RefreshSelfProtectPid()
+    {
+        HWND host = FindHostWindow();
+        DWORD pid = 0;
+        if (host != nullptr)
+        {
+            GetWindowThreadProcessId(host, &pid);
+        }
+        InterlockedExchange(&g_self_protect_pid, pid > 4 ? static_cast<LONG>(pid) : 0);
+    }
+
     bool SendHostMessageWithSender(const wchar_t* text, HWND sender)
     {
         if (text == nullptr || sender == nullptr || !IsWindow(sender))
@@ -720,6 +733,7 @@ namespace
             g_host_hwnd = reinterpret_cast<HWND>(
                 static_cast<LONG_PTR>(wcstoull(text.c_str() + 3, nullptr, 16)));
             InterlockedExchange(&g_host_seen, 1);
+            RefreshSelfProtectPid();
             return;
         }
         if (text.rfind(L"hw:", 0) == 0 || text.rfind(L"hwf:", 0) == 0)
@@ -758,6 +772,7 @@ namespace
         if (command.rfind(L"path:", 0) == 0)
         {
             SetMainExePath(command.substr(5));
+            RefreshSelfProtectPid();
             return;
         }
         if (command.rfind(L"inipath:", 0) == 0)
@@ -832,6 +847,9 @@ namespace
     using SendInputFn = UINT(WINAPI*)(UINT, LPINPUT, int);
     using MouseEventFn = void(WINAPI*)(DWORD, DWORD, DWORD, DWORD, ULONG_PTR);
     using TerminateProcessFn = BOOL(WINAPI*)(HANDLE, UINT);
+    using OpenProcessFn = HANDLE(WINAPI*)(DWORD, BOOL, DWORD);
+    using NtOpenProcessFn = LONG(NTAPI*)(PHANDLE, ACCESS_MASK, PVOID, PVOID);
+    using NtTerminateProcessFn = LONG(NTAPI*)(HANDLE, LONG);
     using PostMessageWFn = BOOL(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
     using SendMessageWFn = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
     using CreateProcessWFn = BOOL(WINAPI*)(LPCWSTR, LPWSTR, LPSECURITY_ATTRIBUTES,
@@ -895,6 +913,9 @@ namespace
     SendInputFn TrueSendInput = nullptr;
     MouseEventFn TrueMouseEvent = nullptr;
     TerminateProcessFn TrueTerminateProcess = nullptr;
+    OpenProcessFn TrueOpenProcess = nullptr;
+    NtOpenProcessFn TrueNtOpenProcess = nullptr;
+    NtTerminateProcessFn TrueNtTerminateProcess = nullptr;
     PostMessageWFn TruePostMessageW = nullptr;
     SendMessageWFn TrueSendMessageW = nullptr;
     CreateProcessWFn TrueCreateProcessW = nullptr;
@@ -3524,6 +3545,10 @@ namespace
         {
             reserved |= JIYU_GUARD_RESERVED_BAND_ALL_RUN;
         }
+        if (ReadIniBool(L"UserSelfProtect", false))
+        {
+            reserved |= JIYU_GUARD_RESERVED_SELF_PROTECT;
+        }
         return true;
     }
 
@@ -3576,6 +3601,14 @@ namespace
             reserved = shared_reserved;
             source = JIYU_GUARD_POLICY_SOURCE_SHARED;
         }
+        if (g_helper_mode)
+        {
+            // 宿主为自保护自动注入助手时会在共享策略里置位该标志；
+            // 命令行按上游方式显式注入的助手没有该标志，仍安装完整子集。
+            g_self_protect_only =
+                shared &&
+                (shared_reserved & JIYU_GUARD_RESERVED_HELPER_SELF_PROTECT_ONLY) != 0;
+        }
         // 设置里关掉 BandAllRunOp 后，确认框里勾过的“拒绝全部”会话覆盖
         // 必须一起清掉，否则界面开关改了也永远不再弹确认框。上游在
         // hk:reset 重读 VInitSettings 时同样会覆盖这个会话位。
@@ -3604,6 +3637,7 @@ namespace
                        reserved, source_name);
             GuardLog(text);
         }
+        RefreshSelfProtectPid();
         ApplyPolicySwitches();
         WriteGuardStatus();
     }
@@ -4076,13 +4110,107 @@ namespace
         }
     }
 
-    BOOL WINAPI HookTerminateProcess(HANDLE process, UINT code)
+    struct GuardClientId
     {
-        if (HasFlag(JIYU_GUARD_BLOCK_TERMINATE) && process != nullptr &&
-            process != GetCurrentProcess())
+        HANDLE UniqueProcess;
+        HANDLE UniqueThread;
+    };
+
+    constexpr DWORD kSelfProtectDeniedProcessAccess =
+        PROCESS_TERMINATE | PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION |
+        PROCESS_VM_WRITE | PROCESS_VM_READ | PROCESS_SUSPEND_RESUME;
+
+    bool SelfProtectActive()
+    {
+        return (static_cast<unsigned int>(
+                    InterlockedCompareExchange(&g_policy_reserved, 0, 0)) &
+                JIYU_GUARD_RESERVED_SELF_PROTECT) != 0;
+    }
+
+    DWORD ProtectedTrainerPid()
+    {
+        return static_cast<DWORD>(
+            InterlockedCompareExchange(&g_self_protect_pid, 0, 0));
+    }
+
+    bool IsProtectedTrainerPid(DWORD pid)
+    {
+        const DWORD protected_pid = ProtectedTrainerPid();
+        if (!SelfProtectActive() || protected_pid <= 4 || pid != protected_pid)
+        {
+            return false;
+        }
+        // 宿主窗口已销毁（主程序正常退出或被结束时）立即停止保护旧 PID，
+        // 避免 PID 被系统复用后误拦无关进程。
+        HWND host = g_host_hwnd;
+        return host != nullptr && IsWindow(host) != 0;
+    }
+
+    bool IsProtectedTrainerHandle(HANDLE process)
+    {
+        if (process == nullptr || process == GetCurrentProcess())
+        {
+            return false;
+        }
+        const DWORD pid = GetProcessId(process);
+        return pid > 4 && IsProtectedTrainerPid(pid);
+    }
+
+    HANDLE WINAPI HookOpenProcess(DWORD access, BOOL inherit, DWORD pid)
+    {
+        if (IsProtectedTrainerPid(pid) &&
+            (access & kSelfProtectDeniedProcessAccess) != 0)
         {
             SetLastError(ERROR_ACCESS_DENIED);
-            return FALSE;
+            return nullptr;
+        }
+        return TrueOpenProcess ? TrueOpenProcess(access, inherit, pid) : nullptr;
+    }
+
+    LONG NTAPI HookNtOpenProcess(PHANDLE handle, ACCESS_MASK access, PVOID attributes,
+                                 PVOID client_id)
+    {
+        if (handle != nullptr && client_id != nullptr)
+        {
+            const auto* id = static_cast<const GuardClientId*>(client_id);
+            const DWORD pid =
+                static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(id->UniqueProcess));
+            if (IsProtectedTrainerPid(pid) &&
+                (access & kSelfProtectDeniedProcessAccess) != 0)
+            {
+                *handle = nullptr;
+                return static_cast<LONG>(0xC0000022L);
+            }
+        }
+        return TrueNtOpenProcess
+                   ? TrueNtOpenProcess(handle, access, attributes, client_id)
+                   : static_cast<LONG>(0xC0000002L);
+    }
+
+    LONG NTAPI HookNtTerminateProcess(HANDLE process, LONG status)
+    {
+        if (SelfProtectActive() && IsProtectedTrainerHandle(process))
+        {
+            return static_cast<LONG>(0xC0000022L);
+        }
+        return TrueNtTerminateProcess ? TrueNtTerminateProcess(process, status)
+                                      : static_cast<LONG>(0xC0000002L);
+    }
+
+    BOOL WINAPI HookTerminateProcess(HANDLE process, UINT code)
+    {
+        if (process != nullptr && process != GetCurrentProcess())
+        {
+            if (SelfProtectActive() && IsProtectedTrainerHandle(process))
+            {
+                SetLastError(ERROR_ACCESS_DENIED);
+                return FALSE;
+            }
+            if (!g_helper_mode && HasFlag(JIYU_GUARD_BLOCK_TERMINATE))
+            {
+                SetLastError(ERROR_ACCESS_DENIED);
+                return FALSE;
+            }
         }
         return TrueTerminateProcess ? TrueTerminateProcess(process, code) : FALSE;
     }
@@ -5046,7 +5174,7 @@ namespace
 
     // 学生端与助手模式可能安装的全部钩子位数：0-36 为原有钩子，
     // 37/38 是 CreateProcessAsUserW / CreateProcessWithTokenW。
-    constexpr int kGuardHookTotal = 39;
+    constexpr int kGuardHookTotal = 42;
 
     void HookOne(PVOID* target, PVOID hook, uint64_t bit)
     {
@@ -5106,6 +5234,15 @@ namespace
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "mouse_event"));
         TrueTerminateProcess = reinterpret_cast<TerminateProcessFn>(
             GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "TerminateProcess"));
+        TrueOpenProcess = reinterpret_cast<OpenProcessFn>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "OpenProcess"));
+        if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll"))
+        {
+            TrueNtOpenProcess = reinterpret_cast<NtOpenProcessFn>(
+                GetProcAddress(ntdll, "NtOpenProcess"));
+            TrueNtTerminateProcess = reinterpret_cast<NtTerminateProcessFn>(
+                GetProcAddress(ntdll, "NtTerminateProcess"));
+        }
         TruePostMessageW = reinterpret_cast<PostMessageWFn>(
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "PostMessageW"));
         TrueSendMessageW = reinterpret_cast<SendMessageWFn>(
@@ -5181,8 +5318,37 @@ namespace
 
         if (g_helper_mode)
         {
+            if (g_self_protect_only)
+            {
+                // 宿主为自保护自动注入的助手只安装自保护相关钩子，不启用
+                // 上游 VirusModeMaster 的关机/进程启动/输入子集。
+                HookOne(reinterpret_cast<PVOID*>(&TrueTerminateProcess),
+                        reinterpret_cast<PVOID>(HookTerminateProcess), 1ull << 8);
+                HookOne(reinterpret_cast<PVOID*>(&TrueOpenProcess),
+                        reinterpret_cast<PVOID>(HookOpenProcess), 1ull << 39);
+                HookOne(reinterpret_cast<PVOID*>(&TrueNtOpenProcess),
+                        reinterpret_cast<PVOID>(HookNtOpenProcess), 1ull << 40);
+                HookOne(reinterpret_cast<PVOID*>(&TrueNtTerminateProcess),
+                        reinterpret_cast<PVOID>(HookNtTerminateProcess), 1ull << 41);
+                if (g_hook_failed != 0)
+                {
+                    wchar_t text[64] = {};
+                    swprintf_s(text, L"自保护钩子安装失败：0x%llX", g_hook_failed);
+                    GuardLog(text, L'D');
+                }
+                return g_hooked != 0;
+            }
             // 上游 VirusModeMaster：助手只安装关机、进程启动与输入钩子，
-            // 不碰窗口/屏幕/设备/进程结束等学生端专用防护。
+            // 不碰窗口/屏幕/设备等学生端专用防护；自保护所需的进程结束
+            // 拦截在助手模式也会安装，未开启自保护时直接放行。
+            HookOne(reinterpret_cast<PVOID*>(&TrueTerminateProcess),
+                    reinterpret_cast<PVOID>(HookTerminateProcess), 1ull << 8);
+            HookOne(reinterpret_cast<PVOID*>(&TrueOpenProcess),
+                    reinterpret_cast<PVOID>(HookOpenProcess), 1ull << 39);
+            HookOne(reinterpret_cast<PVOID*>(&TrueNtOpenProcess),
+                    reinterpret_cast<PVOID>(HookNtOpenProcess), 1ull << 40);
+            HookOne(reinterpret_cast<PVOID*>(&TrueNtTerminateProcess),
+                    reinterpret_cast<PVOID>(HookNtTerminateProcess), 1ull << 41);
             HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW),
                     reinterpret_cast<PVOID>(HookSetWindowsHookExW), 1ull << 4);
             HookOne(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExA),
@@ -5228,6 +5394,12 @@ namespace
                 reinterpret_cast<PVOID>(HookMouseEvent), 1ull << 7);
         HookOne(reinterpret_cast<PVOID*>(&TrueTerminateProcess),
                 reinterpret_cast<PVOID>(HookTerminateProcess), 1ull << 8);
+        HookOne(reinterpret_cast<PVOID*>(&TrueOpenProcess),
+                reinterpret_cast<PVOID>(HookOpenProcess), 1ull << 39);
+        HookOne(reinterpret_cast<PVOID*>(&TrueNtOpenProcess),
+                reinterpret_cast<PVOID>(HookNtOpenProcess), 1ull << 40);
+        HookOne(reinterpret_cast<PVOID*>(&TrueNtTerminateProcess),
+                reinterpret_cast<PVOID>(HookNtTerminateProcess), 1ull << 41);
         HookOne(reinterpret_cast<PVOID*>(&TruePostMessageW),
                 reinterpret_cast<PVOID>(HookPostMessageW), 1ull << 9);
         HookOne(reinterpret_cast<PVOID*>(&TrueSendMessageW),
@@ -5659,6 +5831,24 @@ namespace
 
                 {
 
+                    remaining &= ~mask;
+                }
+                break;
+            case 39:
+                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueOpenProcess)))
+                {
+                    remaining &= ~mask;
+                }
+                break;
+            case 40:
+                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueNtOpenProcess)))
+                {
+                    remaining &= ~mask;
+                }
+                break;
+            case 41:
+                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueNtTerminateProcess)))
+                {
                     remaining &= ~mask;
                 }
                 break;
@@ -6173,6 +6363,7 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     InterlockedExchange(&g_flags, 0);
     InterlockedExchange(&g_policy_reserved, 0);
     InterlockedExchange(&g_policy_source, JIYU_GUARD_POLICY_SOURCE_NONE);
+    g_self_protect_only = false;
     if (g_instance_mutex != nullptr)
     {
         CloseHandle(g_instance_mutex);

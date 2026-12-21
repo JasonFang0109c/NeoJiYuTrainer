@@ -8,25 +8,23 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     AUTO_GUARD_SETTINGS_KEY,
     DEFAULT_AUTO_FORCE_KILL,
     DEFAULT_AUTO_GUARD,
-    DEFAULT_DISABLE_DRIVER,
     DEFAULT_DISABLE_WATCHDOG,
     DEFAULT_INJECT_MASTER_HELPER,
     DEFAULT_INJECT_MODE,
     DEFAULT_INJECT_PROC_HELPER,
     DEFAULT_KILL_MODE,
-    DEFAULT_SELF_PROTECT,
     DEFAULT_SHOW_TRAY_ICON,
     DEFAULT_TOP_MOST,
-    DISABLE_DRIVER_SETTINGS_KEY,
+    DEFAULT_USER_SELF_PROTECT,
     DISABLE_WATCHDOG_SETTINGS_KEY,
     INJECT_MASTER_HELPER_SETTINGS_KEY,
     INJECT_MODE_SETTINGS_KEY,
     INJECT_PROC_HELPER_SETTINGS_KEY,
     KILL_MODE_SETTINGS_KEY,
-    SELF_PROTECT_SETTINGS_KEY,
     SETTINGS_FILE_NAME,
     SHOW_TRAY_ICON_SETTINGS_KEY,
     TOP_MOST_SETTINGS_KEY,
+    USER_SELF_PROTECT_SETTINGS_KEY,
     normalize_inject_mode,
     normalize_kill_mode,
     normalize_switch,
@@ -50,25 +48,19 @@ def _flag(store, key, default):
 def advanced_options(data_dir=None):
     """读取「高级配置」里的全部开关，供启动与界面共用。
 
-    这些开关与 JiYuTrainer 配置窗口里的同名项对应：驱动、自保护、托盘图标、
-    心跳、注入目标与结束进程方式。内核驱动相关开关（``disable_driver``、
-    ``self_protect``）在本项目中默认禁用，需要用户手动开启。
+    这些开关与 JiYuTrainer 配置窗口里的同名项对应：托盘图标、心跳、注入目标
+    与结束进程方式。
 
     Args:
         data_dir: 数据目录，测试可指向临时目录；None 用默认数据目录。
 
     Returns:
-        dict: ``disable_driver``、``self_protect``、``auto_force_kill``、
-        ``show_tray_icon``、``disable_watchdog``、``inject_master_helper``、
-        ``inject_proc_helper``、``kill_mode``、``inject_mode``、``top_most``、
-        ``auto_guard``。
+        dict: ``auto_force_kill``、``show_tray_icon``、``disable_watchdog``、
+        ``inject_master_helper``、``inject_proc_helper``、``user_self_protect``、
+        ``kill_mode``、``inject_mode``、``top_most``、``auto_guard``。
     """
     store = portable_settings(data_dir)
     return {
-        "disable_driver": _flag(
-            store, DISABLE_DRIVER_SETTINGS_KEY, DEFAULT_DISABLE_DRIVER
-        ),
-        "self_protect": _flag(store, SELF_PROTECT_SETTINGS_KEY, DEFAULT_SELF_PROTECT),
         "auto_force_kill": _flag(
             store, AUTO_FORCE_KILL_SETTINGS_KEY, DEFAULT_AUTO_FORCE_KILL
         ),
@@ -83,6 +75,9 @@ def advanced_options(data_dir=None):
         ),
         "inject_proc_helper": _flag(
             store, INJECT_PROC_HELPER_SETTINGS_KEY, DEFAULT_INJECT_PROC_HELPER
+        ),
+        "user_self_protect": _flag(
+            store, USER_SELF_PROTECT_SETTINGS_KEY, DEFAULT_USER_SELF_PROTECT
         ),
         "kill_mode": normalize_kill_mode(
             store.value(KILL_MODE_SETTINGS_KEY, DEFAULT_KILL_MODE)

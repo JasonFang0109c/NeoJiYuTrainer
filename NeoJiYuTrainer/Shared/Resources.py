@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: MIT
 """静态资源定位；源码目录与打包目录使用相同的相对路径。"""
 
+import hashlib
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -21,3 +24,37 @@ def resource_path(*parts):
         else Path(__file__).resolve().parents[1] / "Resources"
     )
     return root.joinpath(*parts)
+
+
+def persistent_resource_path(*parts):
+    """为会被其他进程加载的打包资源返回可长期访问的副本。"""
+    source = resource_path(*parts)
+    if not getattr(sys, "frozen", False):
+        return source
+
+    content = source.read_bytes()
+    digest = hashlib.sha256(content).hexdigest()
+    executable_directory = Path(sys.executable).resolve().parent
+    destination = executable_directory / "NativeCache" / digest / source.name
+    if destination.is_file():
+        return destination
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=destination.parent,
+            prefix=".resource-",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(content)
+        os.replace(temporary_path, destination)
+    except OSError:
+        if not destination.is_file():
+            raise
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+    return destination

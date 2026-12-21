@@ -72,6 +72,15 @@ class FileService:
         worker.finished.connect(lambda w=worker: self._add_paths_finished(w))
         self._add_worker = worker
         worker.start()
+        if not (worker.isRunning() or worker.isFinished()):
+            self._add_worker = None
+            window.logs.error(
+                CATEGORIES["file"],
+                "启动目录展开线程失败",
+                "路径数：%d；QThread::start 未能创建线程" % len(paths),
+            )
+            window._notify("无法添加文件", "后台线程未能创建", "错误")
+            worker.deleteLater()
 
     def _add_paths_finished(self, worker):
         """释放展开线程；下一次选择文件可以继续。"""

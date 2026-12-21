@@ -8,9 +8,11 @@
 import csv
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
+from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.System.Windows import Native
 from NeoJiYuTrainer.System.Windows.Process.Command import run_windows_command
 
@@ -22,6 +24,13 @@ ERROR_INVALID_PARAMETER = 87
 ERROR_ACCESS_DENIED = 5
 ERROR_NOT_FOUND = 1168
 WM_CLOSE = 0x0010
+CREATE_NO_WINDOW = 0x08000000
+_INJECT_MODE_CODES = {
+    "Auto": 0,
+    "RemoteThread": 0,
+    "NtCreateThread": 1,
+    "QueueUserAPC": 2,
+}
 
 _DEBUG_PRIVILEGE = None
 
@@ -167,6 +176,17 @@ def terminate_process(pid, creation=None, timeout=2.5, taskkill=True):
             "forced": False,
             "gone": True,
         }
+    if status == 6:
+        return {
+            "pid": pid,
+            "code": 0,
+            "output": "拒绝结束关键系统进程，避免系统蓝屏",
+            "success": False,
+            "forced": False,
+            "gone": False,
+            "elevatable": False,
+            "critical": True,
+        }
     if status == 3:
         output = "拒绝访问，需要管理员权限"
         runtime.debug(
@@ -287,6 +307,18 @@ def nt_terminate_process(pid, creation=None, exit_code=1, timeout=2.5):
             "gone": True,
             "nt": True,
         }
+    if status == 6:
+        return {
+            "pid": pid,
+            "code": 0,
+            "output": "拒绝结束关键系统进程，避免系统蓝屏",
+            "success": False,
+            "forced": False,
+            "gone": False,
+            "elevatable": False,
+            "critical": True,
+            "nt": True,
+        }
     return {
         "pid": pid,
         "code": error,
@@ -296,6 +328,128 @@ def nt_terminate_process(pid, creation=None, exit_code=1, timeout=2.5):
         "gone": False,
         "elevatable": outcome["elevatable"],
         "nt": True,
+    }
+
+
+def remote_exit_process(
+    pid,
+    creation=None,
+    exit_code=1,
+    timeout=2.5,
+    inject_mode=None,
+):
+    """让目标进程通过远程线程或 APC 调用 RtlExitUserProcess 自行退出。
+
+    这是常规结束方式被拒绝后的用户态兜底：需要目标仍允许打开进程并创建
+    线程/写入内存；PPL 或内核级保护进程仍会失败。32 位目标交给同位数
+    注入器处理。
+
+    Returns:
+        dict: 与 :func:`terminate_process` 同结构，额外带 ``injected``；
+        关键进程会带 ``critical`` 且不会尝试注入。
+    """
+    _require_windows()
+    pid = int(pid)
+    if not is_process_alive(pid, creation):
+        return {
+            "pid": pid,
+            "code": 0,
+            "output": "进程已经退出",
+            "success": True,
+            "forced": False,
+            "gone": True,
+            "injected": True,
+        }
+    if Native.process_is_critical(pid):
+        return {
+            "pid": pid,
+            "code": 0,
+            "output": "拒绝结束关键系统进程，避免系统蓝屏",
+            "success": False,
+            "forced": False,
+            "gone": False,
+            "elevatable": False,
+            "critical": True,
+            "injected": True,
+        }
+    enable_debug_privilege()
+    mode_code = _INJECT_MODE_CODES.get(str(inject_mode or "Auto"), 0)
+    error_text = ""
+    is_32bit = False
+    try:
+        is_32bit = bool(Native.guard_wow64(pid))
+        if is_32bit:
+            helper = resource_path("Native", "NeoJiYuTrainerInject32.exe")
+            if not helper.is_file():
+                raise OSError("缺少 32 位注入器：%s" % helper)
+            completed = subprocess.run(
+                [str(helper), "--exit", str(pid), str(int(exit_code))],
+                creationflags=CREATE_NO_WINDOW,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=20.0,
+                check=False,
+            )
+            if completed.returncode != 0:
+                raise OSError("32 位注入退出失败（退出码 %d）" % completed.returncode)
+        else:
+            Native.process_terminate_injected(pid, int(exit_code), mode_code)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        error_text = str(error)
+        runtime.debug(
+            "课堂助手",
+            "注入退出兜底请求失败",
+            "PID：%s；原因：%s" % (pid, error_text),
+        )
+    deadline = time.monotonic() + max(0.1, float(timeout))
+    while is_process_alive(pid, creation):
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    gone = not is_process_alive(pid, creation)
+    if gone:
+        return {
+            "pid": pid,
+            "code": 0,
+            "output": "已通过注入退出兜底结束",
+            "success": True,
+            "forced": True,
+            "gone": True,
+            "injected": True,
+        }
+    # 线程 APC 需要目标线程进入可警告等待；未生效时再尝试远程线程一次。
+    if mode_code == 2 and not is_32bit and not error_text:
+        try:
+            Native.process_terminate_injected(pid, int(exit_code), 0)
+        except (OSError, RuntimeError) as error:
+            error_text = str(error)
+        deadline = time.monotonic() + max(0.1, float(timeout))
+        while is_process_alive(pid, creation):
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        if not is_process_alive(pid, creation):
+            return {
+                "pid": pid,
+                "code": 0,
+                "output": "已通过注入退出兜底结束",
+                "success": True,
+                "forced": True,
+                "gone": True,
+                "injected": True,
+            }
+    detail = "目标进程仍在运行"
+    if error_text:
+        detail = error_text
+    return {
+        "pid": pid,
+        "code": 1,
+        "output": "注入退出兜底失败：%s" % detail,
+        "success": False,
+        "forced": True,
+        "gone": False,
+        "elevatable": False,
+        "injected": True,
     }
 
 

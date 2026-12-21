@@ -17,6 +17,10 @@ def main(argv=None):
         int: 对应入口返回的退出码。
     """
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] == "--watchdog":
+        from NeoJiYuTrainer.Start.Watchdog import run_watchdog_cli
+
+        return run_watchdog_cli(arguments[1:])
     notice, arguments = split_startup_notice(arguments)
     if notice is not None and not arguments:
         # 界面入口位于 GPL-3.0 的 NeoJiYuTrainerUI 包内，只在打开 GUI 时延迟导入。

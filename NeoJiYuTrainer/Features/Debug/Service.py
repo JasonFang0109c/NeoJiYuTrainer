@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 """调试命令执行：GUI 控制台与命令行 `debug` 分组共用同一套实现。
 
-命令语义对齐上游 JiYuTrainer 的调试控制台，只有两条明确不实现：
-``ssss`` / ``sssr``（内核关机/重启）。图形界面相关的命令通过
+命令语义对齐上游 JiYuTrainer 的调试控制台；明确不提供的有内核关机/重启
+（``ssss`` / ``sssr``），以及随本项目内核驱动一并移除的 ``unloaddrv`` /
+``floaddrv`` 与 ``kill`` 的强制/内核选项。图形界面相关的命令通过
 :class:`DebugContext` 的回调执行，核心模块本身不依赖 Qt。
 """
 
@@ -22,12 +23,13 @@ from NeoJiYuTrainer.Features.Debug.Data import (
     HELP_WARNING,
     RELEASES_URL,
 )
+from NeoJiYuTrainer.Features.Settings.Service import advanced_options
 from NeoJiYuTrainer.Features.Student import Service as student_service
 from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir, project_root
 from NeoJiYuTrainer.Shared.Version import runtime_version
-from NeoJiYuTrainer.System.Windows import DriverLoader as driver_loader
+from NeoJiYuTrainer.System.Windows import Native
 from NeoJiYuTrainer.System.Windows.Process import Command as windows_command
 from NeoJiYuTrainer.System.Windows.Process import Privileges
 from NeoJiYuTrainer.System.Windows.Process import Process as process
@@ -50,7 +52,6 @@ class DebugContext:
     hide_window: Callable[[], None] | None = None
     quit_app: Callable[[], None] | None = None
     refresh_student: Callable[[], None] | None = None
-    refresh_driver: Callable[[], None] | None = None
 
 
 def _result(ok: bool, message: str, action: str | None = None) -> dict:
@@ -133,6 +134,18 @@ def _exit_windows(flags: int) -> bool:
     return True
 
 
+def _delete_service_registry_keys(service_name: str) -> None:
+    """删除服务的注册表键与 LEGACY 枚举键，用于清理极域残留驱动服务。"""
+    paths = (
+        rf"SYSTEM\CurrentControlSet\Services\{service_name}",
+        rf"SYSTEM\CurrentControlSet\Enum\Root\LEGACY_{service_name.upper()}",
+    )
+    for path in paths:
+        error = Native.delete_registry_tree(path)
+        if error not in (0, 2, 3):
+            raise OSError(error, "删除注册表键失败：%s" % path)
+
+
 def _stop_delete_service(service_name: str) -> str:
     """停止并删除一个系统服务，最后清理残留注册表键。"""
     results = []
@@ -146,7 +159,7 @@ def _stop_delete_service(service_name: str) -> str:
     absent = "1060" in combined or "指定的服务未安装" in combined
     if absent:
         try:
-            driver_loader.force_delete_service_key(service_name)
+            _delete_service_registry_keys(service_name)
         except OSError as error:
             runtime.debug(
                 "调试", "清理服务注册表失败", "%s：%s" % (service_name, error)
@@ -165,7 +178,7 @@ def _stop_delete_service(service_name: str) -> str:
             % (service_name, "、".join(failed), combined.strip())
         )
     try:
-        driver_loader.force_delete_service_key(service_name)
+        _delete_service_registry_keys(service_name)
     except OSError as error:
         runtime.debug("调试", "清理服务注册表失败", "%s：%s" % (service_name, error))
     return "已停止并删除 %s 服务" % service_name
@@ -208,8 +221,8 @@ def _rerunst(_arguments, _context):
     return _result(False, "没有确认到学生端进程启动；详情见运行日志")
 
 
-def _kill(arguments, _context):
-    if not arguments:
+def _kill(arguments, context):
+    if len(arguments) != 1:
         return _result(False, "用法：%s" % _usage("kill"))
     try:
         pid = int(arguments[0])
@@ -217,31 +230,35 @@ def _kill(arguments, _context):
         return _result(False, "pid 必须是数字")
     if pid <= 0:
         return _result(False, "pid 必须大于 0")
-    mode = arguments[1].casefold() if len(arguments) > 1 else ""
-    if mode in ("kernel", "driver", "驱动"):
-        # 与设置页的“按 PID 内核强杀”一致：直接走 JiyuGuard 驱动。
-        if driver_loader.kernel_kill(pid):
-            return _result(True, "已通过内核驱动结束 PID %d" % pid)
-        return _result(False, "内核强杀 PID %d 失败：驱动未加载或权限不足" % pid)
-    force = mode in ("true", "force", "1")
     try:
         outcome = process.nt_terminate_process(pid)
     except OSError as error:
         return _result(False, str(error))
     if outcome.get("success"):
         return _result(True, "已结束 PID %d" % pid)
-    if not force:
-        return _result(
-            False,
-            "结束 PID %d 失败：%s；可加 force 参数改用内核强杀"
-            % (pid, outcome.get("output") or "未知原因"),
+    if outcome.get("critical"):
+        return _result(False, "结束 PID %d 失败：%s" % (pid, outcome["output"]))
+    if process.is_process_alive(pid):
+        creation = process.process_creation_time(pid)
+        try:
+            inject_mode = advanced_options(context.data_dir).get("inject_mode")
+        except OSError, ValueError:
+            inject_mode = None
+        fallback = process.remote_exit_process(
+            pid, creation, 1, 2.5, inject_mode=inject_mode
         )
-    if driver_loader.kernel_kill(pid):
-        return _result(True, "已通过内核驱动结束 PID %d" % pid)
+        if fallback.get("success"):
+            return _result(True, "已结束 PID %d（注入退出兜底）" % pid)
+        if fallback.get("critical"):
+            return _result(False, "结束 PID %d 失败：%s" % (pid, fallback["output"]))
+        outcome = dict(outcome)
+        outcome["output"] = "%s；%s" % (
+            outcome.get("output") or "结束失败",
+            fallback.get("output") or "注入退出兜底失败",
+        )
     return _result(
         False,
-        "结束 PID %d 失败：%s；内核强杀也不可用（驱动未加载或权限不足）"
-        % (pid, outcome.get("output") or "未知原因"),
+        "结束 PID %d 失败：%s" % (pid, outcome.get("output") or "未知原因"),
     )
 
 
@@ -371,28 +388,6 @@ def _sst(arguments, _context):
     return _result(True, "已设置 %d 秒后关机，可用 sst -c 取消" % seconds)
 
 
-def _unloaddrv(_arguments, context):
-    try:
-        driver_loader.DriverSession().uninstall()
-    except OSError as error:
-        return _result(False, str(error))
-    if context.refresh_driver is not None:
-        with suppress(Exception):
-            context.refresh_driver()
-    return _result(True, "已停止并卸载 JiyuGuard 驱动服务")
-
-
-def _floaddrv(_arguments, context):
-    try:
-        driver_loader.DriverSession().install()
-    except OSError as error:
-        return _result(False, str(error))
-    if context.refresh_driver is not None:
-        with suppress(Exception):
-            context.refresh_driver()
-    return _result(True, "已安装并加载 JiyuGuard 驱动服务")
-
-
 def _fuljydrv(_arguments, _context):
     try:
         message = _stop_delete_service(JIYU_PROTECT_DRIVER)
@@ -407,7 +402,12 @@ def _unload_netfilter(_arguments, _context):
 
 
 def _jypasswd(arguments, _context):
-    force = bool(arguments) and arguments[0].casefold() in ("force", "knock", "true")
+    force = bool(arguments) and arguments[0].casefold().lstrip("-") in (
+        "force",
+        "knock",
+        "force-knock",
+        "true",
+    )
     result = classroom.read_password(force=force)
     password = result.get("password") or ""
     if password:
@@ -490,8 +490,6 @@ _HANDLERS = {
     "sss": _sss,
     "ssr": _ssr,
     "sst": _sst,
-    "unloaddrv": _unloaddrv,
-    "floaddrv": _floaddrv,
     "fuljydrv": _fuljydrv,
     "unload-netfilter": _unload_netfilter,
     "unload_netfilter": _unload_netfilter,
@@ -527,16 +525,17 @@ def run_command(text, context=None):
     except Exception as error:  # 调试命令不应因单条失败拖垮界面
         runtime.exception("调试", "调试命令执行失败", error, "命令：%s" % name)
         return _result(False, str(error))
-    if result.get("ok"):
-        runtime.info(
-            "调试", "执行调试命令", "%s；%s" % (name, result.get("message") or "")
+    if name == "jypasswd":
+        # 解锁密码只回给调用方展示，不能写进运行日志。
+        detail = (
+            "已读取解锁密码（内容不写入日志）" if result.get("ok") else "未读到解锁密码"
         )
     else:
-        runtime.warning(
-            "调试",
-            "调试命令执行失败",
-            "%s；%s" % (name, result.get("message") or ""),
-        )
+        detail = result.get("message") or ""
+    if result.get("ok"):
+        runtime.info("调试", "执行调试命令", "%s；%s" % (name, detail))
+    else:
+        runtime.warning("调试", "调试命令执行失败", "%s；%s" % (name, detail))
     if name in ("killst", "rerunst") and context.refresh_student is not None:
         with suppress(Exception):
             context.refresh_student()

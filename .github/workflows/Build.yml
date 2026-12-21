@@ -59,7 +59,7 @@ jobs:
             git cat-file -e "$before^{commit}" 2>$null
             if ($LASTEXITCODE -eq 0) { $range = @("$before..$env:GITHUB_SHA") }
           }
-          $patterns = '^(NeoJiYuTrainer/|NeoJiYuTrainerHost/|NeoJiYuTrainerHooks/|NeoJiYuTrainerNet/|NeoJiYuTrainerDriver/|NeoJiYuTrainerUI/|Pack/|Scripts/|pyproject\.toml|uv\.lock|\.python-version|\.github/workflows/)'
+          $patterns = '^(NeoJiYuTrainer/|NeoJiYuTrainerHost/|NeoJiYuTrainerHooks/|NeoJiYuTrainerNet/|NeoJiYuTrainerUI/|Pack/|Scripts/|pyproject\.toml|uv\.lock|\.python-version|\.github/workflows/)'
           $selected = ""
           foreach ($sha in (git log --format=%H @range)) {
             $changed = git show --pretty=format: --name-only $sha

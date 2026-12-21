@@ -51,7 +51,6 @@
 | `exit` | 退出与托盘状态机 |
 | `packets` | 报文 |
 | `system` | 系统适配 |
-| `driver` | 内核驱动、安装与内核强杀 |
 | `host` | 原生宿主 `NeoJiYuTrainerHost/` |
 | `hooks` | 原生课堂防护 `NeoJiYuTrainerHooks/` |
 | `net` | 原生网络库 `NeoJiYuTrainerNet/` |

@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from NeoJiYuTrainer.Features.Debug import Cli as debug_cli
 from NeoJiYuTrainer.Features.Debug import Service as debug
@@ -19,12 +19,21 @@ class DebugHelpTests(unittest.TestCase):
             self.assertIn(command.name, text)
         self.assertNotIn("ssss", text)
         self.assertNotIn("sssr", text)
+        self.assertNotIn("unloaddrv", text)
+        self.assertNotIn("floaddrv", text)
 
     def test_unknown_and_empty_commands_report_usage(self):
         self.assertFalse(debug.run_command("")["ok"])
         unknown = debug.run_command("no-such-command")
         self.assertFalse(unknown["ok"])
         self.assertIn("未知命令", unknown["message"])
+
+    def test_removed_driver_commands_are_unknown(self):
+        for name in ("unloaddrv", "floaddrv"):
+            with self.subTest(name=name):
+                result = debug.run_command(name)
+                self.assertFalse(result["ok"])
+                self.assertIn("未知命令", result["message"])
 
 
 class DebugProcessTests(unittest.TestCase):
@@ -35,25 +44,80 @@ class DebugProcessTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertIn("1234", result["message"])
 
-    def test_kill_force_falls_back_to_kernel(self):
+    def test_kill_reports_failure(self):
         outcome = {"success": False, "output": "拒绝访问"}
+        with patch.object(debug.process, "nt_terminate_process", return_value=outcome):
+            result = debug.run_command("kill 1234")
+        self.assertFalse(result["ok"])
+        self.assertIn("拒绝访问", result["message"])
+
+    def test_kill_rejects_removed_extra_arguments(self):
+        with patch.object(debug.process, "nt_terminate_process") as native:
+            result = debug.run_command("kill 1234 kernel")
+        self.assertFalse(result["ok"])
+        self.assertIn("用法", result["message"])
+        native.assert_not_called()
+
+    def test_kill_falls_back_to_injected_exit(self):
+        outcome = {"success": False, "output": "拒绝访问"}
+        fallback = {
+            "success": True,
+            "gone": True,
+            "output": "已通过注入退出兜底结束",
+            "injected": True,
+        }
+        context = debug.DebugContext(data_dir="D:/Data")
         with (
             patch.object(debug.process, "nt_terminate_process", return_value=outcome),
-            patch.object(debug.driver_loader, "kernel_kill", return_value=True) as kill,
+            patch.object(debug.process, "is_process_alive", return_value=True),
+            patch.object(debug.process, "process_creation_time", return_value=123),
+            patch.object(
+                debug.process, "remote_exit_process", return_value=fallback
+            ) as remote,
+            patch.object(
+                debug, "advanced_options", return_value={"inject_mode": "Auto"}
+            ),
         ):
-            result = debug.run_command("kill 1234 force")
+            result = debug.run_command("kill 1234", context)
         self.assertTrue(result["ok"])
-        kill.assert_called_once_with(1234)
+        self.assertIn("注入退出兜底", result["message"])
+        remote.assert_called_once_with(1234, 123, 1, 2.5, inject_mode="Auto")
 
-    def test_kill_kernel_mode_uses_driver_directly(self):
+    def test_kill_does_not_inject_critical_process(self):
+        outcome = {"success": False, "output": "拒绝结束关键系统进程", "critical": True}
         with (
-            patch.object(debug.driver_loader, "kernel_kill", return_value=True) as kill,
-            patch.object(debug.process, "nt_terminate_process") as native,
+            patch.object(debug.process, "nt_terminate_process", return_value=outcome),
+            patch.object(debug.process, "remote_exit_process") as remote,
         ):
-            result = debug.run_command("kill 42 kernel")
+            result = debug.run_command("kill 4", debug.DebugContext())
+        self.assertFalse(result["ok"])
+        self.assertIn("关键", result["message"])
+        remote.assert_not_called()
+
+    def test_jypasswd_accepts_gui_style_force_flag(self):
+        with patch.object(
+            debug.classroom,
+            "read_password",
+            return_value={"password": "secret", "error": ""},
+        ) as read:
+            result = debug.run_command("jypasswd --force-knock")
         self.assertTrue(result["ok"])
-        kill.assert_called_once_with(42)
-        native.assert_not_called()
+        self.assertIn("secret", result["message"])
+        read.assert_called_once_with(force=True)
+
+    def test_jypasswd_does_not_write_password_to_log(self):
+        with (
+            patch.object(
+                debug.classroom,
+                "read_password",
+                return_value={"password": "secret-pass", "error": ""},
+            ),
+            patch.object(debug, "runtime", Mock()) as runtime,
+        ):
+            result = debug.run_command("jypasswd")
+        self.assertTrue(result["ok"])
+        self.assertIn("secret-pass", result["message"])
+        self.assertNotIn("secret-pass", repr(runtime.mock_calls))
 
     def test_findps_matches_exact_name(self):
         rows = [
@@ -84,6 +148,26 @@ class DebugProcessTests(unittest.TestCase):
             result = debug.run_command("fuljydrv")
         self.assertTrue(result["ok"])
         remove.assert_called_once_with("TDFileFilter")
+
+    def test_delete_service_registry_keys_removes_service_and_legacy_keys(self):
+        with patch.object(
+            debug.Native, "delete_registry_tree", return_value=0
+        ) as delete:
+            debug._delete_service_registry_keys("TDFileFilter")
+        self.assertEqual(
+            [call.args[0] for call in delete.call_args_list],
+            [
+                r"SYSTEM\CurrentControlSet\Services\TDFileFilter",
+                r"SYSTEM\CurrentControlSet\Enum\Root\LEGACY_TDFILEFILTER",
+            ],
+        )
+
+    def test_delete_service_registry_keys_raises_unexpected_error(self):
+        with (
+            patch.object(debug.Native, "delete_registry_tree", return_value=5),
+            self.assertRaises(OSError),
+        ):
+            debug._delete_service_registry_keys("TDFileFilter")
 
 
 class _FakeSession:
@@ -204,24 +288,30 @@ class DebugCliTests(unittest.TestCase):
         self.assertIn("killst", output)
         self.assertIn("fuljydrv", output)
 
+    def test_jypasswd_cli_does_not_log_password(self):
+        arguments = SimpleNamespace(command="jypasswd", force_knock=False)
+        with (
+            patch.object(
+                debug,
+                "run_command",
+                return_value={"ok": True, "message": "解锁密码：secret-pass"},
+            ),
+            patch.object(debug_cli.cli_log, "LOG", Mock()) as log,
+        ):
+            code, output = self._run(arguments)
+        self.assertEqual(code, 0)
+        self.assertIn("secret-pass", output)
+        self.assertNotIn("secret-pass", repr(log.mock_calls))
+
     def test_kill_maps_arguments_to_command_line(self):
-        arguments = SimpleNamespace(command="kill", pid=42, force=True, kernel=False)
+        arguments = SimpleNamespace(command="kill", pid=42)
         with patch.object(
             debug, "run_command", return_value={"ok": True, "message": "ok"}
         ) as run:
             code, output = self._run(arguments)
         self.assertEqual(code, 0)
-        self.assertEqual(run.call_args.args[0], "kill 42 force")
+        self.assertEqual(run.call_args.args[0], "kill 42")
         self.assertIn("ok", output)
-
-    def test_kill_kernel_flag_maps_to_kernel_mode(self):
-        arguments = SimpleNamespace(command="kill", pid=42, force=False, kernel=True)
-        with patch.object(
-            debug, "run_command", return_value={"ok": True, "message": "ok"}
-        ) as run:
-            code, _output = self._run(arguments)
-        self.assertEqual(code, 0)
-        self.assertEqual(run.call_args.args[0], "kill 42 kernel")
 
 
 if __name__ == "__main__":

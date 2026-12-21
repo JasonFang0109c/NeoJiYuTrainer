@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
-//! 注册表字符串读取：保留上游 64/32 位双路径读取与错误处理细节。
+//! 注册表读取与清理：保留上游 64/32 位双路径读取与错误处理细节。
 
+use crate::logger;
+use crate::string_hlp::from_wide_ptr;
 use crate::sys_hlp::is_64_bit_os;
+use windows_sys::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_PATH_NOT_FOUND,
+};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, REG_SZ, RegCloseKey,
-    RegOpenKeyExW, RegQueryValueExW,
+    HKEY, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_READ, KEY_WOW64_64KEY, REG_SZ,
+    RegCloseKey, RegDeleteKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegQueryValueExW,
 };
 
 fn read_key_string(
@@ -71,4 +76,63 @@ pub fn read_key_string_64_and_32(
 ) -> Result<Vec<u16>, u32> {
     let path = if is_64_bit_os() { path64 } else { path32 };
     read_key_string(path, key_name, count)
+}
+
+/// 递归删除注册表键（含子键与值）；键不存在视为成功。
+///
+/// # Safety
+/// `subkey` 必须是 NUL 结尾宽字符串指针。
+pub unsafe fn delete_registry_tree(subkey: *const u16) -> u32 {
+    // SAFETY: 调用方按 C ABI 契约传入 NUL 结尾宽字符串。
+    let units = unsafe { from_wide_ptr(subkey) };
+    let subkey_text = String::from_utf16_lossy(&units);
+    // 空路径或包含空段/相对段的路径可能落到 HKLM 根或意外位置，一律拒绝。
+    if subkey_text.is_empty()
+        || subkey_text
+            .split('\\')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        logger::warn("拒绝删除空的或非法的注册表子键路径");
+        return ERROR_INVALID_PARAMETER;
+    }
+    let mut subkey_z: Vec<u16> = subkey_text.encode_utf16().collect();
+    subkey_z.push(0);
+    let mut key: HKEY = std::ptr::null_mut();
+    // SAFETY: 注册表根键常量与 NUL 结尾子键路径有效，输出句柄可写。
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            subkey_z.as_ptr(),
+            0,
+            KEY_ALL_ACCESS | KEY_WOW64_64KEY,
+            &mut key,
+        )
+    };
+    if opened == ERROR_FILE_NOT_FOUND || opened == ERROR_PATH_NOT_FOUND {
+        return 0;
+    }
+    if opened != 0 {
+        return opened;
+    }
+    // SAFETY: 已打开的子键句柄有效，空子键名删除整棵子树。
+    let tree_result = unsafe { RegDeleteTreeW(key, std::ptr::null()) };
+    // SAFETY: key 由 RegOpenKeyExW 打开。
+    unsafe {
+        RegCloseKey(key);
+    }
+    if tree_result != 0
+        && tree_result != ERROR_FILE_NOT_FOUND
+        && tree_result != ERROR_PATH_NOT_FOUND
+    {
+        return tree_result;
+    }
+    // SAFETY: 子树已清理，在 64 位视图中删除键本身。
+    let key_result = unsafe {
+        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, subkey_z.as_ptr(), KEY_WOW64_64KEY, 0)
+    };
+    if key_result == ERROR_FILE_NOT_FOUND || key_result == ERROR_PATH_NOT_FOUND {
+        0
+    } else {
+        key_result
+    }
 }

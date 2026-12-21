@@ -1,4 +1,4 @@
-# 原生构建容器：编译课堂防护 DLL（GuardX86/GuardX64）与内核驱动（JiYuGuardDriver.sys）。
+# 原生构建容器：编译课堂防护 DLL（GuardX86/GuardX64）与 Rust 宿主/网络库。
 # 镜像本身由 Pack/Native/Dockerfile.native 构建，本文件只负责按固定参数把容器跑起来，
 # 免得每次手敲一长串 docker run。用法与验证见 Docs/Dev/Native.md「原生构建容器」。
 name: jiyu

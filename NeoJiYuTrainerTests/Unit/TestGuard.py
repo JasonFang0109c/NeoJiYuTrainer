@@ -70,7 +70,7 @@ class GuardProtocolTests(unittest.TestCase):
     def test_policy_name_and_supported(self):
         self.assertEqual(guard.policy_name(17600), "Local\\JiyuGuardPolicy_17600")
         self.assertEqual(guard.supported(), sys.platform == "win32")
-        self.assertEqual(guard.GUARD_HOOK_TOTAL, 39)
+        self.assertEqual(guard.GUARD_HOOK_TOTAL, 42)
 
     def test_status_channel_reads_installed_flag(self):
         words = (

@@ -50,9 +50,6 @@ try {
         throw "缺少构建依赖，请先执行：uv sync"
     }
 
-    # CI 不重编原生组件；打包前确认随包驱动是 x64、签名有效且与哈希清单一致。
-    & (Join-Path $PSScriptRoot "Driver\VerifyDriver.ps1")
-
     if (-not $Version) {
         $Version = (& $pythonExe -X utf8 -c "import NeoJiYuTrainer; print(NeoJiYuTrainer.__version__)").Trim()
         if ($LASTEXITCODE -ne 0 -or -not $Version) {

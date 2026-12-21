@@ -110,9 +110,9 @@ class GroupParserTests(unittest.TestCase):
         self.assertEqual(tail.limit, 10)
         self.assertEqual(tail.level, "ERROR")
         setting = parser.parse_args(
-            ["settings", "set", "--kill-mode", "kernel", "--auto-guard", "on"]
+            ["settings", "set", "--kill-mode", "terminate", "--auto-guard", "on"]
         )
-        self.assertEqual(setting.kill_mode, "kernel")
+        self.assertEqual(setting.kill_mode, "terminate")
         self.assertEqual(setting.auto_guard, "on")
         appearance = parser.parse_args(
             ["settings", "appearance", "--accent", "orange", "--top-most", "on"]
@@ -126,8 +126,6 @@ class GroupParserTests(unittest.TestCase):
         self.assertEqual(hotkey.fake_full, "")
         level = parser.parse_args(["settings", "log-level", "ERROR"])
         self.assertEqual(level.level, "ERROR")
-        driver = parser.parse_args(["settings", "driver", "--kill", "1234"])
-        self.assertEqual(driver.kill, 1234)
         clear_data = parser.parse_args(["settings", "clear-data", "--yes"])
         self.assertTrue(clear_data.yes)
         clear = parser.parse_args(["logs", "clear", "--yes"])
@@ -137,12 +135,9 @@ class GroupParserTests(unittest.TestCase):
 
     def test_debug_group_parses_all_commands(self):
         parser = cli_parser.build_group_parser()
-        kill = parser.parse_args(["debug", "kill", "1234", "--force"])
+        kill = parser.parse_args(["debug", "kill", "1234"])
         self.assertEqual(kill.command, "kill")
         self.assertEqual(kill.pid, 1234)
-        self.assertTrue(kill.force)
-        kernel = parser.parse_args(["debug", "kill", "1234", "--kernel"])
-        self.assertTrue(kernel.kernel)
         findps = parser.parse_args(["debug", "findps", "StudentMain.exe"])
         self.assertEqual(findps.process_name, "StudentMain.exe")
         sst = parser.parse_args(["debug", "sst", "60"])
@@ -160,8 +155,6 @@ class GroupParserTests(unittest.TestCase):
             "ukt",
             "sss",
             "ssr",
-            "unloaddrv",
-            "floaddrv",
             "fuljydrv",
             "unload-netfilter",
             "attack",

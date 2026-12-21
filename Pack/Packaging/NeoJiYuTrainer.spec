@@ -65,12 +65,6 @@ datas = [
         "LICENSE-JiYuTrainer.txt",
     )
 ]
-datas += [
-    (
-        str(root / "NeoJiYuTrainer" / "Resources" / "Native" / "Driver" / "JiYuGuardDriver.sys"),
-        "NeoJiYuTrainer/Resources/Native/Driver",
-    )
-]
 if not is_cli:
     datas += [
         (

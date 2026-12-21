@@ -4,6 +4,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from NeoJiYuTrainer.Features.Classroom.Data import SETTINGS_GUARD_FLAGS
 from NeoJiYuTrainer.Features.Names import Service as names
@@ -26,19 +27,18 @@ class AdvancedOptionsTests(unittest.TestCase):
         path = self.data_dir / settings_data.SETTINGS_FILE_NAME
         return path.read_text(encoding="utf-16")
 
-    def test_defaults_disable_kernel_driver_and_keep_other_upstream_defaults(self):
+    def test_defaults_match_the_upstream_config_window(self):
         options = settings_service.advanced_options(self.data_dir)
 
         self.assertEqual(
             options,
             {
-                "disable_driver": True,
-                "self_protect": False,
                 "auto_force_kill": False,
                 "show_tray_icon": True,
                 "disable_watchdog": False,
                 "inject_master_helper": False,
                 "inject_proc_helper": False,
+                "user_self_protect": False,
                 "kill_mode": settings_data.KILL_MODE_NT,
                 "inject_mode": settings_data.DEFAULT_INJECT_MODE,
                 "top_most": False,
@@ -48,8 +48,6 @@ class AdvancedOptionsTests(unittest.TestCase):
 
     def test_saved_values_round_trip(self):
         for key, value in (
-            (settings_data.SELF_PROTECT_SETTINGS_KEY, True),
-            (settings_data.DISABLE_DRIVER_SETTINGS_KEY, False),
             (settings_data.SHOW_TRAY_ICON_SETTINGS_KEY, False),
             (settings_data.DISABLE_WATCHDOG_SETTINGS_KEY, True),
             (settings_data.INJECT_MASTER_HELPER_SETTINGS_KEY, True),
@@ -57,7 +55,8 @@ class AdvancedOptionsTests(unittest.TestCase):
             (settings_data.AUTO_FORCE_KILL_SETTINGS_KEY, True),
             (settings_data.TOP_MOST_SETTINGS_KEY, True),
             (settings_data.AUTO_GUARD_SETTINGS_KEY, False),
-            (settings_data.KILL_MODE_SETTINGS_KEY, settings_data.KILL_MODE_KERNEL),
+            (settings_data.USER_SELF_PROTECT_SETTINGS_KEY, True),
+            (settings_data.KILL_MODE_SETTINGS_KEY, settings_data.KILL_MODE_TERMINATE),
             (
                 settings_data.INJECT_MODE_SETTINGS_KEY,
                 settings_data.INJECT_MODE_QUEUE_APC,
@@ -66,17 +65,51 @@ class AdvancedOptionsTests(unittest.TestCase):
             result = settings_service.save_advanced_option(key, value, self.data_dir)
             self.assertTrue(result["ok"], result["message"])
         options = settings_service.advanced_options(self.data_dir)
-        self.assertTrue(options["self_protect"])
-        self.assertFalse(options["disable_driver"])
         self.assertFalse(options["show_tray_icon"])
         self.assertTrue(options["disable_watchdog"])
         self.assertTrue(options["inject_master_helper"])
         self.assertTrue(options["inject_proc_helper"])
         self.assertTrue(options["auto_force_kill"])
         self.assertTrue(options["top_most"])
-        self.assertEqual(options["kill_mode"], settings_data.KILL_MODE_KERNEL)
+        self.assertEqual(options["kill_mode"], settings_data.KILL_MODE_TERMINATE)
         self.assertEqual(options["inject_mode"], settings_data.INJECT_MODE_QUEUE_APC)
         self.assertFalse(options["auto_guard"])
+        self.assertTrue(options["user_self_protect"])
+
+    def test_legacy_kernel_kill_mode_falls_back_to_default(self):
+        # 旧版配置可能保存 KernelMode；内核驱动移除后按未知模式回退默认值。
+        store = settings_service.portable_settings(self.data_dir)
+        store.set_value(settings_data.KILL_MODE_SETTINGS_KEY, "KernelMode")
+        store.sync()
+        options = settings_service.advanced_options(self.data_dir)
+        self.assertEqual(options["kill_mode"], settings_data.DEFAULT_KILL_MODE)
+
+    def test_removed_driver_keys_are_dropped_on_save(self):
+        path = self.data_dir / settings_data.SETTINGS_FILE_NAME
+        path.write_bytes(
+            (
+                "[JTSettings]\r\n"
+                "AutoGuard=FALSE\r\n"
+                "DisableDriver=TRUE\r\n"
+                "SelfProtect=TRUE\r\n"
+                "KillProcess=KernelMode\r\n"
+            ).encode("utf-16")
+        )
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertFalse(store.value(settings_data.AUTO_GUARD_SETTINGS_KEY, True))
+        self.assertEqual(
+            settings_service.advanced_options(self.data_dir)["kill_mode"],
+            settings_data.DEFAULT_KILL_MODE,
+        )
+        store.set_value(settings_data.TOP_MOST_SETTINGS_KEY, True)
+        store.sync()
+        self.assertEqual(store.status(), 0)
+        text = self._ini_text()
+        self.assertNotIn("DisableDriver", text)
+        self.assertNotIn("SelfProtect", text)
+        self.assertNotIn("KillProcess", text)
+        self.assertIn("AutoGuard=FALSE", text)
+        self.assertIn("TopMost=TRUE", text)
 
     def test_unknown_kill_mode_falls_back_to_default(self):
         store = settings_service.portable_settings(self.data_dir)
@@ -91,6 +124,46 @@ class AdvancedOptionsTests(unittest.TestCase):
         store.sync()
         options = settings_service.advanced_options(self.data_dir)
         self.assertEqual(options["inject_mode"], settings_data.DEFAULT_INJECT_MODE)
+
+    def test_failed_sync_rolls_back_pending_value(self):
+        store = settings_service.portable_settings(self.data_dir)
+        store.set_value(settings_data.TOP_MOST_SETTINGS_KEY, False)
+        store.sync()
+        self.assertEqual(store.status(), 0)
+        with patch.object(store, "_sync_locked", side_effect=OSError("拒绝写入")):
+            store.set_value(settings_data.TOP_MOST_SETTINGS_KEY, True)
+            store.sync()
+        self.assertNotEqual(store.status(), 0)
+        self.assertFalse(store.value(settings_data.TOP_MOST_SETTINGS_KEY, True))
+        # 下一次任意成功保存不能把被拒绝的值顺带写进磁盘。
+        store.set_value(settings_data.AUTO_GUARD_SETTINGS_KEY, False)
+        store.sync()
+        self.assertEqual(store.status(), 0)
+        text = self._ini_text()
+        self.assertIn("TopMost=FALSE", text)
+        self.assertNotIn("TopMost=TRUE", text)
+        self.assertIn("AutoGuard=FALSE", text)
+
+    def test_lowercase_section_and_keys_are_normalized(self):
+        path = self.data_dir / settings_data.SETTINGS_FILE_NAME
+        path.write_bytes(
+            "[jtsettings]\r\nautoguard=false\r\nshowtrayicon=false\r\n"
+            "prohibitclosewindow=true\r\n".encode("utf-16")
+        )
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertFalse(store.value(settings_data.AUTO_GUARD_SETTINGS_KEY, True))
+        self.assertFalse(store.value(settings_data.SHOW_TRAY_ICON_SETTINGS_KEY, True))
+        self.assertTrue(store.value("core/classroom/guard_flags") & 4)
+        store.set_value(settings_data.TOP_MOST_SETTINGS_KEY, True)
+        store.sync()
+        self.assertEqual(store.status(), 0)
+        text = self._ini_text()
+        lines = [line.strip() for line in text.splitlines()]
+        self.assertEqual(lines.count("[JTSettings]"), 1)
+        self.assertNotIn("[jtsettings]", text)
+        self.assertIn("AutoGuard=false", text)
+        self.assertIn("ShowTrayIcon=false", text)
+        self.assertIn("TopMost=TRUE", text)
 
     def test_unknown_setting_key_is_rejected(self):
         store = settings_service.portable_settings(self.data_dir)
@@ -147,17 +220,15 @@ class AdvancedOptionsTests(unittest.TestCase):
 
     def test_ini_uses_upstream_key_names(self):
         for key, value in (
-            (settings_data.DISABLE_DRIVER_SETTINGS_KEY, False),
-            (settings_data.SELF_PROTECT_SETTINGS_KEY, True),
             (settings_data.KILL_MODE_SETTINGS_KEY, settings_data.KILL_MODE_NT),
+            (settings_data.AUTO_FORCE_KILL_SETTINGS_KEY, True),
         ):
             result = settings_service.save_advanced_option(key, value, self.data_dir)
             self.assertTrue(result["ok"], result["message"])
         text = self._ini_text()
         self.assertIn("[JTSettings]", text)
-        self.assertIn("DisableDriver=FALSE", text)
-        self.assertIn("SelfProtect=TRUE", text)
         self.assertIn("KillProcess=NtTerminateProcess", text)
+        self.assertIn("AutoForceKill=TRUE", text)
 
     def test_guard_flags_stay_in_four_upstream_switches(self):
         result = settings_service.save_advanced_option(
@@ -183,11 +254,11 @@ class AdvancedOptionsTests(unittest.TestCase):
 
     def test_saved_option_only_writes_ini(self):
         result = settings_service.save_advanced_option(
-            settings_data.SELF_PROTECT_SETTINGS_KEY, True, self.data_dir
+            settings_data.AUTO_FORCE_KILL_SETTINGS_KEY, True, self.data_dir
         )
         self.assertTrue(result["ok"], result["message"])
         store = settings_service.portable_settings(self.data_dir)
-        self.assertTrue(store.value(settings_data.SELF_PROTECT_SETTINGS_KEY))
+        self.assertTrue(store.value(settings_data.AUTO_FORCE_KILL_SETTINGS_KEY))
         self.assertTrue((self.data_dir / "NeoJiYuTrainer.ini").is_file())
         self.assertFalse((self.data_dir / "settings.json").exists())
 
@@ -211,7 +282,7 @@ class AdvancedOptionsTests(unittest.TestCase):
             sorted(settings_data.KILL_MODES),
             sorted(settings_data.KILL_MODE_LABELS),
         )
-        self.assertEqual(len(set(settings_data.KILL_MODE_LABELS.values())), 3)
+        self.assertEqual(len(set(settings_data.KILL_MODE_LABELS.values())), 2)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""界面行为回归：主题语气色、启动遮罩、调试延迟回调、日志轮转与任务清理。"""
+"""界面行为回归：主题语气色、调试延迟回调、日志轮转与任务清理。"""
 
 import os
 import socket
@@ -15,13 +15,12 @@ os.environ.setdefault(
 )
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QLabel
 from qfluentwidgets import Theme, setTheme
 
 import NeoJiYuTrainer.Shared.Logs.Rotation as rotation
 import NeoJiYuTrainerUI.Features.Debug.Service as debug_ui_service
 import NeoJiYuTrainerUI.Gui.Application as startup
-import NeoJiYuTrainerUI.Gui.Splash as splash_module
 import NeoJiYuTrainerUI.Gui.Theme as theme
 import NeoJiYuTrainerUI.Gui.Workers.Service as workers_service
 from NeoJiYuTrainerUI.Features.Classroom.Page import (
@@ -33,6 +32,7 @@ from NeoJiYuTrainerUI.Features.Logs.Data import LogStore
 from NeoJiYuTrainerUI.Features.Logs.Page import LogPage
 from NeoJiYuTrainerUI.Features.Names.Page import AliasPage
 from NeoJiYuTrainerUI.Features.Scan.Page import ScanPage
+from NeoJiYuTrainerUI.Gui.Widgets.Common import TaskFooter
 
 
 class _QtCase(unittest.TestCase):
@@ -89,7 +89,7 @@ class ThemeToneTests(_QtCase):
         names._set_status("读取失败", error=True)
         guard = ClassroomGuardPage()
         self.addCleanup(self.dispose, guard)
-        guard.set_guard_state(True, 5, 17600, "钩子 2/39")
+        guard.set_guard_state(True, 5, 17600, "钩子 2/42")
         password = ClassroomPasswordPage()
         self.addCleanup(self.dispose, password)
         password.set_password({"password": "123", "source": "plain", "error": ""})
@@ -106,23 +106,6 @@ class ThemeToneTests(_QtCase):
                 widget.styleSheet().lower(),
                 widget.objectName(),
             )
-
-
-class SplashReleaseTests(_QtCase):
-    def test_release_accounts_for_elapsed_minimum_duration(self):
-        parent = QWidget()
-        parent.resize(640, 480)
-        self.addCleanup(self.dispose, parent)
-        with patch.object(splash_module, "monotonic", return_value=100.0):
-            screen = splash_module.AppSplashScreen(parent, minimum_duration=800)
-            self.addCleanup(self.dispose, screen)
-            screen.start()
-        with patch.object(splash_module, "monotonic", return_value=100.3):
-            screen.release(delay_ms=100)
-        self.assertTrue(screen._timer.isActive())
-        self.assertGreaterEqual(screen._timer.interval(), 490)
-        self.assertLessEqual(screen._timer.interval(), 510)
-        screen.finish()
 
 
 class UsageNoticeDataDirTests(_QtCase):
@@ -208,6 +191,8 @@ class DebugGuiServiceTests(_QtCase):
         def __init__(self):
             self.cleared = 0
             self.busy_value = False
+            self.paused = 0
+            self.resumed = 0
 
         def busy(self):
             return self.busy_value
@@ -217,6 +202,12 @@ class DebugGuiServiceTests(_QtCase):
 
         def debug_clear_guard(self):
             self.cleared += 1
+
+        def pause_guard_monitoring(self):
+            self.paused += 1
+
+        def resume_guard_monitoring(self):
+            self.resumed += 1
 
     class _Logs:
         def __init__(self):
@@ -239,7 +230,6 @@ class DebugGuiServiceTests(_QtCase):
             self._classroom_service = DebugGuiServiceTests._Classroom()
             self.data_dir = "D:/Data"
             self.refreshed = []
-            self.driver_refreshed = []
             self.hidden = 0
             self.quit = 0
             self.page_shown = []
@@ -250,9 +240,6 @@ class DebugGuiServiceTests(_QtCase):
 
         def refresh_student_processes(self, _source):
             self.refreshed.append(_source)
-
-        def _debug_driver_changed(self):
-            self.driver_refreshed.append(True)
 
         def hide(self):
             self.hidden += 1
@@ -288,14 +275,12 @@ class DebugGuiServiceTests(_QtCase):
         context.hide_window()
         context.quit_app()
         context.refresh_student()
-        context.refresh_driver()
         self.assertEqual(window._classroom_service.cleared, 0)
         self.assertEqual(window.hidden, 0)
         self.assertEqual(window.quit, 0)
         self.assertEqual(window.refreshed, [])
         self.assertEqual(window.page_shown, [])
-        self.assertEqual(window.driver_refreshed, [])
-        self.assertEqual(len(deferred), 6)
+        self.assertEqual(len(deferred), 5)
         for callback in deferred:
             callback()
         self.assertEqual(window._classroom_service.cleared, 1)
@@ -303,7 +288,6 @@ class DebugGuiServiceTests(_QtCase):
         self.assertEqual(window.quit, 1)
         self.assertEqual(window.refreshed, ["debug"])
         self.assertEqual(window.page_shown, ["settings"])
-        self.assertEqual(window.driver_refreshed, [True])
 
     def test_worker_start_failure_restores_page(self):
         window = self._Window()
@@ -320,6 +304,35 @@ class DebugGuiServiceTests(_QtCase):
         self.assertTrue(
             any("未能创建" in text for _, text in window.pages["debug"].outputs)
         )
+
+    def test_guard_command_pauses_and_resumes_monitoring(self):
+        window = self._Window()
+        self.addCleanup(self.dispose, window)
+        worker = _DebugWorker()
+        service = debug_ui_service.DebugGuiService(window)
+        with patch.object(debug_ui_service, "TaskWorker", return_value=worker):
+            service.execute("ss")
+        self.assertEqual(window._classroom_service.paused, 1)
+        self.assertEqual(window._classroom_service.resumed, 0)
+        with patch.object(
+            debug_ui_service.QTimer,
+            "singleShot",
+            side_effect=lambda _delay, callback: callback(),
+        ):
+            service._finished(worker)
+        self.assertEqual(window._classroom_service.resumed, 1)
+
+    def test_guard_command_start_failure_resumes_monitoring(self):
+        window = self._Window()
+        self.addCleanup(self.dispose, window)
+        worker = _DebugWorker()
+        worker.succeed_start = False
+        service = debug_ui_service.DebugGuiService(window)
+        with patch.object(debug_ui_service, "TaskWorker", return_value=worker):
+            service.execute("ckend")
+        self.assertEqual(window._classroom_service.paused, 1)
+        self.assertEqual(window._classroom_service.resumed, 1)
+        self.assertFalse(service.busy())
 
 
 class LogBehaviorTests(_QtCase):
@@ -406,11 +419,45 @@ class ClassroomBehaviorTests(_QtCase):
     def test_guard_state_refresh_keeps_pid_and_detail(self):
         page = ClassroomGuardPage()
         self.addCleanup(self.dispose, page)
-        page.set_guard_state(True, 5, 17600, "钩子 2/39 · 策略 INI")
+        page.set_guard_state(True, 5, 17600, "钩子 2/42 · 策略 INI")
         page.set_guard_state(True, 3)
         text = page.guard_status.text()
         self.assertIn("17600", text)
-        self.assertIn("钩子 2/39", text)
+        self.assertIn("钩子 2/42", text)
+
+    def test_action_failure_restores_guard_monitoring(self):
+        from NeoJiYuTrainerUI.Features.Classroom.Service import ClassroomService
+
+        class Timer:
+            def __init__(self):
+                self.starts = 0
+                self.stops = 0
+
+            def start(self):
+                self.starts += 1
+
+            def stop(self):
+                self.stops += 1
+
+        service = object.__new__(ClassroomService)
+        service._quit = False
+        service.page = SimpleNamespace(set_busy=Mock())
+        service.window = SimpleNamespace(
+            logs=Mock(),
+            _notify=Mock(),
+            advanced={"disable_watchdog": False},
+        )
+        service.options = {"allow_run_operations": False}
+        service._guard = SimpleNamespace(pid=17600, heartbeat_state=lambda: (1, 0))
+        service._remote_timer = Timer()
+        service._heartbeat_timer = Timer()
+        service._guard_pid_timer = Timer()
+        service._heartbeat_last = None
+        service._heartbeat_seen = 0.0
+        service._action_failed("停止失败", "详情")
+        self.assertEqual(service._guard_pid_timer.starts, 1)
+        self.assertEqual(service._remote_timer.starts, 1)
+        self.assertEqual(service._heartbeat_timer.starts, 1)
 
     def test_stop_task_falls_back_to_session_stop_without_host(self):
         stopped = []
@@ -441,6 +488,19 @@ class ClassroomBehaviorTests(_QtCase):
         self.assertTrue(result["guard_stopped"])
         self.assertEqual(stopped, [None])
         unload.assert_not_called()
+
+
+class TaskFooterStatusTests(_QtCase):
+    def test_temporary_status_preserves_persistent_result(self):
+        footer = TaskFooter("发送")
+        self.addCleanup(self.dispose, footer)
+        footer.set_result("上一次完成")
+        footer.set_temporary_status("其他任务正在执行")
+        self.assertEqual(footer.status.text(), "上一次完成")
+        self.assertFalse(footer.log_button.isHidden())
+        footer.set_temporary_status("")
+        self.assertEqual(footer.status.text(), "上一次完成")
+        self.assertFalse(footer.log_button.isHidden())
 
 
 class ClassroomOptionTests(_QtCase):

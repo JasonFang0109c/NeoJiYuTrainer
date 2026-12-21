@@ -14,11 +14,7 @@
 - 识别：映像名带 ``student``，同目录有 ``LibTDMaster.dll`` 才认定为真身，
   其余同名进程只标记、不默认处理。
 - 结束：先发 ``WM_CLOSE`` 请它自己退出，再按创建时间校验后强制结束；仍被
-  拒绝时，如果用户已在设置页显式启用可选内核驱动，则通过驱动执行内核强杀；
-  最后提示需要管理员权限，并观察是否有守护服务把它重新拉起。
-
-内核驱动是可选组件，只有用户显式安装并启动后才参与这条链路；未安装时行为
-与纯用户态实现完全一致，不会为了结束学生端而自动加载驱动。
+  拒绝时提示需要管理员权限，并观察是否有守护服务把它重新拉起。
 """
 
 import os
@@ -35,13 +31,11 @@ except ImportError:
 
 from NeoJiYuTrainer.Features.Settings.Data import (
     DEFAULT_KILL_MODE,
-    KILL_MODE_KERNEL,
     KILL_MODE_NT,
     KILL_MODE_SETTINGS_KEY,
-    KILL_MODE_TERMINATE,
     normalize_kill_mode,
 )
-from NeoJiYuTrainer.Features.Settings.Service import portable_settings
+from NeoJiYuTrainer.Features.Settings.Service import advanced_options, portable_settings
 from NeoJiYuTrainer.Features.Student.Data import (
     FORCED_TIMEOUT,
     GRACEFUL_TIMEOUT,
@@ -60,7 +54,6 @@ from NeoJiYuTrainer.Features.Student.Data import (
     normalize_executable_path,
 )
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
-from NeoJiYuTrainer.System.Windows.DriverLoader import kernel_kill
 from NeoJiYuTrainer.System.Windows.Ports import listening_ports
 from NeoJiYuTrainer.System.Windows.Process.Command import run_windows_command
 from NeoJiYuTrainer.System.Windows.Process.Process import (
@@ -71,6 +64,7 @@ from NeoJiYuTrainer.System.Windows.Process.Process import (
     process_creation_time,
     process_path,
     process_rows,
+    remote_exit_process,
     terminate_process,
 )
 
@@ -281,7 +275,7 @@ def kill_mode():
     """读取「结束学生端方式」设置，读不到时用默认的原生调用。
 
     Returns:
-        str: ``TerminateProcess``、``NtTerminateProcess`` 或 ``KernelMode``。
+        str: ``TerminateProcess`` 或 ``NtTerminateProcess``。
     """
     try:
         return normalize_kill_mode(
@@ -292,68 +286,11 @@ def kill_mode():
         return DEFAULT_KILL_MODE
 
 
-def _kernel_outcome(pid, creation, report, fallback=None):
-    """按「内核驱动强杀」结束进程并回读结果。
-
-    Args:
-        pid: 目标进程号。
-        creation: 进程创建时间，用于识别进程号被复用。
-        report: 可选的进度回调。
-        fallback: 驱动未安装时要退回去的结果；``None`` 表示这是用户选择的
-            唯一方式，此时进程已经不在就按成功处理。
-
-    Returns:
-        dict: 与 ``terminate_process`` 同结构的结果，内核路径额外带
-        ``kernel`` 标记。
-    """
-    if report:
-        report("PID %d 改由内核驱动强制结束…" % pid)
-    requested = kernel_kill(pid, creation=creation)
-    gone = not is_process_alive(pid, creation)
-    runtime.debug(
-        "课堂助手",
-        "内核驱动强杀结果",
-        "PID：%d；请求成功：%s；进程已退出：%s" % (pid, requested, gone),
-    )
-    if not requested and fallback is not None:
-        # 驱动没装或没启动：保持原来用户态的失败结果。
-        return fallback
-    if not requested and gone:
-        return {
-            "pid": pid,
-            "code": 0,
-            "output": "进程已自行退出",
-            "success": True,
-            "forced": True,
-            "gone": True,
-        }
-    if not requested:
-        return {
-            "pid": pid,
-            "code": 1,
-            "output": "内核驱动不可用，未发出强杀请求",
-            "success": False,
-            "forced": False,
-            "gone": False,
-        }
-    return {
-        "pid": pid,
-        "code": 0 if gone else 1,
-        "output": "已通过内核驱动强制结束"
-        if gone
-        else "内核驱动已请求结束，但进程仍在运行",
-        "success": gone,
-        "forced": True,
-        "gone": gone,
-        "kernel": True,
-    }
-
-
 def _native_kill_entry(entry):
     """优先走宿主里照搬上游的 Kill：受控时发 ss2:0，否则 NtTerminateProcess。
 
     只有宿主已经在跑、锁定的 PID 与目标一致、并且进程确实消失时才认为成功；
-    否则返回 False，让调用方继续走本项目的三档回退。
+    否则返回 False，让调用方继续走本项目的用户态结束流程。
     """
     from NeoJiYuTrainer.Features.Classroom import Native
 
@@ -376,7 +313,7 @@ def _native_kill_entry(entry):
     return gone
 
 
-def _terminate(entry, report=None, allow_blast=True, allow_driver=True):
+def _terminate(entry, report=None, allow_blast=True):
     """结束单个学生端进程：先请它自己退出，再强制结束。
 
     极域学生端没有窗口也不处理关闭消息，``taskkill`` 不加 ``/F`` 同样返回
@@ -385,6 +322,7 @@ def _terminate(entry, report=None, allow_blast=True, allow_driver=True):
     Args:
         entry: ``find_student_processes`` 返回的记录，用其中的进程号与创建时间。
         report: 可选的进度回调。
+        allow_blast: 是否允许宿主对受控 DLL 发 ``ss2:0`` 爆破结束。
 
     Returns:
         dict: 执行结果，字段与 ``terminate_process`` 一致并带 ``pid``。
@@ -414,51 +352,34 @@ def _terminate(entry, report=None, allow_blast=True, allow_driver=True):
         }
     if report:
         report("PID %d 未响应关闭请求，正在强制结束…" % pid)
-    # 结束方式由设置页的「结束学生端方式」决定，与 JiYuTrainer 的三选一对应：
-    # 温和的 TerminateProcess、原生 NtTerminateProcess、内核驱动强杀。
-    # 后两种在失败时按阶梯继续往下走，保证结果尽力而为。
+    # 结束方式由设置页的「结束学生端方式」决定：温和的 TerminateProcess
+    # 或原生 NtTerminateProcess，前一步失败时按阶梯继续往下走。
     mode = kill_mode()
-    if mode == KILL_MODE_KERNEL:
-        kernel_outcome = None
-        if allow_driver:
-            kernel_outcome = _kernel_outcome(pid, creation, report)
-            kernel_outcome["pid"] = pid
-            if kernel_outcome.get("success"):
-                return kernel_outcome
-        # 驱动缺失、被拦截或用户放弃时，继续走用户态尽力结束；与上游一致，
-        # 先 NtTerminateProcess，再 TerminateProcess。
-        outcome = nt_terminate_process(pid, creation, 1, FORCED_TIMEOUT)
-        if not outcome.get("success"):
-            outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
-        reason = (
-            (kernel_outcome.get("output") or "驱动不可用")
-            if kernel_outcome is not None
-            else "用户取消驱动强杀"
-        )
-        if outcome.get("success"):
-            outcome["output"] = "%s；已改用用户态结束" % reason
-        else:
-            outcome["output"] = "%s；用户态结束也失败：%s" % (
-                reason,
-                outcome.get("output") or "未知原因",
-            )
-        outcome["pid"] = pid
-        return outcome
     if mode == KILL_MODE_NT:
-        # 与上游 Kill 一致：先 NtTerminateProcess（会先提 SeDebugPrivilege
-        # 再用全权限重开进程），失败后才退回 TerminateProcess/驱动。
         outcome = nt_terminate_process(pid, creation, 1, FORCED_TIMEOUT)
         if not outcome.get("success"):
             outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
     else:
         outcome = terminate_process(pid, creation, FORCED_TIMEOUT)
-    if not outcome.get("success") and mode != KILL_MODE_TERMINATE:
-        if allow_driver:
-            # 用户态两条路径都被拒绝时，若可选内核驱动已加载，再走一次内核强杀。
-            outcome = _kernel_outcome(pid, creation, report, fallback=outcome)
+    if (
+        not outcome.get("success")
+        and not outcome.get("critical")
+        and is_process_alive(pid, creation)
+    ):
+        try:
+            inject_mode = advanced_options().get("inject_mode")
+        except OSError, ValueError:
+            inject_mode = None
+        fallback = remote_exit_process(
+            pid, creation, 1, FORCED_TIMEOUT, inject_mode=inject_mode
+        )
+        if fallback.get("success") or fallback.get("critical"):
+            outcome = fallback
         else:
-            outcome["output"] = "%s；用户取消驱动强杀" % (
-                outcome.get("output") or "结束失败"
+            outcome = dict(outcome)
+            outcome["output"] = "%s；注入退出兜底失败：%s" % (
+                outcome.get("output") or "结束失败",
+                fallback.get("output") or "目标进程仍在运行",
             )
     outcome["pid"] = pid
     return outcome
@@ -488,9 +409,9 @@ def _respawned(known_pids):
 def kill_before_exit() -> bool:
     """退出前重启学生端时先结束本机学生端，不再询问，只写日志。
 
-    直接复用正常结束流程（含内核强杀），但只处理真身或占用 4705 端口的
-    候选，避免误杀名字含 student 的无关进程。即使结束失败也不阻塞退出，
-    返回 False 交给调用方记录。
+    直接复用正常结束流程，但只处理真身或占用 4705 端口的候选，避免误杀
+    名字含 student 的无关进程。即使结束失败也不阻塞退出，返回 False 交给
+    调用方记录。
 
     Returns:
         bool: 要处理的进程都已结束时为 True；没有可处理进程也算 True。
@@ -524,12 +445,10 @@ def stop_student_processes(
     report=None,
     guardian=True,
     allow_blast=True,
-    allow_driver=True,
 ):
     """结束本机学生端进程；不指定进程号时结束全部学生端。
 
-    普通权限下结束失败时提示需要管理员权限或启用驱动，由用户自行提升程序
-    权限。
+    普通权限下结束失败时提示需要管理员权限，由用户自行提升程序权限。
 
     Args:
         pids: 进程号序列，None 表示自动查找学生端。
@@ -537,8 +456,6 @@ def stop_student_processes(
         guardian: 结束后是否在短窗口内复查是否被守护服务重新拉起。
         allow_blast: 是否允许宿主对受控 DLL 发 ``ss2:0`` 爆破结束；对应
             上游结束前的“是否使用注入端爆破”选择。
-        allow_driver: 普通结束失败后是否允许内核驱动强杀；对应上游驱动
-            强杀前的确认。
 
     Returns:
         list[dict]: 每个进程的执行结果，含 ``pid``、``code``、``output``、
@@ -559,9 +476,14 @@ def stop_student_processes(
     else:
         wanted = []
         for value in pids:
-            if not str(value).strip().isdigit():
-                raise ValueError("进程号必须是数字")
-            wanted.append(int(str(value).strip()))
+            text = str(value).strip()
+            try:
+                pid = int(text)
+            except ValueError as error:
+                raise ValueError("进程号必须是数字") from error
+            if pid <= 0:
+                raise ValueError("进程号必须大于 0")
+            wanted.append(pid)
         by_pid = {item["pid"]: item for item in everything}
         targets = []
         for pid in wanted:
@@ -587,12 +509,11 @@ def stop_student_processes(
     runtime.debug(
         "课堂助手",
         "开始结束学生端进程",
-        "目标数：%d；PID：%s；爆破：%s；驱动强杀：%s"
+        "目标数：%d；PID：%s；爆破：%s"
         % (
             len(targets),
             ",".join(str(item["pid"]) for item in targets) or "无",
             allow_blast,
-            allow_driver,
         ),
     )
     if targets and report:
@@ -605,12 +526,20 @@ def stop_student_processes(
                 save_executable(entry["path"])
     results = list(missing_results)
     for entry in targets:
-        outcome = _terminate(entry, report, allow_blast, allow_driver)
+        outcome = _terminate(entry, report, allow_blast)
         results.append(outcome)
         if not outcome["success"] and report:
             report("PID %d 结束失败：%s" % (entry["pid"], outcome["output"]))
-    # 普通权限下结束失败就明确提示需要管理员权限或启用驱动，由用户自行
-    # 提升程序权限。
+    # 以最终查询为准：目标进程消失就算成功，不管上面哪一步报了什么。
+    alive = {item["pid"] for item in find_student_processes()}
+    target_pids = {item["pid"] for item in targets}
+    for item in results:
+        item["gone"] = item["pid"] not in alive
+        if item["gone"]:
+            item["success"] = True
+            item.setdefault("output", "已结束")
+    # 复查后仍未成功的进程才提示需要管理员权限，避免进程稍后自行退出时
+    # 成功结果里仍残留失败文案。
     pending = [item for item in results if not item.get("success")]
     if pending:
         runtime.warning(
@@ -628,15 +557,7 @@ def stop_student_processes(
                 item.get("output") or "结束失败"
             )
         if report:
-            report("有 %d 个学生端未能结束，需要管理员权限或启用驱动" % len(pending))
-    # 以最终查询为准：目标进程消失就算成功，不管上面哪一步报了什么。
-    alive = {item["pid"] for item in find_student_processes()}
-    target_pids = {item["pid"] for item in targets}
-    for item in results:
-        item["gone"] = item["pid"] not in alive
-        if item["gone"]:
-            item["success"] = True
-            item.setdefault("output", "已结束")
+            report("有 %d 个学生端未能结束，需要管理员权限" % len(pending))
     remaining = target_pids & alive
     if remaining:
         runtime.warning(

@@ -26,10 +26,10 @@
 ## 功能
 
 - **课堂助手**：广播窗口自动窗口化、黑屏窗口处理、假全屏（默认 `Ctrl+Alt+F`）与广播窗口右键菜单；读取/解密极域密码；本机学生端启停与 4705 端口管理。
-- **课堂防护**：按 8 个策略位允许或阻止教师监视、控制，阻止关闭窗口/结束进程，按需放行或静默拒绝教师程序（可选内核驱动提供进程保护与内核强杀）。
+- **课堂防护**：按防护位与策略开关允许或阻止教师监视、控制，阻止关闭窗口/结束进程，按需放行或静默拒绝教师程序；可选用户态自保护在已注入的极域进程里拦截对本程序的结束操作，并带独立看门狗。
 - **重放攻击**：文本消息（多行、超长分条）、远程命令（SYSTEM 执行，长度不受报文限制）、文件传送（传送文件或文件夹到目标桌面）、设备操作（重启、关机、注销、蓝屏）、局域网扫描（同网段 ARP 扫描并设为当前目标）。
 - **反弹终端**：本机监听、目标连回的交互式命令行会话。
-- **设备备注、运行日志、设置与调试**：IPv4 地址映射易读名称；日志按功能/等级/关键词筛选并导出或删除；主题材质、快捷键、驱动与高级配置；复刻上游调试控制台与应急操作。
+- **设备备注、运行日志、设置与调试**：IPv4 地址映射易读名称；日志按功能/等级/关键词筛选并导出或删除；主题材质、快捷键与高级配置；复刻上游调试控制台与应急操作。
 - **四种构建产物**：完整版同一个 EXE 同时提供 GUI 与 CLI（无参数打开 GUI，带参数运行 CLI），另提供纯 CLI 版，每种都分正常版和调试版；目标地址与端口在相关页面间共享。
 
 ## 操作模式
@@ -59,7 +59,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [GUI 模式使用说明](Docs/Usage/Gui.md) | 首次启动、权限、页面操作、课堂助手、文件传送、反弹终端、扫描、托盘与退出 |
-| [GUI 设置与调试](Docs/Usage/GuiSettings.md) | 设置页六张卡片、内核驱动、软件高级配置、调试页、运行日志、运行数据与排障 |
+| [GUI 设置与调试](Docs/Usage/GuiSettings.md) | 设置页五张卡片、软件高级配置、调试页、运行日志、运行数据与排障 |
 | [CLI 模式使用说明](Docs/Usage/Cli.md) | 运行环境、命令总表、参数参考、行为限制与问题排查 |
 | [CLI 示例](Docs/Usage/CliExamples.md) | 消息、命令、文件、设备、终端、扫描、学生端、防护、日志与设置示例 |
 
@@ -70,8 +70,8 @@
 | [开发与验证](Docs/Dev/Contributing.md) | 开发环境、验证范围与命令、截图、本机 IP 自测、运行日志 |
 | [项目结构](Docs/Dev/Structure.md) | 目录布局、模块职责、边界与新增功能步骤 |
 | [构建说明](Docs/Dev/Build.md) | 环境准备、源码运行、EXE 构建、输出与清理、体积控制、运行数据 |
-| [原生构建](Docs/Dev/Native.md) | 原生构建容器、四个原生项目构建、驱动签名与校验 |
-| [兼容性说明](Docs/Dev/Compatibility.md) | Windows 11 26H2 驱动策略、HVCI、Smart App Control、Administrator Protection、Qt 与内核特征码 |
+| [原生构建](Docs/Dev/Native.md) | 原生构建容器、三个原生项目构建与产物同步 |
+| [兼容性说明](Docs/Dev/Compatibility.md) | Windows 11 26H2 的 Smart App Control、Administrator Protection 与 Qt 兼容性 |
 | [工作流说明](Docs/Dev/Workflows.md) | GitHub Actions 构建、nightly 与正式版发布机制 |
 | [版本规范](Docs/Dev/Versioning.md) | 版本号格式、递增规则、唯一来源、发布通道与发布步骤 |
 | [代码风格规范](Docs/Dev/Style.md) | 工具配置、命名、排版、Docstring、注释与 C/C++、Rust 约定 |
@@ -83,9 +83,9 @@
 | 依赖 | 版本 / 形态 | 用途 | 何时需要 |
 | --- | --- | --- | --- |
 | Python + uv | Python 3.14.10（由 `.python-version` 固定）；uv 管理 `.venv` 与锁定依赖（`pyproject.toml`、`uv.lock`） | 源码运行、测试、EXE 构建 | 所有开发与构建都需要 |
-| Docker Desktop | Windows 容器模式；`jiyu-native` 容器（内含 Rust、MSVC、Windows SDK / WDK 与 clang-format） | 重新编译原生组件（`NeoJiYuTrainerHost`、`NeoJiYuTrainerHooks`、`NeoJiYuTrainerNet`、`NeoJiYuTrainerDriver`） | 仅修改原生源码或需要重建 `NeoJiYuTrainer/Resources/Native/` 产物时需要；普通 Python / 界面开发、测试与 EXE 构建不需要 |
+| Docker Desktop | Windows 容器模式；`jiyu-native` 容器（内含 Rust、MSVC、Windows SDK 与 clang-format） | 重新编译原生组件（`NeoJiYuTrainerHost`、`NeoJiYuTrainerHooks`、`NeoJiYuTrainerNet`） | 仅修改原生源码或需要重建 `NeoJiYuTrainer/Resources/Native/` 产物时需要；普通 Python / 界面开发、测试与 EXE 构建不需要 |
 
-日常源码运行、测试与 EXE 构建只需要 Python 3.14.10 和 uv：`uv sync` 会按 `uv.lock` 创建/更新 `.venv`。Docker Desktop 仅在重新编译原生组件时使用，且必须切换到 Windows 容器模式（Linux 容器无法运行 `jiyu-native` 镜像）；容器提供 Rust 1.100.1、MSVC、Windows SDK 10.0.26100、WDK 与 clang-format，四个原生项目的 `Build.ps1` 会把构建产物同步回 `NeoJiYuTrainer/Resources/Native/`。首次建立容器、重建镜像与驱动签名步骤见[原生构建](Docs/Dev/Native.md)。
+日常源码运行、测试与 EXE 构建只需要 Python 3.14.10 和 uv：`uv sync` 会按 `uv.lock` 创建/更新 `.venv`。Docker Desktop 仅在重新编译原生组件时使用，且必须切换到 Windows 容器模式（Linux 容器无法运行 `jiyu-native` 镜像）；容器提供 Rust 1.100.1、MSVC、Windows SDK 10.0.26100 与 clang-format，三个原生项目的 `Build.ps1` 会把构建产物同步回 `NeoJiYuTrainer/Resources/Native/`。首次建立容器与重建镜像步骤见[原生构建](Docs/Dev/Native.md)。
 
 ```powershell
 uv sync
@@ -98,7 +98,7 @@ uv run python -m NeoJiYuTrainer
 
 ### 项目来源
 
-- [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）：上游与主要功能参考，包括课堂窗口识别修复、假全屏规则、Knock1 解密、课堂防护 Hook 思路、远程命令确认、内核驱动保护/强杀思路与 Mhook/disasm-lib 源码。本项目按自身接口重新实现为可选驱动，不引入自动更新与远程上报。
+- [imengyu/JiYuTrainer](https://github.com/imengyu/JiYuTrainer)（MIT）：上游与主要功能参考，包括课堂窗口识别修复、假全屏规则、Knock1 解密、课堂防护 Hook 思路、远程命令确认与 Mhook/disasm-lib 源码。本项目按自身接口重新实现用户态功能，不引入自动更新与远程上报。
 - [Jiyu_udp_attack](https://github.com/ht0Ruial/Jiyu_udp_attack)：UDP 报文结构参考。
 
 ### 第三方仓库
@@ -126,8 +126,7 @@ uv run python -m NeoJiYuTrainer
 | `NeoJiYuTrainerHost` | [MIT](NeoJiYuTrainerHost/LICENSE) | 无界面原生宿主 |
 | `NeoJiYuTrainerHooks` | [MIT](NeoJiYuTrainerHooks/LICENSE) | 原生课堂防护与广播窗口菜单 |
 | `NeoJiYuTrainerNet` | [MIT](NeoJiYuTrainerNet/LICENSE) | 原生网络库 |
-| `NeoJiYuTrainerDriver` | [MIT](NeoJiYuTrainerDriver/LICENSE) | 可选内核驱动 |
-| `Pack` | [MIT](Pack/LICENSE) | 打包、构建与驱动签名脚本 |
+| `Pack` | [MIT](Pack/LICENSE) | 打包与构建脚本 |
 | `Scripts` | [MIT](Scripts/LICENSE) | 启动与人工冒烟脚本 |
 
 `NeoJiYuTrainerTests/Gui/` 随界面模块使用 GPL-3.0-or-later，其余测试文件随对应模块使用 MIT；文档、工作流与根目录配置默认沿用根目录 [GPL-3.0-or-later](LICENSE)。`NeoJiYuTrainerUI` 与核心包、原生组件一起打包进完整版 EXE 时，整个 EXE 成品按 GPL-3.0-or-later 分发；纯 CLI 版只包含 `NeoJiYuTrainer`、原生项目与打包构建模块，按 MIT 授权；单独使用、修改或再分发 `NeoJiYuTrainer`、原生项目、`Pack`、`Scripts` 等 MIT 模块时，按各自目录中的 MIT 许可证授权。源文件头的 SPDX 标识用于进一步明确文件所属许可。

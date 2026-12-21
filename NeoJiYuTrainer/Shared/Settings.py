@@ -59,8 +59,6 @@ class _KeySpec:
 
 # 键路径保持仓库原有的 core/gui 分组，落盘时换成上游键名；调用方不必改。
 KEY_SPECS = {
-    "core/app/disable_driver": _KeySpec(SECTION_SETTINGS, "DisableDriver", "bool"),
-    "core/app/self_protect": _KeySpec(SECTION_SETTINGS, "SelfProtect", "bool"),
     "core/app/auto_force_kill": _KeySpec(SECTION_SETTINGS, "AutoForceKill", "bool"),
     "core/app/show_tray_icon": _KeySpec(SECTION_SETTINGS, "ShowTrayIcon", "bool"),
     "core/app/disable_watchdog": _KeySpec(
@@ -74,6 +72,7 @@ KEY_SPECS = {
         SECTION_SETTINGS, "InjectProcHelper64", "bool"
     ),
     "core/app/inject_mode": _KeySpec(SECTION_SETTINGS, "InjectMode", "str"),
+    "core/app/user_self_protect": _KeySpec(SECTION_SETTINGS, "UserSelfProtect", "bool"),
     "core/app/kill_mode": _KeySpec(SECTION_SETTINGS, "KillProcess", "str"),
     "core/app/log_level": _KeySpec(SECTION_SETTINGS, "LogLevel", "str"),
     "core/student/exe_path": _KeySpec(SECTION_SETTINGS, "StudentMainPath", "str"),
@@ -126,14 +125,6 @@ SETTINGS_COMMENTS = {
     "core/classroom/include_fullscreen": (
         "课堂助手是否把与屏幕同大的其它窗口一并修复",
     ),
-    "core/app/disable_driver": (
-        "高级配置：默认 true，启动时跳过自动安装与自动保护；"
-        "false 且 SelfProtect=true 时才会自动安装；已安装的服务仍可用于内核强杀",
-    ),
-    "core/app/self_protect": (
-        "高级配置：默认 false；true 且 DisableDriver=false 时启动后自动安装驱动"
-        "并保护本程序进程，否则跳过启动自动安装",
-    ),
     "core/app/auto_force_kill": (
         "高级配置：对应上游 AutoForceKill；true 时与主程序失联后自动重启并退出注入端，"
         "false 时弹三选一对话框",
@@ -146,7 +137,8 @@ SETTINGS_COMMENTS = {
         "启动后是否自动建立防护；关闭后宿主仍修窗口，只跳过自动注入",
     ),
     "core/app/inject_mode": (
-        "病毒注入方式：RemoteThread、NtCreateThread 或 QueueUserAPC",
+        "病毒注入方式：RemoteThread、NtCreateThread 或 QueueUserAPC；"
+        "只影响 Python 连接已注入防护后调用导出时的线程方式，宿主注入不受影响"
     ),
     "core/classroom/allow_run_operations": (
         "是否放行教师发起的运行操作（AllowAllRunOp）：true 时不再评估拦截策略",
@@ -162,15 +154,18 @@ SETTINGS_COMMENTS = {
         "侧边栏是否保持展开：true 展开、false 收起为图标栏",
     ),
     "core/app/inject_master_helper": (
-        "高级配置/调试：true 时课堂防护同时注入 MasterHelper.exe；要求目标同目录存在 "
-        "LibTDMaster.dll，助手只装关机、进程启动与输入钩子子集，失败只写日志",
+        "高级配置/调试：true 时命令行连接课堂防护会话会一并处理已加载防护的 "
+        "MasterHelper.exe；要求目标同目录存在 LibTDMaster.dll，启用用户态自保护时宿主也会注入"
     ),
     "core/app/inject_proc_helper": (
-        "高级配置/调试：true 时课堂防护同时注入 ProcHelper64.exe；校验与失败行为同上",
+        "高级配置/调试：true 时命令行连接课堂防护会话会一并处理已加载防护的 "
+        "ProcHelper64.exe；校验与处理方式同上，启用用户态自保护时宿主也会注入"
+    ),
+    "core/app/user_self_protect": (
+        "用户态自保护：在已注入的极域进程里拦截对本程序的结束操作，并由独立看门狗在异常退出后重启"
     ),
     "core/app/kill_mode": (
-        "结束学生端方式：TerminateProcess 温和、NtTerminateProcess 原生调用、"
-        "KernelMode 内核强杀"
+        "结束学生端方式：TerminateProcess 温和、NtTerminateProcess 原生调用"
     ),
     "gui/window/top_most": ("主窗口是否保持置顶",),
     "gui/notice/accepted": ("使用须知是否已经确认过：true 之后再次启动不再弹出",),
@@ -186,6 +181,17 @@ SETTINGS_COMMENTS = {
         "旧版背景模糊开关，仅在没有 material 时用于换算材质，可删",
     ),
 }
+
+_SECTION_CANONICAL = {name.casefold(): name for name in SECTION_ORDER}
+_CANONICAL_KEYS = {}
+for _spec in KEY_SPECS.values():
+    _CANONICAL_KEYS.setdefault(_spec.section, {})[_spec.name.casefold()] = _spec.name
+for _guard_key in (*GUARD_KEYS, "ShowTrayIcon", "DoNotShowTrayIcon"):
+    _CANONICAL_KEYS.setdefault(SECTION_SETTINGS, {})[_guard_key.casefold()] = _guard_key
+
+# 已移除的内核驱动配置键与旧结束模式值：解析时直接丢弃，下次保存不再写回。
+_REMOVED_SETTINGS_KEYS = frozenset({"disabledriver", "selfprotect"})
+_REMOVED_KILL_MODE_VALUES = frozenset({"kernelmode", "kernel"})
 
 GUARD_COMMENTS = {
     "AllowMonitor": ("课堂防护：是否允许教师监视你的电脑（上游 AllowMonitor）",),
@@ -213,6 +219,7 @@ def _shared_state(path):
             "aliases_replace": False,
             "loaded": False,
             "mtime": None,
+            "snapshot": None,
         },
     )
 
@@ -328,14 +335,29 @@ def _parse_ini(text):
             continue
         content = True
         if stripped.startswith("[") and stripped.endswith("]"):
-            current = stripped[1:-1].strip()
+            raw_section = stripped[1:-1].strip()
+            # Win32 的 GetPrivateProfileStringW 对段名和键名不区分大小写；
+            # 这里把已知名称规范化，手改的小写配置才能被界面/命令行读回，
+            # 保存时也不会再生成一份重复的段或键。
+            current = _SECTION_CANONICAL.get(raw_section.casefold(), raw_section)
             sections.setdefault(current, {})
             saw_section = True
             continue
         if current is None or "=" not in line:
             continue
         name, _, value = line.partition("=")
-        sections[current][name.strip()] = value.strip()
+        key = name.strip()
+        folded = key.casefold()
+        if current == SECTION_SETTINGS:
+            if folded in _REMOVED_SETTINGS_KEYS:
+                continue
+            if (
+                folded == "killprocess"
+                and value.strip().casefold() in _REMOVED_KILL_MODE_VALUES
+            ):
+                continue
+        canonical = _CANONICAL_KEYS.get(current, {}).get(folded)
+        sections[current][canonical or key] = value.strip()
     if content and not saw_section:
         raise ValueError("配置文件缺少 INI 段")
     return sections
@@ -394,6 +416,7 @@ class SettingsStore:
                     self._state["aliases_replace"] = False
                     self._state["loaded"] = False
                     self._state["mtime"] = None
+                    self._state["snapshot"] = None
                 return
             try:
                 mtime = self.path.stat().st_mtime_ns
@@ -454,6 +477,7 @@ class SettingsStore:
             self._state["alias_dirty"].clear()
             self._state["alias_removed"].clear()
             self._state["aliases_replace"] = False
+            self._state["snapshot"] = None
 
     def _remember_broken_file(self):
         """读取失败时备份原文件；备份失败则拒绝后续保存，避免覆盖用户数据。"""
@@ -489,12 +513,57 @@ class SettingsStore:
                 return _coerce_int(raw, default)
             return str(raw)
 
+    def _begin_change(self):
+        """首次修改前保存快照，写盘失败时回滚内存与脏标记。"""
+        if self._state["snapshot"] is not None:
+            return
+        values = self._state["values"]
+        self._state["snapshot"] = (
+            {
+                key: dict(value) if isinstance(value, dict) else value
+                for key, value in values.items()
+            },
+            set(self._state["dirty_keys"]),
+            dict(self._state["alias_dirty"]),
+            set(self._state["alias_removed"]),
+            bool(self._state["aliases_replace"]),
+            bool(self._state["dirty"]),
+        )
+
+    def _rollback_pending(self):
+        """写盘失败后把内存与脏标记恢复到本次修改前的状态。"""
+        snapshot = self._state.get("snapshot")
+        if snapshot is None:
+            return
+        (
+            values,
+            dirty_keys,
+            alias_dirty,
+            alias_removed,
+            aliases_replace,
+            dirty,
+        ) = snapshot
+        self._state["values"].clear()
+        self._state["values"].update(values)
+        self._state["dirty_keys"].clear()
+        self._state["dirty_keys"].update(dirty_keys)
+        self._state["alias_dirty"].clear()
+        self._state["alias_dirty"].update(alias_dirty)
+        self._state["alias_removed"].clear()
+        self._state["alias_removed"].update(alias_removed)
+        self._state["aliases_replace"] = aliases_replace
+        self._state["dirty"] = dirty
+        self._state["snapshot"] = None
+        self._state["loaded"] = False
+        self._state["mtime"] = None
+
     def set_value(self, key, value):
         """写入一个配置值；布尔、整数、字符串与备注字典都按原类型保存。"""
         with self._lock:
             key = str(key)
             if key not in KEY_SPECS and key not in (ALIASES_PATH, GUARD_FLAGS_PATH):
                 raise ValueError("未知的设置键：%s" % key)
+            self._begin_change()
             if key == ALIASES_PATH:
                 previous = set(self._data.get(key) or {})
                 aliases = dict(value or {})
@@ -514,6 +583,7 @@ class SettingsStore:
     def set_alias(self, name, address):
         """写入一条备注，只标记这个名字，保存时按名字合并。"""
         with self._lock:
+            self._begin_change()
             name = str(name)
             aliases = {
                 key: value
@@ -530,6 +600,7 @@ class SettingsStore:
     def delete_alias(self, name):
         """删除一条备注，只标记这个名字的墓碑。"""
         with self._lock:
+            self._begin_change()
             name = str(name)
             aliases = {
                 key: value
@@ -623,6 +694,7 @@ class SettingsStore:
                     "配置文件读取失败且无法备份原文，已拒绝覆盖：%s" % self.path
                 )
                 runtime.error("设置", "拒绝覆盖损坏的配置文件", self.message)
+                self._rollback_pending()
                 return
             self.message = ""
             self._status = STATUS_NO_ERROR
@@ -641,15 +713,18 @@ class SettingsStore:
                     "配置文件保存失败",
                     "%s；文件：%s" % (self.message, self.path),
                 )
+                self._rollback_pending()
 
     def _sync_locked(self, dirty_keys):
         """在进程锁内合并并写回磁盘；调用方持有实例锁与文件锁。"""
         sections = self._disk_sections()
         if sections is None:
+            self._rollback_pending()
             return
         if not dirty_keys:
             self.exists = self.path.exists()
             self._state["dirty"] = False
+            self._state["snapshot"] = None
             self._state["loaded"] = True
             with contextlib.suppress(OSError):
                 self._state["mtime"] = self.path.stat().st_mtime_ns
@@ -731,8 +806,11 @@ class SettingsStore:
             self._state["alias_dirty"].clear()
             self._state["alias_removed"].clear()
             self._state["aliases_replace"] = False
+            self._state["snapshot"] = None
             # 合并后的备注可能来自另一个进程，必须重新读盘回填内存，
             # 否则同一实例的 value() 会一直看到旧值。
             self._state["loaded"] = False
             self._state["mtime"] = None
             self.load()
+        else:
+            self._rollback_pending()

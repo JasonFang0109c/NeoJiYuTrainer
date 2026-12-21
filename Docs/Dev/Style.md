@@ -31,7 +31,7 @@ uv sync
 | `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` | 原样 | 第三方裸源码，保持与本家一致便于升级对比 |
 | 构建产物 | 打包脚本决定 | `NeoJiYuTrainer-v<显示版本>.exe`、`NeoJiYuTrainer-v<显示版本>_debug.exe`、`NeoJiYuTrainer_Cli-v<显示版本>.exe`、`NeoJiYuTrainer_Cli-v<显示版本>_debug.exe` |
 | 运行数据文件 | 大驼峰 | `Log/Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、`Fatal.log`、`CrashInfo-<时间>.txt`、`Log/Pending.txt`、`NeoJiYuTrainer.ini` |
-| INI 键名 | 上游 PascalCase | `[JTSettings]` 的 `DisableDriver`、`AutoIncludeFullWindow` 等；代码内仍用 `core/...`、`gui/...` 路径键，映射在 `Shared/Settings.py` |
+| INI 键名 | 上游 PascalCase | `[JTSettings]` 的 `AutoIncludeFullWindow`、`KillProcess` 等；代码内仍用 `core/...`、`gui/...` 路径键，映射在 `Shared/Settings.py` |
 
 新增文件直接按此命名；改名属于跨模块改动，必须同步更新导入、文档和测试断言，并通过 `ruff check` 与全量 unittest。
 
@@ -152,7 +152,7 @@ pub unsafe extern "system" fn JiyuShellServerConnected(handle: *mut c_void) -> c
 
 # C/C++（容器内格式化单个文件；提交前用 --dry-run --Werror 全量校验）
 docker exec jiyu-native clang-format -i C:\src\NeoJiYuTrainerHooks\Src\Hooks.cpp
-docker exec jiyu-native cmd /c "clang-format --dry-run --Werror C:\src\NeoJiYuTrainerHooks\Src\*.cpp C:\src\NeoJiYuTrainerHooks\Src\*.h C:\src\NeoJiYuTrainerDriver\Src\*.c C:\src\NeoJiYuTrainerDriver\Src\*.h"
+docker exec jiyu-native cmd /c "clang-format --dry-run --Werror C:\src\NeoJiYuTrainerHooks\Src\*.cpp C:\src\NeoJiYuTrainerHooks\Src\*.h"
 
 # Rust（Host 示例；Net 同样执行 fmt/clippy，clippy 不用 --bin）
 docker exec jiyu-native powershell -NoProfile -Command "Set-Location C:\src\NeoJiYuTrainerHost; & 'C:\Rust\cargo\bin\cargo.exe' fmt --all"

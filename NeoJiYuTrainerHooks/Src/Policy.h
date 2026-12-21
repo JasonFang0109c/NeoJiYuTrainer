@@ -28,6 +28,11 @@ enum JiyuGuardReservedFlags
     JIYU_GUARD_RESERVED_ALLOW_RUN = 1u << 4,
     // 对应上游 BandAllRunOp：置位后除白名单外静默拒绝教师启动的程序。
     JIYU_GUARD_RESERVED_BAND_ALL_RUN = 1u << 5,
+    // 用户态自保护：在已注入的极域进程里拦截对本程序的结束操作。
+    JIYU_GUARD_RESERVED_SELF_PROTECT = 1u << 6,
+    // 仅自保护助手模式：只安装自保护所需的进程结束拦截钩子，不启用助手
+    // 进程启动/关机/输入钩子子集，避免宿主自动注入助手时改变教师端行为。
+    JIYU_GUARD_RESERVED_HELPER_SELF_PROTECT_ONLY = 1u << 7,
 };
 
 #pragma pack(push, 1)

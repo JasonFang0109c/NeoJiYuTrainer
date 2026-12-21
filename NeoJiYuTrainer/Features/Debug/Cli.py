@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 """调试命令行：与图形界面“调试”页共用同一套命令实现。
 
-对齐上游 JiYuTrainer 调试控制台的命令集，只有内核关机/重启
-（``ssss`` / ``sssr``）明确不提供。图形界面相关的命令在命令行里会给出
+对齐上游 JiYuTrainer 调试控制台的命令集；内核关机/重启（``ssss`` /
+``sssr``）以及随本项目内核驱动一并移除的 ``unloaddrv`` / ``floaddrv`` 与
+``kill`` 的强制/内核选项不提供。图形界面相关的命令在命令行里会给出
 “请在图形界面使用”的提示。
 """
 
@@ -21,8 +22,6 @@ SIMPLE_COMMANDS = (
     ("ukt", "解锁被极域锁定的键盘与鼠标"),
     ("sss", "立即关机"),
     ("ssr", "立即重启"),
-    ("unloaddrv", "停止并卸载本软件驱动"),
-    ("floaddrv", "安装并加载本软件驱动"),
     ("fuljydrv", "停止并删除极域保护驱动 TDFileFilter"),
     ("unload-netfilter", "停止并删除极域网络驱动 TDNetFilter"),
     ("attack", "打开重放攻击页（仅图形界面）"),
@@ -45,8 +44,6 @@ def register(commands, defaults):
     kill = commands.add_parser("kill", help="结束指定 pid 的进程")
     kill.set_defaults(**dict(defaults))
     kill.add_argument("pid", type=int, help="目标进程号")
-    kill.add_argument("--force", action="store_true", help="失败后改用内核强杀")
-    kill.add_argument("--kernel", action="store_true", help="直接走内核驱动强杀")
 
     findps = commands.add_parser("findps", help="按进程名查找 pid")
     findps.set_defaults(**dict(defaults))
@@ -72,12 +69,7 @@ def _command_line(arguments):
     """把 argparse 结果还原成调试服务使用的命令文本。"""
     name = arguments.command
     if name == "kill":
-        parts = [name, str(arguments.pid)]
-        if arguments.kernel:
-            parts.append("kernel")
-        elif arguments.force:
-            parts.append("force")
-        return " ".join(parts)
+        return "kill %s" % arguments.pid
     if name == "findps":
         return "findps %s" % arguments.process_name
     if name == "sst":
@@ -109,12 +101,14 @@ def run_command(arguments):
     line = _command_line(arguments)
     result = debug.run_command(line)
     print(result["message"])
-    if result.get("ok"):
-        cli_log.LOG.info(
-            "执行调试命令", CATEGORY, "%s；%s" % (line, result.get("message") or "")
+    if arguments.command == "jypasswd":
+        detail = (
+            "已读取解锁密码（内容不写入日志）" if result.get("ok") else "未读到解锁密码"
         )
     else:
-        cli_log.LOG.warning(
-            "执行调试命令失败", CATEGORY, "%s；%s" % (line, result.get("message") or "")
-        )
+        detail = result.get("message") or ""
+    if result.get("ok"):
+        cli_log.LOG.info("执行调试命令", CATEGORY, "%s；%s" % (line, detail))
+    else:
+        cli_log.LOG.warning("执行调试命令失败", CATEGORY, "%s；%s" % (line, detail))
     return 0 if result.get("ok") else 1

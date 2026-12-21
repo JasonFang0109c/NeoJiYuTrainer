@@ -28,7 +28,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_INTERVAL,
 )
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
-from NeoJiYuTrainer.Shared.Resources import resource_path
+from NeoJiYuTrainer.Shared.Resources import persistent_resource_path
 from NeoJiYuTrainer.System.Windows import Guard as guard
 
 CATEGORY = "课堂助手"
@@ -110,7 +110,7 @@ def _extend_from_options(data_dir):
 
 def _host_hooker():
     name = "GuardX86.dll" if sys.maxsize <= 2**32 else "GuardX64.dll"
-    return resource_path("Native", name)
+    return persistent_resource_path("Native", name)
 
 
 def _guard_command(arguments, data_dir):

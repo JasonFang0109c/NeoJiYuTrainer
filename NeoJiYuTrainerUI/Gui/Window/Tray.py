@@ -132,10 +132,12 @@ class TrayService:
             window._first_close_dialog_open = False
         window._save_first_close_prompt_shown()
         behavior = CLOSE_BEHAVIOR_TRAY if minimize_to_tray else CLOSE_BEHAVIOR_QUIT
-        window.set_close_behavior(behavior)
-        window.pages["settings"].set_close_behavior(behavior)
-        window.logs.info("设置", "首次关闭窗口行为已选择", "行为：%s" % behavior)
-        return behavior
+        if window.set_close_behavior(behavior):
+            window.pages["settings"].set_close_behavior(behavior)
+            window.logs.info("设置", "首次关闭窗口行为已选择", "行为：%s" % behavior)
+            return behavior
+        # 保存失败时 set_close_behavior 已把界面回滚到旧值，关闭流程按旧值执行。
+        return window.close_behavior
 
     def quit_application(self):
         """请求退出应用，不触发关闭到托盘的首次询问。"""

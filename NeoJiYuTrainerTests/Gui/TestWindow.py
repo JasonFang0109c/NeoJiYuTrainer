@@ -13,7 +13,8 @@ import time
 import unittest
 from pathlib import Path
 from threading import Event
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock, patch
 
 os.environ.setdefault(
     "QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen"
@@ -1383,11 +1384,8 @@ class GuiTests(unittest.TestCase):
             "启动学生端",
             "结束学生端",
             "读取极域密码",
-            "内核强杀",
         ):
             self.assertIn(text, labels)
-        self.assertTrue(hasattr(page, "kill_pid_input"))
-        self.assertTrue(hasattr(page, "kill_pid_button"))
         self.window.show_page("debug")
         self.assertEqual(self.window.current_page(), "debug")
 
@@ -1403,13 +1401,13 @@ class GuiTests(unittest.TestCase):
 
     def test_dialog_centers_on_parent_and_falls_back_to_screen(self):
         parent = QWidget()
-        parent.resize(1180, 780)
-        parent.move(400, 200)
+        parent.resize(640, 480)
+        parent.move(40, 40)
         parent.show()
         self.addCleanup(parent.deleteLater)
         QTest.qWait(10)
         dialog = Dialog("标题", "内容", parent)
-        dialog.setFixedSize(520, 280)
+        dialog.setFixedSize(400, 200)
         components.center_dialog(dialog)
         self.addCleanup(dialog.deleteLater)
         frame = parent.frameGeometry()
@@ -1428,7 +1426,7 @@ class GuiTests(unittest.TestCase):
         page = self.window.pages["aliases"]
         self.assertEqual(
             page.info_button.toolTip(),
-            "备注名可直接用作目标；支持 IPv4、末段范围和 /24，修改后同步引用。",
+            "备注名可直接用作目标，地址支持单个设备或一段连续地址。",
         )
         self.assertEqual(page.info_button.size().width(), 28)
         page.name_input.setText("教室 A")
@@ -2076,8 +2074,7 @@ class GuiTests(unittest.TestCase):
         self.assertIs(page.info_button.parent(), page.content_card)
         self.assertEqual(
             page.info_button.toolTip(),
-            "可一次添加多个文件或整个文件夹，勾选后点击“传送文件”。"
-            "勾选项发送到目标桌面并保留文件夹结构；目标需支持远程命令和 curl。",
+            "可添加多个文件或文件夹；选中后发送到目标电脑，并保留文件夹结构。",
         )
         self.assertEqual(page.info_button.size().width(), 28)
         self.assertEqual(page.info_button.size().height(), 28)
@@ -2129,6 +2126,18 @@ class GuiTests(unittest.TestCase):
                 any(tip.text() == button.toolTip() for tip in visible_tips), key
             )
             self.leave(button)
+
+    def test_info_button_text_is_user_facing_and_compact(self):
+        self.window.show()
+        self.window.show_page("settings")
+        self.application.processEvents()
+        buttons = self.window.findChildren(components.ToolButton, "pageInfoButton")
+        self.assertGreaterEqual(len(buttons), 7)
+        for button in buttons:
+            text = button.toolTip()
+            self.assertNotRegex(text, r"(?i)\b(arp|dll|curl|jiyutrainer|data)\b")
+            if len(text) > 50:
+                self.assertIn("\n", text)
 
     def test_info_buttons_align_to_right_edge(self):
         self.window.show()
@@ -2929,6 +2938,28 @@ class GuiTests(unittest.TestCase):
         )
         self.assertEqual(self.window.window_material, settings_data.MATERIAL_MICA)
 
+    def test_window_material_falls_back_to_solid_when_apply_fails(self):
+        settings_page = self.window.pages["settings"]
+        with (
+            patch(
+                "NeoJiYuTrainerUI.Gui.Window.Service.window_material_available",
+                return_value=True,
+            ),
+            patch("NeoJiYuTrainerUI.Gui.Window.Service.apply_mica", return_value=False),
+        ):
+            self.window.set_window_material(settings_data.MATERIAL_MICA)
+        self.assertEqual(self.window.window_material, settings_data.MATERIAL_SOLID)
+        self.assertEqual(
+            settings_page.material_box.currentData(), settings_data.MATERIAL_SOLID
+        )
+        reloaded = settings_service.portable_settings(self.data_dir)
+        self.assertEqual(
+            settings_data.normalize_window_material(
+                reloaded.value(settings_data.WINDOW_MATERIAL_SETTINGS_KEY)
+            ),
+            settings_data.MATERIAL_SOLID,
+        )
+
     def test_theme_accent_reflects_settings_and_persists(self):
         settings_page = self.window.pages["settings"]
         self.assertEqual(
@@ -3113,14 +3144,20 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(
             (self.window.width(), self.window.height()),
             (
-                min(gui_data.WINDOW_DEFAULT_WIDTH, bounds.width()),
-                min(gui_data.WINDOW_DEFAULT_HEIGHT, bounds.height()),
+                max(
+                    gui_data.WINDOW_MIN_WIDTH,
+                    min(gui_data.WINDOW_DEFAULT_WIDTH, bounds.width()),
+                ),
+                max(
+                    gui_data.WINDOW_MIN_HEIGHT,
+                    min(gui_data.WINDOW_DEFAULT_HEIGHT, bounds.height()),
+                ),
             ),
         )
 
     def test_window_geometry_is_remembered_across_restarts(self):
-        self.window.resize(1000, 700)
-        self.window.move(120, 90)
+        self.window.resize(960, 700)
+        self.window.move(0, 20)
         self.window._quit_requested = True
         self.window.close()
         stored = settings_service.portable_settings(self.data_dir).value(
@@ -3135,16 +3172,18 @@ class GuiTests(unittest.TestCase):
             enable_tray=False,
         )
         try:
-            self.assertEqual(window.size(), QSize(1000, 700))
-            self.assertEqual(window.pos(), QPoint(120, 90))
+            self.assertEqual(window.size(), QSize(960, 700))
+            # Windows 真实窗口带不可见边框，不同 DPI/主题下偏移可达十几像素。
+            self.assertLessEqual(abs(window.pos().x()), 16)
+            self.assertLessEqual(abs(window.pos().y() - 20), 16)
         finally:
             window._quit_requested = True
             window.close()
             window.deleteLater()
 
     def test_window_geometry_restores_when_screen_width_differs(self):
-        self.window.resize(1000, 700)
-        self.window.move(120, 90)
+        self.window.resize(960, 700)
+        self.window.move(0, 20)
         self.window._quit_requested = True
         self.window.close()
         saved = settings_service.portable_settings(self.data_dir)
@@ -3165,52 +3204,62 @@ class GuiTests(unittest.TestCase):
             enable_tray=False,
         )
         try:
-            self.assertEqual(window.size(), QSize(1000, 700))
-            self.assertEqual(window.pos(), QPoint(120, 90))
+            self.assertEqual(window.size(), QSize(960, 700))
+            # Windows 真实窗口带不可见边框，不同 DPI/主题下偏移可达十几像素。
+            self.assertLessEqual(abs(window.pos().x()), 16)
+            self.assertLessEqual(abs(window.pos().y() - 20), 16)
         finally:
             window._quit_requested = True
             window.close()
             window.deleteLater()
 
     def test_close_behavior_switch_persists_and_defaults_to_tray(self):
-        window = gui.MainWindow(
-            alias_store=gui.DeviceAliasStore(
-                settings=settings_service.portable_settings(self.data_dir)
-            ),
-            data_dir=self.data_dir,
-        )
-        try:
-            settings_page = window.pages["settings"]
-            self.assertTrue(settings_page.close_behavior_switch.isChecked())
-            self.assertEqual(window.close_behavior, settings_data.CLOSE_BEHAVIOR_TRAY)
-            settings_page.close_behavior_switch.setChecked(False)
-            self.assertEqual(window.close_behavior, settings_data.CLOSE_BEHAVIOR_QUIT)
-        finally:
-            window._quit_requested = True
-            window.close()
-            window.deleteLater()
+        with patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True):
+            window = gui.MainWindow(
+                alias_store=gui.DeviceAliasStore(
+                    settings=settings_service.portable_settings(self.data_dir)
+                ),
+                data_dir=self.data_dir,
+            )
+            try:
+                settings_page = window.pages["settings"]
+                self.assertTrue(settings_page.close_behavior_switch.isChecked())
+                self.assertEqual(
+                    window.close_behavior, settings_data.CLOSE_BEHAVIOR_TRAY
+                )
+                settings_page.close_behavior_switch.setChecked(False)
+                self.assertEqual(
+                    window.close_behavior, settings_data.CLOSE_BEHAVIOR_QUIT
+                )
+            finally:
+                window._quit_requested = True
+                window.close()
+                window.deleteLater()
         self.assertEqual(
             settings_service.portable_settings(self.data_dir).value(
                 settings_data.CLOSE_BEHAVIOR_SETTINGS_KEY
             ),
             settings_data.CLOSE_BEHAVIOR_QUIT,
         )
-        reloaded = gui.MainWindow(
-            alias_store=gui.DeviceAliasStore(
-                settings=settings_service.portable_settings(self.data_dir)
-            ),
-            data_dir=self.data_dir,
-            enable_tray=False,
-        )
-        try:
-            self.assertEqual(reloaded.close_behavior, settings_data.CLOSE_BEHAVIOR_QUIT)
-            self.assertFalse(
-                reloaded.pages["settings"].close_behavior_switch.isChecked()
+        with patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True):
+            reloaded = gui.MainWindow(
+                alias_store=gui.DeviceAliasStore(
+                    settings=settings_service.portable_settings(self.data_dir)
+                ),
+                data_dir=self.data_dir,
+                enable_tray=False,
             )
-        finally:
-            reloaded._quit_requested = True
-            reloaded.close()
-            reloaded.deleteLater()
+            try:
+                self.assertEqual(
+                    reloaded.close_behavior, settings_data.CLOSE_BEHAVIOR_QUIT
+                )
+                self.assertFalse(
+                    reloaded.pages["settings"].close_behavior_switch.isChecked()
+                )
+            finally:
+                reloaded._quit_requested = True
+                reloaded.close()
+                reloaded.deleteLater()
 
     def test_clear_data_requires_confirmation_and_removes_portable_folder(self):
         self.alias_store.add("教室 A", "192.168.1.10")
@@ -3227,6 +3276,12 @@ class GuiTests(unittest.TestCase):
         self.assertNotIn("清除前日志", messages)
         self.assertIn("本地数据已清除", messages)
         self.assertIsNone(self.window.logs.log_path)
+
+    def test_clear_data_logs_result_even_at_error_level(self):
+        self.window.logs.set_level(logs_data.LogLevel.ERROR)
+        self.window.pages["settings"].clear_data_button.click()
+        messages = [entry.message for entry in self.window.logs.entries]
+        self.assertIn("本地数据已清除", messages)
 
     def test_clear_data_cancel_keeps_folder(self):
         self.confirm.return_value = False
@@ -3260,6 +3315,16 @@ class GuiTests(unittest.TestCase):
             any("快捷键格式无效" in entry.message for entry in self.window.logs.entries)
         )
 
+    def test_hotkey_retry_is_ignored_after_window_closed(self):
+        self.window._quit_finished = True
+        with (
+            patch.object(self.window._hotkeys, "unregister_all") as unregister_all,
+            patch.object(self.window._hotkeys, "install") as install,
+        ):
+            self.window._register_hotkeys()
+        unregister_all.assert_not_called()
+        install.assert_not_called()
+
     def test_hotkey_save_failure_rolls_back_memory_and_editor(self):
         settings_page = self.window.pages["settings"]
         previous = self.window.show_hide_hotkey
@@ -3274,28 +3339,40 @@ class GuiTests(unittest.TestCase):
             any("快捷键保存失败" in entry.message for entry in self.window.logs.entries)
         )
 
+    def test_user_self_protect_switch_starts_and_stops_watchdog(self):
+        class FakeWatchdog:
+            def __init__(self):
+                self.starts = 0
+                self.stops = 0
+
+            def start(self):
+                self.starts += 1
+                return True
+
+            def stop(self):
+                self.stops += 1
+
+        supervisor = FakeWatchdog()
+        settings_page = self.window.pages["settings"]
+        with (
+            patch(
+                "NeoJiYuTrainer.Start.Watchdog.WatchdogSupervisor",
+                return_value=supervisor,
+            ),
+            patch.object(gui.classroom_native, "reload_settings", return_value=True),
+            patch.object(self.window._classroom_service, "refresh_guard_policy"),
+        ):
+            settings_page.advancedRequested.emit("user_self_protect", True)
+            self.assertEqual(supervisor.starts, 1)
+            self.assertIs(self.window._watchdog, supervisor)
+            settings_page.advancedRequested.emit("user_self_protect", False)
+            self.assertEqual(supervisor.stops, 1)
+            self.assertIsNone(self.window._watchdog)
+        self.assertIn("user_self_protect", settings_page.advanced_switches)
+
     def test_theme_control_switches_to_dark(self):
         self.window.pages["settings"].theme_box.setCurrentIndex(1)
         self.assertEqual(qconfig.theme, Theme.DARK)
-
-    def test_advanced_switch_persists_and_updates_driver_state(self):
-        settings_page = self.window.pages["settings"]
-        # 本项目默认禁用内核驱动：禁用开关开、驱动层自我保护关，需手动开启。
-        self.assertFalse(settings_page.advanced_switches["self_protect"].isChecked())
-        self.assertTrue(settings_page.advanced_switches["disable_driver"].isChecked())
-        settings_page.advanced_switches["disable_driver"].setChecked(False)
-        store = settings_service.portable_settings(self.data_dir)
-        self.assertFalse(
-            store.value(
-                settings_data.DISABLE_DRIVER_SETTINGS_KEY,
-                settings_data.DEFAULT_DISABLE_DRIVER,
-            )
-        )
-        # 只关掉禁用开关、未开启自我保护时仍不自动安装，状态文案要同步更新。
-        self.assertIn("已按高级配置停用驱动", settings_page.driver_status_label.text())
-        with patch.object(self.window, "_start_self_protect") as start:
-            settings_page.advanced_switches["self_protect"].setChecked(True)
-        start.assert_called_once_with()
 
     def test_advanced_kill_mode_defaults_to_nt_and_persists(self):
         settings_page = self.window.pages["settings"]
@@ -3327,18 +3404,6 @@ class GuiTests(unittest.TestCase):
                 settings_data.DEFAULT_INJECT_MODE,
             ),
             settings_data.INJECT_MODES[1],
-        )
-
-    def test_start_background_tasks_starts_driver_protection(self):
-        with patch.object(self.window, "_start_self_protect") as start:
-            self.window.start_background_tasks()
-        start.assert_called_once_with()
-
-    def test_start_self_protect_skips_by_default(self):
-        self.window._start_self_protect()
-        self.assertIsNone(self.window._driver_worker)
-        self.assertTrue(
-            any("跳过启动自保护" in entry.message for entry in self.window.logs.entries)
         )
 
     def test_auto_guard_defaults_to_on_and_waits_for_student(self):
@@ -3376,6 +3441,17 @@ class GuiTests(unittest.TestCase):
         self.window._student_probe_queued = None
         self.window._quit_requested = False
         self.window._student_service._student_probe_finished()
+
+    def test_auto_guard_restarts_timer_when_apply_guard_returns_false(self):
+        self.window._auto_guard_retry_count = 0
+        self.window._auto_guard_timer.stop()
+        with patch.object(
+            self.window._classroom_service, "apply_guard", return_value=False
+        ) as apply_guard:
+            self.window._auto_guard_probe_done(1234)
+        apply_guard.assert_called_once_with(classroom_data.DEFAULT_GUARD_FLAGS)
+        self.assertTrue(self.window._auto_guard_timer.isActive())
+        self.assertEqual(self.window._auto_guard_failed_pid, 1234)
 
     def test_auto_guard_failed_keeps_timer_for_student_restart(self):
         self.window._auto_guard_pending_pid = 1234
@@ -3534,63 +3610,8 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(self.window._quit_finished)
 
     def test_close_hides_to_tray_when_tray_mode_is_enabled(self):
-        window = gui.MainWindow(
-            alias_store=gui.DeviceAliasStore(
-                settings=settings_service.portable_settings(self.data_dir)
-            ),
-            data_dir=self.data_dir,
-            enable_tray=False,
-        )
-        try:
-            window.show()
-            window.tray_icon = TestTrayIcon(window)
-            window.tray_menu = tray_service.SystemTrayMenu(parent=window)
-            window.close_behavior = settings_data.CLOSE_BEHAVIOR_TRAY
-            window.close()
-            self.assertFalse(window.isVisible())
-            self.assertIsNotNone(window.tray_icon)
-            self.assertEqual(window.tray_icon.messages, [])
-            self.assertEqual(window.logs.entries[-1].message, "窗口已隐藏到系统托盘")
-        finally:
-            window._quit_requested = True
-            window.close()
-            window.deleteLater()
-
-    def test_first_close_can_minimize_to_tray_and_prompts_only_once(self):
-        window = gui.MainWindow(
-            alias_store=gui.DeviceAliasStore(
-                settings=settings_service.portable_settings(self.data_dir)
-            ),
-            data_dir=self.data_dir,
-            enable_tray=False,
-        )
-        try:
-            window.enable_tray = True
-            window.show()
-            window.tray_icon = TestTrayIcon(window)
-            window.tray_menu = tray_service.SystemTrayMenu(parent=window)
-            with patch.object(
-                gui_service.FluentDialog, "exec", return_value=1
-            ) as execute:
-                window.close()
-            execute.assert_called_once()
-            self.assertFalse(window.isVisible())
-            self.assertEqual(window.close_behavior, settings_data.CLOSE_BEHAVIOR_TRAY)
-            self.assertTrue(window.first_close_prompt_shown)
-            self.assertTrue(
-                bool(
-                    settings_service.portable_settings(self.data_dir).value(
-                        settings_data.FIRST_CLOSE_PROMPT_SETTINGS_KEY, False
-                    )
-                )
-            )
-
-            window.show()
-            with patch.object(gui_service.FluentDialog, "exec") as second_prompt:
-                window.close()
-            second_prompt.assert_not_called()
-            self.assertFalse(window.isVisible())
-            reloaded = gui.MainWindow(
+        with patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True):
+            window = gui.MainWindow(
                 alias_store=gui.DeviceAliasStore(
                     settings=settings_service.portable_settings(self.data_dir)
                 ),
@@ -3598,15 +3619,97 @@ class GuiTests(unittest.TestCase):
                 enable_tray=False,
             )
             try:
-                self.assertTrue(reloaded.first_close_prompt_shown)
+                window.show()
+                window.tray_icon = TestTrayIcon(window)
+                window.tray_menu = tray_service.SystemTrayMenu(parent=window)
+                window.close_behavior = settings_data.CLOSE_BEHAVIOR_TRAY
+                window.close()
+                self.assertFalse(window.isVisible())
+                self.assertIsNotNone(window.tray_icon)
+                self.assertEqual(window.tray_icon.messages, [])
+                self.assertEqual(
+                    window.logs.entries[-1].message, "窗口已隐藏到系统托盘"
+                )
             finally:
-                reloaded._quit_requested = True
-                reloaded.close()
-                reloaded.deleteLater()
-        finally:
-            window._quit_requested = True
-            window.close()
-            window.deleteLater()
+                window._quit_requested = True
+                window.close()
+                window.deleteLater()
+
+    def test_first_close_save_failure_keeps_previous_behavior(self):
+        pages = {"settings": SimpleNamespace(set_close_behavior=Mock())}
+        dialog = SimpleNamespace(
+            windowTitleLabel=SimpleNamespace(hide=lambda: None),
+            cancelButton=SimpleNamespace(setText=lambda _text: None),
+            exec=lambda: 1,
+        )
+        window = SimpleNamespace(
+            _first_close_dialog_open=False,
+            _dialog=lambda *_args: dialog,
+            _save_first_close_prompt_shown=lambda: None,
+            set_close_behavior=lambda _behavior: False,
+            close_behavior=settings_data.CLOSE_BEHAVIOR_QUIT,
+            pages=pages,
+            logs=Mock(),
+        )
+        service = tray_service.TrayService(window)
+        behavior = service._ask_first_close_behavior()
+        self.assertEqual(behavior, settings_data.CLOSE_BEHAVIOR_QUIT)
+        pages["settings"].set_close_behavior.assert_not_called()
+
+    def test_first_close_can_minimize_to_tray_and_prompts_only_once(self):
+        with patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True):
+            window = gui.MainWindow(
+                alias_store=gui.DeviceAliasStore(
+                    settings=settings_service.portable_settings(self.data_dir)
+                ),
+                data_dir=self.data_dir,
+                enable_tray=False,
+            )
+            try:
+                window.enable_tray = True
+                window.show()
+                window.tray_icon = TestTrayIcon(window)
+                window.tray_menu = tray_service.SystemTrayMenu(parent=window)
+                with patch.object(
+                    gui_service.FluentDialog, "exec", return_value=1
+                ) as execute:
+                    window.close()
+                execute.assert_called_once()
+                self.assertFalse(window.isVisible())
+                self.assertEqual(
+                    window.close_behavior, settings_data.CLOSE_BEHAVIOR_TRAY
+                )
+                self.assertTrue(window.first_close_prompt_shown)
+                self.assertTrue(
+                    bool(
+                        settings_service.portable_settings(self.data_dir).value(
+                            settings_data.FIRST_CLOSE_PROMPT_SETTINGS_KEY, False
+                        )
+                    )
+                )
+
+                window.show()
+                with patch.object(gui_service.FluentDialog, "exec") as second_prompt:
+                    window.close()
+                second_prompt.assert_not_called()
+                self.assertFalse(window.isVisible())
+                reloaded = gui.MainWindow(
+                    alias_store=gui.DeviceAliasStore(
+                        settings=settings_service.portable_settings(self.data_dir)
+                    ),
+                    data_dir=self.data_dir,
+                    enable_tray=False,
+                )
+                try:
+                    self.assertTrue(reloaded.first_close_prompt_shown)
+                finally:
+                    reloaded._quit_requested = True
+                    reloaded.close()
+                    reloaded.deleteLater()
+            finally:
+                window._quit_requested = True
+                window.close()
+                window.deleteLater()
 
     def test_first_close_can_choose_direct_exit(self):
         window = gui.MainWindow(

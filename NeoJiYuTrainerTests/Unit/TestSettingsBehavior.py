@@ -29,8 +29,6 @@ def _set_arguments(key, value):
         auto_guard=None,
         disable_watchdog=None,
         auto_force_kill=None,
-        disable_driver=None,
-        self_protect=None,
     )
 
 
@@ -88,42 +86,6 @@ class SettingsRoutingTests(unittest.TestCase):
         self.assertEqual(options["interval"], 6)
         store = settings_service.portable_settings(self.data_dir)
         self.assertEqual(int(store.value(SETTINGS_HOST_INTERVAL, 0)), 6000)
-
-    def test_driver_start_closes_session_when_open_fails(self):
-        class FailingDriver:
-            def __init__(self):
-                self.closed = False
-
-            def install(self):
-                pass
-
-            def open(self):
-                raise OSError("open failed")
-
-            def close(self):
-                self.closed = True
-
-        created = []
-
-        def factory(*_args, **_kwargs):
-            item = FailingDriver()
-            created.append(item)
-            return item
-
-        with tempfile.TemporaryDirectory(dir="Build") as directory:
-            path = Path(directory) / "fake.sys"
-            path.write_bytes(b"MZ")
-            with (
-                patch.object(settings_cli, "DriverSession", side_effect=factory),
-                patch.object(settings_cli, "default_driver_path", return_value=path),
-                patch.object(settings_cli, "driver_policy_note", return_value=""),
-            ):
-                code, output = self._run(
-                    SimpleNamespace(command="driver", start=True, stop=False, kill=None)
-                )
-        self.assertEqual(code, 1)
-        self.assertTrue(created[0].closed)
-        self.assertIn("open failed", output)
 
 
 if __name__ == "__main__":

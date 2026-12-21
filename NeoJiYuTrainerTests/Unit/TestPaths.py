@@ -131,7 +131,7 @@ class PortableDataDirTests(unittest.TestCase):
 
 
 class ClearDataDirTests(unittest.TestCase):
-    """清除数据时保留已安装的驱动副本。"""
+    """清除数据会删除整个数据目录及其中的全部文件与子目录。"""
 
     def setUp(self):
         parent = Path("Build") / "TestData"
@@ -139,7 +139,7 @@ class ClearDataDirTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="ClearData-", dir=parent))
         self.addCleanup(lambda: shutil.rmtree(self.root, ignore_errors=True))
 
-    def test_removes_data_directory_when_no_driver(self):
+    def test_removes_data_directory_and_all_contents(self):
         data = self.root / paths.DATA_DIRECTORY_NAME
         (data / "Log").mkdir(parents=True)
         (data / "Log" / "Runtime.log").write_text("log", encoding="utf-8")
@@ -148,18 +148,6 @@ class ClearDataDirTests(unittest.TestCase):
         self.assertTrue(paths.clear_data_dir(data))
 
         self.assertFalse(data.exists())
-
-    def test_keeps_installed_driver_copy(self):
-        data = self.root / paths.DATA_DIRECTORY_NAME
-        driver = data / paths.DRIVER_DIRECTORY_NAME / paths.DRIVER_FILE_NAME
-        driver.parent.mkdir(parents=True)
-        driver.write_bytes(b"MZ-driver")
-        (data / "NeoJiYuTrainer.ini").write_text("ini", encoding="utf-8")
-
-        self.assertTrue(paths.clear_data_dir(data))
-
-        self.assertEqual(driver.read_bytes(), b"MZ-driver")
-        self.assertFalse((data / "NeoJiYuTrainer.ini").exists())
 
     def test_missing_directory_returns_false(self):
         self.assertFalse(paths.clear_data_dir(self.root / "missing"))

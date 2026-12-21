@@ -104,7 +104,9 @@ class TaskService:
         for key, page in window.pages.items():
             footer = getattr(page, "footer", None)
             if footer is not None and key in CATEGORIES and key != window.active_kind:
-                footer.set_status("其他任务正在执行，可继续加入队列" if busy else "")
+                footer.set_temporary_status(
+                    "其他任务正在执行，可继续加入队列" if busy else ""
+                )
         active = window.pages[window.active_kind]
         active_footer = getattr(active, "footer", None)
         if active_footer is None:

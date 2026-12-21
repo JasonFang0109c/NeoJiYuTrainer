@@ -5,6 +5,7 @@
 //! 用法：`NeoJiYuTrainerInject32.exe <pid> <dll>`
 //!       `NeoJiYuTrainerInject32.exe --unload <pid> <模块名>`
 //!       `NeoJiYuTrainerInject32.exe --call <pid> <dll> <模块名> <导出名>`
+//!       `NeoJiYuTrainerInject32.exe --exit <pid> <exit_code>`
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -261,12 +262,25 @@ fn load_kernel32_name() -> Vec<u16> {
 }
 
 fn find_module_base(pid: u32, module_name: &[u16]) -> usize {
-    // SAFETY: 快照参数有效。
-    let snapshot = unsafe {
-        CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
-    };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return 0;
+    let mut snapshot = INVALID_HANDLE_VALUE;
+    for attempt in 0..5 {
+        // SAFETY: 快照参数有效。
+        snapshot = unsafe {
+            CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
+        };
+        if snapshot != INVALID_HANDLE_VALUE {
+            break;
+        }
+        // SAFETY: GetLastError 读取当前线程错误码。
+        let error = unsafe { GetLastError() };
+        // 目标进程刚启动时模块表可能尚未就绪（ERROR_PARTIAL_COPY），短暂重试。
+        if error != 299 || attempt == 4 {
+            return 0;
+        }
+        // SAFETY: Sleep 只挂起当前线程。
+        unsafe {
+            Sleep(20);
+        }
     }
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
     let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
@@ -506,6 +520,95 @@ fn unload(pid: u32, module_name: &[u16]) -> i32 {
     26
 }
 
+fn module_export_address(pid: u32, module_name: &str, export_name: &str) -> usize {
+    let module_w = to_wide_nul(module_name);
+    let base = find_module_base(pid, &module_w);
+    if base == 0 {
+        return 0;
+    }
+    // SAFETY: 当前 32 位进程已加载同位数模块，取自身模块文件路径解析导出。
+    let handle = unsafe { GetModuleHandleW(module_w.as_ptr()) };
+    if handle.is_null() {
+        return 0;
+    }
+    let mut path = [0u16; MAX_PATH];
+    // SAFETY: 路径缓冲区有效，长度参数匹配。
+    let length =
+        unsafe { GetModuleFileNameW(handle, path.as_mut_ptr(), path.len() as u32) };
+    if length == 0 || length as usize >= path.len() {
+        return 0;
+    }
+    let path_slice = wide_trim(&path[..length as usize]).to_vec();
+    let Some(data) = read_whole_file(&path_slice) else {
+        return 0;
+    };
+    let mut rva = 0u32;
+    if !find_export_rva(&data, export_name, &mut rva) {
+        return 0;
+    }
+    base + rva as usize
+}
+
+fn exit_process(pid: u32, exit_code: u32) -> i32 {
+    let access = PROCESS_CREATE_THREAD
+        | PROCESS_QUERY_INFORMATION
+        | PROCESS_VM_OPERATION
+        | PROCESS_VM_READ
+        | PROCESS_VM_WRITE;
+    // SAFETY: pid 由命令行提供，API 允许失败返回空句柄。
+    let process = unsafe { OpenProcess(access, 0, pid) };
+    if process.is_null() {
+        return 30;
+    }
+    let mut address = module_export_address(pid, "ntdll.dll", "RtlExitUserProcess");
+    if address == 0 {
+        address = module_export_address(pid, "kernel32.dll", "ExitProcess");
+    }
+    if address == 0 {
+        // SAFETY: 进程句柄由 OpenProcess 返回且尚未关闭。
+        unsafe {
+            CloseHandle(process);
+        }
+        return 31;
+    }
+    let start: Option<unsafe extern "system" fn(*mut c_void) -> u32> = Some(
+        // SAFETY: address 是目标模块内导出的可执行函数入口，参数为退出码。
+        unsafe {
+            std::mem::transmute::<
+                *const c_void,
+                unsafe extern "system" fn(*mut c_void) -> u32,
+            >(address as *const c_void)
+        },
+    );
+    // SAFETY: 进程句柄与函数地址有效，参数为退出码。
+    let thread = unsafe {
+        CreateRemoteThread(
+            process,
+            std::ptr::null(),
+            0,
+            start,
+            exit_code as usize as *mut c_void,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if thread.is_null() {
+        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+        let error = unsafe { GetLastError() };
+        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+        unsafe {
+            CloseHandle(process);
+        }
+        return 300 + (error & 0x7F) as i32;
+    }
+    // SAFETY: 线程与进程句柄有效且尚未关闭。
+    unsafe {
+        CloseHandle(thread);
+        CloseHandle(process);
+    }
+    0
+}
+
 fn call_export(
     pid: u32,
     dll_path: &[u16],
@@ -584,6 +687,13 @@ fn main() {
         .map(|arg| arg.as_os_str().encode_wide().collect())
         .collect();
     let code = if args.len() == 4
+        && wide_trim(&args[1]) == u16_string("--exit").as_slice()
+    {
+        match (parse_pid(&args[2]), parse_pid(&args[3])) {
+            (Some(pid), Some(exit_code)) if pid != 0 => exit_process(pid, exit_code),
+            _ => 2,
+        }
+    } else if args.len() == 4
         && wide_trim(&args[1]) == u16_string("--unload").as_slice()
     {
         match parse_pid(&args[2]) {

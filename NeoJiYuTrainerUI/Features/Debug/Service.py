@@ -3,7 +3,7 @@
 
 import traceback
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 
 from NeoJiYuTrainer.Features.Debug import Service as debug
@@ -11,6 +11,9 @@ from NeoJiYuTrainer.Features.Debug.Data import COMMAND_BY_NAME, DANGEROUS_COMMAN
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import TaskWorker
 
 CATEGORY = "调试"
+# 这些命令会从后台线程操作 GuardSession 的句柄与共享内存，执行期间必须暂停
+# 界面线程的 PID 看护、心跳与远程命令轮询，避免两边同时读写同一句柄。
+GUARD_COMMANDS = frozenset({"ss", "ckend", "uj", "ukt", "sss", "ssr"})
 
 
 def _run_debug_task(line, context, report=None):
@@ -19,10 +22,10 @@ def _run_debug_task(line, context, report=None):
 
 
 class DebugGuiService(QObject):
-    """把调试命令接到当前窗口的页面、防护会话与驱动状态。
+    """把调试命令接到当前窗口的页面与防护会话。
 
-    命令在后台线程执行：结束学生端进程、停止/卸载驱动等操作会等待 UAC
-    助手或系统命令，最长可达十几秒，放在界面线程里会让整个窗口无响应。
+    命令在后台线程执行：结束学生端进程等操作会等待系统命令或进程退出，
+    最长可达十几秒，放在界面线程里会让整个窗口无响应。
     需要操作界面的回调通过 ``uiCall`` 排队回界面线程执行。
     """
 
@@ -32,6 +35,7 @@ class DebugGuiService(QObject):
         super().__init__(window)
         self.window = window
         self._worker = None
+        self._guard_monitoring_paused = False
         self.uiCall.connect(self._run_ui_call, Qt.ConnectionType.QueuedConnection)
 
     def _run_ui_call(self, callback):
@@ -94,7 +98,6 @@ class DebugGuiService(QObject):
             refresh_student=lambda: self._ui(
                 lambda: window.refresh_student_processes("debug")
             ),
-            refresh_driver=lambda: self._ui(window._debug_driver_changed),
         )
         worker = TaskWorker(
             _run_debug_task,
@@ -112,10 +115,17 @@ class DebugGuiService(QObject):
         worker.finished.connect(worker.deleteLater)
         self._worker = worker
         page.set_busy(True)
+        paused = name in GUARD_COMMANDS
+        if paused:
+            window._classroom_service.pause_guard_monitoring()
+            self._guard_monitoring_paused = True
         worker.start()
         if not (worker.isRunning() or worker.isFinished()):
             self._worker = None
             page.set_busy(False)
+            if self._guard_monitoring_paused:
+                self._guard_monitoring_paused = False
+                window._classroom_service.resume_guard_monitoring()
             self.window.logs.error(
                 CATEGORY,
                 "调试命令线程未能启动",
@@ -142,6 +152,11 @@ class DebugGuiService(QObject):
         if result.get("action") == "exit":
             self.window.quit_application()
 
+    def _resume_guard_monitoring(self):
+        """确认没有新的调试命令占用会话后再恢复课堂助手定时器。"""
+        if self._worker is None and not self._guard_monitoring_paused:
+            self.window._classroom_service.resume_guard_monitoring()
+
     def _failed(self, message, details):
         """命令异常：显示原因并写日志。"""
         page = self.window.pages.get("debug")
@@ -158,6 +173,10 @@ class DebugGuiService(QObject):
         page = self.window.pages.get("debug")
         if page is not None:
             page.set_busy(False)
+        if self._guard_monitoring_paused:
+            self._guard_monitoring_paused = False
+            # 先让命令通过 uiCall 排队的“清理防护状态”回调执行完，再恢复定时器。
+            QTimer.singleShot(0, self._resume_guard_monitoring)
         # 关闭请求因调试命令未结束被推迟时，命令结束后重新走一遍关闭流程。
         if getattr(self.window, "_quit_requested", False) and getattr(
             self.window, "close_after_task", False

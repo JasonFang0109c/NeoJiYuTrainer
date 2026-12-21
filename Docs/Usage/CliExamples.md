@@ -197,17 +197,16 @@ Get-Content -Raw "notice.txt" -Encoding UTF8 | .\NeoJiYuTrainer.exe remote messa
 
 # 设置
 .\NeoJiYuTrainer.exe settings show --json
-.\NeoJiYuTrainer.exe settings set --kill-mode kernel
+.\NeoJiYuTrainer.exe settings set --kill-mode nt
 .\NeoJiYuTrainer.exe settings set core/classroom/interval 5
 .\NeoJiYuTrainer.exe classroom window --interval 5 --allow-top on --json
 .\NeoJiYuTrainer.exe classroom window --fake-full
 .\NeoJiYuTrainer.exe settings appearance --material acrylic --accent orange --close-behavior tray
 .\NeoJiYuTrainer.exe settings hotkey --show-hide "Ctrl+Alt+D" --fake-full "Ctrl+Alt+F"
-.\NeoJiYuTrainer.exe settings driver --start
 .\NeoJiYuTrainer.exe settings clear-data --yes
 ```
 
-`settings set KEY VALUE` 只接受已知的 `core` 配置键，先用 `settings show` 确认键名；`clear-data --yes` 不可撤销且会删除 `Data/` 中的设置、备注与日志，已安装的驱动副本保留。
+`settings set KEY VALUE` 只接受已知的 `core` 配置键，先用 `settings show` 确认键名；`clear-data --yes` 不可撤销且会删除 `Data/` 中的设置、备注与日志。
 
 ## 调试命令
 

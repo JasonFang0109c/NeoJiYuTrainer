@@ -43,8 +43,7 @@ class ScanPage(Page):
         card_heading(
             self.range_card,
             "扫描范围",
-            "判断依据是 ARP 应答：主机屏蔽 ping 或不开放端口时同样能被发现。"
-            "一次只扫一个网段，网络地址与广播地址不参与。",
+            "即使设备未响应常规探测，也可能被发现；每次只能扫描一个网段。",
             self.range_card,
         )
         row = QHBoxLayout()

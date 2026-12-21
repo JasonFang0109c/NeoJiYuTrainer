@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
-//! 系统能力的 C ABI 导出：权限、进程、端口与驱动。
+//! 系统能力的 C ABI 导出：权限、进程、端口与注册表清理。
 //!
 //! 新导出统一使用无修饰的 C 符号名，Python 侧通过 ctypes 的 `WinDLL`
 //! 调用；既有课堂助手导出仍保留 `_Name@N` 的兼容修饰。
 
 #![allow(non_snake_case)]
 
-use crate::driver_hlp;
 use crate::guard_channel::{self, RemotePollCallback};
 use crate::guard_message;
 use crate::guard_pe;
@@ -132,6 +131,30 @@ pub unsafe extern "system" fn JiyuProcessCloseMainWindows(pid: u32) -> c_int {
     process_hlp::close_main_windows(pid) as c_int
 }
 
+/// 让目标进程通过远程线程或 APC 自行退出，返回状态码并写出错误码。
+///
+/// # Safety
+/// `out_error` 可为空指针或可写 `u32` 指针。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuProcessTerminateInjected(
+    pid: u32,
+    exit_code: u32,
+    inject_mode: c_int,
+    out_error: *mut u32,
+) -> c_int {
+    // SAFETY: 参数由调用方按契约提供。
+    unsafe { guard_remote::exit_remote_process(pid, inject_mode, exit_code, out_error) }
+}
+
+/// 判断进程是否被系统标记为关键进程（查询失败时按关键处理）。
+///
+/// # Safety
+/// 无指针参数。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JiyuProcessIsCritical(pid: u32) -> c_int {
+    i32::from(process_hlp::process_is_critical(pid))
+}
+
 /// 结束进程并写出结构化结果，返回 1 表示结果已写出。
 ///
 /// `use_nt` 非零时走 `NtTerminateProcess` 路径，`timeout_ms` 为等待毫秒数。
@@ -200,44 +223,6 @@ pub unsafe extern "system" fn JiyuPortsEnumerate(
     unsafe { ports_hlp::enumerate_ports(kind, callback, context) }
 }
 
-/// 执行驱动服务动作并写出 sc.exe 风格输出，返回 Win32 错误码或 0。
-///
-/// # Safety
-/// 三个输入均须为 NUL 结尾宽字符串指针，输出缓冲区至少可写 `capacity` 个 `u16`。
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuDriverServiceRun(
-    action: *const u16,
-    service_name: *const u16,
-    image_path: *const u16,
-    out_message: *mut u16,
-    message_capacity: c_int,
-) -> u32 {
-    // SAFETY: 参数由调用方按契约提供，内部负责判空与缓冲区截断。
-    unsafe {
-        driver_hlp::service_run(
-            action,
-            service_name,
-            image_path,
-            out_message,
-            message_capacity,
-        )
-    }
-}
-
-/// 读取服务 ImagePath，成功返回 0，否则返回 Win32 错误码。
-///
-/// # Safety
-/// `service_name` 为 NUL 结尾宽字符串，`out` 至少可写 `capacity` 个 `u16`。
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuDriverReadImagePath(
-    service_name: *const u16,
-    out: *mut u16,
-    capacity: c_int,
-) -> u32 {
-    // SAFETY: 参数由调用方按契约提供，内部负责句柄关闭与缓冲区截断。
-    unsafe { driver_hlp::read_service_image_path(service_name, out, capacity) }
-}
-
 /// 递归删除 HKLM 下的注册表键，返回 Win32 错误码（键不存在视为 0）。
 ///
 /// # Safety
@@ -245,56 +230,7 @@ pub unsafe extern "system" fn JiyuDriverReadImagePath(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn JiyuRegistryDeleteTree(subkey: *const u16) -> u32 {
     // SAFETY: 调用方保证 subkey 为有效宽字符串。
-    unsafe { driver_hlp::delete_registry_tree(subkey) }
-}
-
-/// 打开 JiyuGuard 驱动设备，失败时写出 Win32 错误码并返回空指针。
-///
-/// # Safety
-/// `out_error` 必须为空指针或可写 `u32` 指针；成功返回的句柄需交给
-/// `JiyuDriverDeviceClose` 释放。
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuDriverDeviceOpen(out_error: *mut u32) -> *mut c_void {
-    // SAFETY: 调用方按契约提供 out_error。
-    unsafe { driver_hlp::open_driver_device(out_error) }
-}
-
-/// 关闭并释放驱动设备句柄。
-///
-/// # Safety
-/// `handle` 必须为空，或为 `JiyuDriverDeviceOpen` 返回且尚未关闭的句柄。
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuDriverDeviceClose(handle: *mut c_void) {
-    // SAFETY: 调用方保证 handle 来自 open 且只关闭一次。
-    unsafe { driver_hlp::close_driver_device(handle) }
-}
-
-/// 对驱动设备执行 DeviceIoControl，返回 0 或 Win32 错误码。
-///
-/// # Safety
-/// `handle` 必须有效；输入输出缓冲区与长度必须对应可访问内存。
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuDriverDeviceIoctl(
-    handle: *mut c_void,
-    code: u32,
-    input: *const u8,
-    input_len: u32,
-    output: *mut u8,
-    output_len: u32,
-    out_returned: *mut u32,
-) -> u32 {
-    // SAFETY: 句柄由 open 创建，缓冲区与长度由调用方保证。
-    unsafe {
-        driver_hlp::driver_ioctl(
-            handle,
-            code,
-            input,
-            input_len,
-            output,
-            output_len,
-            out_returned,
-        )
-    }
+    unsafe { crate::reg_hlp::delete_registry_tree(subkey) }
 }
 
 fn read_export_name(name: *const u16) -> String {

@@ -33,8 +33,6 @@ mod sys_hlp;
 #[path = "TrainerWorker.rs"]
 mod trainer_worker;
 
-#[path = "DriverHlp.rs"]
-mod driver_hlp;
 #[path = "GuardChannel.rs"]
 mod guard_channel;
 #[path = "GuardMessage.rs"]
@@ -275,6 +273,7 @@ pub unsafe extern "system" fn JiyuClassroomControlled() -> c_int {
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomKill@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub unsafe extern "system" fn JiyuClassroomKill() -> c_int {
+    ensure_started_with_init();
     if app::host_call_custom(4, 0, 0) != 0 {
         1
     } else {
@@ -289,6 +288,7 @@ pub unsafe extern "system" fn JiyuClassroomKill() -> c_int {
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomRerun@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub unsafe extern "system" fn JiyuClassroomRerun() -> c_int {
+    ensure_started_with_init();
     if app::host_call_custom(5, 0, 0) != 0 {
         1
     } else {
@@ -303,6 +303,7 @@ pub unsafe extern "system" fn JiyuClassroomRerun() -> c_int {
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomFakeFull@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub unsafe extern "system" fn JiyuClassroomFakeFull() -> c_int {
+    ensure_started_with_init();
     if app::host_call_custom(7, 0, 0) != 0 {
         1
     } else {

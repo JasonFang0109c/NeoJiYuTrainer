@@ -133,10 +133,10 @@ class ClassroomPageTests(unittest.TestCase):
         self.emitted.clear()
         self.guard_page._guard_switches[1][1].setChecked(False)
         self.assertIn((SETTINGS_GUARD_FLAGS, 7), self.emitted)
-        self.guard_page.set_guard_state(True, 5, 17600, "钩子 35/39 · 策略 INI")
+        self.guard_page.set_guard_state(True, 5, 17600, "钩子 35/42 · 策略 INI")
         self.assertIn("已启用 2 项", self.guard_page.guard_status.text())
         self.assertIn("17600", self.guard_page.guard_status.text())
-        self.assertIn("钩子 35/39", self.guard_page.guard_status.text())
+        self.assertIn("钩子 35/42", self.guard_page.guard_status.text())
         self.assertFalse(self.guard_page.guard_start_button.isEnabled())
         self.assertTrue(self.guard_page.guard_stop_button.isEnabled())
         self.guard_page.set_guard_state(False)
@@ -196,6 +196,13 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertIn("17600", self.guard_page.guard_status.text())
         self.views.set_password({"password": "123456", "source": "plain", "error": ""})
         self.assertEqual(self.password_page.password_label.text(), "123456")
+
+    def test_views_guard_state_keeps_pid_and_detail_when_omitted(self):
+        self.views.set_guard_state(True, 5, 17600, "钩子 2/42 · 策略 INI")
+        self.views.set_guard_state(True, 3)
+        text = self.guard_page.guard_status.text()
+        self.assertIn("17600", text)
+        self.assertIn("钩子 2/42", text)
 
 
 class GuardTaskTests(unittest.TestCase):
@@ -426,7 +433,7 @@ class HostGuardNoticeTests(unittest.TestCase):
         service = self._service()
         created = []
 
-        def factory(pid, dll_path):
+        def factory(pid, dll_path, inject_mode=None):
             session = self._Session(pid, dll_path)
             created.append(session)
             return session
@@ -447,7 +454,7 @@ class HostGuardNoticeTests(unittest.TestCase):
             self.assertIs(service._guard, created[0])
             state = service.page.guard_states[-1]
             self.assertEqual(state[:3], (True, 7, 4321))
-            self.assertIn("钩子 2/39", state[3])
+            self.assertIn("钩子 2/42", state[3])
             self.assertTrue(
                 any(
                     entry[1] == "宿主已注入课堂防护"

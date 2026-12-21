@@ -450,8 +450,8 @@ def main(notice=None, skip_single_instance=False):
     # 用户确认使用须知前不创建 Data/Log、Fatal.log 等目录与文件；确认后再
     # 迁移旧日志并安装崩溃钩子，避免首次启动被拒绝同意时仍留下数据文件。
     crash_error = None
-    # 上游进入主循环前先尝试启用调试/关机/加载驱动三项特权；普通权限
-    # 启动失败属于正常情况，只写日志，不阻止启动。
+    # 上游进入主循环前先尝试启用调试与关机特权；普通权限启动失败属于
+    # 正常情况，只写日志，不阻止启动。
     startup_privileges = Privileges.enable_startup_privileges()
     QApplication.setApplicationName(APP_NAME)
     QApplication.setOrganizationName("NeoJiYuTrainer")
@@ -520,7 +520,7 @@ def main(notice=None, skip_single_instance=False):
             "未启用：%s（普通权限启动属正常）" % "、".join(failed_privileges),
         )
     else:
-        window.logs.debug("应用", "启动特权已启用", "调试/关机/加载驱动")
+        window.logs.debug("应用", "启动特权已启用", "调试/关机")
     if crash_error is not None:
         window.logs.warning(
             "崩溃报告",
@@ -550,14 +550,9 @@ def main(notice=None, skip_single_instance=False):
     # 遮罩在窗口显示前创建：它会自动跟随父窗口尺寸并置顶，
     # 界面搭建期间的半成品布局不会露出来。
     splash = create_splash(window)
-    # 后台安装驱动时遮罩要显示“正在安装驱动”，主窗口需要拿到遮罩对象。
-    window.splash = splash
     window.show()
     if splash is not None:
         splash.start()
-    # 驱动自保护会拉起 sc.exe / CiTool.exe；等遮罩画出首帧后再执行，
-    # 避免启动瞬间先闪出几个系统窗口。子进程本身也加了 CREATE_NO_WINDOW。
-    QTimer.singleShot(120, window.start_background_tasks)
     window.logs.info(
         "应用",
         "主窗口已显示，进入事件循环",

@@ -13,8 +13,6 @@ pub const PART_MAIN: i32 = 0;
 pub const PART_LOG: i32 = 1;
 /// 注入端 DLL 部件编号。
 pub const PART_HOOKER: i32 = 3;
-/// 驱动部件编号。
-pub const PART_DRIVER: i32 = 4;
 
 /// 课堂助手向宿主回传事件的最小回调接口。
 ///

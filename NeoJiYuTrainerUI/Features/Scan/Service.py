@@ -128,6 +128,11 @@ class ScanService(QObject):
         worker.finished.connect(worker.deleteLater)
         self._worker = worker
         worker.start()
+        if not (worker.isRunning() or worker.isFinished()):
+            self._worker = None
+            self._cancel = None
+            worker.deleteLater()
+            self._scan_failed("后台线程未能创建", "QThread::start 未能创建线程")
 
     @Slot()
     def cancel_scan(self):

@@ -71,34 +71,7 @@ class AppSplashScreen(SplashScreen):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.finish)
-        # 后台任务（如安装驱动）需要遮罩多留一会儿时使用；同时保留一个
-        # 安全上限，任务卡住也不会让遮罩永远盖住界面。
-        self._hold_timer = QTimer(self)
-        self._hold_timer.setSingleShot(True)
-        self._hold_timer.timeout.connect(self.finish)
         self._finished = False
-
-    def hold(self, text=None, safety_ms=8000):
-        """暂停自动关闭，显示当前后台任务；任务结束后调用 release()。"""
-        if self._finished:
-            return
-        self._timer.stop()
-        if text:
-            self.status_label.setText(text)
-            self.status_label.adjustSize()
-            self._move_status()
-        self._hold_timer.start(max(1000, int(safety_ms)))
-
-    def release(self, delay_ms=200):
-        """后台任务结束，稍后关闭遮罩；仍保证最短停留时间。"""
-        if self._finished:
-            return
-        self._hold_timer.stop()
-        delay = max(0, int(delay_ms))
-        if self._started_at is not None:
-            elapsed = int((monotonic() - self._started_at) * 1000)
-            delay = max(delay, self._minimum_duration - elapsed)
-        self._timer.start(max(0, delay))
 
     def _move_status(self):
         """把状态文字放在进度条上方并水平居中。"""
@@ -128,7 +101,6 @@ class AppSplashScreen(SplashScreen):
             return
         self._finished = True
         self._timer.stop()
-        self._hold_timer.stop()
         self.progress.stop()
         self.close()
 

@@ -337,16 +337,20 @@ class ScriptHttpServer(HostedHttpServer):
 
     def served_count(self):
         """返回已经取走脚本的不同客户端数量。"""
-        if self._native is not None:
-            return self._native.served_count()
+        with self._lifecycle_lock:
+            native = self._native
+            if native is not None:
+                return native.served_count()
         return len(self._served_ips)
 
     def set_body(self, body):
         """更新脚本文本，供目标后续请求下载。"""
         data = str(body).encode("utf-8")
         self.body = data
-        if self._native is not None:
-            self._native.set_body(data)
+        with self._lifecycle_lock:
+            native = self._native
+            if native is not None:
+                native.set_body(data)
 
     def wait(self, timeout, expected=1):
         """等至少 ``expected`` 个不同目标取走脚本。"""

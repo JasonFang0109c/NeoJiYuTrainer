@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! 无界面宿主：创建隐藏消息窗口、热键线程、通知回调与全局宿主状态。
 
-use crate::app_public::{
-    PART_DRIVER, PART_HOOKER, PART_INI, PART_LOG, PART_MAIN, WorkerCallbacks,
-};
+use crate::app_public::{PART_HOOKER, PART_INI, PART_LOG, PART_MAIN, WorkerCallbacks};
 use crate::logger;
 use crate::msg_center;
 use crate::setting_hlp::SettingHlp;
@@ -45,7 +43,6 @@ struct AppState {
     part_ini: Vec<u16>,
     part_log: Vec<u16>,
     part_hooker: Vec<u16>,
-    part_driver: Vec<u16>,
     settings: SettingHlp,
 }
 
@@ -77,7 +74,6 @@ impl AppState {
             part_ini: Vec::new(),
             part_log: Vec::new(),
             part_hooker: Vec::new(),
-            part_driver: Vec::new(),
             settings: SettingHlp::new(&[]),
         };
         state.refresh_paths();
@@ -88,7 +84,6 @@ impl AppState {
         self.part_ini = join_path(&self.full_dir, "NeoJiYuTrainer.ini");
         self.part_log = join_path(&self.full_dir, "Log\\Host.log");
         self.part_hooker = join_path(&self.full_dir, "NeoJiYuTrainerHooks.dll");
-        self.part_driver = join_path(&self.full_dir, "JiYuGuardDriver.sys");
     }
 
     fn set_data_dir(&mut self, dir: Option<&[u16]>) {
@@ -143,7 +138,6 @@ impl AppState {
             PART_INI => self.part_ini.clone(),
             PART_LOG => self.part_log.clone(),
             PART_HOOKER => self.part_hooker.clone(),
-            PART_DRIVER => self.part_driver.clone(),
             PART_MAIN => self.full_path.clone(),
             _ => self.full_path.clone(),
         }
@@ -560,6 +554,10 @@ unsafe extern "system" fn host_wnd_proc(
                 |worker| if worker.notify_guard_host_bye() { 1 } else { 0 },
             )
         }
+        message if message == WM_APP + 23 => {
+            with_worker((), |worker| worker.shutdown_helper_guards());
+            1
+        }
         WM_COPYDATA => {
             // SAFETY: lParam 按 WM_COPYDATA 约定指向 COPYDATASTRUCT。
             let data = lparam as *const COPYDATASTRUCT;
@@ -816,6 +814,18 @@ pub fn stop_host_worker() -> bool {
     if !window.is_null() && unsafe { IsWindow(window) != 0 } {
         let _ = request_unload_virus();
         let mut result = 0usize;
+        // SAFETY: 窗口有效，先卸载自保护注入的助手防护，再退出消息循环。
+        unsafe {
+            SendMessageTimeoutW(
+                window,
+                WM_APP + 23,
+                0,
+                0,
+                SMTO_ABORTIFHUNG | SMTO_NORMAL,
+                5000,
+                &mut result,
+            );
+        }
         // SAFETY: 窗口有效，退出消息只触发宿主消息循环结束。
         unsafe {
             SendMessageTimeoutW(

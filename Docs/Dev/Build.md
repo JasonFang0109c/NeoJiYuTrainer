@@ -12,7 +12,7 @@ uv sync
 
 项目使用本机 uv 管理 Python 与 `.venv`：`.python-version` 固定 Python 3.14.10，[pyproject.toml](../../pyproject.toml) 声明运行时依赖与 `dev` 依赖组（当前 `ruff==0.17.8`），[uv.lock](../../uv.lock) 锁定全部精确版本。首次或依赖变化后执行 `uv sync`（`uv sync --locked` 只按锁文件同步；CI 使用 `uv sync --locked --no-dev`），uv 会自动创建或更新仓库根目录的 `.venv`，不需要手动执行 `python -m venv` 或 `pip install`。PySide6 元包强制安装的 Addons/PDF/WebEngine 目前不会被界面导入或打包，保留精确 pin 用于锁定与确定性构建。除 PySide6 及其组件（Addons、Essentials、Pdf、WebEngine）、`PySideSix-Frameless-Window`、`pywin32` 与打包工具外，Fluent Widgets 只装 `PySide6-Fluent-Widgets` 基础包：窗口云母/亚克力由 `Gui/WindowEffect.py` 调用 `qframelesswindow` 的 `setMicaEffect`/`setAcrylicEffect` 实现，界面未使用 `AcrylicBrush`，因此不装 `[full]` 附带的 `scipy`、`numpy`、`Pillow`、`colorthief`；`Pack/Packaging/NeoJiYuTrainer.spec` 排除 `qfluentwidgets.common.image_utils` 避免 PyInstaller 追踪这些模块。
 
-只改 Python 与界面时只需 Python 环境；编原生项目才需要 Docker。原生容器、四个项目构建与驱动签名见[原生构建](Native.md)。
+只改 Python 与界面时只需 Python 环境；编原生项目才需要 Docker。原生容器与三个项目构建见[原生构建](Native.md)。
 
 ## 源码运行
 
@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Version 0.1.1 -Commit
 | `Output/NeoJiYuTrainer-v<显示版本>_debug.exe` | 完整版调试版，`DEBUG` 起全量记录 |
 | `Output/NeoJiYuTrainer_Cli-v<显示版本>.exe` | 纯 CLI 版（不含 Qt/界面），正常版默认 `WARNING` 起记录 |
 | `Output/NeoJiYuTrainer_Cli-v<显示版本>_debug.exe` | 纯 CLI 版调试版，`DEBUG` 起全量记录 |
-| `Build/` | 全部生成物：四个 PyInstaller 工作目录（`FullRelease/`、`FullDebug/`、`CliRelease/`、`CliDebug/`）与生成资源（`Assets/`）、原生重建产物（`Native/`）、测试/截图临时目录（`TestData/`、`VerifyGuiData/`、`TestDriver/`）与驱动签名材料（`Signing/`） |
+| `Build/` | 全部生成物：四个 PyInstaller 工作目录（`FullRelease/`、`FullDebug/`、`CliRelease/`、`CliDebug/`）与生成资源（`Assets/`）、原生重建产物（`Native/`）、测试/截图临时目录（`TestData/`、`VerifyGuiData/`） |
 
 ### 清理脚本
 
@@ -64,7 +64,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -WhatIf
 powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 ```
 
-清理固定目标：`Output/NeoJiYuTrainer*.exe`（覆盖四种产物；不带 `-KeepExecutables` 时，运行中会报错中止）、整个 `Build/`、`Data/Log/` 与 `Output/Data/Log/`、`.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/`，以及 `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`NeoJiYuTrainerTests/` 下的 `__pycache__/`。脚本不递归清理 `Output/` 其他内容，保留 `NeoJiYuTrainer.ini` 与备注；若需保留 `Data/Log` 用户日志，应在运行清理前自行备份。`Build/Signing/` 中的证书导出文件可删除，证书仍在证书库。
+清理固定目标：`Output/NeoJiYuTrainer*.exe`（覆盖四种产物；不带 `-KeepExecutables` 时，运行中会报错中止）、整个 `Build/`、`Data/Log/` 与 `Output/Data/Log/`、`.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/`，以及 `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`NeoJiYuTrainerTests/` 下的 `__pycache__/`。脚本不递归清理 `Output/` 其他内容，保留 `NeoJiYuTrainer.ini` 与备注；若需保留 `Data/Log` 用户日志，应在运行清理前自行备份。
 
 ### 体积控制
 
@@ -95,4 +95,4 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 - 完整版与纯 CLI 版：`--version`、`-h`、`remote device -h`、`classroom student --list`；纯 CLI 版额外确认无参数时显示帮助且不依赖 Qt，两种形态都应统一输出版本号。
 - 完整版：使用隔离数据目录（`AutoGuard=FALSE` 避免操作真实学生端）打开一次，确认平台插件、图标与界面正常且不弹控制台；再确认无参数进入 GUI、带参数进入 CLI。
 
-Windows 11 26H2 兼容性、驱动策略及 Qt/内核冒烟注意见[兼容性说明](Compatibility.md)。
+Windows 11 26H2 兼容性及 Qt 冒烟注意见[兼容性说明](Compatibility.md)。

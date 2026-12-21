@@ -36,7 +36,7 @@ from NeoJiYuTrainer.Features.Student.Service import (
     is_operable_student,
 )
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
-from NeoJiYuTrainer.Shared.Resources import resource_path
+from NeoJiYuTrainer.Shared.Resources import persistent_resource_path
 from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
 from NeoJiYuTrainer.System.Windows import Guard as guard
 from NeoJiYuTrainer.System.Windows.Process import Process as process
@@ -159,7 +159,12 @@ def save_option(key, value, data_dir=None):
     # 同一份设置对象内补齐宿主键并只落盘一次；此前这里会重新读盘两三次，
     # 还忽略了宿主键写入失败，界面会把失败报成成功。
     options = _options_from_store(store)
-    ok = _write_host_values(store, options)
+    if not _write_host_values(store, options):
+        # 写盘失败时 store 已回滚内存值，不能再把失败的新值推给正在运行的宿主。
+        return {
+            "ok": False,
+            "message": store.message or "写入设置失败",
+        }
     if not Native.reload_settings():
         runtime.warning("课堂助手", "通知宿主重读设置失败", "键：%s" % key)
     if key in (SETTINGS_INTERVAL, SETTINGS_AUTO_REPAIR):
@@ -171,7 +176,7 @@ def save_option(key, value, data_dir=None):
                 "课堂助手", "下推窗口扫描间隔失败", "间隔：%d 毫秒" % milliseconds
             )
     return {
-        "ok": ok,
+        "ok": True,
         "message": store.message,
     }
 
@@ -286,6 +291,8 @@ def toggle_fake_full(data_dir=None):
     """翻转假全屏；与上游 SwitchFakeFull 一样由宿主判断锁屏/锁键状态。"""
     if not Native.available():
         raise RuntimeError(Native.missing_message() or "课堂助手原生组件不可用")
+    if not Native.running() and not Native.init(data_dir):
+        raise RuntimeError("无法初始化课堂助手宿主")
     enabled = bool(Native.toggle_fake_full())
     if not enabled:
         runtime.warning("课堂助手", "切换假全屏失败", "宿主未返回成功结果")
@@ -354,7 +361,7 @@ def read_password(force=False):
 def _guard_dll(pid):
     """按学生端位数选择课堂防护 DLL，并确认资源存在。"""
     name = "GuardX86.dll" if guard.is_32bit(pid) else "GuardX64.dll"
-    path = resource_path("Native", name)
+    path = persistent_resource_path("Native", name)
     if not path.is_file():
         raise RuntimeError(f"缺少课堂防护组件：{name}")
     return path
@@ -406,6 +413,8 @@ def guard_extend(data_dir=None):
         extend |= guard.GUARD_EXT_ALLOW_RUN
     if options.get("band_all_run_operations", DEFAULT_BAND_ALL_RUN):
         extend |= guard.GUARD_EXT_BAND_ALL_RUN
+    if advanced.get("user_self_protect"):
+        extend |= guard.GUARD_EXT_SELF_PROTECT
     return extend
 
 
@@ -455,7 +464,7 @@ def start_guard(flags, data_dir=None):
     if not Native.running():
         runtime.debug("课堂防护", "启动常驻宿主", "PID：%s" % pid)
         write_host_ini(data_dir)
-        hooker = resource_path(
+        hooker = persistent_resource_path(
             "Native",
             "GuardX86.dll" if sys.maxsize <= 2**32 else "GuardX64.dll",
         )
@@ -472,8 +481,11 @@ def start_guard(flags, data_dir=None):
             "请先从托盘退出旧实例再以管理员身份重新运行本程序"
         )
     target = int(Native.locate() or pid)
+    inject_mode = advanced_options(data_dir).get("inject_mode")
     try:
-        session = guard.GuardSession(target, str(_guard_dll(target)))
+        session = guard.GuardSession(
+            target, str(_guard_dll(target)), inject_mode=inject_mode
+        )
         session.attach()
     except Exception as error:
         raise RuntimeError(
@@ -538,7 +550,10 @@ def attach_guard(pid=None, data_dir=None):
     target = int(pid or student_pid())
     if not target:
         raise RuntimeError("没有找到学生端进程")
-    session = guard.GuardSession(target, str(_guard_dll(target)))
+    inject_mode = advanced_options(data_dir).get("inject_mode")
+    session = guard.GuardSession(
+        target, str(_guard_dll(target)), inject_mode=inject_mode
+    )
     session.attach()
     return session
 
@@ -549,10 +564,16 @@ def attach_guard_sessions(data_dir=None):
     目标按当前调试设置枚举；没有加载 Guard DLL 的目标会跳过，不报错。
     """
     sessions = []
+    inject_mode = advanced_options(data_dir).get("inject_mode")
     for target, label in _inject_targets(data_dir):
         role = "student" if label == "学生端" else "helper"
         try:
-            session = guard.GuardSession(target, str(_guard_dll(target)), role=role)
+            session = guard.GuardSession(
+                target,
+                str(_guard_dll(target)),
+                inject_mode=inject_mode,
+                role=role,
+            )
             session.attach(role=role)
         except (OSError, RuntimeError, ValueError) as error:
             runtime.debug(
