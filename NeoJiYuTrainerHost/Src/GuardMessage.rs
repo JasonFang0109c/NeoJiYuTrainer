@@ -8,8 +8,7 @@ use parking_lot::Mutex;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, WPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -21,16 +20,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, TranslateMessage, WM_COPYDATA, WNDCLASSEXW, WS_POPUP,
 };
 
-const GUARD_WINDOW_CLASS: &str = "JiyuGuardStatusWindow";
-const GUARD_WINDOW_TITLE: &str = "NeoJiYuTrainer Guard Window";
 const PYTHON_SENDER_CLASS: &str = "NeoJiYuTrainerPythonSender";
 const PYTHON_SENDER_TITLE: &str = "NeoJiYuTrainer Python Sender";
-const COPYDATA_MAGIC: usize = 0x4A47_5544;
 const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
 
 static SENDER_HWND: AtomicIsize = AtomicIsize::new(0);
 static SENDER_LOCK: Mutex<()> = Mutex::new(());
-static SENDER_STARTED: OnceLock<()> = OnceLock::new();
+static SENDER_STARTED: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn sender_window_proc(
     hwnd: HWND,
@@ -106,29 +102,36 @@ pub unsafe fn ensure_sender_window() -> isize {
     if existing != 0 {
         return existing;
     }
-    let _guard = SENDER_LOCK.lock();
+    let ctor_guard = SENDER_LOCK.lock();
     let existing = SENDER_HWND.load(Ordering::SeqCst);
     if existing != 0 {
         return existing;
     }
-    let _ = SENDER_STARTED.get_or_init(|| {
+    if !SENDER_STARTED.swap(true, Ordering::SeqCst) {
         let spawn = std::thread::Builder::new()
             .name("NeoJiYuTrainerGuardSender".to_owned())
             .spawn(|| {
                 if let Err(error) = run_sender_window() {
                     logger::debug(format!("创建防护发送方窗口失败：error={error}"));
                 }
+                // 线程退出后清掉句柄与启动标记，下次调用可以重新尝试创建。
+                SENDER_HWND.store(0, Ordering::SeqCst);
+                SENDER_STARTED.store(false, Ordering::SeqCst);
             });
         if let Err(error) = spawn {
             logger::debug(format!("启动防护发送者线程失败：{error}"));
+            SENDER_STARTED.store(false, Ordering::SeqCst);
         }
-    });
-    drop(_guard);
+    }
+    drop(ctor_guard);
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         let handle = SENDER_HWND.load(Ordering::SeqCst);
         if handle != 0 {
             return handle;
+        }
+        if !SENDER_STARTED.load(Ordering::SeqCst) {
+            break;
         }
         // SAFETY: Sleep 只挂起当前线程。
         unsafe {
@@ -143,8 +146,8 @@ pub unsafe fn ensure_sender_window() -> isize {
 /// # Safety
 /// 无指针参数。
 pub unsafe fn find_guard_window(timeout_ms: u32) -> isize {
-    let class_name = to_wide_nul(GUARD_WINDOW_CLASS);
-    let window_title = to_wide_nul(GUARD_WINDOW_TITLE);
+    let class_name = to_wide_nul(crate::msg_center::GUARD_STATUS_CLASS);
+    let window_title = to_wide_nul(crate::msg_center::GUARD_STATUS_TITLE);
     let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
     loop {
         // SAFETY: 类名与标题为有效 NUL 结尾宽字符串。
@@ -160,30 +163,6 @@ pub unsafe fn find_guard_window(timeout_ms: u32) -> isize {
             Sleep(50);
         }
     }
-}
-
-fn wide_payload(token: &[u8; 32], text: &[u16]) -> Vec<u16> {
-    let mut payload = Vec::with_capacity(64 + 1 + text.len() + 1);
-    for byte in token {
-        let high = byte >> 4;
-        let low = byte & 0x0F;
-        payload.push(u16::from(b"0123456789abcdef"[high as usize]));
-        payload.push(u16::from(b"0123456789abcdef"[low as usize]));
-    }
-    payload.push(b':' as u16);
-    let mut ended = false;
-    for &unit in text {
-        if unit == 0 {
-            ended = true;
-            break;
-        }
-        payload.push(unit);
-    }
-    if !ended {
-        // 输入本身没有 NUL 时同样补一个结尾。
-    }
-    payload.push(0);
-    payload
 }
 
 /// 向注入端状态窗口发送带令牌前缀的 `WM_COPYDATA` 消息。
@@ -218,9 +197,9 @@ pub unsafe fn send_guard_message(hwnd: isize, text: *const u16) -> i32 {
         logger::debug("发送宿主消息失败：发送方窗口不可用");
         return 0;
     }
-    let payload = wide_payload(&token, &text_units);
+    let payload = crate::msg_center::build_auth_payload(&token, &text_units);
     let mut copy_data = COPYDATASTRUCT {
-        dwData: COPYDATA_MAGIC,
+        dwData: crate::msg_center::K_GUARD_COPYDATA_MAGIC,
         cbData: (payload.len() * size_of::<u16>()) as u32,
         lpData: payload.as_ptr() as *mut c_void,
     };

@@ -222,7 +222,7 @@ class FileService:
             CATEGORIES["file"],
             "开始传送：%s → %s（%d 个目标）" % (file_label, target, len(hosts)),
             "文件：%s；文件数：%d；总字节数：%d；目标数：%d；端口：%d；"
-            "单目标超时：120 秒；范围预扫描：%s"
+            "单目标下载超时：120 秒；范围预扫描：%s"
             % (
                 file_label,
                 len(entries),

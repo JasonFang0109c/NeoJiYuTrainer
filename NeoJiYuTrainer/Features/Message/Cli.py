@@ -32,14 +32,13 @@ def create_message_packets(arguments):
     send_list = []
     # 先统一读取消息来源，确保 -msg 与 --msg-file 的处理保持一致。
     message = read_message(arguments)
-    if not str(message).strip():
+    if not str(message or "").strip():
         raise ValueError("消息内容不能为空")
-    if message:
-        chunks = list(split_message(message))
-        log.debug(
-            "已读取消息",
-            "消息",
-            "字符数：%d，分条：%d" % (len(message), len(chunks)),
-        )
-        send_list.extend(pkg_sendlist("-msg", chunk) for chunk in chunks)
+    chunks = list(split_message(message))
+    log.debug(
+        "已读取消息",
+        "消息",
+        "字符数：%d，分条：%d" % (len(message), len(chunks)),
+    )
+    send_list.extend(pkg_sendlist("-msg", chunk) for chunk in chunks)
     return send_list

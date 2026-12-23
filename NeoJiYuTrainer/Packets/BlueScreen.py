@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """蓝屏载荷：把脚本挂在本机临时 HTTP 服务上，由目标自己取回执行。
 
-脚本有三百多个字符，超过命令通道单条 163 个 UTF-16 单元的上限。早先按 base64
+脚本有三百多个字符，超过命令通道单条 156 个 UTF-16 单元的上限。早先按 base64
 分片写临时文件要连发六七条报文，目标侧常常只执行其中几条，落地的文件不全就解
 不出脚本；改成托管后只发一条命令，与反弹终端下发脚本的做法一致。
 
@@ -34,7 +34,7 @@ _server_lock = Lock()
 
 
 class BlueScreenServer(ScriptHttpServer):
-    """临时托管的 HTTP 服务：任何路径都回同一份脚本，取走后等超时自关。"""
+    """临时托管的 HTTP 服务：只在带随机令牌的路径回放脚本，取走后等超时自关。"""
 
     def __init__(self, host):
         """初始化服务。
@@ -48,7 +48,7 @@ class BlueScreenServer(ScriptHttpServer):
 
     @property
     def url(self):
-        """返回目标下载脚本用的地址，未启动时端口为 0。"""
+        """返回目标下载脚本用的地址；服务构造时已绑定端口。"""
         return self.url_for()
 
     def wait(self, timeout=BLUE_SCREEN_WAIT_SECONDS, expected=1):

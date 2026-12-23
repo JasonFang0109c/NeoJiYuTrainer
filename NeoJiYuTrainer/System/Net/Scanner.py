@@ -45,8 +45,6 @@ def scan_hosts(hosts, progress=None, cancel=None, local_ip=None, on_host=None):
     """并发发 ARP 请求，返回有响应的主机；可逐台回调发现的主机。"""
     if cancel is not None and cancel.is_set():
         return []
-    if on_host is None:
-        return Native.scan(hosts, local_ip=local_ip, progress=progress, cancel=cancel)
     return Native.scan(
         hosts,
         local_ip=local_ip,

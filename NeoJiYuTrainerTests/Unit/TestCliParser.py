@@ -72,7 +72,7 @@ class GroupParserTests(unittest.TestCase):
     def test_classroom_group_lists_stops_and_starts_student(self):
         parser = cli_parser.build_group_parser()
         stop = parser.parse_args(["classroom", "student"])
-        self.assertTrue(stop.endstudent)
+        self.assertEqual(stop.command, "student")
         self.assertFalse(stop.start_student)
         self.assertIsNone(stop.pid)
         self.assertFalse(stop.list)
@@ -86,8 +86,9 @@ class GroupParserTests(unittest.TestCase):
         )
         self.assertTrue(started.start_student)
         self.assertEqual(started.student_exe, "C:/x/StudentMain.exe")
-        self.assertTrue(
-            parser.parse_args(["classroom", "endstudent"]).endstudent,
+        self.assertEqual(
+            parser.parse_args(["classroom", "endstudent"]).command,
+            "endstudent",
         )
 
     def test_classroom_guard_and_password_options_parse(self):

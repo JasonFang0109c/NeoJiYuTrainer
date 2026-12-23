@@ -6,9 +6,13 @@ import sys
 
 def read_message(arguments):
     """读取消息文本：优先使用 `--msg`，其次读取 `--msg-file`（`-` 表示标准输入）。"""
-    if arguments.msg_file is None:
-        return arguments.msg
-    if arguments.msg_file == "-":
+    message = getattr(arguments, "msg", None)
+    if message is not None:
+        return message
+    msg_file = getattr(arguments, "msg_file", None)
+    if msg_file is None:
+        return ""
+    if msg_file == "-":
         stream = sys.stdin
         if stream is None:
             raise ValueError("当前没有标准输入，无法读取消息")
@@ -26,5 +30,5 @@ def read_message(arguments):
             return stream.read()
         except (AttributeError, OSError, UnicodeError) as error:
             raise ValueError("读取标准输入失败：%s" % error) from error
-    with open(arguments.msg_file, encoding="utf-8-sig", newline="") as message_file:
+    with open(msg_file, encoding="utf-8-sig", newline="") as message_file:
         return message_file.read()

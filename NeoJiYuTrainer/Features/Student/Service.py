@@ -953,7 +953,8 @@ def start_student_process(exe_path=None, report=None, remember=True):
         ``success`` 与 ``confirmed``。
 
     Raises:
-        RuntimeError: 找不到学生端、已经有实例在跑或 ShellExecute 启动失败。
+        RuntimeError: 找不到学生端，或已经有实例在运行。
+        ShellExecute 启动失败以 ``success=False`` 的结果返回。
     """
     before = operable_student_processes()
     if before:
@@ -964,7 +965,7 @@ def start_student_process(exe_path=None, report=None, remember=True):
     # 与上游 Rerun 一致：用 ShellExecute("open") 交给系统启动，是否弹 UAC
     # 由学生端自身的清单决定。
     results = [_spawn(resolved)]
-    started = _wait_for_start(before)
+    started = _wait_for_start(before) if results[0].get("success") else {}
     for item in results:
         item["confirmed"] = bool(started)
         item.setdefault("path", resolved)

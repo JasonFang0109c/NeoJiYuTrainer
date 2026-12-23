@@ -332,6 +332,43 @@ class GuardSessionTests(unittest.TestCase):
         self.assertIn("JiyuGuardUninstall", names)
         self.assertTrue(process.closed)
 
+    def test_attach_defaults_to_constructor_role(self):
+        session = guard.GuardSession(
+            19000, "C:/NeoJiYuTrainer/Resources/Native/GuardX64.dll", role="helper"
+        )
+        process = FakeProcess(19000)
+        with (
+            patch.object(guard, "RemoteProcess", return_value=process),
+            patch.object(
+                session, "_loaded_module", return_value=("GuardX64.dll", 0x1000)
+            ),
+            patch.object(guard, "HeartbeatChannel", side_effect=OSError("missing")),
+            patch.object(guard, "RemoteCommandChannel", side_effect=OSError("missing")),
+            patch.object(guard, "StatusChannel", side_effect=OSError("missing")),
+            patch.object(guard, "PolicyChannel", side_effect=OSError("missing")),
+        ):
+            session.attach()
+            self.assertEqual(session.role, "helper")
+            session.attach("student")
+            self.assertEqual(session.role, "student")
+        self.assertEqual(session.module, 0x1000)
+        self.assertFalse(process.closed)
+
+    def test_release_loaded_module_reports_x86_helper_failure(self):
+        if sys.platform != "win32":
+            self.skipTest("仅 Windows 提供 32 位注入器")
+        session = guard.GuardSession(17600, "C:/x/GuardX86.dll")
+        completed = subprocess.CompletedProcess([], 25)
+        with (
+            patch.object(guard, "resource_path", return_value=Path(__file__)),
+            patch.object(guard.subprocess, "run", return_value=completed) as run,
+            patch.object(guard.runtime, "warning") as warning,
+        ):
+            session._release_loaded_module(0x1000, "GuardX86.dll")
+        run.assert_called_once()
+        warning.assert_called_once()
+        self.assertIn("退出码：25", warning.call_args.args[2])
+
     def test_failed_install_rolls_back(self):
         session, channel, process = self._session()
 
@@ -406,6 +443,15 @@ class GuardSessionTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "权限不足.*退出码 10"),
         ):
             session._load_with_inject32()
+
+    def test_inject32_failure_reason_uses_non_overlapping_ranges(self):
+        self.assertEqual(guard._inject32_failure_reason(303), "CreateRemoteThread 失败")
+        self.assertEqual(guard._inject32_failure_reason(427), "CreateRemoteThread 失败")
+        self.assertEqual(guard._inject32_failure_reason(500), "VirtualAllocEx 失败")
+        self.assertEqual(guard._inject32_failure_reason(603), "VirtualAllocEx 失败")
+        self.assertEqual(guard._inject32_failure_reason(627), "VirtualAllocEx 失败")
+        self.assertEqual(guard._inject32_failure_reason(703), "CreateRemoteThread 失败")
+        self.assertEqual(guard._inject32_failure_reason(499), "未知错误")
 
     def test_update_before_start_is_rejected(self):
         session = guard.GuardSession(1, "x.dll")

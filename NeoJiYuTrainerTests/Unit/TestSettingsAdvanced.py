@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """高级配置读写的回归测试。"""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import SETTINGS_GUARD_FLAGS
 from NeoJiYuTrainer.Features.Names import Service as names
 from NeoJiYuTrainer.Features.Settings import Data as settings_data
 from NeoJiYuTrainer.Features.Settings import Service as settings_service
+from NeoJiYuTrainer.Shared import Settings as settings_module
 
 
 class AdvancedOptionsTests(unittest.TestCase):
@@ -217,6 +219,56 @@ class AdvancedOptionsTests(unittest.TestCase):
         store.sync()
         self.assertEqual(store.status(), 0)
         self.assertTrue(path.is_file())
+
+    def test_corrupt_file_is_backed_up_and_warned_once(self):
+        path = self.data_dir / settings_data.SETTINGS_FILE_NAME
+        raw = "没有段的坏配置".encode("utf-8")
+        path.write_bytes(raw)
+        with patch("NeoJiYuTrainer.Shared.Settings.runtime.warning") as warning:
+            first = settings_service.portable_settings(self.data_dir)
+            second = settings_service.portable_settings(self.data_dir)
+        warning.assert_called_once()
+        self.assertNotEqual(first.status(), 0)
+        self.assertEqual(second.status(), first.status())
+        self.assertEqual(second.message, first.message)
+        backup = path.with_name(path.name + ".bad")
+        self.assertEqual(backup.read_bytes(), raw)
+
+    def test_empty_sync_refreshes_values_changed_on_disk(self):
+        path = self.data_dir / settings_data.SETTINGS_FILE_NAME
+        path.write_bytes("[JTSettings]\r\nAutoGuard=TRUE\r\n".encode("utf-16"))
+        store = settings_service.portable_settings(self.data_dir)
+        self.assertTrue(store.value(settings_data.AUTO_GUARD_SETTINGS_KEY, True))
+        path.write_bytes("[JTSettings]\r\nAutoGuard=FALSE\r\n".encode("utf-16"))
+        stat = path.stat()
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+        store.sync()
+        self.assertFalse(store.value(settings_data.AUTO_GUARD_SETTINGS_KEY, True))
+        reloaded = settings_service.portable_settings(self.data_dir)
+        self.assertFalse(reloaded.value(settings_data.AUTO_GUARD_SETTINGS_KEY, True))
+
+    def test_boolean_text_accepts_upstream_and_common_aliases(self):
+        for text in ("true", "TRUE", "1", "yes", "on", "是"):
+            with self.subTest(text=text):
+                self.assertTrue(settings_module.parse_bool(text, False))
+        for text in ("false", "FALSE", "0", "no", "off", "否"):
+            with self.subTest(text=text):
+                self.assertFalse(settings_module.parse_bool(text, True))
+
+    def test_ini_decoder_prefers_gbk_over_mbcs(self):
+        class FakeBytes(bytes):
+            def decode(self, encoding="utf-8", *args, **kwargs):
+                if encoding == "gbk":
+                    return "gbk"
+                if encoding == "mbcs":
+                    return "mbcs"
+                raise UnicodeDecodeError("utf-8", b"x", 0, 1, "bad")
+
+        class FakePath:
+            def read_bytes(self):
+                return FakeBytes(b"x")
+
+        self.assertEqual(settings_module._read_text(FakePath()), "gbk")
 
     def test_ini_uses_upstream_key_names(self):
         for key, value in (

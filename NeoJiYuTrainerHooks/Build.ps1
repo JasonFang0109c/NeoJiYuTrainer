@@ -5,7 +5,7 @@
     在 Windows 容器内构建课堂防护 DLL。
 
 .DESCRIPTION
-    对应 JiYuTrainer 上游的 NeoJiYuTrainerHooks 工程。宿主机不安装 MSVC 与
+    对应 JiYuTrainer 上游的 JiYuTrainerHooks 工程。宿主机不安装 MSVC 与
     Windows SDK:源码通过容器的 C:\src 绑定装入容器,再调用容器内的
     Build.bat 分别编译 x64 与 x86,产物写入 Build/Native/Hooks/。
 
@@ -24,8 +24,16 @@ $ErrorActionPreference = "Stop"
 $work = "C:\work\hooks"
 $out = "C:\src\Build\Native\Hooks"
 
-$running = docker inspect -f "{{.State.Running}}" $Container 2>$null
-if ($LASTEXITCODE -ne 0 -or $running -ne "true") {
+$previousPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = "Continue"
+    $running = (& docker inspect -f "{{.State.Running}}" $Container 2>$null)
+    $inspectExit = $LASTEXITCODE
+}
+finally {
+    $ErrorActionPreference = $previousPreference
+}
+if ($inspectExit -ne 0 -or "$running".Trim() -ne "true") {
     throw "容器 $Container 未运行,请先 docker start $Container"
 }
 

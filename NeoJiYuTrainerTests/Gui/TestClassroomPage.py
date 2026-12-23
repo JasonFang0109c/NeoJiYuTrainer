@@ -163,6 +163,7 @@ class ClassroomPageTests(unittest.TestCase):
         self.assertTrue(self.guard_page.monitor_run_switch.isChecked())
 
     def test_busy_disables_action_buttons(self):
+        self.assertTrue(self.guard_page.guard_cancel_button.isHidden())
         self.views.set_busy(True)
         for button in (
             self.password_page.read_password_button,
@@ -170,7 +171,13 @@ class ClassroomPageTests(unittest.TestCase):
             self.guard_page.guard_stop_button,
         ):
             self.assertFalse(button.isEnabled())
+        # 普通读取或启用操作无法取消，不显示取消按钮。
+        self.assertTrue(self.guard_page.guard_cancel_button.isHidden())
+        self.views.set_busy(True, cancellable=True)
+        self.assertFalse(self.guard_page.guard_cancel_button.isHidden())
+        self.assertTrue(self.guard_page.guard_cancel_button.isEnabled())
         self.views.set_busy(False)
+        self.assertTrue(self.guard_page.guard_cancel_button.isHidden())
         self.assertTrue(self.password_page.read_password_button.isEnabled())
         # 防护没启用时只有“启用防护”可点。
         self.assertTrue(self.guard_page.guard_start_button.isEnabled())
@@ -317,6 +324,7 @@ class GuardTaskTests(unittest.TestCase):
         class _Probe:
             def __init__(self, *args, **kwargs):
                 self.completed = _Signal()
+                self.failed = _Signal()
                 self.finished = _Signal()
 
             def setObjectName(self, _name):
@@ -359,7 +367,7 @@ class HostGuardNoticeTests(unittest.TestCase):
             self.statuses = []
             self.busy = False
 
-        def set_busy(self, value):
+        def set_busy(self, value, cancellable=False):
             self.busy = bool(value)
 
         def set_guard_state(self, *args):
@@ -496,6 +504,55 @@ class HostGuardNoticeTests(unittest.TestCase):
         ]
         self.assertEqual(len(warnings), 1)
         self.assertEqual(len(service.window.notices), 1)
+
+    def test_inject_failed_ignored_while_guard_start_worker_active(self):
+        service = self._service()
+
+        class Action:
+            def objectName(self):
+                return "classroom-guard"
+
+        service._action = Action()
+        with patch.object(classroom_ui_service.classroom.Native, "detach") as detach:
+            service._host_notice("inject_failed:4321")
+        detach.assert_not_called()
+        self.assertEqual(service.window.notices, [])
+        self.assertEqual(service.window.logs.entries, [])
+
+    def test_pid_probe_failure_is_reported_once(self):
+        class _Signal:
+            def __init__(self):
+                self.slots = []
+
+            def connect(self, slot):
+                self.slots.append(slot)
+
+        class _Probe:
+            def __init__(self, *args, **kwargs):
+                self.completed = _Signal()
+                self.failed = _Signal()
+                self.finished = _Signal()
+
+            def setObjectName(self, _name):
+                pass
+
+            def start(self):
+                pass
+
+        service = self._service()
+        service._guard = self._Session(4321, "GuardX64.dll")
+        service._action = None
+        service._guard_pid_probe = None
+        with patch.object(classroom_ui_service, "ProbeWorker", _Probe):
+            service._check_guard_pid()
+        worker = service._guard_pid_probe
+        worker.failed.slots[0]("进程枚举失败", "拒绝访问")
+        worker.failed.slots[0]("进程枚举失败", "拒绝访问")
+        warnings = [
+            entry for entry in service.window.logs.entries if entry[0] == "warning"
+        ]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("学生端进程检查失败", warnings[0][1])
 
 
 if __name__ == "__main__":

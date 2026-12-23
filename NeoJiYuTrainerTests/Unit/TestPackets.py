@@ -52,3 +52,8 @@ class PacketsTests(OfflineCase):
         command_units = constants.COMMAND_MAX_BYTES // 2
         with self.assertRaises(ValueError):
             codec.pkg_sendlist("-c", "a" * (command_units + 1))
+
+    def test_command_limit_stops_before_fixed_template_tail(self):
+        command = codec.pkg_sendlist("-c", "a" * (constants.COMMAND_MAX_BYTES // 2))
+        self.assertEqual(command[892:900], [1, 0, 0, 0, 1, 0, 0, 0])
+        self.assertEqual(len(command), 906)

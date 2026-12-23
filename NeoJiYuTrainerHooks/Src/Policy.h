@@ -5,7 +5,7 @@
 #define JIYU_GUARD_POLICY_MAGIC 0x3150474Au // 'JGP1'
 #define JIYU_GUARD_POLICY_VERSION 1u
 
-// 策略位与 NeoJiYuTrainer/Features/Classroom/Data.py 的 GUARD_* 常量一一对应。
+// 策略位与 NeoJiYuTrainer/System/Windows/Guard.py 的 GUARD_* 常量一一对应。
 enum JiyuGuardFlags
 {
     JIYU_GUARD_ANTI_MONITOR = 1u << 0,
@@ -15,7 +15,7 @@ enum JiyuGuardFlags
 };
 
 // reserved 字段的位含义（不占用结构体空间，仍为 16 字节）。
-// 对齐上游 NeoJiYuTrainerHooks.cpp 的三个全局开关：forceKill / doNotShowVirusWindow
+// 对齐上游 JiYuTrainerHooks.cpp 的三个全局开关：forceKill / doNotShowVirusWindow
 // / forceDisableWatchDog（上游第 88 行），并补一个"自动失联自杀"位。
 enum JiyuGuardReservedFlags
 {

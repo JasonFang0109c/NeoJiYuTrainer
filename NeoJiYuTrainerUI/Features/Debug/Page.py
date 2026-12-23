@@ -65,7 +65,7 @@ class DebugPage(Page):
         card_heading(
             card,
             "程序输出和调试命令",
-            "可输入命令查看状态或执行维护操作。危险操作会再次确认。",
+            "可输入命令查看状态或执行维护操作。手输危险命令会直接执行，请先核对。",
             card,
         )
         self.output = TextEdit(card)

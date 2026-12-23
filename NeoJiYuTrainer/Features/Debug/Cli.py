@@ -101,14 +101,4 @@ def run_command(arguments):
     line = _command_line(arguments)
     result = debug.run_command(line)
     print(result["message"])
-    if arguments.command == "jypasswd":
-        detail = (
-            "已读取解锁密码（内容不写入日志）" if result.get("ok") else "未读到解锁密码"
-        )
-    else:
-        detail = result.get("message") or ""
-    if result.get("ok"):
-        cli_log.LOG.info("执行调试命令", CATEGORY, "%s；%s" % (line, detail))
-    else:
-        cli_log.LOG.warning("执行调试命令失败", CATEGORY, "%s；%s" % (line, detail))
     return 0 if result.get("ok") else 1

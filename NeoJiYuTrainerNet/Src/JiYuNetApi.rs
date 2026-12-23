@@ -264,7 +264,7 @@ pub unsafe extern "system" fn JiyuScriptServerServed(handle: *mut c_void) -> c_i
     unsafe { http_server::script_server_served(handle) }
 }
 
-/// 查询脚本服务已成功响应请求的次数。
+/// 查询按客户端 IP 去重后已取走脚本的不同客户端数量。
 ///
 /// # Safety
 /// `handle` 必须为空，或为脚本服务 Start/StartEx 返回且尚未 Stop 的句柄。
@@ -280,7 +280,7 @@ pub unsafe extern "system" fn JiyuScriptServerServedCount(
 ///
 /// # Safety
 /// `handle` 必须为空或为脚本服务 Start/StartEx 返回的有效句柄；
-/// `body` 可为空，非空时至少有 `length` 个可读字节。
+/// `body` 不能为空，至少有 `length` 个可读字节（`length` 不得为负）。
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn JiyuScriptServerSetBody(
     handle: *mut c_void,
@@ -331,8 +331,8 @@ pub unsafe extern "system" fn JiyuFileServerCreate(
 /// 设置文件服务在脚本阶段返回的脚本文本。
 ///
 /// # Safety
-/// `handle` 必须为空或为 FileServerCreate 返回的有效句柄；`body` 可为空，
-/// 非空时至少有 `length` 个可读字节。
+/// `handle` 必须为空或为 FileServerCreate 返回的有效句柄；`body` 不能为空，
+/// 至少有 `length` 个可读字节（`length` 不得为负）。
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn JiyuFileServerSetScript(
     handle: *mut c_void,
@@ -438,8 +438,8 @@ pub unsafe extern "system" fn JiyuShellServerPoll(
 /// 向当前连接的客户端发送终端输入字节，返回实际发送字节数。
 ///
 /// # Safety
-/// `handle` 必须为空或为 ShellServerStart 返回的有效句柄；`text` 可为空，
-/// 非空时至少有 `length` 个可读字节。
+/// `handle` 必须为空或为 ShellServerStart 返回的有效句柄；`text` 不能为空，
+/// 至少有 `length` 个可读字节（`length` 不得为负）。
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn JiyuShellServerSend(
     handle: *mut c_void,

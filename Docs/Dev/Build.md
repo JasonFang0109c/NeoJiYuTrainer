@@ -64,7 +64,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -WhatIf
 powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 ```
 
-清理固定目标：`Output/NeoJiYuTrainer*.exe`（覆盖四种产物；不带 `-KeepExecutables` 时，运行中会报错中止）、整个 `Build/`、`Data/Log/` 与 `Output/Data/Log/`、`.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/`，以及 `NeoJiYuTrainer/`、`Pack/`、`Scripts/`、`NeoJiYuTrainerTests/` 下的 `__pycache__/`。脚本不递归清理 `Output/` 其他内容，保留 `NeoJiYuTrainer.ini` 与备注；若需保留 `Data/Log` 用户日志，应在运行清理前自行备份。
+清理固定目标：`Output/NeoJiYuTrainer*.exe`（覆盖四种产物；不带 `-KeepExecutables` 时，运行中会报错中止）、整个 `Build/`、`Data/Log/` 与 `Output/Data/Log/`、`.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/`，以及 `NeoJiYuTrainer/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`NeoJiYuTrainerTests/` 下的 `__pycache__/`。脚本不递归清理 `Output/` 其他内容，保留 `NeoJiYuTrainer.ini` 与备注；若需保留 `Data/Log` 用户日志，应在运行清理前自行备份。
 
 ### 体积控制
 
@@ -84,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 
 ## 运行数据与控制台
 
-- 便携数据目录为 EXE 所在目录的 `Data/`（源码运行时为项目根目录），保存 `NeoJiYuTrainer.ini` 与 `Log/`（`Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、崩溃报告等）；正常版默认 `WARNING`，调试版固定 `DEBUG`，四个产物共用同一套数据格式。完整格式与界面说明见 [GUI 设置与数据](../Usage/GuiSettings.md#运行数据)。
+- 便携数据目录为 EXE 所在目录的 `Data/`（源码运行时为项目根目录），保存 `NeoJiYuTrainer.ini` 与 `Log/`（`Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、崩溃报告等）；正常版默认 `WARNING`，调试版固定 `DEBUG`，四个产物共用同一套数据格式。用户操作与数据位置见 [GUI 使用说明](../Usage/Gui.md#运行数据)。
 - 完整版以窗口化子系统打包，双击不弹控制台；完整版带参数时由 `Start/Console.py` 的 `_show_cli_console()` 把标准流接回调用方终端或重定向目标，不新建控制台窗口。纯 CLI 版使用控制台子系统，直接在终端输出；双击会打开控制台并显示帮助。拿不到终端时丢弃输出，命令照常执行；完整版需要等待 CLI 结束时用 `start /wait`。
 - EXE 不强制请求管理员权限；启动学生端交给 `ShellExecute`，是否弹 UAC 由学生端程序清单决定。
 

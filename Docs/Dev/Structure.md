@@ -65,7 +65,7 @@ NeoJiYuTrainer/
 |-- NeoJiYuTrainerTests/{Fixtures,Unit,Integration,Gui,Pack}/  # 离线单元/集成/界面/打包测试
 `-- Docs/
     |-- Dev/{Build,Native,Compatibility,Workflows,Versioning,Structure,Style,Interface,Contributing,Commits}.md
-    `-- Usage/{Gui,GuiSettings,Cli,CliExamples}.md
+    `-- Usage/{Gui,Cli}.md
 ```
 
 ## 模块关系
@@ -84,10 +84,10 @@ NeoJiYuTrainer/
 | `Features/Send/` | 发送公共参数与 `SendOptions`、参数校验、报文准备和发送协调；消息、命令、设备操作与 CLI 复用，`Service.py` 与 `Cli.py` 对范围目标复用 `Features/Scan` 的 ARP 预扫描筛选在线主机后再发送。 |
 | `Features/Settings/` | 设置键、默认值与读写；`settings show/set` 面向受支持的 `core` 键，外观、快捷键、日志等级由子命令开放。 |
 | `Features/Classroom/` | 窗口枚举与修复由常驻宿主 `NeoJiYuTrainerHost` 完成，Python 侧没有窗口共享内存或 DLL 本地回退。`Classroom/Service.py` 负责防护启动/停止/状态、假全屏、宿主通知、破解密码与 `TDNetFilter` 卸载。课堂防护唯一注入方是宿主 `TrainerWorker.rs`：64 位目标远程线程加载，32 位目标交给 `Inject32.exe`；卸载走 `hk:ckend` 保留模块映射，再次启用时远程调用 `JiyuGuardInstall`。`System/Windows/Guard.py` 负责生命周期编排与协议常量，共享内存、远程进程、PE 解析与发送方窗口经 `System/Windows/Native.py` 交给 Host Rust 实现；`Student/Cli.py` 注册 `classroom student`，`Classroom/Cli.py` 注册 `classroom guard`、`classroom window` 与 `classroom password`。 |
-| `Features/{Files,Scan,Shell,Student,Names,Logs,Debug}/` | 分别承载文件传送、ARP 扫描、反弹终端、本机学生端管理、设备备注、日志查看/导出/删除/清空与调试命令/执行；`Cli.py` 只做终端输入输出。文件传送与反弹终端托管服优先走原生库；文件传送对范围目标先做 ARP 预扫描过滤在线主机，再按目标并发执行（默认最多 64 个，每个目标独立临时服务）；扫描范围展开、本机地址与 ARP 并发也在 Rust 网络库，GUI 通过流式回调逐台显示发现的主机；普通 `Udp.send` 与 ARP 扫描缺原生库直接报错，消息/文件/脚本/终端在缺导出时回退纯 Python。 |
+| `Features/{Files,Scan,Shell,Student,Names,Logs,Debug}/` | 分别承载文件传送、ARP 扫描、反弹终端、本机学生端管理、设备备注、日志查看/导出/删除/清空与调试命令/执行；`Cli.py` 只做终端输入输出。文件传送与反弹终端托管服优先走原生库；文件传送对范围目标先做 ARP 预扫描过滤在线主机，再按目标并发执行（默认最多 64 个，每个目标独立临时服务）；扫描范围展开、本机地址与 ARP 并发也在 Rust 网络库，GUI 通过流式回调逐台显示发现的主机；普通 `Udp.send` 与 ARP 扫描缺原生库直接报错，消息/命令/设备的送达探测发送与脚本/文件/终端托管服务在缺导出时回退纯 Python。 |
 | `Packets/` | 报文常量、命令表与容量上限；构造、编码与分片；蓝屏与提权载荷脚本。版本号不放在这里。 |
 | `System/Net/` | 目标地址解析与计数、扫描范围展开、本机出口地址选择、ICMP/ARP 探测、UDP 发送与送达结果采集均由 `NeoJiYuTrainerNet` 的 Rust 实现 `Network/NetAux.rs`/`Network/JyUdpAttack.rs` 提供；`Native.py` 封装 `NeoJiYuTrainerNetX64.dll`（旧 DLL 缺导出时按可回退范围处理，x86 修饰名自动解析），`Targets.py`、`Local.py`、`Scanner.py`、`Reachability.py` 仅做中文错误映射与调用转发。 |
-| `System/Windows/` | `Process/` 放进程、权限与启动适配：`Command.py`（Windows 命令执行）、`Process.py`（进程枚举/路径/存活与结束）、`Privileges.py`（管理员判定与启动特权）、`Relaunch.py`（崩溃后 `-r1` 拉起）；根层放 `Ports.py`（`iphlpapi` 端口映射）、`Guard.py`（课堂防护监控侧）、`Hotkey.py`（热键解析与注册转发）。进程、端口、管理员特权、Guard 共享内存/远程注入/PE 解析与注册表清理均由 Host Rust 实现并经 `System/Windows/Native.py` 调用；Python 保留路径、任务编排与中文提示。 |
+| `System/Windows/` | `Process/` 放进程、权限与启动适配：`Command.py`（Windows 命令执行）、`Process.py`（进程枚举/路径/存活与结束）、`Privileges.py`（管理员判定与启动特权）、`Relaunch.py`（崩溃后 `-r1` 拉起）；根层放 `Ports.py`（端口表筛选，IP Helper 数据由宿主 Rust 读取）、`Guard.py`（课堂防护监控侧）、`Hotkey.py`（热键解析与注册转发）。进程、端口、管理员特权、Guard 共享内存/远程注入/PE 解析与注册表清理均由 Host Rust 实现并经 `System/Windows/Native.py` 调用；Python 保留路径、任务编排与中文提示。 |
 | `Shared/` | 配置 `NeoJiYuTrainer.ini`（UTF-16 BOM，`[JTSettings]` 上游键名 + `[JTArgeement]`/`[Gui]`/`[DeviceAliases]` 扩展段，跨进程锁内重读合并）、路径与资源定位、版本与构建信息、HTTP 临时服务、崩溃报告与日志基础（`Logs/Runtime.py` 为无 Qt 日志出口，`Rotation.py` 做 5 MiB 轮转与五份备份）。 |
 | `Resources/` | 静态资源：`Icons/` 放 Windows 多帧 `App.ico`（16–256px，作为四个 EXE 的图标）与界面按尺寸加载的 `App-16.png`–`App-512.png`（`App-1024.png` 只供 README，不随 EXE 打包）；`Native/` 放预编译 DLL、`NeoJiYuTrainerInject32.exe`、上游许可证及说明。 |
 | `NeoJiYuTrainerHooks/` | C++ 独立项目，第一方源码在 `Src/`：注入自检、42 个钩子、策略与远程命令确认、状态窗、失联处理、广播窗口右键菜单与假全屏。`WM_COPYDATA` 用目标进程专属令牌与发送方窗口/进程/路径校验来源；策略优先读 INI、共享内存作注入参数与兜底。`GuardX86/X64.dll` 由 `Build.ps1` 在容器内构建后同步到 `Resources/Native/`；第三方 `DisasmLib/`、`Mhook/` 保留并统一排版。 |
@@ -113,7 +113,7 @@ NeoJiYuTrainer/
 2. 需要 CLI 时，在功能 `Cli.py` 定义 `register()` 并在 `Start/Parser.py` 对应分组显式调用；执行分发接入 `Start/Cli.py`。
 3. 需要界面时，在 `NeoJiYuTrainerUI/Features/<功能>/` 建 `Page.py`，同目录按需放 `Service.py`、`Data.py`；在 `Gui/Window/Main.py` 显式导入并装配，更新 `Gui/Window/Data.py` 导航描述。耗时任务交给 `Gui/Workers/`，通用控件复用 `Gui/Widgets/`；界面不被核心包反向导入。
 4. 涉及原生行为时，改 `NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/` 或 `NeoJiYuTrainerNet/` 的源码，按各自 `Build.ps1` 在 `jiyu-native` 容器内重建并把产物同步到 `NeoJiYuTrainer/Resources/Native/`，确认 `Pack/Packaging/NeoJiYuTrainer.spec` 收集规则。
-5. 补对应测试（`NeoJiYuTrainerTests/Unit`、`NeoJiYuTrainerTests/Integration`、`NeoJiYuTrainerTests/Gui`、`NeoJiYuTrainerTests/Pack`），并同步更新 [CLI 文档](../Usage/Cli.md)、[GUI 文档](../Usage/Gui.md)、[GUI 设置](../Usage/GuiSettings.md) 等受影响文档；新增依赖写入依赖清单并说明打包影响。提交类型与作用域见[提交规范](Commits.md#项目作用域)。
+5. 补对应测试（`NeoJiYuTrainerTests/Unit`、`NeoJiYuTrainerTests/Integration`、`NeoJiYuTrainerTests/Gui`、`NeoJiYuTrainerTests/Pack`），并同步更新 [CLI 文档](../Usage/Cli.md)、[GUI 文档](../Usage/Gui.md) 等受影响文档；新增依赖写入依赖清单并说明打包影响。提交类型与作用域见[提交规范](Commits.md#项目作用域)。
 
 ## 本地生成目录
 

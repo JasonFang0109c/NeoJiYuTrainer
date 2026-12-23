@@ -30,8 +30,6 @@ def register(commands, defaults):
         "classroom student --list 只查看；classroom student --path 查看安装位置；"
         "classroom student --start 强制启动。",
     )
-    defaults = dict(defaults)
-    defaults["endstudent"] = True
     student.set_defaults(**defaults)
     student.add_argument(
         "--list",

@@ -15,11 +15,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, WM_COPYDATA,
 };
 
-const K_GUARD_COPYDATA_MAGIC: usize = 0x4A475544;
+pub(crate) const K_GUARD_COPYDATA_MAGIC: usize = 0x4A475544;
 const K_GUARD_AUTH_MAGIC: u32 = 0x3141554A;
 const K_GUARD_AUTH_VERSION: u32 = 1;
-const GUARD_STATUS_CLASS: &str = "JiyuGuardStatusWindow";
-const GUARD_STATUS_TITLE: &str = "NeoJiYuTrainer Guard Window";
+pub(crate) const GUARD_STATUS_CLASS: &str = "JiyuGuardStatusWindow";
+pub(crate) const GUARD_STATUS_TITLE: &str = "NeoJiYuTrainer Guard Window";
+pub(crate) const GUARD_SENDER_CLASS: &str = "JiyuGuardSenderWindow";
+pub(crate) const GUARD_SENDER_TITLE: &str = "NeoJiYuTrainer Guard Sender";
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -92,7 +94,7 @@ fn hex_digit(value: u16) -> Option<u8> {
     }
 }
 
-fn build_auth_payload(token: &[u8; 32], text: &[u16]) -> Vec<u16> {
+pub(crate) fn build_auth_payload(token: &[u8; 32], text: &[u16]) -> Vec<u16> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut payload = Vec::with_capacity(65 + text.len() + 1);
     for &byte in token {

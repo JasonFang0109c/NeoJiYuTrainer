@@ -65,8 +65,23 @@ try {
     # 没传 -Commit 时自动取当前提交；显式传空字符串表示不要哈希，正式版用它。
     $autoCommit = -not $PSBoundParameters.ContainsKey("Commit")
     if ($autoCommit -and -not $Commit) {
-        $Commit = (& git rev-parse --short=7 HEAD 2>$null)
-        if ($LASTEXITCODE -ne 0 -or -not $Commit) {
+        # Windows PowerShell 5.1 在 Stop 偏好下重定向原生命令 stderr 会抛异常，
+        # 这里临时放宽偏好并显式检查退出码，无 Git 时走降级提示。
+        $previousPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = "Continue"
+            $gitCommand = Get-Command git -ErrorAction SilentlyContinue
+            if ($gitCommand) {
+                $Commit = (& $gitCommand.Source rev-parse --short=7 HEAD 2>$null)
+                if ($LASTEXITCODE -ne 0) {
+                    $Commit = ""
+                }
+            }
+        }
+        finally {
+            $ErrorActionPreference = $previousPreference
+        }
+        if (-not $Commit) {
             $Commit = ""
             Write-Warning "不在 Git 仓库内，产物名与版本资源不带提交哈希。"
         } else {
@@ -88,8 +103,9 @@ try {
     foreach ($target in $targets) {
         $exeName = $target.Name + "-" + $fileNameVersion + $target.Suffix
         $runningPath = Join-Path $outputRoot ($exeName + ".exe")
+        # 读取不到 Path（例如提权进程）时按进程名保守判断为正在运行。
         $runningApp = Get-Process -Name $exeName -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -eq $runningPath }
+            Where-Object { (-not $_.Path) -or ($_.Path -eq $runningPath) }
         if ($runningApp) {
             throw ("请关闭正在运行的 " + $exeName + ".exe 后再构建。")
         }
@@ -110,12 +126,6 @@ try {
         throw "版本号写入失败，退出码：$LASTEXITCODE"
     }
 
-    # 生成 PyInstaller 的 Windows 版本资源，使 EXE 属性中显示版本号。
-    & $pythonExe -X utf8 (Join-Path $PSScriptRoot "Packaging\GenVersionInfo.py") $displayVersion (Join-Path $buildRoot "Assets\version_info.txt")
-    if ($LASTEXITCODE -ne 0) {
-        throw "版本资源生成失败，退出码：$LASTEXITCODE"
-    }
-
     $variantPath = Join-Path $buildRoot "Assets\variant.txt"
     $editionPath = Join-Path $buildRoot "Assets\edition.txt"
     foreach ($target in $targets) {
@@ -125,6 +135,11 @@ try {
         [System.IO.File]::WriteAllText($editionPath, $target.Edition)
         $env:JY_BUILD_VARIANT = $target.Variant
         $env:JY_BUILD_EDITION = $target.Edition
+        # 版本资源随产物形态区分许可与原始文件名。
+        & $pythonExe -X utf8 (Join-Path $PSScriptRoot "Packaging\GenVersionInfo.py") $displayVersion (Join-Path $buildRoot "Assets\version_info.txt") $target.Edition
+        if ($LASTEXITCODE -ne 0) {
+            throw "版本资源生成失败，退出码：$LASTEXITCODE"
+        }
         # 产物名带上版本号，PyInstaller 直接写出最终文件名，不再另存固定名副本。
         $exeName = $target.Name + "-" + $fileNameVersion + $target.Suffix
         $env:JY_BUILD_NAME = $exeName

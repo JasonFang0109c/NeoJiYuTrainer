@@ -78,7 +78,7 @@ from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
 from NeoJiYuTrainer.Shared.Paths import clear_data_dir, portable_data_dir
-from NeoJiYuTrainer.System.Windows.Hotkey import parse_hotkey
+from NeoJiYuTrainer.System.Windows.Hotkey import format_hotkey, parse_hotkey
 
 CATEGORY = "设置"
 BOOL_KEYS = frozenset(
@@ -262,7 +262,7 @@ def _run_hotkey(arguments):
             cli_log.LOG.warning("快捷键格式无效", CATEGORY, "按键：%s" % text)
             print("[-] 快捷键格式无效：%s；示例：Ctrl+Alt+D" % text)
             return 1
-        updates.append((key, text))
+        updates.append((key, format_hotkey(text)))
     if not updates:
         cli_log.LOG.warning("修改快捷键失败", CATEGORY, "未提供任何快捷键选项")
         print("settings hotkey 至少需要 --show-hide 或 --fake-full")

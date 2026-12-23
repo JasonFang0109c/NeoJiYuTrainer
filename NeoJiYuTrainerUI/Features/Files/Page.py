@@ -275,7 +275,6 @@ class FilePage(Page):
         self.tree.setUpdatesEnabled(False)
         try:
             self._hovered_item = None
-            self.tree.reset_hover_item()
             self.tree.clear()
             folders = {}
             for path, relative, size in self.items:

@@ -17,12 +17,14 @@ use crate::logger;
 use crate::net_utils::{
     INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SockAddrIn, WsaSession, accept_client,
     clone_arc, close_socket, copy_c_string_bytes, copy_wide_string,
-    create_tcp_listener, format_peer_address, join_timeout, recv_into, select_read,
-    send_all_bytes, set_socket_timeout, shutdown_socket,
+    create_tcp_listener, format_ipv4, join_timeout, prune_finished_threads, recv_into,
+    select_read, send_all_bytes, set_socket_timeout, shutdown_socket, tick_count64,
 };
 
 const READ_BUFFER_SIZE: usize = 2048;
 const FILE_CHUNK_SIZE: usize = 256 * 1024;
+// 请求头整体读取截止时间：只有单次 recv 超时挡不住每秒发一个字节的慢客户端。
+const REQUEST_READ_TIMEOUT_MS: u64 = 3000;
 
 fn send_not_found(client: usize) {
     let body = b"not found";
@@ -32,11 +34,15 @@ Content-Length: 9\r\nConnection: close\r\n\r\n";
     let _ = send_all_bytes(client, body);
 }
 
-/// 读到空行或缓冲满为止。
+/// 读到空行、缓冲满或整体超时为止；慢速客户端不能长期占住请求线程。
 fn read_request(client: usize, buffer: &mut [u8; READ_BUFFER_SIZE]) {
     buffer.fill(0);
+    let deadline = tick_count64() + REQUEST_READ_TIMEOUT_MS;
     let mut used = 0usize;
     while used < buffer.len() - 1 {
+        if tick_count64() >= deadline {
+            break;
+        }
         let capacity = buffer.len() - 1 - used;
         // SAFETY: client 为有效连接，buffer 可写。
         let read = unsafe { recv_into(client, &mut buffer[used..used + capacity]) };
@@ -136,25 +142,12 @@ struct ScriptServer {
     path: Vec<u8>,
     served: AtomicI32,
     served_count: AtomicI32,
+    // 按客户端 IP 去重，记录完整取走脚本文本的来源地址。
     clients: Mutex<Vec<String>>,
     sockets: Mutex<Vec<usize>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
     serve_thread: Mutex<Option<JoinHandle<()>>>,
-    port: u16,
     _wsa: WsaSession,
-}
-
-fn prune_workers(server: &ScriptServer) {
-    let mut guard = server.workers.lock();
-    let mut active = Vec::with_capacity(guard.len());
-    for handle in guard.drain(..) {
-        if handle.is_finished() {
-            let _ = handle.join();
-        } else {
-            active.push(handle);
-        }
-    }
-    *guard = active;
 }
 
 fn serve_script(server: &ScriptServer, client: usize) -> bool {
@@ -213,11 +206,8 @@ fn script_serve_thread(server: Arc<ScriptServer>) {
         if client == INVALID_SOCKET {
             continue;
         }
-        prune_workers(&server);
-        let client_ip = format_peer_address(&peer)
-            .rsplit_once(':')
-            .map(|(ip, _)| ip.to_string())
-            .unwrap_or_default();
+        prune_finished_threads(&mut server.workers.lock());
+        let client_ip = format_ipv4(peer.sin_addr);
         server.sockets.lock().push(client);
         let worker_server = Arc::clone(&server);
         match thread::Builder::new()
@@ -286,7 +276,6 @@ pub unsafe fn script_server_start_ex(
         sockets: Mutex::new(Vec::new()),
         workers: Mutex::new(Vec::new()),
         serve_thread: Mutex::new(None),
-        port: actual_port,
         _wsa: wsa,
     });
     let thread_server = Arc::clone(&server);
@@ -304,7 +293,7 @@ pub unsafe fn script_server_start_ex(
     }
     // SAFETY: out_port 已经判空。
     unsafe {
-        *out_port = server.port as c_int;
+        *out_port = actual_port as c_int;
     }
     Arc::into_raw(server) as *mut c_void
 }
@@ -382,6 +371,12 @@ pub unsafe fn script_server_stop(handle: *mut c_void) {
     let serve_handle = server.serve_thread.lock().take();
     let serve_joined = join_timeout(serve_handle, 5000);
     close_socket(server.listener);
+    // 先 shutdown 活动客户端，让阻塞在读取请求上的线程尽快返回，再逐个等待；
+    // 关闭句柄仍由各自工作线程负责，避免句柄被重复关闭。
+    let active: Vec<usize> = server.sockets.lock().clone();
+    for socket in active {
+        shutdown_socket(socket);
+    }
     let workers = {
         let mut guard = server.workers.lock();
         std::mem::take(&mut *guard)
@@ -398,6 +393,9 @@ struct FileServer {
     token: Vec<u8>,
     script: Mutex<Vec<u8>>,
     paths: Vec<Vec<u16>>,
+    // 传送开始时的文件大小快照；引导脚本按它校验下载长度，不能改成请求时
+    // 的当前长度，否则运行中被追加的日志会让目标端校验失败。
+    sizes: Vec<i64>,
     requested_stage: AtomicI32,
     served_count: AtomicI32,
     served_flags: Vec<AtomicI32>,
@@ -405,12 +403,11 @@ struct FileServer {
     bytes_sent: AtomicI64,
     started: AtomicBool,
     thread: Mutex<Option<JoinHandle<()>>>,
-    port: u16,
     _wsa: WsaSession,
 }
 
 fn serve_file(server: &FileServer, client: usize, index: usize) {
-    if index >= server.paths.len() {
+    if index >= server.paths.len() || index >= server.sizes.len() {
         server.error_code.store(4, Ordering::SeqCst);
         send_not_found(client);
         return;
@@ -424,27 +421,14 @@ fn serve_file(server: &FileServer, client: usize, index: usize) {
             return;
         }
     };
-    let size = match source.metadata() {
-        Ok(metadata) => match i64::try_from(metadata.len()) {
-            Ok(value) => value,
-            Err(_) => {
-                server.error_code.store(4, Ordering::SeqCst);
-                send_not_found(client);
-                return;
-            }
-        },
-        Err(_) => {
-            server.error_code.store(4, Ordering::SeqCst);
-            send_not_found(client);
-            return;
-        }
-    };
+    // 与 Python 回退一致，只发送快照记录的字节数：源文件在传送期间被追加
+    // 时不会超出 Content-Length，被截短时读完提前结束并按截短报错。
+    let size = server.sizes[index];
     let header = format!(
         "HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\n\
 Content-Length: {size}\r\nCache-Control: no-store\r\n\
 Content-Disposition: attachment\r\nConnection: close\r\n\r\n"
     );
-    server.requested_stage.store(2, Ordering::SeqCst);
     if !send_all_bytes(client, header.as_bytes()) {
         server.error_code.store(1, Ordering::SeqCst);
         return;
@@ -457,7 +441,8 @@ Content-Disposition: attachment\r\nConnection: close\r\n\r\n"
             Ok(value) => value,
             Err(error) => {
                 logger::warn(format!("文件读取失败：index={index} error={error}"));
-                server.error_code.store(3, Ordering::SeqCst);
+                // 5 专指读取 I/O 失败，由调用方给出与“源文件被截短”不同的提示。
+                server.error_code.store(5, Ordering::SeqCst);
                 return;
             }
         };
@@ -478,7 +463,7 @@ Content-Disposition: attachment\r\nConnection: close\r\n\r\n"
         {
             server.served_count.fetch_add(1, Ordering::SeqCst);
         }
-    } else {
+    } else if !server.stop.load(Ordering::SeqCst) {
         server.error_code.store(3, Ordering::SeqCst);
     }
 }
@@ -589,6 +574,7 @@ pub unsafe fn file_server_create(
         token: token_bytes,
         script: Mutex::new(Vec::new()),
         paths: path_list,
+        sizes: size_list,
         requested_stage: AtomicI32::new(0),
         served_count: AtomicI32::new(0),
         served_flags: flags,
@@ -596,12 +582,11 @@ pub unsafe fn file_server_create(
         bytes_sent: AtomicI64::new(0),
         started: AtomicBool::new(false),
         thread: Mutex::new(None),
-        port: actual_port,
         _wsa: wsa,
     });
     // SAFETY: out_port 已判空。
     unsafe {
-        *out_port = server.port as c_int;
+        *out_port = actual_port as c_int;
     }
     Arc::into_raw(server) as *mut c_void
 }
@@ -696,8 +681,8 @@ pub unsafe fn file_server_stop(handle: *mut c_void) {
     if !join_timeout(thread, 5000) {
         logger::warn("HTTP 文件服务线程未在超时内退出");
     }
-    // 监听套接字在等待线程前已经关闭以防新连接；发送线程持有 Arc，
-    // 即使超时也会自行结束并释放剩余资源。
+    // 请求读取设了整体截止时间，慢速客户端最多占用线程数秒；线程持有
+    // Arc，即使超时也会自行结束并释放剩余资源。
     close_socket(server.listener);
 }
 

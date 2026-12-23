@@ -173,6 +173,10 @@ class StudentProcessPage(Page):
     def _refresh_theme_tones(self):
         refresh_tone(self.status_icon)
         refresh_tone(self.status)
+        for row in range(self.table.rowCount()):
+            cell = self.table.item(row, 2)
+            if cell is not None and cell.data(Qt.UserRole):
+                cell.setForeground(tone_color("error"))
 
     def set_snapshot(self, snapshot):
         """按一次完整状态快照刷新页面。
@@ -239,8 +243,10 @@ class StudentProcessPage(Page):
                     # 显示文本会附加“不可读”或“LibTDMaster”说明，复制时要用原始路径。
                     cell.setData(Qt.UserRole, item.get("path") or "")
                 if column == 2 and STUDENT_PORT in (item.get("ports") or []):
-                    # 4705 被占用就是本页存在的理由，单独标出来。
+                    # 4705 被占用就是本页存在的理由，单独标出来；数据标记
+                    # 供主题切换时重新取色。
                     cell.setForeground(tone_color("error"))
+                    cell.setData(Qt.UserRole, True)
                 self.table.setItem(row, column, cell)
             self.table.setRowHeight(row, 38)
         self._refresh_status(exe_path)
@@ -332,6 +338,5 @@ class StudentProcessPage(Page):
         item = self.table.item(row, 3)
         if item is not None:
             self.table.selectRow(row)
-            path = item.data(Qt.UserRole)
-            if path:
-                self.rowPathRequested.emit(str(path))
+            # 路径不可读时也交给服务层给出统一提示，不能静默无响应。
+            self.rowPathRequested.emit(str(item.data(Qt.UserRole) or ""))

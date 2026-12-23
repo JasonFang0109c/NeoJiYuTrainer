@@ -29,7 +29,7 @@ DEFAULT_ALLOW_TOP = False
 DEFAULT_INCLUDE_FULLSCREEN = False
 # 上游该项默认是 TRUE，注入成功后不再显示状态窗口。
 DEFAULT_HIDE_CONTROL_WINDOW = True
-# 上游 AllowAllRunOp 默认 FALSE，也就是默认逐条询问。
+# 上游 AllowAllRunOp 默认 FALSE；未开启全部放行时仍由 BandAllRunOp 与确认框决定。
 DEFAULT_ALLOW_RUN = False
 # 上游 Hook 侧 BandAllRunOp 默认 TRUE：不弹框，直接拒绝教师启动的程序。
 DEFAULT_BAND_ALL_RUN = True

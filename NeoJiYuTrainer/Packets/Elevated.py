@@ -74,8 +74,9 @@ def elevated_script(command):
         "[IO.File]::WriteAllText($bat,$body,[Text.Encoding]::Default)",
         # 记早一秒：LastRunTime 只精确到秒，留容差免得同秒启动被判成没跑过。
         "$created=(Get-Date).AddSeconds(-1)",
-        # 起始时刻写死在过去，触发只靠 /Run：目标时钟与本机是否同步都不影响。
-        # 不写 /SD，避免非 en-US 区域把 01/01/2000 解析成别的日期。
+        # 起始时间设为当天 00:00，创建时已过，触发只靠 /Run，目标时钟与本机
+        # 是否同步都不影响。不写 /SD：省略时默认当天，也避免非 en-US 区域解析
+        # 出别的日期。
         "$create=& schtasks /Create /TN '%s' /SC ONCE /ST 00:00 "
         "/RL HIGHEST /RU 'NT AUTHORITY\\SYSTEM' /TR $bat /F 2>&1" % TASK_NAME,
         "if($LASTEXITCODE -ne 0){[IO.File]::WriteAllText($out,"
@@ -122,7 +123,7 @@ class ElevatedServer(ScriptHttpServer):
 
     @property
     def url(self):
-        """返回目标下载脚本用的地址，未启动时端口为 0。"""
+        """返回目标下载脚本用的地址；服务构造时已绑定端口。"""
         return self.url_for()
 
     def wait(self, timeout=WAIT_SECONDS, expected=1):

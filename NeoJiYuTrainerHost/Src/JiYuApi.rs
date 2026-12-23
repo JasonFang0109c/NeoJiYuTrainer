@@ -69,6 +69,7 @@ fn classroom_running() -> c_int {
 fn ensure_started_with_init() {
     if !app::host_ready() {
         app::create_host();
+        app::set_data_dir_value(None);
         app::start_host_worker();
         app::host_call_custom(1, 0, 0);
     }
@@ -133,7 +134,9 @@ pub unsafe extern "system" fn JiyuClassroomInit(
     hooker: *const u16,
 ) -> c_int {
     app::create_host();
-    if !data_dir.is_null() {
+    if data_dir.is_null() {
+        app::set_data_dir_value(None);
+    } else {
         // SAFETY: 调用方按契约提供以 NUL 结尾的宽字符串。
         let dir = unsafe { from_wide_ptr(data_dir) };
         app::set_data_dir_value(Some(&dir));
@@ -156,6 +159,7 @@ pub unsafe extern "system" fn JiyuClassroomInit(
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub unsafe extern "system" fn JiyuClassroomStart() -> c_int {
     app::create_host();
+    app::set_data_dir_value(None);
     app::start_host_worker();
     app::host_call_custom(1, 0, 0);
     app::host_call_custom(2, 0, 0);
@@ -296,7 +300,7 @@ pub unsafe extern "system" fn JiyuClassroomRerun() -> c_int {
     }
 }
 
-/// 翻转假全屏状态并返回新的状态。
+/// 翻转假全屏状态：1 表示已开启，2 表示已关闭，0 表示未锁屏/锁键无法开启。
 ///
 /// # Safety
 /// 无指针参数；会向宿主线程投递翻转请求。
@@ -304,11 +308,7 @@ pub unsafe extern "system" fn JiyuClassroomRerun() -> c_int {
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub unsafe extern "system" fn JiyuClassroomFakeFull() -> c_int {
     ensure_started_with_init();
-    if app::host_call_custom(7, 0, 0) != 0 {
-        1
-    } else {
-        0
-    }
+    app::host_call_custom(7, 0, 0) as c_int
 }
 
 /// 把热键控制码解析为修饰键位图和虚拟键。
@@ -382,6 +382,7 @@ pub unsafe extern "system" fn JiyuHotkeyTake() -> c_int {
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub unsafe extern "system" fn JiyuClassroomWatch() -> c_int {
     app::create_host();
+    app::set_data_dir_value(None);
     app::start_host_worker();
     app::host_call_custom(1, 0, 0);
     app::host_call_custom(2, 0, 0);
@@ -464,7 +465,7 @@ pub unsafe extern "system" fn JiyuClassroomStudentPath(full_path: *const u16) ->
     if result != 0 { 1 } else { 0 }
 }
 
-/// 强制卸载当前学生端里的防护 Hook DLL。
+/// 解除当前学生端里的防护钩子（保留 DLL 映射）。
 ///
 /// # Safety
 /// 无指针参数；会向宿主线程投递卸载请求。

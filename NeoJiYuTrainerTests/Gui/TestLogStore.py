@@ -79,6 +79,33 @@ class _LogObserver(QObject):
         self.events.append(("cleared", None))
 
 
+class LogEntryFormatTests(unittest.TestCase):
+    """日志文本格式：多行详情缩进续行，不产生尾部空续行。"""
+
+    def test_details_trailing_newline_does_not_add_blank_continuation(self):
+        entry = LogEntry(
+            "2026-01-01 00:00:00.000",
+            "测试",
+            LogLevel.ERROR,
+            "失败",
+            details="Traceback (most recent call last):\n  ...\nRuntimeError: boom\n",
+        )
+        text = entry.as_text()
+        self.assertEqual(text.splitlines()[-1], "    RuntimeError: boom")
+        self.assertNotIn("\n    \n", text + "\n")
+        self.assertFalse(text.endswith("    "))
+
+    def test_whitespace_only_details_are_omitted(self):
+        entry = LogEntry(
+            "2026-01-01 00:00:00.000",
+            "测试",
+            LogLevel.INFO,
+            "正常",
+            details="\n  \n",
+        )
+        self.assertNotIn("\n", entry.as_text())
+
+
 class LogStoreMigrationTests(unittest.TestCase):
     """旧版 JSONL 日志迁移不能丢掉内存窗口之外的记录。"""
 

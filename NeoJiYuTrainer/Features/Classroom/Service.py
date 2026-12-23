@@ -7,7 +7,6 @@
 """
 
 import sys
-import threading
 
 from NeoJiYuTrainer.Features.Classroom import Native
 from NeoJiYuTrainer.Features.Classroom.Data import (
@@ -36,34 +35,32 @@ from NeoJiYuTrainer.Features.Student.Service import (
     is_operable_student,
 )
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
+from NeoJiYuTrainer.Shared.Paths import portable_data_dir
 from NeoJiYuTrainer.Shared.Resources import persistent_resource_path
-from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
+from NeoJiYuTrainer.Shared.Settings import (
+    BOOL_FALSE_VALUES,
+    BOOL_TRUE_VALUES,
+    STATUS_NO_ERROR,
+    parse_bool,
+)
 from NeoJiYuTrainer.System.Windows import Guard as guard
 from NeoJiYuTrainer.System.Windows.Process import Process as process
-
-_TRUE_VALUES = {"1", "true", "yes", "on"}
-_FALSE_VALUES = {"0", "false", "no", "off"}
 
 
 def _as_bool(value, default):
     """把设置文件里的布尔值（可能是字符串）转成 bool。"""
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return bool(value)
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text in _TRUE_VALUES:
-            return True
-        if text in _FALSE_VALUES:
-            return False
-    if value is not None:
+    result = parse_bool(value, default)
+    if (
+        value is not None
+        and not isinstance(value, (bool, int, float))
+        and str(value).strip().casefold() not in (*BOOL_TRUE_VALUES, *BOOL_FALSE_VALUES)
+    ):
         runtime.debug(
             "课堂助手",
             "配置布尔值无法识别，使用默认值",
             "值：%r；默认：%s" % (value, default),
         )
-    return default
+    return result
 
 
 def _as_flags(value):
@@ -165,16 +162,16 @@ def save_option(key, value, data_dir=None):
             "ok": False,
             "message": store.message or "写入设置失败",
         }
+    if not Native.running():
+        # 宿主未运行时下次启动会读入刚写入的 INI，不产生失败告警。
+        return {
+            "ok": True,
+            "message": store.message,
+        }
+    # 宿主重读设置时会按 INI 重建扫描定时器与策略共享内存，不再单独
+    # 调用 set_interval 重复重建 TIMER_CK。
     if not Native.reload_settings():
         runtime.warning("课堂助手", "通知宿主重读设置失败", "键：%s" % key)
-    if key in (SETTINGS_INTERVAL, SETTINGS_AUTO_REPAIR):
-        # 自动修复关闭时把 CKInterval 写 0，宿主据此停掉窗口扫描定时器；
-        # 只改间隔而不管开关会把“关闭”又变成默认的 3 秒。
-        milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
-        if not Native.set_interval(milliseconds):
-            runtime.warning(
-                "课堂助手", "下推窗口扫描间隔失败", "间隔：%d 毫秒" % milliseconds
-            )
     return {
         "ok": True,
         "message": store.message,
@@ -221,66 +218,32 @@ def write_host_ini(data_dir=None):
 def sync_repair_interval(data_dir=None, write_host=True):
     """把「自动看护间隔」下推给宿主的 CKInterval 定时器。
 
-    上游在 ``InitSettings`` 里读 ``CKInterval`` 后 ``SetTimer``；这里同时写
-    宿主的 INI，再让它重读，保证窗口规则与界面开关一致。
+    上游在 ``InitSettings`` 里读 ``CKInterval`` 后 ``SetTimer``；宿主重读设置
+    时会一并重建定时器。宿主未运行时无需通知，下次启动会读取刚写入的 INI。
 
     Args:
         data_dir: 数据目录；None 使用默认数据目录。
         write_host: 是否先写入宿主设置；调用方刚写过时可跳过重复落盘。
+
+    Returns:
+        bool: 写入（以及宿主运行时的重读）成功时返回 True。
     """
     written = write_host_ini(data_dir) if write_host else True
-    options = load_options(data_dir)
-    milliseconds = int(options["interval"]) * 1000 if options["auto_repair"] else 0
-    reloaded = Native.reload_settings()
-    updated = Native.set_interval(milliseconds)
-    if not written or not reloaded or not updated:
-        runtime.warning(
-            "课堂助手",
-            "同步窗口扫描间隔失败",
-            "写入：%s；重读：%s；下发：%s；间隔：%d 毫秒"
-            % (written, reloaded, updated, milliseconds),
-        )
-    return bool(updated)
-
-
-# 记住后不再作为学生端目标，对应上游 hkb:wtf 的拉黑；值为进程创建时间，
-# 用来识别 PID 被新进程复用的情况。界面探针与后台动作会并发访问，需加锁。
-_invalid_targets = {}
-_invalid_lock = threading.Lock()
-
-
-def _creation_time(row):
-    """读取进程记录里的创建时间，缺失时返回 0。"""
-    return int(row.get("creation") or 0)
+    if not written:
+        runtime.warning("课堂助手", "同步窗口扫描间隔失败", "写入宿主设置失败")
+        return False
+    if not Native.running():
+        return True
+    if not Native.reload_settings():
+        runtime.warning("课堂助手", "同步窗口扫描间隔失败", "宿主未确认重读设置")
+        return False
+    return True
 
 
 def student_pid(processes=None):
     """返回学生端进程号；优先采用同目录带 ``LibTDMaster.dll`` 的真身。"""
     rows = find_student_processes() if processes is None else processes
-    # 已经退出的 PID 不再保留；同一 PID 被新进程复用时也解除拉黑，避免
-    # 新启动的学生端被旧目标的拉黑记录误跳过。
-    current = {}
-    for row in rows:
-        pid = int(row.get("pid", 0))
-        current.setdefault(pid, []).append(_creation_time(row))
-    with _invalid_lock:
-        for pid in list(_invalid_targets):
-            if pid not in current:
-                _invalid_targets.pop(pid, None)
-                continue
-            recorded = _invalid_targets[pid]
-            # 记录为 0 表示拉黑时没读到创建时间；新进程创建时间已知时
-            # 也解除，避免 PID 复用后永久跳过真正的新学生端。
-            if current[pid] and all(
-                creation and creation != recorded for creation in current[pid]
-            ):
-                _invalid_targets.pop(pid, None)
-        blocked = set(_invalid_targets)
-    rows = [
-        row
-        for row in rows
-        if int(row.get("pid", 0)) not in blocked and is_operable_student(row)
-    ]
+    rows = [row for row in rows if is_operable_student(row)]
     if not rows:
         return 0
     genuine = [row for row in rows if row.get("genuine")]
@@ -291,22 +254,29 @@ def toggle_fake_full(data_dir=None):
     """翻转假全屏；与上游 SwitchFakeFull 一样由宿主判断锁屏/锁键状态。"""
     if not Native.available():
         raise RuntimeError(Native.missing_message() or "课堂助手原生组件不可用")
-    if not Native.running() and not Native.init(data_dir):
+    target = data_dir if data_dir is not None else portable_data_dir()
+    if not Native.running() and not Native.init(target):
         raise RuntimeError("无法初始化课堂助手宿主")
-    enabled = bool(Native.toggle_fake_full())
-    if not enabled:
-        runtime.warning("课堂助手", "切换假全屏失败", "宿主未返回成功结果")
-    else:
-        runtime.info("课堂助手", "假全屏状态已切换")
-    return {"enabled": enabled}
+    status = int(Native.toggle_fake_full())
+    if status == 1:
+        runtime.info("课堂助手", "假全屏已开启")
+        return {"enabled": True}
+    if status == 2:
+        runtime.info("课堂助手", "假全屏已关闭")
+        return {"enabled": False}
+    runtime.warning("课堂助手", "切换假全屏失败", "极域尚未锁屏或锁键")
+    return {"enabled": False, "failed": True}
 
 
-def uninstall_net_filter():
+def uninstall_net_filter(data_dir=None):
     """停止并删除极域安装的 TDNetFilter 网络过滤驱动。
 
     走 ``NeoJiYuTrainerHostX64.dll`` 里照搬自上游的
-    ``TrainerWorkerInternal::UnLoadNetFilterDriver``；宿主没起来时返回提示，
-    不再保留本进程的服务控制实现。
+    ``TrainerWorkerInternal::UnLoadNetFilterDriver``；命令行首次调用时用
+    ``data_dir`` 初始化宿主，使日志与 INI 路径一致。
+
+    Args:
+        data_dir: 数据目录；None 表示由 :func:`portable_data_dir` 推断。
 
     Returns:
         dict: ``ok`` 是否成功，``message`` 给界面显示的说明。
@@ -315,20 +285,27 @@ def uninstall_net_filter():
         message = Native.missing_message() or "课堂助手原生组件不可用"
         runtime.warning("课堂防护", "解除网络控制失败", message)
         return {"ok": False, "message": message}
+    target = data_dir if data_dir is not None else portable_data_dir()
+    if not Native.running() and not Native.init(target):
+        message = "无法初始化课堂助手宿主；详情见 Host.log"
+        runtime.warning("课堂防护", "解除网络控制失败", message)
+        return {"ok": False, "message": message}
     if Native.unload_net_filter():
         runtime.info("课堂防护", "已停止并删除 TDNetFilter 服务")
         return {"ok": True, "message": "已停止并删除 TDNetFilter 服务"}
-    message = "没有找到可卸载的 TDNetFilter，或当前权限不足；详情见宿主提示"
+    message = "没有找到可卸载的 TDNetFilter，或当前权限不足；详情见 Host.log"
     runtime.warning("课堂防护", "解除网络控制失败", message)
     return {"ok": False, "message": message}
 
 
-def read_password(force=False):
+def read_password(force=False, data_dir=None):
     """读取极域解锁密码，完全走上游的 ``ReadTopDomanPassword``。
 
     Args:
         force: 为真时跳过明文，直接按 Knock1 解密，对应上游界面的
             “强制 Knock 解密”。
+        data_dir: 数据目录；命令行首次调用时用它初始化宿主，使日志与
+            INI 路径一致。
 
     Returns:
         dict: ``password`` 明文（读不到为空串）、``source`` 为 ``auto``
@@ -336,6 +313,15 @@ def read_password(force=False):
     """
     if not Native.available():
         message = Native.missing_message() or "原生课堂助手组件不可用"
+        runtime.warning("课堂助手", "读取解锁密码失败", message)
+        return {
+            "password": "",
+            "source": "knock" if force else "auto",
+            "error": message,
+        }
+    target = data_dir if data_dir is not None else portable_data_dir()
+    if not Native.running() and not Native.init(target):
+        message = "无法初始化课堂助手宿主；详情见 Host.log"
         runtime.warning("课堂助手", "读取解锁密码失败", message)
         return {
             "password": "",
@@ -452,6 +438,7 @@ def start_guard(flags, data_dir=None):
         dict: ``pid`` 学生端进程号、``flags`` 防护位、``extend`` 扩展位、
         ``session`` 监控会话与 ``status`` 状态快照。
     """
+    data_dir = data_dir if data_dir is not None else portable_data_dir()
     if not guard.supported():
         raise RuntimeError("当前系统不支持课堂防护")
     if not Native.available():

@@ -153,11 +153,6 @@ class _DebugWorker:
         self.running = True
         self.succeed_start = True
 
-    def __getattr__(self, name):
-        if name in {"setObjectName"}:
-            return lambda _value: None
-        raise AttributeError(name)
-
     def setObjectName(self, _name):
         pass
 
@@ -334,6 +329,35 @@ class DebugGuiServiceTests(_QtCase):
         self.assertEqual(window._classroom_service.resumed, 1)
         self.assertFalse(service.busy())
 
+    def test_resume_monitoring_runs_during_followup_command(self):
+        window = self._Window()
+        self.addCleanup(self.dispose, window)
+        worker = _DebugWorker()
+        service = debug_ui_service.DebugGuiService(window)
+        scheduled = []
+        with (
+            patch.object(debug_ui_service, "TaskWorker", return_value=worker),
+            patch.object(
+                debug_ui_service.QTimer,
+                "singleShot",
+                side_effect=lambda _delay, callback: scheduled.append(callback),
+            ),
+        ):
+            service.execute("ss")
+            service._finished(worker)
+        service._worker = object()
+        for callback in scheduled:
+            callback()
+        self.assertEqual(window._classroom_service.resumed, 1)
+
+    def test_exit_command_quits_only_through_context_callback(self):
+        window = self._Window()
+        self.addCleanup(self.dispose, window)
+        service = debug_ui_service.DebugGuiService(window)
+        service._done("exit", {"ok": True, "message": "正在退出程序", "action": "exit"})
+        self.assertEqual(window.quit, 0)
+        self.assertIn(("info", "调试命令执行完成"), window.logs.entries)
+
 
 class LogBehaviorTests(_QtCase):
     def setUp(self):
@@ -416,15 +440,6 @@ class LogBehaviorTests(_QtCase):
 
 
 class ClassroomBehaviorTests(_QtCase):
-    def test_guard_state_refresh_keeps_pid_and_detail(self):
-        page = ClassroomGuardPage()
-        self.addCleanup(self.dispose, page)
-        page.set_guard_state(True, 5, 17600, "钩子 2/42 · 策略 INI")
-        page.set_guard_state(True, 3)
-        text = page.guard_status.text()
-        self.assertIn("17600", text)
-        self.assertIn("钩子 2/42", text)
-
     def test_action_failure_restores_guard_monitoring(self):
         from NeoJiYuTrainerUI.Features.Classroom.Service import ClassroomService
 
@@ -504,7 +519,7 @@ class TaskFooterStatusTests(_QtCase):
 
 
 class ClassroomOptionTests(_QtCase):
-    def test_set_option_syncs_remote_timer_and_pushes_policy(self):
+    def test_set_option_syncs_remote_timer_without_duplicate_reload(self):
         from NeoJiYuTrainer.Features.Classroom.Data import (
             SETTINGS_ALLOW_RUN,
             SETTINGS_GUARD_FLAGS,
@@ -564,13 +579,82 @@ class ClassroomOptionTests(_QtCase):
             self.assertTrue(service.options["allow_run_operations"])
             self.assertEqual(service._remote_timer.stops, 1)
             self.assertEqual(service._heartbeat_timer.starts, 1)
-            reload_settings.assert_called_once_with()
             service.set_option(SETTINGS_GUARD_FLAGS, 5)
+            # classroom.save_option 自己会通知宿主重读，界面不再重复推送。
+            reload_settings.assert_not_called()
         self.assertEqual(
             save_option.call_args.args, (SETTINGS_GUARD_FLAGS, 5, "D:/Data")
         )
         self.assertEqual(service.page.guard_states[-1], (True, 5))
         self.assertEqual(service.options["guard_flags"], 5)
+
+    def test_set_option_skipped_while_action_running(self):
+        from NeoJiYuTrainer.Features.Classroom.Data import SETTINGS_GUARD_FLAGS
+        from NeoJiYuTrainerUI.Features.Classroom.Service import ClassroomService
+
+        page = SimpleNamespace(guard_states=[])
+
+        def set_guard_state(*args):
+            page.guard_states.append(args)
+
+        page.set_guard_state = set_guard_state
+        service = object.__new__(ClassroomService)
+        service._quit = False
+        service.page = page
+        service.window = SimpleNamespace(
+            data_dir="D:/Data", logs=Mock(), _notify=Mock()
+        )
+        service.options = {"guard_flags": 7}
+        service._guard = SimpleNamespace(pid=17600)
+        service._action = SimpleNamespace(objectName=lambda: "classroom-guard")
+        service._sync_remote_timer = Mock()
+        with patch(
+            "NeoJiYuTrainerUI.Features.Classroom.Service.classroom.save_option",
+            return_value={"ok": True, "message": ""},
+        ):
+            service.set_option(SETTINGS_GUARD_FLAGS, 5)
+        service._sync_remote_timer.assert_not_called()
+        self.assertEqual(page.guard_states, [])
+        self.assertEqual(service.options["guard_flags"], 5)
+
+    def test_apply_guard_existing_session_does_not_duplicate_reload(self):
+        from NeoJiYuTrainer.Features.Classroom.Data import SETTINGS_GUARD_FLAGS
+        from NeoJiYuTrainerUI.Features.Classroom.Service import ClassroomService
+
+        class Page:
+            def __init__(self):
+                self.guard_states = []
+
+            def set_guard_state(self, *args):
+                self.guard_states.append(args)
+
+        service = object.__new__(ClassroomService)
+        service._quit = False
+        service.page = Page()
+        service.window = SimpleNamespace(
+            data_dir="D:/Data", logs=Mock(), _notify=Mock(), advanced={}
+        )
+        service.options = {"guard_flags": 7}
+        service._guard = SimpleNamespace(pid=17600)
+        service._sync_remote_timer = Mock()
+        service._push_guard_policy = Mock()
+        with (
+            patch(
+                "NeoJiYuTrainerUI.Features.Classroom.Service.classroom.save_option",
+                return_value={"ok": True, "message": ""},
+            ) as save_option,
+            patch(
+                "NeoJiYuTrainerUI.Features.Classroom.Service.classroom.Native.reload_settings",
+                return_value=True,
+            ) as reload_settings,
+        ):
+            self.assertTrue(service.apply_guard(5))
+            save_option.assert_called_once_with(SETTINGS_GUARD_FLAGS, 5, "D:/Data")
+            service._sync_remote_timer.assert_called_once_with()
+            service._push_guard_policy.assert_not_called()
+            reload_settings.assert_not_called()
+        self.assertEqual(service.options["guard_flags"], 5)
+        self.assertEqual(service.page.guard_states, [(True, 5)])
 
 
 class TaskServiceFailureTests(_QtCase):

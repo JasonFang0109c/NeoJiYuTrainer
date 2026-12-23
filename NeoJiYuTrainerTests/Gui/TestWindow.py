@@ -9,6 +9,7 @@ import shutil
 import socket
 import struct
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -403,6 +404,13 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(scroll.widgetResizable())
         # 内容高于视口时可通过滚动查看，而不是压缩布局。
         self.assertGreater(scroll.widget().sizeHint().height(), 0)
+
+    def test_about_detail_plain_row_reserves_link_inset(self):
+        about = self.window.pages["about"]
+        card = about.license_card
+        row = card.body.itemAt(card.body.count() - 1).layout()
+        # 纯文字行末尾留出与超链接内边距等宽的占位，右端才能与链接行对齐。
+        self.assertIsNone(row.itemAt(row.count() - 1).widget())
 
     def test_about_hero_subtitle_matches_readme(self):
         about = self.window.pages["about"]
@@ -1082,6 +1090,33 @@ class GuiTests(unittest.TestCase):
         self.assertFalse(page.toggle_button.isEnabled())
         page.set_busy(False)
         self.assertTrue(page.toggle_button.isEnabled())
+
+    def test_student_page_empty_path_copy_and_port_tone_follow_theme(self):
+        page = self.window.pages["studentproc"]
+        requests = []
+        page.rowPathRequested.connect(requests.append)
+        page.set_processes(
+            [
+                {
+                    "pid": 17600,
+                    "name": "StudentMain.exe",
+                    "ports": [4705],
+                    "path": "",
+                    "genuine": False,
+                }
+            ]
+        )
+        page._copy_row(0, 3)
+        self.assertEqual(requests, [""])
+        cell = page.table.item(0, 2)
+        self.assertEqual(
+            cell.foreground().color().name(), theme.tone_color("error").name()
+        )
+        setTheme(Theme.DARK)
+        self.addCleanup(setTheme, Theme.LIGHT)
+        self.assertEqual(
+            cell.foreground().color().name(), theme.tone_color("error").name()
+        )
 
     def test_toggle_local_student_stops_when_running(self):
         record = {
@@ -2529,9 +2564,11 @@ class GuiTests(unittest.TestCase):
         started = Event()
         release = Event()
         calls = []
+        cancel_events = []
 
         def fake_send(options, report):
             calls.append(options.message)
+            cancel_events.append(options.cancel_event)
             started.set()
             release.wait(5)
             return system_net_data.SendOutcome(
@@ -2553,6 +2590,7 @@ class GuiTests(unittest.TestCase):
             self.window.start_send("message")
             self.assertEqual(len(self.window._task_queue), 1)
             self.window.cancel_task()
+            self.assertTrue(cancel_events[0].is_set())
             self.assertEqual(self.window._task_queue, [])
             release.set()
             self.wait_for(lambda: self.window.thread is None)
@@ -2657,16 +2695,17 @@ class GuiTests(unittest.TestCase):
 
     def test_uncaught_exception_is_written_to_runtime_log(self):
         previous_stderr = sys.stderr
+        previous_hooks = (sys.excepthook, threading.excepthook, sys.unraisablehook)
         sys.stderr = io.StringIO()
-        previous = startup.install_exception_logging(self.window.logs)
+        startup.install_exception_logging(self.window.logs)
         try:
             try:
                 raise RuntimeError("模拟未捕获异常")
             except RuntimeError:
                 exception_type, exception, tb = sys.exc_info()
-                gui.sys.excepthook(exception_type, exception, tb)
+                sys.excepthook(exception_type, exception, tb)
         finally:
-            gui.sys.excepthook = previous
+            sys.excepthook, threading.excepthook, sys.unraisablehook = previous_hooks
             sys.stderr = previous_stderr
         entry = self.window.logs.entries[-1]
         self.assertEqual(entry.level, logs_data.LogLevel.ERROR)
@@ -2960,6 +2999,61 @@ class GuiTests(unittest.TestCase):
             settings_data.MATERIAL_SOLID,
         )
 
+    def test_default_window_material_fallback_on_windows_10_is_quiet(self):
+        from NeoJiYuTrainerUI.Gui.Window.Service import WindowService
+
+        logs = Mock()
+        settings = Mock()
+        settings.value.return_value = None
+        service = WindowService(SimpleNamespace(settings=settings, logs=logs))
+        with patch.object(settings_data, "_windows_build", return_value=19045):
+            material = service._load_window_material()
+        self.assertEqual(material, settings_data.MATERIAL_SOLID)
+        # 空配置在 Windows 10 上回退纯色是正常降级，不应写成“已保存材质”警告。
+        logs.warning.assert_not_called()
+        self.assertEqual(
+            logs.debug.call_args.args[1], "当前系统不支持默认窗口材质，已回退纯色"
+        )
+
+    def test_saved_unsupported_window_material_still_warns(self):
+        from NeoJiYuTrainerUI.Gui.Window.Service import WindowService
+
+        logs = Mock()
+        settings = Mock()
+
+        def value(key, default=None):
+            if key == settings_data.WINDOW_MATERIAL_SETTINGS_KEY:
+                return settings_data.MATERIAL_MICA
+            return default
+
+        settings.value.side_effect = value
+        service = WindowService(SimpleNamespace(settings=settings, logs=logs))
+        with patch.object(settings_data, "_windows_build", return_value=19045):
+            material = service._load_window_material()
+        self.assertEqual(material, settings_data.MATERIAL_SOLID)
+        logs.warning.assert_called_once()
+        self.assertEqual(
+            logs.warning.call_args.args[1], "当前系统不支持已保存的窗口材质，已回退纯色"
+        )
+        logs.debug.assert_not_called()
+
+    def test_theme_accent_label_is_recognized_without_warning(self):
+        from NeoJiYuTrainerUI.Gui.Window.Service import WindowService
+
+        logs = Mock()
+        settings = Mock()
+        service = WindowService(SimpleNamespace(settings=settings, logs=logs))
+        settings.value.return_value = settings_data.THEME_ACCENT_LABELS[
+            settings_data.ACCENT_ORANGE
+        ]
+        self.assertEqual(service._load_theme_accent(), settings_data.ACCENT_ORANGE)
+        logs.warning.assert_not_called()
+        settings.value.return_value = "紫色"
+        self.assertEqual(
+            service._load_theme_accent(), settings_data.DEFAULT_THEME_ACCENT
+        )
+        logs.warning.assert_called_once()
+
     def test_theme_accent_reflects_settings_and_persists(self):
         settings_page = self.window.pages["settings"]
         self.assertEqual(
@@ -3047,20 +3141,6 @@ class GuiTests(unittest.TestCase):
                 start + QPoint(48, 0),
             )
             self.assertGreater(table.columnWidth(column), before)
-
-    def test_fluent_dialog_corner_radius_survives_theme_change(self):
-        overlay = "border-radius: %dpx" % theme.OVERLAY_CORNER_RADIUS
-        dialog = components.FluentDialog("测试", "对话框内容", self.window)
-        try:
-            self.assertIn(overlay, components._current_qss(dialog))
-            setTheme(Theme.DARK)
-            self.application.processEvents()
-            self.assertIn(overlay, components._current_qss(dialog))
-        finally:
-            setTheme(Theme.LIGHT)
-            self.application.processEvents()
-            dialog.deleteLater()
-            self.application.processEvents()
 
     def test_surfaces_follow_winui_corner_radius(self):
         overlay = "border-radius: %dpx" % theme.OVERLAY_CORNER_RADIUS
@@ -3154,6 +3234,18 @@ class GuiTests(unittest.TestCase):
                 ),
             ),
         )
+
+    def test_screen_geometry_signal_stops_after_window_closed(self):
+        service = self.window._window_service
+        service.watch_screen_geometry()
+        screen = service._watched_screen
+        self.assertIsNotNone(screen)
+        self.window._navigation_closed = True
+        with patch.object(service, "_clamp_to_screen") as clamp:
+            screen.availableGeometryChanged.emit(screen.availableGeometry())
+            screen.availableGeometryChanged.emit(screen.availableGeometry())
+        clamp.assert_not_called()
+        self.assertIsNone(service._watched_screen)
 
     def test_window_geometry_is_remembered_across_restarts(self):
         self.window.resize(960, 700)
@@ -3303,6 +3395,37 @@ class GuiTests(unittest.TestCase):
             )
         )
 
+    def test_clear_data_stops_active_guard_before_stopping_host(self):
+        service = self.window._classroom_service
+        session = SimpleNamespace(pid=9428, detach=Mock())
+        service._guard = session
+        service._guard_sessions = [session]
+        host_state = []
+
+        def stop_host():
+            host_state.append(service.guard_active)
+
+        with (
+            patch.object(service, "stop_guard", wraps=service.stop_guard) as stop_guard,
+            patch.object(service, "_stop_classroom_host", side_effect=stop_host),
+            patch.object(gui.classroom_native, "detach"),
+            patch.object(gui.classroom_native, "running", return_value=False),
+        ):
+            self.window.clear_data()
+        stop_guard.assert_called_once_with(blocking=True)
+        session.detach.assert_called_once()
+        self.assertFalse(service.guard_active)
+        self.assertEqual(host_state, [False])
+        self.assertFalse(self.data_dir.exists())
+
+    def test_save_text_reports_unencodable_content_without_raising(self):
+        target = self.temp_root / "导出.txt"
+        self.assertFalse(self.window._save_text(str(target), "孤立代理\ud800"))
+        self.assertEqual(self.notify.call_args.args[0], "保存失败")
+        self.assertTrue(
+            any("保存文本失败" in entry.message for entry in self.window.logs.entries)
+        )
+
     def test_invalid_hotkey_restores_editor_without_saving(self):
         settings_page = self.window.pages["settings"]
         settings_page.show_hide_hotkey_edit.setText("Ctrl+")
@@ -3324,6 +3447,14 @@ class GuiTests(unittest.TestCase):
             self.window._register_hotkeys()
         unregister_all.assert_not_called()
         install.assert_not_called()
+
+    def test_show_hide_hotkey_hides_without_tray(self):
+        self.window.show()
+        self.assertTrue(self.window.isVisible())
+        self.window._toggle_window_visibility()
+        self.assertFalse(self.window.isVisible())
+        self.window._toggle_window_visibility()
+        self.assertTrue(self.window.isVisible())
 
     def test_hotkey_save_failure_rolls_back_memory_and_editor(self):
         settings_page = self.window.pages["settings"]
@@ -3576,7 +3707,8 @@ class GuiTests(unittest.TestCase):
         self.message.editor.setPlainText("测试通知")
 
         def cancellable_send(options, report):
-            options.cancel_event.wait(2)
+            if not options.cancel_event.wait(2):
+                raise RuntimeError("关闭窗口没有取消发送任务")
             raise RuntimeError("操作已取消")
 
         with (
@@ -4234,6 +4366,69 @@ class SingleInstanceTests(unittest.TestCase):
             primary.deleteLater()
             QCoreApplication.sendPostedEvents(primary, QEvent.Type.DeferredDelete)
             self.application.processEvents()
+
+    def test_acquire_does_not_remove_live_server_when_listen_fails(self):
+        key = "NeoJiYuTrainer-test-live-%d" % id(self)
+        instance = startup.SingleInstance(key)
+
+        class _FailedServer:
+            removeServer = Mock()
+
+            class SocketOption:
+                OtherAccessOption = 0
+
+            def __init__(self, parent):
+                self.parent = parent
+
+            def setSocketOptions(self, option):
+                pass
+
+            def listen(self, name):
+                return False
+
+            def deleteLater(self):
+                pass
+
+        with (
+            patch.object(startup, "QLocalServer", _FailedServer),
+            patch.object(startup.QLocalServer, "removeServer") as remove,
+            patch.object(instance, "notify_existing", side_effect=[False, True]),
+        ):
+            self.assertFalse(instance.acquire())
+        self.assertTrue(instance.existing)
+        self.assertFalse(instance.primary)
+        remove.assert_not_called()
+
+    def test_acquire_later_waits_for_live_instance_without_removing_server(self):
+        key = "NeoJiYuTrainer-test-later-%d" % id(self)
+        instance = startup.SingleInstance(key)
+
+        class _FailedServer:
+            removeServer = Mock()
+
+            class SocketOption:
+                OtherAccessOption = 0
+
+            def __init__(self, parent):
+                self.parent = parent
+
+            def setSocketOptions(self, option):
+                pass
+
+            def listen(self, name):
+                return False
+
+            def deleteLater(self):
+                pass
+
+        with (
+            patch.object(startup, "QLocalServer", _FailedServer),
+            patch.object(startup.QLocalServer, "removeServer") as remove,
+            patch.object(instance, "notify_existing", return_value=True),
+        ):
+            self.assertFalse(instance._listen())
+        self.assertFalse(instance.primary)
+        remove.assert_not_called()
 
     def test_single_instance_key_is_user_specific(self):
         key = startup.single_instance_key()

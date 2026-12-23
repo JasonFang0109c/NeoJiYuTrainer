@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: MIT
 """文件选择校验、临时下载服务与传送编排。"""
 
+import os
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
 from contextlib import suppress
 from math import isfinite
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, Timer
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -30,7 +31,7 @@ def format_size(size):
     """把字节数格式化为带单位的中文界面文本。"""
     value = float(size)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if value < 1024 or unit == "TiB":
+        if unit == "TiB" or round(value, 1) < 1024:
             return (
                 ("%d %s" % (value, unit))
                 if unit == "B"
@@ -68,6 +69,17 @@ def _bootstrap_desktop_lines(desktop_dir=None):
     return 'set "DESKTOP=%s"\r\n' % str(desktop_dir).replace("%", "%%")
 
 
+def _validate_relative_path(relative):
+    """校验目标相对路径，拒绝越出目标桌面目录或含盘符的分段。"""
+    text = str(relative).replace("\\", "/").strip("/")
+    parts = [part for part in text.split("/") if part]
+    if not parts:
+        raise ValueError("文件相对路径无效：%s" % relative)
+    if any(part in (".", "..") or ":" in part or "\x00" in part for part in parts):
+        raise ValueError("文件相对路径包含非法分段：%s" % relative)
+    return text
+
+
 def build_items_bootstrap_script(items, urls, desktop_dir=None):
     """生成下载一个或多个文件的 cmd 脚本。
 
@@ -82,10 +94,8 @@ def build_items_bootstrap_script(items, urls, desktop_dir=None):
         raise ValueError("下载地址数量与文件数量不一致")
     blocks = []
     for (relative, size), url in zip(items, urls, strict=True):
-        relative = str(relative).replace("\\", "/").strip("/")
+        relative = _validate_relative_path(relative)
         parts = [part for part in relative.split("/") if part]
-        if not parts:
-            raise ValueError("文件相对路径无效：%s" % relative)
         windows_path = "\\".join(part.replace("%", "%%") for part in parts)
         parent_line = ""
         if len(parts) > 1:
@@ -129,58 +139,69 @@ def build_bootstrap_script(file_url, file_name, size, desktop_dir=None):
     return build_items_bootstrap_script([(file_name, size)], [file_url], desktop_dir)
 
 
+def _transfer_script_name(bootstrap_url):
+    """按引导地址里的随机令牌生成目标端临时脚本名，避免并发传送互相覆盖。"""
+    token = bootstrap_url.rstrip("/").rsplit("/", 1)[-1].split("?", 1)[0]
+    suffix = "".join(ch for ch in token[-4:] if ch.isalnum() or ch in "-_")
+    if len(suffix) < 4:
+        suffix = (suffix + "0000")[:4]
+    return "jyt-%s.cmd" % suffix
+
+
 def build_transfer_command(bootstrap_url):
     """生成让目标下载并执行传送脚本的一行 cmd 命令。
 
     Raises:
         ValueError: 命令超过报文容量。
     """
+    script = _transfer_script_name(bootstrap_url)
     command = (
-        'cmd /c curl -fsSL --noproxy * -o "%%TEMP%%\\jyt.cmd" "%s" '
-        '&&call "%%TEMP%%\\jyt.cmd"&del /f /q "%%TEMP%%\\jyt.cmd"'
-    ) % bootstrap_url
+        'cmd /c curl -fsSL --noproxy * -o "%%TEMP%%\\%s" "%s" '
+        '&&call "%%TEMP%%\\%s"&del "%%TEMP%%\\%s"'
+    ) % (script, bootstrap_url, script, script)
     if len(command.encode("utf-16le")) // 2 > COMMAND_MAX_BYTES // 2:
         raise ValueError("文件传送命令超过报文容量")
     return command
 
 
+def _directory_identity(folder):
+    """返回目录去重键；不支持文件索引的卷 st_ino 为 0，退回归一化路径。"""
+    info = folder.stat()
+    if info.st_ino:
+        return ("inode", int(info.st_dev), int(info.st_ino))
+    return ("path", os.path.normcase(os.path.abspath(folder)), 0)
+
+
 def _iter_files_sorted(directory):
     """逐层按路径顺序遍历普通文件，不缓存整棵目录树。
 
-    跳过符号链接、junction（目录联接）与已经访问过的目录，避免链接指回
-    祖先目录时无限下钻，或把整块系统盘纳入传送列表。
+    跳过目录符号链接、junction（目录联接）与已经访问过的目录，避免链接指回
+    祖先目录时无限下钻，或把整块系统盘纳入传送列表；文件符号链接按普通
+    文件读取。
     """
     seen = set()
+    stack = []
 
     def push(folder):
-        try:
-            info = folder.stat()
-            key = (int(info.st_dev), int(info.st_ino))
-            if key in seen:
-                return False
-            seen.add(key)
-            stack.append(iter(sorted(folder.iterdir())))
-            return True
-        except OSError as error:
-            raise ValueError("无法读取文件夹：%s" % error) from error
+        key = _directory_identity(folder)
+        if key in seen:
+            return
+        seen.add(key)
+        stack.append(iter(sorted(folder.iterdir())))
 
-    stack = []
-    push(directory)
     try:
+        push(directory)
         while stack:
             try:
                 child = next(stack[-1])
             except StopIteration:
                 stack.pop()
                 continue
-            try:
-                if child.is_dir():
-                    if not child.is_symlink() and not child.is_junction():
-                        push(child)
-                elif child.is_file():
-                    yield child
-            except OSError as error:
-                raise ValueError("无法读取文件夹：%s" % error) from error
+            if child.is_dir():
+                if not child.is_symlink() and not child.is_junction():
+                    push(child)
+            elif child.is_file():
+                yield child
     except OSError as error:
         raise ValueError("无法读取文件夹：%s" % error) from error
 
@@ -199,7 +220,7 @@ def collect_transfer_items(paths):
     for raw in paths:
         if raw is None or not str(raw).strip():
             raise ValueError("请选择要传送的文件")
-        path = Path(raw).expanduser()
+        path = Path(os.path.abspath(Path(raw).expanduser()))
         try:
             exists = path.exists()
             is_file = path.is_file()
@@ -210,16 +231,12 @@ def collect_transfer_items(paths):
         if is_file:
             candidates = [(path, path.name)]
         elif path.is_dir():
-            candidates = []
-            try:
-                for child in _iter_files_sorted(path):
-                    candidates.append(
-                        (child, child.relative_to(path.parent).as_posix())
-                    )
-            except (OSError, ValueError) as error:
-                if isinstance(error, ValueError):
-                    raise
-                raise ValueError("无法读取文件夹：%s" % error) from error
+            # 先规范成绝对路径，相对目录（.、..）才能保留顶层文件夹名，
+            # 不会把 “..” 带进目标相对路径。
+            candidates = [
+                (child, child.relative_to(path.parent).as_posix())
+                for child in _iter_files_sorted(path)
+            ]
             if not candidates:
                 raise ValueError("文件夹中没有可传送的文件：%s" % path)
         else:
@@ -299,6 +316,7 @@ class FileTransferServer(HostedHttpServer):
         self._watch_thread = None
         self._error_since = None
         self._error_bytes = -1
+        self._write_failure_timer = None
         self._port = 0
         self._closed = False
         self._started = False
@@ -388,13 +406,14 @@ class FileTransferServer(HostedHttpServer):
                 2: "目标下载中断：连接被目标关闭",
                 3: "文件源在传送期间被截短，目标只收到部分内容",
                 4: "文件源不可用：文件不存在、被占用或无权限读取",
+                5: "文件源读取失败：读取源文件时出错",
             }
             message = messages.get(
                 status["error"],
                 "目标下载中断：原生文件服务错误码 %d" % status["error"],
             )
-            if status["error"] in (3, 4):
-                # 源文件被截短或无法打开属于确定性错误，重试也拿不到内容。
+            if status["error"] in (3, 4, 5):
+                # 源文件被截短、不可用或读取失败属于确定性错误，重试也拿不到内容。
                 self.fail(message)
                 return False
             # 其它错误码只写不清零，而 curl --retry 要过约一秒才会重新请求；
@@ -417,6 +436,9 @@ class FileTransferServer(HostedHttpServer):
 
     def close(self):
         """停止服务线程与原生句柄，可重复调用。"""
+        timer, self._write_failure_timer = self._write_failure_timer, None
+        if timer is not None:
+            timer.cancel()
         if self._native_file is None:
             return super().close()
         if self._closed:
@@ -429,9 +451,9 @@ class FileTransferServer(HostedHttpServer):
         self._native_file.close()
 
     def handle(self, request):
-        """按 URL 返回引导脚本或文件。"""
-        segments = [part for part in urlsplit(request.path).path.split("/") if part]
-        if len(segments) >= 2 and segments[0] == "b" and segments[1] == self.token:
+        """按 URL 返回引导脚本或文件，路径匹配规则与原生服务一致。"""
+        path = urlsplit(request.path).path
+        if path == "/b/%s" % self.token:
             runtime.debug(
                 "文件传送",
                 "目标请求引导脚本",
@@ -448,23 +470,28 @@ class FileTransferServer(HostedHttpServer):
             request.end_headers()
             request.wfile.write(body)
             return
-        if len(segments) >= 2 and segments[0] == "f" and segments[1] == self.token:
+        prefix = "/f/%s" % self.token
+        if path == prefix:
             index = 0
-            if len(segments) >= 3:
-                try:
-                    index = int(segments[2])
-                except ValueError:
-                    request.send_error(404)
-                    return
-            self.mark_requested("file")
-            runtime.debug(
-                "文件传送",
-                "目标请求文件",
-                "客户端：%s；序号：%d" % (request.client_address[0], index),
-            )
-            self._send_file(request, index)
+        elif path.startswith(prefix + "/"):
+            suffix = path[len(prefix) + 1 :]
+            if not suffix or not suffix.isascii() or not suffix.isdigit():
+                request.send_error(404)
+                return
+            index = int(suffix)
+            if index > 1_000_000:
+                request.send_error(404)
+                return
+        else:
+            request.send_error(404)
             return
-        request.send_error(404)
+        self.mark_requested("file")
+        runtime.debug(
+            "文件传送",
+            "目标请求文件",
+            "客户端：%s；序号：%d" % (request.client_address[0], index),
+        )
+        self._send_file(request, index)
 
     def _send_file(self, request, index=0):
         """把第 index 个文件流式写给目标。"""
@@ -482,25 +509,46 @@ class FileTransferServer(HostedHttpServer):
         request.end_headers()
         sent = 0
         try:
-            with source.open("rb") as stream:
-                while sent < size and not self._closed:
-                    # 只发送打开时记录的字节数：源文件在传送期间被追加时
-                    # 不会超出 Content-Length，被截短时按失败处理。
-                    chunk = stream.read(min(1024 * 1024, size - sent))
-                    if not chunk:
-                        break
-                    request.wfile.write(chunk)
-                    sent += len(chunk)
-                    self.report_progress(total + sent, None)
+            stream = source.open("rb")
         except OSError as error:
             runtime.warning(
                 "文件传送",
-                "文件读取或目标下载中断",
-                "文件：%s；客户端：%s；原因：%s"
-                % (source.name, request.client_address[0], error),
+                "读取文件源失败",
+                "文件：%s；原因：%s" % (source.name, error),
             )
             self.fail("文件读取或目标下载中断：%s" % error)
             return
+        with stream:
+            while sent < size and not self._closed:
+                # 只发送打开时记录的字节数：源文件在传送期间被追加时
+                # 不会超出 Content-Length，被截短时按失败处理。
+                try:
+                    chunk = stream.read(min(1024 * 1024, size - sent))
+                except OSError as error:
+                    runtime.warning(
+                        "文件传送",
+                        "读取文件源失败",
+                        "文件：%s；原因：%s" % (source.name, error),
+                    )
+                    self.fail("文件读取或目标下载中断：%s" % error)
+                    return
+                if not chunk:
+                    break
+                try:
+                    request.wfile.write(chunk)
+                except OSError as error:
+                    # 目标侧连接中断可能只是瞬时错误，交给 curl --retry
+                    # 重新请求；宽限期后才判定为失败，与原生服务一致。
+                    runtime.warning(
+                        "文件传送",
+                        "目标下载中断，等待重试",
+                        "文件：%s；客户端：%s；原因：%s"
+                        % (source.name, request.client_address[0], error),
+                    )
+                    self._schedule_target_failure("目标下载中断：%s" % error)
+                    return
+                sent += len(chunk)
+                self.report_progress(total + sent, None)
         if self._closed:
             # 取消/超时后停止继续发送，不再把剩余文件写完整。
             return
@@ -573,9 +621,31 @@ class FileTransferServer(HostedHttpServer):
         with self._lock:
             self._served.add(index)
             finished = len(self._served) >= len(self.items)
+            timer = self._write_failure_timer if finished else None
+            if finished:
+                self._write_failure_timer = None
         if finished:
+            if timer is not None:
+                timer.cancel()
             self.report_progress(self.total_size)
             self.downloaded.set()
+
+    def _schedule_target_failure(self, message):
+        """目标写失败后留出一段宽限期，等待 curl --retry 重连成功。"""
+        with self._lock:
+            if self._write_failure_timer is not None:
+                return
+            timer = Timer(ERROR_GRACE_SECONDS, self._expire_target_failure, (message,))
+            timer.daemon = True
+            self._write_failure_timer = timer
+            timer.start()
+
+    def _expire_target_failure(self, message):
+        with self._lock:
+            self._write_failure_timer = None
+            finished = self.downloaded.is_set()
+        if not finished:
+            self.fail(message)
 
     def fail(self, message):
         """记录失败原因并结束等待，先到的原因保留。"""
@@ -595,7 +665,7 @@ class FileTransferServer(HostedHttpServer):
             )
         return (
             "目标未访问文件服务，请确认目标能访问发送端 IP %s 和临时端口 %d，"
-            "本机防火墙已放行，且目标允许执行远程命令"
+            "本机防火墙允许该程序入站，目标允许执行远程命令并已安装 curl"
             % (self.advertised_host or "自动检测地址", self.port)
         )
 
@@ -648,9 +718,7 @@ def normalize_transfer_items(items):
             size = path.stat().st_size
         except OSError as error:
             raise ValueError("无法读取文件：%s" % error) from error
-        relative = str(relative).replace("\\", "/").strip("/")
-        if not relative:
-            raise ValueError("文件相对路径无效：%s" % relative)
+        relative = _validate_relative_path(relative)
         relative_key = relative.casefold()
         previous = targets.get(relative_key)
         if previous is not None and previous != resolved:
@@ -842,17 +910,27 @@ def transfer_file(
                         % (host, attempt, transfer.request_stage),
                     )
                     break
-                runtime.debug(
-                    "文件传送",
-                    "等待目标响应命令超时",
-                    "目标：%s；第 %d/%d 次；%.1f 秒"
-                    % (host, attempt, attempts, retry_delay),
-                )
+                if wait_seconds > 0:
+                    runtime.debug(
+                        "文件传送",
+                        "等待目标响应命令超时",
+                        "目标：%s；第 %d/%d 次；%.1f 秒"
+                        % (host, attempt, attempts, wait_seconds),
+                    )
+                else:
+                    # 最后一次不再单独等待，由循环后的统一宽限等待结果。
+                    runtime.debug(
+                        "文件传送",
+                        "最后一次下发后未立即响应",
+                        "目标：%s；第 %d/%d 次" % (host, attempt, attempts),
+                    )
             transfer.poll_native()
             if not _wait_event(transfer.requested, min(2.0, timeout), stop):
                 # 命令重发完仍未访问服务：不必再等满 --file-timeout，
                 # 否则大量离线目标会长时间卡住整体传送。
-                raise RuntimeError("等待目标下载超时：%s" % transfer.timeout_reason())
+                raise RuntimeError(
+                    "等待目标访问文件服务超时：%s" % transfer.timeout_reason()
+                )
             emit("等待目标 %d/%d（%s）下载到桌面" % (index, total_targets, host))
             transfer.wait(timeout, stop)
             runtime.info(

@@ -3054,7 +3054,10 @@ MESSAGE_MAX_BYTES = (len(basicCMD["-msg"]) - MESSAGE_OFFSET - 2) // 2 * 2
 COMMAND_OFFSET = 578
 
 
-COMMAND_MAX_BYTES = (len(basicCMD["-c"]) - COMMAND_OFFSET - 2) // 2 * 2
+# 命令区在偏移 892 前结束：892/896 是模板固定的两个 1 字段，不能覆盖；
+# 再留出结尾 NUL 两个字节，可用内容为 156 个 UTF-16 单元（312 字节）。
+COMMAND_AREA_END_OFFSET = 892
+COMMAND_MAX_BYTES = (COMMAND_AREA_END_OFFSET - COMMAND_OFFSET - 2) // 2 * 2
 
 
 LOGOFF_COMMAND = "shutdown /l"

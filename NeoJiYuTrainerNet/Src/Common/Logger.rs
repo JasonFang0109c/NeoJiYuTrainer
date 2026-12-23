@@ -15,7 +15,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const LOG_BACKUP_COUNT: usize = 5;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug)]
 pub enum LogLevel {
     Debug,
     Info,
@@ -35,12 +35,11 @@ impl LogLevel {
 }
 
 struct Logger {
-    level: LogLevel,
     path: Vec<u16>,
     file: Option<File>,
 }
 
-fn wide_nul(text: &str) -> Vec<u16> {
+pub(crate) fn wide_nul(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
@@ -114,9 +113,6 @@ impl Logger {
     }
 
     fn write(&mut self, level: LogLevel, message: &str) {
-        if level < self.level {
-            return;
-        }
         // SAFETY: time 为栈上有效可写局部变量。
         let mut time: SYSTEMTIME = unsafe { std::mem::zeroed() };
         // SAFETY: GetLocalTime 写入有效的 SYSTEMTIME。
@@ -201,12 +197,11 @@ fn global() -> &'static Mutex<Option<Logger>> {
     LOGGER.get_or_init(|| Mutex::new(None))
 }
 
-/// 设置日志文件并开启调试等级；重复调用更新路径。
+/// 设置日志文件；重复调用更新路径。
 pub fn set_output_file(path: &[u16]) -> bool {
     let mut guard = global().lock();
     if guard.is_none() {
         *guard = Some(Logger {
-            level: LogLevel::Debug,
             path: Vec::new(),
             file: None,
         });

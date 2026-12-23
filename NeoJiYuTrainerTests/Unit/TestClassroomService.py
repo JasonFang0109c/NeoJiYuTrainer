@@ -36,8 +36,6 @@ class ClassroomServiceTests(OfflineCase):
     def setUp(self):
         self.data_dir = self.test_root / ("service-" + self._testMethodName)
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        classroom._invalid_targets.clear()
-        self.addCleanup(classroom._invalid_targets.clear)
 
     def test_inject_targets_include_enabled_helper_processes(self):
         with (
@@ -158,21 +156,6 @@ class ClassroomServiceTests(OfflineCase):
         self.assertEqual(classroom.student_pid([_record(9, False)]), 9)
         self.assertEqual(classroom.student_pid([]), 0)
 
-    def test_invalid_target_blacklist_is_cleared_for_new_process_with_same_pid(self):
-        classroom._invalid_targets[17600] = 1
-        self.assertEqual(classroom.student_pid([_record(17600, True)]), 0)
-        row = _record(17600, True)
-        row["creation"] = 2
-        self.assertEqual(classroom.student_pid([row]), 17600)
-        self.assertNotIn(17600, classroom._invalid_targets)
-        classroom._invalid_targets[17600] = 0
-        self.assertEqual(classroom.student_pid([row]), 17600)
-        self.assertNotIn(17600, classroom._invalid_targets)
-        classroom._invalid_targets[17600] = 1
-        classroom._invalid_targets[17601] = 1
-        self.assertEqual(classroom.student_pid([]), 0)
-        self.assertFalse(classroom._invalid_targets)
-
     def test_start_guard_requests_host_inject_and_attaches(self):
         class FakeSession:
             def __init__(self, pid, dll_path, inject_mode=None):
@@ -248,6 +231,7 @@ class ClassroomServiceTests(OfflineCase):
         ):
             result = classroom.start_guard(1, self.data_dir)
         watch.assert_called_once()
+        self.assertEqual(watch.call_args.args[0], self.data_dir)
         self.assertEqual(result["flags"], 1)
 
     def test_configured_inject_mode_reaches_guard_sessions(self):
@@ -316,7 +300,7 @@ class ClassroomServiceTests(OfflineCase):
         with (
             patch.object(classroom.Native, "available", return_value=True),
             patch.object(classroom.Native, "running", return_value=True),
-            patch.object(classroom.Native, "toggle_fake_full", return_value=True),
+            patch.object(classroom.Native, "toggle_fake_full", return_value=1),
         ):
             self.assertEqual(
                 classroom.toggle_fake_full(self.data_dir), {"enabled": True}
@@ -324,10 +308,19 @@ class ClassroomServiceTests(OfflineCase):
         with (
             patch.object(classroom.Native, "available", return_value=True),
             patch.object(classroom.Native, "running", return_value=True),
-            patch.object(classroom.Native, "toggle_fake_full", return_value=False),
+            patch.object(classroom.Native, "toggle_fake_full", return_value=2),
         ):
             self.assertEqual(
                 classroom.toggle_fake_full(self.data_dir), {"enabled": False}
+            )
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=True),
+            patch.object(classroom.Native, "toggle_fake_full", return_value=0),
+        ):
+            self.assertEqual(
+                classroom.toggle_fake_full(self.data_dir),
+                {"enabled": False, "failed": True},
             )
 
     def test_fake_full_initializes_host_for_one_shot_cli(self):
@@ -335,7 +328,7 @@ class ClassroomServiceTests(OfflineCase):
             patch.object(classroom.Native, "available", return_value=True),
             patch.object(classroom.Native, "running", return_value=False),
             patch.object(classroom.Native, "init", return_value=True) as init,
-            patch.object(classroom.Native, "toggle_fake_full", return_value=True),
+            patch.object(classroom.Native, "toggle_fake_full", return_value=1),
         ):
             self.assertEqual(
                 classroom.toggle_fake_full(self.data_dir), {"enabled": True}
@@ -382,12 +375,50 @@ class ClassroomServiceTests(OfflineCase):
     def test_read_password_uses_the_native_layer(self):
         with (
             patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=True),
+            patch.object(classroom.Native, "init") as init,
             patch.object(classroom.Native, "password", return_value="native-pass"),
         ):
             self.assertEqual(
-                classroom.read_password(),
+                classroom.read_password(data_dir=self.data_dir),
                 {"password": "native-pass", "source": "auto", "error": ""},
             )
+        init.assert_not_called()
+
+    def test_read_password_initializes_host_with_data_dir(self):
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=False),
+            patch.object(classroom.Native, "init", return_value=True) as init,
+            patch.object(classroom.Native, "password", return_value="p"),
+        ):
+            result = classroom.read_password(data_dir=self.data_dir)
+        self.assertEqual(result["password"], "p")
+        init.assert_called_once_with(self.data_dir)
+
+    def test_read_password_defaults_to_portable_data_dir(self):
+        with (
+            patch.object(classroom, "portable_data_dir", return_value=self.data_dir),
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=False),
+            patch.object(classroom.Native, "init", return_value=True) as init,
+            patch.object(classroom.Native, "password", return_value="p"),
+        ):
+            result = classroom.read_password()
+        self.assertEqual(result["password"], "p")
+        init.assert_called_once_with(self.data_dir)
+
+    def test_read_password_reports_host_init_failure(self):
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=False),
+            patch.object(classroom.Native, "init", return_value=False),
+            patch.object(classroom.Native, "password") as password,
+        ):
+            result = classroom.read_password(data_dir=self.data_dir)
+        self.assertEqual(result["password"], "")
+        self.assertIn("初始化课堂助手宿主", result["error"])
+        password.assert_not_called()
 
     def test_read_password_reports_missing_dll(self):
         with (
@@ -404,6 +435,47 @@ class ClassroomServiceTests(OfflineCase):
             result = classroom.uninstall_net_filter()
         self.assertFalse(result["ok"])
         self.assertTrue(result["message"])
+
+    def test_uninstall_net_filter_initializes_host_with_data_dir(self):
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=False),
+            patch.object(classroom.Native, "init", return_value=True) as init,
+            patch.object(
+                classroom.Native, "unload_net_filter", return_value=True
+            ) as unload,
+        ):
+            result = classroom.uninstall_net_filter(data_dir=self.data_dir)
+        self.assertTrue(result["ok"])
+        init.assert_called_once_with(self.data_dir)
+        unload.assert_called_once_with()
+
+    def test_uninstall_net_filter_defaults_to_portable_data_dir(self):
+        with (
+            patch.object(classroom, "portable_data_dir", return_value=self.data_dir),
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=False),
+            patch.object(classroom.Native, "init", return_value=True) as init,
+            patch.object(
+                classroom.Native, "unload_net_filter", return_value=True
+            ) as unload,
+        ):
+            result = classroom.uninstall_net_filter()
+        self.assertTrue(result["ok"])
+        init.assert_called_once_with(self.data_dir)
+        unload.assert_called_once_with()
+
+    def test_uninstall_net_filter_reports_host_init_failure(self):
+        with (
+            patch.object(classroom.Native, "available", return_value=True),
+            patch.object(classroom.Native, "running", return_value=False),
+            patch.object(classroom.Native, "init", return_value=False),
+            patch.object(classroom.Native, "unload_net_filter") as unload,
+        ):
+            result = classroom.uninstall_net_filter(data_dir=self.data_dir)
+        self.assertFalse(result["ok"])
+        self.assertIn("初始化课堂助手宿主", result["message"])
+        unload.assert_not_called()
 
     def test_force_stop_guard_reports_counts(self):
         class FakeSession:
@@ -454,7 +526,10 @@ class ClassroomServiceTests(OfflineCase):
                 "load_options",
                 return_value={"interval": 3, "auto_repair": True},
             ),
-            patch.object(classroom.Native, "reload_settings", return_value=True),
+            patch.object(classroom.Native, "running", return_value=True),
+            patch.object(
+                classroom.Native, "reload_settings", return_value=True
+            ) as reload_settings,
             patch.object(
                 classroom.Native, "set_interval", return_value=True
             ) as set_interval,
@@ -463,7 +538,21 @@ class ClassroomServiceTests(OfflineCase):
                 classroom.sync_repair_interval(self.data_dir, write_host=False)
             )
         write.assert_not_called()
-        set_interval.assert_called_once_with(3000)
+        reload_settings.assert_called_once_with()
+        set_interval.assert_not_called()
+
+    def test_save_option_without_running_host_is_quiet(self):
+        with (
+            patch.object(classroom.Native, "running", return_value=False),
+            patch.object(classroom.Native, "reload_settings") as reload_settings,
+            patch.object(classroom.Native, "set_interval") as set_interval,
+            patch.object(classroom.runtime, "warning") as warning,
+        ):
+            result = classroom.save_option(SETTINGS_INTERVAL, 6, self.data_dir)
+        self.assertTrue(result["ok"])
+        reload_settings.assert_not_called()
+        set_interval.assert_not_called()
+        warning.assert_not_called()
 
     def test_guard_status_reports_not_loaded_when_module_missing(self):
         with (

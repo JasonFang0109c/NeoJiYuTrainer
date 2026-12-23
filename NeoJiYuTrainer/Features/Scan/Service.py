@@ -35,9 +35,9 @@ def complete_range(start=None, end=None, target=None):
     if not start and not end:
         return default_range(target)
     if start and not end:
-        return start, start.rsplit(".", 1)[0] + ".254"
+        return start, "%s.%d" % (start.rsplit(".", 1)[0], scanner.LAST_OCTET)
     if end and not start:
-        return end.rsplit(".", 1)[0] + ".1", end
+        return "%s.%d" % (end.rsplit(".", 1)[0], scanner.FIRST_OCTET), end
     return start, end
 
 
@@ -52,7 +52,8 @@ def scan(start, end, progress=None, cancel=None, on_host=None):
         on_host: 可选回调，每发现一台在线主机立即以 ``{"ip", "mac"}`` 调用。
 
     Returns:
-        dict: ``hosts`` 为 ``{"ip", "mac"}`` 列表，``total`` 为地址数量。
+        dict: ``hosts`` 为 ``{"ip", "mac"}`` 列表，``total`` 为地址数量，
+        ``completed`` 为已完成数量（取消时取已上报的最大进度）。
 
     Raises:
         ValueError: 起止地址格式不对或不在同一网段。
@@ -68,12 +69,7 @@ def scan(start, end, progress=None, cancel=None, on_host=None):
         if progress is not None:
             progress(done, total)
 
-    if on_host is None:
-        result = scanner.scan(start, end, progress=track, cancel=cancel)
-    else:
-        result = scanner.scan(
-            start, end, progress=track, cancel=cancel, on_host=on_host
-        )
+    result = scanner.scan(start, end, progress=track, cancel=cancel, on_host=on_host)
     cancelled = bool(cancel is not None and cancel.is_set())
     result["completed"] = (
         progress_state["done"] if cancelled else int(result.get("total") or 0)

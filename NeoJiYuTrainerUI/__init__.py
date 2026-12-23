@@ -1,2 +1,2 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""PySide6 图形界面项目:只调用核心包的服务,核心包不反向依赖 Qt。"""
+"""PySide6 图形界面项目：只调用核心包的服务，核心包不反向依赖 Qt。"""

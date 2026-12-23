@@ -17,7 +17,7 @@ class DebugCommand:
     danger: bool = False
 
 
-# 顺序与上游调试帮助一致；ssss/sssr 与随内核驱动移除的 unloaddrv/floaddrv 不在此表。
+# 按使用频率整理调试帮助；随内核驱动移除的 unloaddrv/floaddrv 不在此表。
 COMMANDS = (
     DebugCommand("killst", "", "结束极域电子教室", True),
     DebugCommand("rerunst", "", "重新运行极域电子教室"),

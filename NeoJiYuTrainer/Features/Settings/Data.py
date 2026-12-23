@@ -3,6 +3,7 @@
 
 import sys
 
+from NeoJiYuTrainer.Shared.Settings import parse_bool
 from NeoJiYuTrainer.System.Windows import Guard as _guard
 
 # 注入方式常量、标签表与规范化函数统一取 Guard.py 的定义，避免两处漂移。
@@ -74,10 +75,6 @@ THEME_ACCENT_LABELS = {
 }
 
 DEFAULT_THEME_ACCENT = ACCENT_BLUE
-
-SWITCH_TRUE_VALUES = ("true", "1", "yes", "on")
-
-SWITCH_FALSE_VALUES = ("false", "0", "no", "off")
 
 AUTO_FORCE_KILL_SETTINGS_KEY = "core/app/auto_force_kill"
 
@@ -172,16 +169,7 @@ def normalize_switch(value, default):
     Returns:
         bool: 归一化后的开关状态。
     """
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return default
-    text = str(value).strip().casefold()
-    if text in SWITCH_TRUE_VALUES:
-        return True
-    if text in SWITCH_FALSE_VALUES:
-        return False
-    return default
+    return parse_bool(value, default)
 
 
 def normalize_kill_mode(value):

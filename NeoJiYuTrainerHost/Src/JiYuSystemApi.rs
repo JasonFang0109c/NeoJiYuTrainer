@@ -146,7 +146,7 @@ pub unsafe extern "system" fn JiyuProcessTerminateInjected(
     unsafe { guard_remote::exit_remote_process(pid, inject_mode, exit_code, out_error) }
 }
 
-/// 判断进程是否被系统标记为关键进程（查询失败时按关键处理）。
+/// 判断进程是否被系统标记为关键进程（查询失败时按已知关键系统进程名单保守判断）。
 ///
 /// # Safety
 /// 无指针参数。
@@ -453,7 +453,7 @@ pub unsafe extern "system" fn JiyuGuardStatusOpen(
 /// 读取状态结构，返回 1 表示有效。
 ///
 /// # Safety
-/// `handle` 必须有效；`out_words` 至少可写 `out_len` 个 u32。
+/// `handle` 必须有效；`out_words` 至少可写 `out_len` 个 u32，且 `out_len` 不小于 9。
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn JiyuGuardStatusRead(
     handle: *mut c_void,

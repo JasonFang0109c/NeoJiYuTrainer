@@ -10,19 +10,12 @@ import sys
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.System.Windows import Native
 
-AF_INET = 2
-UDP_TABLE_OWNER_PID = 1
-TCP_TABLE_OWNER_PID_ALL = 5
-NO_ERROR = 0
-ERROR_INSUFFICIENT_BUFFER = 122
-MAX_TABLE_READ_ATTEMPTS = 3
 TCP_STATE_LISTEN = 2
 LOOPBACK_ADDRESS = 0x0100007F
-AF_INET6 = 23
 
 
 def _read_rows(kind):
-    """读取端口表，返回 ``(端口, 进程号, 本地地址, 状态)`` 元组。"""
+    """读取端口表，返回 ``(端口, 进程号, 本地地址, 状态)`` 行列表。"""
     return Native.read_port_table(kind)
 
 

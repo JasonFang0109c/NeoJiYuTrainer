@@ -39,7 +39,6 @@ def split_message(content):
     if any(0xD800 <= ord(character) <= 0xDFFF for character in content):
         raise ValueError("消息包含无效的 Unicode 代理项")
     # 容量以 UTF-16 字节数计算：BMP 字符占 2 字节，增补平面字符（emoji 等）占 4 字节。
-    # 逐字符 encode 只为了拿长度，改为按码位判断宽度后再整体切片。
     chunk_start = 0
     byte_count = 0
     for index, character in enumerate(content):

@@ -13,8 +13,8 @@ use crate::logger;
 use crate::net_utils::{
     INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SockAddrIn, WSAETIMEDOUT, WSAEWOULDBLOCK,
     WsaSession, accept_client, close_socket, create_tcp_listener, format_peer_address,
-    join_timeout, last_wsa_error, recv_into, select_read, send_all_raw,
-    set_socket_timeout, shutdown_socket,
+    join_timeout, last_wsa_error, prune_finished_threads, recv_into, select_read,
+    send_all_raw, set_socket_timeout, shutdown_socket,
 };
 
 const READ_SIZE: usize = 8192;
@@ -55,7 +55,6 @@ struct ShellServer {
     readers: Mutex<Vec<JoinHandle<()>>>,
     stop: AtomicBool,
     state: Mutex<ShellState>,
-    port: u16,
     _wsa: WsaSession,
 }
 
@@ -114,6 +113,8 @@ fn accept_thread(server: Arc<ShellServer>) {
             let previous = state.client;
             state.client = client;
             state.address = address;
+            // 新连接代表新的终端会话；旧会话尚未被取走的输出不能再混入。
+            state.incoming.clear();
             previous
         };
         if previous != INVALID_SOCKET {
@@ -127,16 +128,8 @@ fn accept_thread(server: Arc<ShellServer>) {
         {
             Ok(reader) => {
                 let mut readers = server.readers.lock();
-                let mut active = Vec::with_capacity(readers.len() + 1);
-                for handle in readers.drain(..) {
-                    if handle.is_finished() {
-                        let _ = handle.join();
-                    } else {
-                        active.push(handle);
-                    }
-                }
-                active.push(reader);
-                *readers = active;
+                prune_finished_threads(&mut readers);
+                readers.push(reader);
             }
             Err(_) => {
                 let mut state = server.state.lock();
@@ -175,7 +168,6 @@ pub unsafe fn shell_server_start(
         readers: Mutex::new(Vec::new()),
         stop: AtomicBool::new(false),
         state: Mutex::new(ShellState::new()),
-        port: actual_port,
         _wsa: wsa,
     });
     let accept_server = Arc::clone(&server);
@@ -193,7 +185,7 @@ pub unsafe fn shell_server_start(
     }
     // SAFETY: out_port 已判空。
     unsafe {
-        *out_port = server.port as c_int;
+        *out_port = actual_port as c_int;
     }
     Arc::into_raw(server) as *mut std::ffi::c_void
 }

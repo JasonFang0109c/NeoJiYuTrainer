@@ -17,6 +17,31 @@ from NeoJiYuTrainer.Start import Console as console
 from NeoJiYuTrainer.Start.Console import _show_cli_console
 from NeoJiYuTrainer.System.Net.Data import Delivery, DeliveryState, SendOutcome
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+QT_FREE_PROBE = """def check_qt_free():
+    assert not any(
+        name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
+        for name in sys.modules
+    )
+    assert not any(
+        name.startswith(('PySide6', 'qfluentwidgets', 'qframelesswindow'))
+        for name in sys.modules
+    )
+"""
+
+
+def run_python(program):
+    """在仓库根目录运行一段脱离 Qt 的入口探针程序。"""
+    return subprocess.run(
+        [sys.executable, "-X", "utf8", "-B", "-c", program],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=10,
+    )
+
 
 class EntryTests(unittest.TestCase):
     def test_package_cli_help_works(self):
@@ -58,36 +83,22 @@ class EntryTests(unittest.TestCase):
         self.assertIn("--msg-file", result.stdout)
 
     def test_cli_entry_does_not_import_qt(self):
-        project_root = Path(__file__).resolve().parents[2]
-        program = """import sys
-import NeoJiYuTrainer
-from NeoJiYuTrainer.Start import Cli as cli, Parser
-assert not any(name.startswith(('PySide6', 'qfluentwidgets', 'qframelesswindow')) for name in sys.modules)
-assert not any(
-    name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
-    for name in sys.modules
-)
-for arguments in (['-h'], ['--version'], ['remote', 'message', '-h']):
-    try:
-        cli.main(arguments)
-    except SystemExit as error:
-        assert error.code == 0, error.code
-    else:
-        raise AssertionError('Expected help/version exit')
-    assert not any(name.startswith(('PySide6', 'qfluentwidgets', 'qframelesswindow')) for name in sys.modules)
-    assert not any(
-        name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
-        for name in sys.modules
-    )
-"""
-        result = subprocess.run(
-            [sys.executable, "-X", "utf8", "-B", "-c", program],
-            cwd=project_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=10,
+        program = (
+            "import sys\n"
+            "import NeoJiYuTrainer\n"
+            "from NeoJiYuTrainer.Start import Cli as cli, Parser\n"
+            + QT_FREE_PROBE
+            + "check_qt_free()\n"
+            "for arguments in (['-h'], ['--version'], ['remote', 'message', '-h']):\n"
+            "    try:\n"
+            "        cli.main(arguments)\n"
+            "    except SystemExit as error:\n"
+            "        assert error.code == 0, error.code\n"
+            "    else:\n"
+            "        raise AssertionError('Expected help/version exit')\n"
+            "    check_qt_free()\n"
         )
+        result = run_python(program)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_gui_package_entry_dispatches_to_gui(self):
@@ -178,28 +189,15 @@ runpy.run_path('NeoJiYuTrainer/__main__.py', run_name='__main__')
         self.assertIn(__version__, result.stdout)
 
     def test_cli_entry_shows_help_without_arguments_and_stays_qt_free(self):
-        project_root = Path(__file__).resolve().parents[2]
-        program = """import sys
-from NeoJiYuTrainer.Start.CliEntry import main
-assert not any(
-    name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
-    for name in sys.modules
-)
-assert not any(name.startswith(('PySide6', 'qfluentwidgets')) for name in sys.modules)
-assert main([]) == 0
-assert not any(
-    name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
-    for name in sys.modules
-)
-"""
-        result = subprocess.run(
-            [sys.executable, "-X", "utf8", "-B", "-c", program],
-            cwd=project_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=10,
+        program = (
+            "import sys\n"
+            "from NeoJiYuTrainer.Start.CliEntry import main\n"
+            + QT_FREE_PROBE
+            + "check_qt_free()\n"
+            "assert main([]) == 0\n"
+            "check_qt_free()\n"
         )
+        result = run_python(program)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("classroom", result.stdout)
         self.assertIn("remote", result.stdout)
@@ -232,37 +230,22 @@ assert not any(
             run_gui.assert_called_with(notice=None, skip_single_instance=False)
 
     def test_unified_entry_runs_cli_without_importing_qt(self):
-        project_root = Path(__file__).resolve().parents[2]
-        program = """import sys
-from NeoJiYuTrainer.__main__ import main
-assert 'NeoJiYuTrainerUI.Gui.Application' not in sys.modules
-assert not any(
-    name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
-    for name in sys.modules
-)
-assert not any(name.startswith(('PySide6', 'qfluentwidgets')) for name in sys.modules)
-for arguments in (['-h'], ['--version']):
-    try:
-        main(arguments)
-    except SystemExit as error:
-        assert error.code == 0, error.code
-    else:
-        raise AssertionError('Expected help/version exit')
-    assert 'NeoJiYuTrainerUI.Gui.Application' not in sys.modules
-    assert not any(
-        name == 'NeoJiYuTrainerUI' or name.startswith('NeoJiYuTrainerUI.')
-        for name in sys.modules
-    )
-    assert not any(name.startswith(('PySide6', 'qfluentwidgets')) for name in sys.modules)
-"""
-        result = subprocess.run(
-            [sys.executable, "-X", "utf8", "-B", "-c", program],
-            cwd=project_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=10,
+        program = (
+            "import sys\n"
+            "from NeoJiYuTrainer.__main__ import main\n"
+            "assert 'NeoJiYuTrainerUI.Gui.Application' not in sys.modules\n"
+            + QT_FREE_PROBE
+            + "for arguments in (['-h'], ['--version']):\n"
+            "    try:\n"
+            "        main(arguments)\n"
+            "    except SystemExit as error:\n"
+            "        assert error.code == 0, error.code\n"
+            "    else:\n"
+            "        raise AssertionError('Expected help/version exit')\n"
+            "    assert 'NeoJiYuTrainerUI.Gui.Application' not in sys.modules\n"
+            "    check_qt_free()\n"
         )
+        result = run_python(program)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("remote", result.stdout)
 

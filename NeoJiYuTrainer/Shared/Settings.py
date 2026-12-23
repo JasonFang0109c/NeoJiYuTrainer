@@ -112,7 +112,7 @@ KEY_SPECS = {
 SETTINGS_COMMENTS = {
     ALIASES_PATH: ("设备备注：键是备注名，值是 IPv4 地址（支持末段范围与 /24）",),
     "core/student/exe_path": (
-        "学生端主程序路径：启动学生端时优先使用，留空表示自动查找",
+        "学生端主程序路径：卸载信息未命中时回退使用，留空表示自动查找",
     ),
     "core/classroom/auto_repair": (
         "课堂助手自动看护：true 时按间隔把课堂窗口恢复为窗口化",
@@ -220,6 +220,7 @@ def _shared_state(path):
             "loaded": False,
             "mtime": None,
             "snapshot": None,
+            "broken": None,
         },
     )
 
@@ -252,16 +253,22 @@ def _process_lock(path):
             msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def _coerce_bool(value, default):
-    """把 INI 里的 TRUE/FALSE、1/0、on/off 归一成布尔值。"""
+BOOL_TRUE_VALUES = ("true", "1", "yes", "on", "是")
+BOOL_FALSE_VALUES = ("false", "0", "no", "off", "否")
+
+
+def parse_bool(value, default=None):
+    """把布尔、整数或 INI 文本归一到布尔值，无法识别时返回默认值。"""
     if isinstance(value, bool):
         return value
+    if isinstance(value, (int, float)):
+        return bool(value)
     if value is None:
         return default
     text = str(value).strip().casefold()
-    if text in ("true", "1", "yes", "on"):
+    if text in BOOL_TRUE_VALUES:
         return True
-    if text in ("false", "0", "no", "off"):
+    if text in BOOL_FALSE_VALUES:
         return False
     return default
 
@@ -281,10 +288,10 @@ def _coerce_int(value, default):
 def _decode_guard(sections):
     """把上游四个防护开关换算成本项目的防护位。"""
     values = sections.get(SECTION_SETTINGS, {})
-    allow_monitor = _coerce_bool(values.get("AllowMonitor"), True)
-    allow_control = _coerce_bool(values.get("AllowControl"), False)
-    prohibit_close = _coerce_bool(values.get("ProhibitCloseWindow"), True)
-    prohibit_kill = _coerce_bool(values.get("ProhibitKillProcess"), True)
+    allow_monitor = parse_bool(values.get("AllowMonitor"), True)
+    allow_control = parse_bool(values.get("AllowControl"), False)
+    prohibit_close = parse_bool(values.get("ProhibitCloseWindow"), True)
+    prohibit_kill = parse_bool(values.get("ProhibitKillProcess"), True)
     flags = 0
     if not allow_monitor:
         flags |= 1
@@ -300,7 +307,7 @@ def _decode_guard(sections):
 def _encode_value(kind, value):
     """按值类型生成 INI 文本；换行会破坏行结构，统一压成空格。"""
     if kind == "bool":
-        return "TRUE" if _coerce_bool(value, False) else "FALSE"
+        return "TRUE" if parse_bool(value, False) else "FALSE"
     if kind == "int":
         return str(_coerce_int(value, 0))
     if value is None:
@@ -315,7 +322,9 @@ def _read_text(path):
         return raw.decode("utf-16")
     if raw.startswith(b"\xef\xbb\xbf"):
         return raw.decode("utf-8-sig")
-    for encoding in ("utf-8", "mbcs", "gbk"):
+    # 先严格尝试 GBK：非中文系统的 mbcs（cp1252 等）几乎能解码任意字节，
+    # 放在前面会把 GBK 中文配置解成乱码且永远走不到 gbk 分支。
+    for encoding in ("utf-8", "gbk", "mbcs"):
         try:
             return raw.decode(encoding)
         except UnicodeDecodeError, LookupError:
@@ -417,6 +426,7 @@ class SettingsStore:
                     self._state["loaded"] = False
                     self._state["mtime"] = None
                     self._state["snapshot"] = None
+                    self._state["broken"] = None
                 return
             try:
                 mtime = self.path.stat().st_mtime_ns
@@ -430,6 +440,11 @@ class SettingsStore:
                 and self._state.get("mtime") == mtime
             ):
                 return
+            broken = self._state.get("broken")
+            if broken is not None and mtime is not None and broken["mtime"] == mtime:
+                # 同一份损坏文件只备份和告警一次；轮询新建的实例直接复用结果。
+                self._restore_broken_state(broken)
+                return
             try:
                 sections = _parse_ini(_read_text(self.path))
             except ValueError as error:
@@ -441,6 +456,7 @@ class SettingsStore:
                     "配置文件格式错误",
                     "%s；文件：%s" % (self.message, self.path),
                 )
+                self._store_broken_state(mtime)
                 return
             except OSError as error:
                 self._status = STATUS_ACCESS_ERROR
@@ -451,7 +467,9 @@ class SettingsStore:
                     "配置文件读取失败",
                     "%s；文件：%s" % (self.message, self.path),
                 )
+                self._store_broken_state(mtime)
                 return
+            self._state["broken"] = None
             values.clear()
             for key, spec in KEY_SPECS.items():
                 raw = sections.get(spec.section, {}).get(spec.name)
@@ -465,7 +483,7 @@ class SettingsStore:
             if "ShowTrayIcon" in guard_section:
                 values["core/app/show_tray_icon"] = guard_section["ShowTrayIcon"]
             elif "DoNotShowTrayIcon" in guard_section:
-                values["core/app/show_tray_icon"] = not _coerce_bool(
+                values["core/app/show_tray_icon"] = not parse_bool(
                     guard_section["DoNotShowTrayIcon"], False
                 )
             aliases = sections.get(SECTION_ALIASES)
@@ -493,6 +511,23 @@ class SettingsStore:
         self._backup_path = backup
         self.message += "；原文已备份到 %s" % backup
 
+    def _store_broken_state(self, mtime):
+        """记住损坏文件的状态，同一文件再次加载时不再重复备份与告警。"""
+        self._state["broken"] = {
+            "mtime": mtime,
+            "status": self._status,
+            "message": self.message,
+            "load_failed": self._load_failed,
+            "backup_path": self._backup_path,
+        }
+
+    def _restore_broken_state(self, broken):
+        """恢复到此前记录的损坏状态，供新实例直接返回。"""
+        self._status = broken["status"]
+        self.message = broken["message"]
+        self._load_failed = broken["load_failed"]
+        self._backup_path = broken["backup_path"]
+
     def value(self, key, default=None):
         """按 ``a/b/c`` 形式的键路径取值，缺失时返回默认值。"""
         with self._lock:
@@ -508,7 +543,7 @@ class SettingsStore:
             if spec is None:
                 return raw
             if spec.kind == "bool":
-                return _coerce_bool(raw, default)
+                return parse_bool(raw, default)
             if spec.kind == "int":
                 return _coerce_int(raw, default)
             return str(raw)
@@ -644,7 +679,7 @@ class SettingsStore:
         if section_name == SECTION_SETTINGS and name in GUARD_COMMENTS:
             return GUARD_COMMENTS[name]
         if section_name == SECTION_SETTINGS and name == "DoNotShowTrayIcon":
-            return SETTINGS_COMMENTS.get("core/app/show_tray_icon", ())
+            return ("高级配置：上游 ShowTrayIcon 的反义键，TRUE 时不创建系统托盘图标",)
         for key, spec in KEY_SPECS.items():
             if spec.section == section_name and spec.name == name:
                 return SETTINGS_COMMENTS.get(key, ())
@@ -662,6 +697,10 @@ class SettingsStore:
         if not self.path.is_file():
             return {}
         try:
+            mtime = self.path.stat().st_mtime_ns
+        except OSError:
+            mtime = None
+        try:
             return _parse_ini(_read_text(self.path))
         except ValueError as error:
             self._status = STATUS_FORMAT_ERROR
@@ -670,6 +709,7 @@ class SettingsStore:
             runtime.warning(
                 "设置", "配置文件格式错误", "%s；文件：%s" % (self.message, self.path)
             )
+            self._store_broken_state(mtime)
             return None
         except OSError as error:
             self._status = STATUS_ACCESS_ERROR
@@ -678,6 +718,7 @@ class SettingsStore:
             runtime.warning(
                 "设置", "配置文件读取失败", "%s；文件：%s" % (self.message, self.path)
             )
+            self._store_broken_state(mtime)
             return None
 
     def sync(self):
@@ -722,12 +763,17 @@ class SettingsStore:
             self._rollback_pending()
             return
         if not dirty_keys:
-            self.exists = self.path.exists()
             self._state["dirty"] = False
             self._state["snapshot"] = None
-            self._state["loaded"] = True
-            with contextlib.suppress(OSError):
-                self._state["mtime"] = self.path.stat().st_mtime_ns
+            if self._load_failed:
+                self.exists = self.path.exists()
+                return
+            # 没有待保存改动时按磁盘最新内容刷新缓存，否则另一个进程改过
+            # 文件后这里会保留旧值并刷新 mtime，同进程新实例也读到旧值。
+            self._state["loaded"] = False
+            self._state["mtime"] = None
+            self._state["broken"] = None
+            self.load()
             return
         for key in dirty_keys:
             value = self._data.get(key)
@@ -758,7 +804,7 @@ class SettingsStore:
                 section = sections.setdefault(SECTION_SETTINGS, {})
                 section.pop("ShowTrayIcon", None)
                 section["DoNotShowTrayIcon"] = (
-                    "TRUE" if not _coerce_bool(value, True) else "FALSE"
+                    "TRUE" if not parse_bool(value, True) else "FALSE"
                 )
                 continue
             if key == GUARD_FLAGS_PATH:
@@ -811,6 +857,7 @@ class SettingsStore:
             # 否则同一实例的 value() 会一直看到旧值。
             self._state["loaded"] = False
             self._state["mtime"] = None
+            self._state["broken"] = None
             self.load()
         else:
             self._rollback_pending()

@@ -188,8 +188,8 @@ class ClassroomGuardPage(ClassroomPane):
         self._option_row(card, "隐藏防护状态窗口", self.hide_control_switch)
         self.monitor_run_switch = SwitchButton(card)
         self.monitor_run_switch.setToolTip(
-            "对应上游的“监控极域运行进程”：勾选时 CreateProcess 钩子始终评估 "
-            "BandAllRunOp 或弹确认框；取消勾选等于 AllowAllRunOp，教师程序全部放行。"
+            "勾选时教师启动的程序会按“禁止极域运行进程”设置确认或拒绝；"
+            "取消勾选后教师程序全部放行。"
         )
         self.monitor_run_switch.checkedChanged.connect(
             lambda checked: self._emit_option(SETTINGS_ALLOW_RUN, not bool(checked))
@@ -197,8 +197,8 @@ class ClassroomGuardPage(ClassroomPane):
         self._option_row(card, "监控极域运行进程", self.monitor_run_switch)
         self.band_all_run_switch = SwitchButton(card)
         self.band_all_run_switch.setToolTip(
-            "对应上游的 BandAllRunOp：打开后除白名单与常见输入法/资源管理器外，"
-            "教师程序静默拒绝，不弹确认框；关闭后改为逐条弹窗确认。"
+            "打开后除白名单与常见输入法/资源管理器外，教师程序静默拒绝，"
+            "不弹确认框；关闭后改为逐条弹窗确认。"
         )
         self.band_all_run_switch.checkedChanged.connect(
             lambda checked: self._emit_option(SETTINGS_BAND_ALL_RUN, bool(checked))
@@ -309,13 +309,16 @@ class ClassroomGuardPage(ClassroomPane):
         finally:
             self._suspend_options = False
 
-    def set_busy(self, busy):
-        """任务执行期间禁用防护按钮，恢复后按启用状态复位。"""
+    def set_busy(self, busy, cancellable=False):
+        """任务执行期间禁用防护按钮；仅可取消的动作显示取消按钮。"""
         if busy:
             self.guard_start_button.setEnabled(False)
             self.guard_stop_button.setEnabled(False)
-            self.guard_cancel_button.show()
-            self.guard_cancel_button.setEnabled(True)
+            if cancellable:
+                self.guard_cancel_button.show()
+                self.guard_cancel_button.setEnabled(True)
+            else:
+                self.guard_cancel_button.hide()
             return
         self.guard_cancel_button.hide()
         self.guard_start_button.setEnabled(not self.guard_enabled)
@@ -446,8 +449,7 @@ class ClassroomPasswordPage(ClassroomPane):
         card.body.addWidget(self.password_detail)
         self.force_knock_switch = CheckBox("强制按 Knock1 解密", card)
         self.force_knock_switch.setToolTip(
-            "对应上游破解密码页的“强制 Knock 解密”：跳过 UninstallPasswd 明文，"
-            "直接解密注册表里的 Knock1。旧版或明文异常时使用。"
+            "跳过注册表明文，直接按 Knock1 规则解密；旧版或明文异常时使用。"
         )
         card.body.addWidget(self.force_knock_switch)
         return card
@@ -519,10 +521,11 @@ class ClassroomViews:
         self.guard.set_options(options)
         self.window.set_options(options)
 
-    def set_busy(self, busy):
-        """同时切换三个页面的忙碌状态。"""
-        for page in self.pages:
-            page.set_busy(busy)
+    def set_busy(self, busy, cancellable=False):
+        """同时切换三个页面的忙碌状态；仅可取消的动作显示取消按钮。"""
+        self.guard.set_busy(busy, cancellable)
+        self.window.set_busy(busy)
+        self.password.set_busy(busy)
 
     def set_guard_state(self, enabled, flags=0, pid=None, detail=None):
         """刷新课堂防护页的启用状态；未传入的 PID/详情沿用上次值。"""

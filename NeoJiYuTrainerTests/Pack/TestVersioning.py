@@ -68,6 +68,34 @@ class VersionTests(unittest.TestCase):
         )
         self.assertEqual(version.display_version("0.1.0", ""), "0.1.0")
 
+    def test_version_info_license_matches_edition(self):
+        import importlib.util
+
+        path = (
+            Path(__file__).resolve().parents[2]
+            / "Pack"
+            / "Packaging"
+            / "GenVersionInfo.py"
+        )
+        spec = importlib.util.spec_from_file_location("GenVersionInfo", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for edition, license_text, filename in (
+            ("full", "GPL-3.0-or-later", "NeoJiYuTrainer.exe"),
+            ("cli", "MIT", "NeoJiYuTrainer_Cli.exe"),
+        ):
+            with self.subTest(edition=edition):
+                strings = {
+                    item.name: item.val
+                    for item in module.build_version_info("1.2.3", edition)
+                    .kids[0]
+                    .kids[0]
+                    .kids
+                }
+                self.assertIn(license_text, strings["LegalCopyright"])
+                self.assertEqual(strings["OriginalFilename"], filename)
+                self.assertEqual(strings["FileVersion"], "1.2.3")
+
     def test_runtime_version_uses_bundled_display_version(self):
         # 打包后界面与命令行都读同一份 version.txt，因此都会带上提交哈希。
         target = (

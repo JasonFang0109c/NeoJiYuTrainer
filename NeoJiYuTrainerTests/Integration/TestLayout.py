@@ -16,13 +16,32 @@ QT_PREFIXES = ("PySide6", "qfluentwidgets", "qframelesswindow")
 
 
 def imported_names(path):
-    """收集模块里的全部导入名,供静态边界检查使用。"""
+    """收集模块里的全部导入名，供静态边界检查使用。"""
+    module = path.resolve().relative_to(ROOT).with_suffix("").parts
+    return absolute_imports(ast.parse(path.read_text(encoding="utf-8")), module)
+
+
+def absolute_imports(tree, module):
+    """把抽象语法树里的导入展开成绝对模块名。
+
+    Args:
+        tree: 已解析的模块语法树。
+        module: 当前模块相对仓库根目录的路径分段，不含扩展名。
+    """
+    package = list(module[:-1])
     names = []
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
-            names.append(node.module or "")
+            if node.level:
+                remaining = max(0, len(package) - (node.level - 1))
+                base = package[:remaining]
+                target = ".".join([*base, node.module] if node.module else base)
+            else:
+                target = node.module or ""
+            names.append(target)
             names.extend(
-                (node.module + "." + alias.name) for alias in node.names if node.module
+                "%s.%s" % (target, alias.name) if target else alias.name
+                for alias in node.names
             )
         elif isinstance(node, ast.Import):
             names.extend(alias.name for alias in node.names)
@@ -35,6 +54,25 @@ def matches(name, prefixes):
 
 
 class ModuleLayoutTests(unittest.TestCase):
+    def test_relative_imports_resolve_to_absolute_names(self):
+        tree = ast.parse(
+            "from ..Features import Service\n"
+            "from . import Features\n"
+            "from .. import Data\n"
+            "import json\n"
+        )
+        names = absolute_imports(tree, ("NeoJiYuTrainer", "Packets", "Foo"))
+        for expected in (
+            "NeoJiYuTrainer.Features",
+            "NeoJiYuTrainer.Features.Service",
+            "NeoJiYuTrainer.Packets",
+            "NeoJiYuTrainer.Packets.Features",
+            "NeoJiYuTrainer",
+            "NeoJiYuTrainer.Data",
+            "json",
+        ):
+            self.assertIn(expected, names)
+
     def test_lower_layers_do_not_depend_on_features_or_ui(self):
         prefixes = (
             "NeoJiYuTrainer.Features",

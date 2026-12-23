@@ -2,7 +2,7 @@
 """生成 PyInstaller 使用的 Windows 版本资源文件。
 
 由 Pack/Build.ps1 调用，使 EXE 属性中显示版本号。
-用法：python Pack/Packaging/GenVersionInfo.py <版本号> <输出路径>
+用法：python Pack/Packaging/GenVersionInfo.py <版本号> <输出路径> [full|cli]
 """
 
 import sys
@@ -20,7 +20,14 @@ from PyInstaller.utils.win32.versioninfo import (
 
 PRODUCT_NAME = "Class management by Mythware Student Side Program"
 INTERNAL_NAME = "NeoJiYuTrainer"
-LEGAL_COPYRIGHT = "Copyright (C) 2026 JasonFang0109c. Licensed under GPL-3.0-or-later."
+LEGAL_COPYRIGHT = {
+    "full": "Copyright (C) 2026 JasonFang0109c. Licensed under GPL-3.0-or-later.",
+    "cli": "Copyright (C) 2026 JasonFang0109c. Licensed under MIT.",
+}
+ORIGINAL_FILENAMES = {
+    "full": INTERNAL_NAME + ".exe",
+    "cli": "NeoJiYuTrainer_Cli.exe",
+}
 
 
 def numeric_parts(version):
@@ -32,8 +39,10 @@ def numeric_parts(version):
     return tuple(parts[:4])
 
 
-def build_version_info(version):
-    """构造包含版本号的 VSVersionInfo 对象。"""
+def build_version_info(version, edition="full"):
+    """构造包含版本号的 VSVersionInfo 对象；许可与原始文件名随形态区分。"""
+    if edition not in LEGAL_COPYRIGHT:
+        raise ValueError("未知产物形态：%s" % edition)
     numbers = numeric_parts(version)
     return VSVersionInfo(
         ffi=FixedFileInfo(filevers=numbers, prodvers=numbers),
@@ -46,8 +55,10 @@ def build_version_info(version):
                             StringStruct("FileDescription", PRODUCT_NAME),
                             StringStruct("FileVersion", version),
                             StringStruct("InternalName", INTERNAL_NAME),
-                            StringStruct("LegalCopyright", LEGAL_COPYRIGHT),
-                            StringStruct("OriginalFilename", INTERNAL_NAME + ".exe"),
+                            StringStruct("LegalCopyright", LEGAL_COPYRIGHT[edition]),
+                            StringStruct(
+                                "OriginalFilename", ORIGINAL_FILENAMES[edition]
+                            ),
                             StringStruct("ProductName", PRODUCT_NAME),
                             StringStruct("ProductVersion", version),
                         ],
@@ -59,22 +70,23 @@ def build_version_info(version):
     )
 
 
-def write_version_info(path, version):
+def write_version_info(path, version, edition="full"):
     """把版本资源写入指定路径。"""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(str(build_version_info(version)), encoding="utf-8")
+    target.write_text(str(build_version_info(version, edition)), encoding="utf-8")
     return target
 
 
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) not in (3, 4):
         print(
-            "用法：python Pack/Packaging/GenVersionInfo.py <版本号> <输出路径>",
+            "用法：python Pack/Packaging/GenVersionInfo.py <版本号> <输出路径> [full|cli]",
             file=sys.stderr,
         )
         return 2
-    target = write_version_info(argv[2], argv[1])
+    edition = argv[3] if len(argv) == 4 else "full"
+    target = write_version_info(argv[2], argv[1], edition)
     print("已生成版本资源：%s（版本 %s）" % (target, argv[1]))
     return 0
 

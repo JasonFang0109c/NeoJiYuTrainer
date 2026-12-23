@@ -78,6 +78,19 @@ class HostedServerRegistryTests(unittest.TestCase):
         self.assertIs(result, fresh)
         self.assertEqual(registry, [fresh])
 
+    def test_closed_server_during_touch_keeps_later_match(self):
+        old = self._server("old", "cmd")
+        old.touch.side_effect = lambda: setattr(old, "closed", True)
+        kept = self._server("kept", "cmd")
+        registry = [old, kept]
+        factory = Mock()
+        result = http_server.get_hosted_server(
+            registry, self.lock, lambda item: True, factory
+        )
+        self.assertIs(result, kept)
+        self.assertEqual(registry, [kept])
+        factory.assert_not_called()
+
     def test_wait_targets_latest_open_server(self):
         older = self._server("older", "cmd")
         newer = self._server("newer", "cmd")
@@ -142,6 +155,10 @@ class SettingsCompatibilityTests(unittest.TestCase):
         lines = [line.strip() for line in text.splitlines()]
         self.assertIn("DoNotShowTrayIcon=FALSE", lines)
         self.assertFalse(any(line.startswith("ShowTrayIcon=") for line in lines))
+        self.assertIn(
+            "; 高级配置：上游 ShowTrayIcon 的反义键，TRUE 时不创建系统托盘图标",
+            lines,
+        )
 
 
 class NativeWrapperRegressionTests(unittest.TestCase):
@@ -200,11 +217,12 @@ class NativeWrapperRegressionTests(unittest.TestCase):
 
 
 class ScanProgressRegressionTests(unittest.TestCase):
-    def test_progress_done_is_monotonic_when_cancelled(self):
+    def test_cancelled_scan_completed_uses_highest_progress(self):
+        # 对外进度回调原样转发每次上报，结果里的 completed 取看到的最大进度。
         seen = []
         cancel = threading.Event()
 
-        def fake_scan(start, end, progress=None, cancel=None):
+        def fake_scan(start, end, progress=None, cancel=None, on_host=None):
             progress(3, 5)
             progress(2, 5)
             cancel.set()
@@ -224,7 +242,7 @@ class ScanProgressRegressionTests(unittest.TestCase):
         self.assertEqual(result["completed"], 3)
 
     def test_completed_equals_total_without_cancel(self):
-        def fake_scan(start, end, progress=None, cancel=None):
+        def fake_scan(start, end, progress=None, cancel=None, on_host=None):
             progress(1, 2)
             progress(2, 2)
             return {"hosts": [], "total": 2}

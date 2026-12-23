@@ -46,7 +46,6 @@ def register(commands, defaults):
         metavar="SECONDS",
         help="两次下发连接命令之间的等待秒数，默认 2",
     )
-    shell.set_defaults(shell=True)
 
 
 def run_shell(arguments):
@@ -116,16 +115,14 @@ def relay_shell(server, host, keep_listening=False):
     input_closed = False
     while True:
         output = server.poll()
-        if output:
-            if not announced:
-                announced = True
-                print("目标已连回，可以直接输入命令：", flush=True)
-            sys.stdout.write(output)
-            sys.stdout.flush()
-        if server.connected and not announced:
+        connected = server.connected
+        if connected and not announced:
             announced = True
             print("目标已连回，可以直接输入命令：", flush=True)
-        if announced and not server.connected:
+        if output:
+            sys.stdout.write(output)
+            sys.stdout.flush()
+        if announced and not connected:
             if keep_listening:
                 announced = False
                 print("目标已断开，继续等待目标重新连回", flush=True)
@@ -175,16 +172,14 @@ def _stream_shell(server, keep_listening=False):
     try:
         while True:
             output = server.poll()
-            if output:
-                if not announced:
-                    announced = True
-                    print("目标已连回，正在显示输出：", flush=True)
-                sys.stdout.write(output)
-                sys.stdout.flush()
-            if server.connected and not announced:
+            connected = server.connected
+            if connected and not announced:
                 announced = True
                 print("目标已连回，正在显示输出：", flush=True)
-            elif announced and not server.connected:
+            if output:
+                sys.stdout.write(output)
+                sys.stdout.flush()
+            if announced and not connected:
                 if keep_listening:
                     announced = False
                     print("目标已断开，继续等待目标重新连回", flush=True)

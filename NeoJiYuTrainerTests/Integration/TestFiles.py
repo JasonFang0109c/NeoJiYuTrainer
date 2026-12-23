@@ -2,9 +2,12 @@
 """按模块组织的离线回归测试。"""
 
 import inspect
+import os
+import re
 import shutil
 import urllib.request
 from threading import Barrier, Event
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import NeoJiYuTrainer.Features.Files.Service as files_service
@@ -21,8 +24,9 @@ class FilesTests(OfflineCase):
     def _bootstrap_script(self, packet):
         """解码文件传送首条报文里的引导脚本地址并取回脚本文本。"""
         command = self.command_text(packet)
-        bootstrap_url = command.split('-o "%TEMP%\\jyt.cmd" "', 1)[1].split('"', 1)[0]
-        return _download(bootstrap_url).decode("utf-8-sig")
+        match = re.search(r'-o "%TEMP%\\jyt-[^"]+\.cmd" "([^"]+)"', command)
+        self.assertIsNotNone(match, command)
+        return _download(match.group(1)).decode("utf-8-sig")
 
     @staticmethod
     def _single_file_url(script):
@@ -62,7 +66,7 @@ class FilesTests(OfflineCase):
         return fake_send
 
     @staticmethod
-    def _fake_range_scan(alive_hosts, total=None):
+    def _fake_range_scan(alive_hosts):
         """构造范围预扫描结果，避免测试真正发出 ARP 探测。"""
 
         calls = []
@@ -70,8 +74,7 @@ class FilesTests(OfflineCase):
         def fake_scan(start=None, end=None, progress=None, cancel=None, on_host=None):
             calls.append((start, end))
             if progress is not None:
-                count = len(alive_hosts) if total is None else total
-                progress(count, count)
+                progress(len(alive_hosts), len(alive_hosts))
             return {
                 "hosts": [
                     {"ip": host, "mac": "AA-BB-CC-DD-EE-FF"} for host in alive_hosts
@@ -163,6 +166,38 @@ class FilesTests(OfflineCase):
             server = files_service.FileTransferServer([(source, "payload.bin", 1000)])
         self.assertFalse(server.poll_native())
         self.assertEqual(server.error, "文件源在传送期间被截短，目标只收到部分内容")
+        self.assertTrue(server.downloaded.is_set())
+
+    def test_native_read_error_reports_source_failure(self):
+        directory = self.test_root / "read-error"
+        directory.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        source = directory / "payload.bin"
+        source.write_bytes(b"x" * 1000)
+
+        class _FakeNativeServer:
+            port = 12345
+
+            @staticmethod
+            def status():
+                return {
+                    "requested_stage": 2,
+                    "bytes": 400,
+                    "error": 5,
+                    "served_count": 0,
+                }
+
+            @staticmethod
+            def close():
+                pass
+
+        with patch(
+            "NeoJiYuTrainer.System.Net.Native.file_server_create",
+            return_value=_FakeNativeServer(),
+        ):
+            server = files_service.FileTransferServer([(source, "payload.bin", 1000)])
+        self.assertFalse(server.poll_native())
+        self.assertEqual(server.error, "文件源读取失败：读取源文件时出错")
         self.assertTrue(server.downloaded.is_set())
 
     def test_native_completion_overrides_earlier_retry_error(self):
@@ -432,6 +467,80 @@ class FilesTests(OfflineCase):
         finally:
             shutil.rmtree(directory, ignore_errors=True)
 
+    def test_relative_folder_paths_keep_top_level_name_without_traversal(self):
+        directory = self.test_root / "relative"
+        folder = directory / "包"
+        (folder / "子").mkdir(parents=True)
+        try:
+            (folder / "子" / "a.txt").write_text("a", encoding="utf-8")
+            previous = os.getcwd()
+            folder_abs = folder.resolve()
+            os.chdir(folder_abs)
+            try:
+                for raw in (".", os.path.join(str(folder_abs), "子", "..")):
+                    items = files_service.collect_transfer_items([raw])
+                    self.assertEqual([rel for _, rel, _ in items], ["包/子/a.txt"])
+                parent_items = files_service.collect_transfer_items([".."])
+                self.assertEqual(
+                    [rel for _, rel, _ in parent_items],
+                    ["relative/包/子/a.txt"],
+                )
+            finally:
+                os.chdir(previous)
+            with self.assertRaisesRegex(ValueError, "非法分段"):
+                files_service.build_items_bootstrap_script(
+                    [("../evil.txt", 1)], ["http://127.0.0.1:1/f/t"]
+                )
+            with self.assertRaisesRegex(ValueError, "非法分段"):
+                files_service.normalize_transfer_items(
+                    [(str(folder / "子" / "a.txt"), "../evil.txt")]
+                )
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_format_size_boundaries_promote_unit_before_rounding(self):
+        cases = {
+            0: "0 B",
+            1023: "1023 B",
+            1024: "1.0 KiB",
+            1536: "1.5 KiB",
+            1024**2 - 1: "1.0 MiB",
+            1024**2: "1.0 MiB",
+            1024**3 - 1: "1.0 GiB",
+        }
+        for size, expected in cases.items():
+            with self.subTest(size=size):
+                self.assertEqual(files_service.format_size(size), expected)
+
+    def test_file_server_sends_size_snapshot_when_source_grows(self):
+        # 运行日志在传送期间持续追加；原生与 Python 回退都必须按开始传送时的
+        # 大小快照发送，目标端引导脚本的精确大小校验才能通过。
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        directory = self.test_root / "snapshot-grow"
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+        try:
+            source = directory / "Runtime.log"
+            payload = b"snapshot-"
+            source.write_bytes(payload)
+            server = files_service.FileTransferServer(
+                [(source, "Data/Log/Runtime.log", len(payload))],
+                bind_host="127.0.0.1",
+            )
+            self.addCleanup(server.stop)
+            server.bootstrap_script = "bootstrap"
+            server.start()
+            with source.open("ab") as handle:
+                handle.write(b"appended-after-start")
+            with urllib.request.urlopen(
+                server.file_url("127.0.0.1"), timeout=5
+            ) as response:
+                self.assertEqual(int(response.headers["Content-Length"]), len(payload))
+                self.assertEqual(response.read(), payload)
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
     def test_bootstrap_script_restores_folder_structure(self):
         script = files_service.build_items_bootstrap_script(
             [("素材/说明.txt", 3), ("素材/第二章/示例.docx", 5)],
@@ -486,6 +595,89 @@ class FilesTests(OfflineCase):
             self.assertEqual(result["name"], "2 个文件")
         finally:
             shutil.rmtree(directory, ignore_errors=True)
+
+    def test_listen_ip_must_be_unicast(self):
+        for value in ("0.0.0.0", "255.255.255.255", "224.0.0.1", "240.0.0.1"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "单播"):
+                files_service.validate_listen_ip(value)
+        self.assertEqual(files_service.validate_listen_ip("127.0.0.1"), "127.0.0.1")
+
+    def test_iter_files_treats_zero_inode_entries_by_path(self):
+        directory = self.test_root / "zero-inode"
+        (directory / "sub").mkdir(parents=True, exist_ok=True)
+        (directory / "a.txt").write_text("a", encoding="utf-8")
+        (directory / "sub" / "b.txt").write_text("b", encoding="utf-8")
+        original_stat = type(directory).stat
+
+        def fake_stat(path, *args, **kwargs):
+            info = original_stat(path, *args, **kwargs)
+            return SimpleNamespace(
+                st_mode=info.st_mode,
+                st_size=info.st_size,
+                st_dev=0,
+                st_ino=0,
+            )
+
+        with patch.object(type(directory), "stat", fake_stat):
+            items = files_service.collect_transfer_items([directory])
+        self.assertEqual(
+            sorted(relative for _path, relative, _size in items),
+            ["zero-inode/a.txt", "zero-inode/sub/b.txt"],
+        )
+
+    def test_fallback_target_write_error_waits_for_retry(self):
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        directory = self.test_root / "fallback-write"
+        directory.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        source = directory / "payload.bin"
+        source.write_bytes(b"data")
+
+        class FakeRequest:
+            client_address = ("127.0.0.1", 50000)
+
+            class wfile:
+                @staticmethod
+                def write(_data):
+                    raise OSError("connection reset")
+
+            @staticmethod
+            def send_response(_code):
+                pass
+
+            @staticmethod
+            def send_header(_key, _value):
+                pass
+
+            @staticmethod
+            def end_headers():
+                pass
+
+        with (
+            patch(
+                "NeoJiYuTrainer.System.Net.Native.file_server_create",
+                return_value=None,
+            ),
+            patch.object(files_service, "ERROR_GRACE_SECONDS", 0.15),
+        ):
+            server = files_service.FileTransferServer([(source, "payload.bin", 4)])
+            self.addCleanup(server.close)
+            server._send_file(FakeRequest(), 0)
+            self.assertFalse(server.downloaded.is_set())
+            self.assertTrue(server.downloaded.wait(1))
+        self.assertIn("目标下载中断", server.error)
+
+    def test_file_transfer_script_name_is_unique_per_token(self):
+        first = files_service.build_transfer_command(
+            "http://192.168.1.10:54321/b/tokenA"
+        )
+        second = files_service.build_transfer_command(
+            "http://192.168.1.10:54321/b/tokenB"
+        )
+        self.assertNotEqual(first, second)
+        self.assertIn("%TEMP%\\jyt-kenA.cmd", first)
+        self.assertIn("%TEMP%\\jyt-kenB.cmd", second)
 
     def test_file_transfer_command_and_bootstrap_script(self):
         command = files_service.build_transfer_command(
@@ -575,7 +767,10 @@ class FilesTests(OfflineCase):
             source.write_bytes(b"data")
             with (
                 patch.object(files_service, "send", return_value=1),
-                self.assertRaisesRegex(RuntimeError, "目标未访问文件服务.*发送端 IP"),
+                self.assertRaisesRegex(
+                    RuntimeError,
+                    "等待目标访问文件服务超时：目标未访问文件服务.*发送端 IP",
+                ) as captured,
             ):
                 files_service.transfer_file(
                     "192.168.1.10",
@@ -585,6 +780,54 @@ class FilesTests(OfflineCase):
                     timeout=0.2,
                     attempts=1,
                 )
+            self.assertIn("本机防火墙允许该程序入站", str(captured.exception))
+            self.assertNotIn("本机防火墙已放行", str(captured.exception))
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_file_transfer_retry_log_uses_actual_wait(self):
+        # 最后一次下发不再单独等待 retry_delay，日志不能仍写固定等待秒数。
+        self.network_guard.stop()
+        self.addCleanup(self.network_guard.start)
+        directory = self.test_root / "retry-log"
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+        try:
+            source = directory / "payload.bin"
+            source.write_bytes(b"data")
+            records = []
+
+            def record(category, message, details=""):
+                records.append((message, details))
+
+            with (
+                patch.object(files_service.runtime, "debug", side_effect=record),
+                patch.object(files_service, "send", return_value=1),
+                self.assertRaisesRegex(RuntimeError, "等待目标访问文件服务超时"),
+            ):
+                files_service.transfer_file(
+                    "192.168.1.10",
+                    4705,
+                    str(source),
+                    listen_ip="127.0.0.1",
+                    timeout=0.2,
+                    attempts=3,
+                    retry_delay=0.5,
+                )
+            timeouts = [
+                details
+                for message, details in records
+                if message == "等待目标响应命令超时"
+            ]
+            self.assertEqual(len(timeouts), 2)
+            self.assertIn("第 1/3 次；0.5 秒", timeouts[0])
+            self.assertIn("第 2/3 次；0.5 秒", timeouts[1])
+            last = [
+                details
+                for message, details in records
+                if message == "最后一次下发后未立即响应"
+            ]
+            self.assertEqual(last, ["目标：192.168.1.10；第 3/3 次"])
         finally:
             shutil.rmtree(directory, ignore_errors=True)
 

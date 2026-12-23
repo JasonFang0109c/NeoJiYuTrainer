@@ -328,7 +328,7 @@ class GuiService:
         window = self.window
         try:
             Path(filename).write_text(text, encoding="utf-8-sig")
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
             import traceback
 
             window.logs.error(

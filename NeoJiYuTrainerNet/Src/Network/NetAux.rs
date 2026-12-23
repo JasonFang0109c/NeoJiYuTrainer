@@ -6,7 +6,7 @@ use crate::net_utils::{icmp_close, icmp_echo_with_handle, icmp_open, read_arp_ca
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::ptr;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use windows_sys::Win32::Networking::WinSock::gethostname;
 
 const ECHO_WORKERS: usize = 32;
@@ -47,7 +47,7 @@ fn format_ipv4(octets: [u8; 4]) -> String {
     format!("{}.{}.{}.{}", octets[0], octets[1], octets[2], octets[3])
 }
 
-fn target_error_code(value: &str) -> Option<TargetSpec> {
+fn parse_target_spec(value: &str) -> Option<TargetSpec> {
     let value = value.trim();
     if value.is_empty() {
         return None;
@@ -104,7 +104,7 @@ pub unsafe fn target_count(ip: *const c_char, out_count: *mut i32) -> i32 {
     if text.trim().is_empty() {
         return 1;
     }
-    let Some(spec) = target_error_code(&text) else {
+    let Some(spec) = parse_target_spec(&text) else {
         return 2;
     };
     if !out_count.is_null() {
@@ -137,7 +137,7 @@ pub unsafe fn target_enumerate(
     if text.trim().is_empty() {
         return 1;
     }
-    let Some(spec) = target_error_code(&text) else {
+    let Some(spec) = parse_target_spec(&text) else {
         return 2;
     };
     for offset in 0..spec.count {
@@ -258,10 +258,13 @@ fn is_private(octets: [u8; 4]) -> bool {
     let [a, b, c, _] = octets;
     a == 10
         || a == 127
+        // RFC 1918 私有地址与 RFC 3927 链路本地地址。
         || (a == 172 && (16..=31).contains(&b))
         || (a == 192 && b == 168)
         || (a == 169 && b == 254)
         || a == 0
+        // 198.18.0.0/15 是 RFC 2544 基准测试网段，Mihomo 等 TUN 虚拟网卡常返回；
+        // 192.0.2.0/24、198.51.100.0/24、203.0.113.0/24 是 RFC 5737 文档网段。
         || (a == 198 && (b & 0xFE) == 18)
         || (a == 192 && b == 0 && c == 2)
         || (a == 198 && b == 51 && c == 100)
@@ -270,6 +273,8 @@ fn is_private(octets: [u8; 4]) -> bool {
 
 fn address_penalty(octets: [u8; 4]) -> i32 {
     let [a, b, _, _] = octets;
+    // 172.16.0.0/12（RFC 1918）与 100.64.0.0/10（RFC 6598 运营商级 NAT）
+    // 常被 TUN、Docker、WSL 虚拟网卡占用，排序时让它们靠后。
     if (a == 172 && (16..=31).contains(&b)) || (a == 100 && (64..=127).contains(&b)) {
         1
     } else {
@@ -285,6 +290,7 @@ fn is_usable_local_address(octets: [u8; 4], target: Option<[u8; 4]>) -> bool {
     if (224..=239).contains(&a) || a >= 240 {
         return false;
     }
+    // 198.18.0.0/15（RFC 2544 基准测试网段）常由 TUN 虚拟网卡返回，目标无法回连。
     if a == 198 && (b & 0xFE) == 18 {
         return false;
     }
@@ -320,7 +326,7 @@ fn detect_local_ip_text(target: Option<&str>) -> String {
     let mut probes: Vec<([u8; 4], u16)> = Vec::new();
     let mut first_target: Option<[u8; 4]> = None;
     if let Some(text) = target {
-        if let Some(spec) = target_error_code(text) {
+        if let Some(spec) = parse_target_spec(text) {
             first_target = Some(spec.start);
             probes.push((spec.start, 9));
         } else if !text.trim().is_empty() {
@@ -423,6 +429,32 @@ pub unsafe fn detect_local_ip(
     write_c_text(out, capacity, &result)
 }
 
+fn probe_echo_chunk(
+    chunk: &[(usize, [u8; 4])],
+    alive: &[AtomicU8],
+    available: &AtomicBool,
+    timeout_ms: u32,
+) {
+    // SAFETY: Icmp 句柄由 icmp_open 创建，并在本块结束时关闭。
+    let handle = unsafe { icmp_open() };
+    let Some(handle) = handle else {
+        // 无法打开 ICMP 句柄表示探测不可用，调用方据此返回 -1，
+        // 让上层保留“已送达”而不是把所有主机判成离线。
+        available.store(false, Ordering::Relaxed);
+        return;
+    };
+    for (index, octets) in chunk {
+        let address = u32::from_le_bytes(*octets);
+        // SAFETY: handle 有效，地址与缓冲区由本线程持有。
+        let ok = unsafe { icmp_echo_with_handle(handle, address, timeout_ms) };
+        alive[*index].store(u8::from(ok), Ordering::Relaxed);
+    }
+    // SAFETY: handle 由 icmp_open 创建且此处关闭一次。
+    unsafe {
+        icmp_close(handle);
+    }
+}
+
 /// 批量探测主机 ICMP 可达性，逐项写 1/0 结果，无效地址写 -1。
 ///
 /// # Safety
@@ -460,33 +492,27 @@ pub unsafe fn ping_hosts(
         return 0;
     }
     let alive: Vec<AtomicU8> = (0..total).map(|_| AtomicU8::new(0)).collect();
+    let available = AtomicBool::new(true);
     let workers = valid.len().clamp(1, ECHO_WORKERS);
     let chunk_size = valid.len().div_ceil(workers);
-    let effective_timeout = timeout_ms;
     std::thread::scope(|scope| {
         for chunk in valid.chunks(chunk_size) {
             let alive_ref = &alive;
-            scope.spawn(move || {
-                // SAFETY: Icmp 句柄由 icmp_open 创建，并在本线程结束时关闭。
-                let handle = unsafe { icmp_open() };
-                let Some(handle) = handle else {
-                    return;
-                };
-                for (index, octets) in chunk {
-                    let address = u32::from_le_bytes(*octets);
-                    // SAFETY: handle 有效，地址与缓冲区由本线程持有。
-                    let ok = unsafe {
-                        icmp_echo_with_handle(handle, address, effective_timeout)
-                    };
-                    alive_ref[*index].store(u8::from(ok), Ordering::Relaxed);
-                }
-                // SAFETY: handle 由 icmp_open 创建且此处关闭一次。
-                unsafe {
-                    icmp_close(handle);
-                }
-            });
+            let available_ref = &available;
+            let spawned = std::thread::Builder::new()
+                .name("neojy-icmp".into())
+                .spawn_scoped(scope, move || {
+                    probe_echo_chunk(chunk, alive_ref, available_ref, timeout_ms);
+                });
+            if spawned.is_err() {
+                // 线程创建失败时在当前线程完成这一批，避免 panic 跨 FFI 终止进程。
+                probe_echo_chunk(chunk, &alive, &available, timeout_ms);
+            }
         }
     });
+    if !available.load(Ordering::Relaxed) {
+        return -1;
+    }
     let all_alive = valid
         .iter()
         .all(|(index, _)| alive[*index].load(Ordering::Relaxed) != 0);

@@ -1,6 +1,6 @@
 # Header：<type>(<scope>): <中文描述>
 # 示例：feat(cli): 支持多行文本消息
-# type：feat fix Docs style refactor perf test build ci chore revert
+# type：feat fix docs style refactor perf test build ci chore revert
 # type 与 scope 使用小写英文；scope 默认填写，尽可能要有标注scope
 # 确实没有合适 scope 时可省略：type: 中文描述；不设硬性校验
 # scope 多词用 - 连接；按主功能选最具体范围，跨模块取共同职责或 repo

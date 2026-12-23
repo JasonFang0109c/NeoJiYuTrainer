@@ -311,7 +311,7 @@ class SettingsPage(Page):
         (
             "auto_force_kill",
             "失联时自动重启主程序",
-            "与上游 AutoForceKill 一致：开启后失联直接重启主程序并退出注入端；关闭时弹三选一对话框",
+            "开启后失联直接重启主程序并退出注入端；关闭时弹三选一对话框",
         ),
         (
             "show_tray_icon",

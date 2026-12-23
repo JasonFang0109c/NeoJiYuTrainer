@@ -4,8 +4,7 @@
 import signal
 import threading
 
-from NeoJiYuTrainer.Features.Scan.Service import cancel_event, scan
-from NeoJiYuTrainer.Features.Scan.Service import complete_range as complete_scan_range
+from NeoJiYuTrainer.Features.Scan.Service import cancel_event, complete_range, scan
 from NeoJiYuTrainer.Features.Send.Cli import add_target
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 
@@ -50,11 +49,6 @@ def _print_progress(done, total):
         cli_log.LOG.debug("扫描进度", CATEGORY, "%d/%d" % (done, total))
 
 
-def _complete_range(start, end, target=None):
-    """只给一端时补成同一 /24 的另一端，两端都缺时用本机网段。"""
-    return complete_scan_range(start, end, target)
-
-
 def run_scan_command(arguments):
     """执行扫描并打印结果。
 
@@ -64,7 +58,7 @@ def run_scan_command(arguments):
     log = cli_log.LOG
     start = getattr(arguments, "scan_start", None)
     end = getattr(arguments, "scan_end", None)
-    start, end = _complete_range(start, end, getattr(arguments, "ip", None))
+    start, end = complete_range(start, end, getattr(arguments, "ip", None))
     print("扫描 %s - %s" % (start, end))
     cancel = cancel_event()
     previous = signal.getsignal(signal.SIGINT)

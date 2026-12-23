@@ -27,6 +27,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     MICA_SETTINGS_KEY,
     THEME_ACCENT_LABELS,
     THEME_ACCENT_SETTINGS_KEY,
+    THEME_ACCENTS,
     WINDOW_GEOMETRY_SETTINGS_KEY,
     WINDOW_MATERIAL_LABELS,
     WINDOW_MATERIAL_SETTINGS_KEY,
@@ -71,11 +72,22 @@ class WindowService:
         screen.availableGeometryChanged.connect(self._on_screen_geometry_changed)
         self._watched_screen = screen
 
+    def stop_watching_screen(self):
+        """窗口关闭后断开屏幕几何信号，避免已销毁窗口继续收到回调。"""
+        screen, self._watched_screen = self._watched_screen, None
+        if screen is not None:
+            with contextlib.suppress(RuntimeError, TypeError):
+                screen.availableGeometryChanged.disconnect(
+                    self._on_screen_geometry_changed
+                )
+
     def _on_screen_geometry_changed(self, _geometry):
         """屏幕可用区域变化后重新夹取，并继续跟随新屏幕。"""
         window = self.window
-        if not getattr(window, "_navigation_closed", False):
-            self._clamp_to_screen()
+        if getattr(window, "_navigation_closed", False):
+            self.stop_watching_screen()
+            return
+        self._clamp_to_screen()
         self.watch_screen_geometry()
 
     def _load_close_behavior(self):
@@ -91,24 +103,33 @@ class WindowService:
 
     def _load_first_close_prompt_shown(self):
         window = self.window
-        value = window.settings.value(FIRST_CLOSE_PROMPT_SETTINGS_KEY, False)
-        if isinstance(value, str):
-            return value.strip().casefold() in ("1", "true", "yes", "on")
-        return bool(value)
+        return normalize_switch(
+            window.settings.value(FIRST_CLOSE_PROMPT_SETTINGS_KEY, False), False
+        )
 
     def _load_window_material(self):
         """读取窗口材质，配置缺失时用旧版背景模糊开关换算。"""
         window = self.window
         raw = window.settings.value(WINDOW_MATERIAL_SETTINGS_KEY, None)
-        legacy = normalize_switch(window.settings.value(MICA_SETTINGS_KEY, None), None)
+        legacy_raw = window.settings.value(MICA_SETTINGS_KEY, None)
+        legacy = normalize_switch(legacy_raw, None)
         material = normalize_window_material(raw, legacy)
         if window_material_available(material):
             return material
-        window.logs.warning(
-            "设置",
-            "当前系统不支持已保存的窗口材质，已回退纯色",
-            "材质：%s" % material,
-        )
+        if raw is None and legacy_raw is None:
+            # 空配置沿用默认材质；Windows 10 没有云母时静默回退纯色，
+            # 不算配置错误，避免每次启动都报“已保存材质不受支持”。
+            window.logs.debug(
+                "设置",
+                "当前系统不支持默认窗口材质，已回退纯色",
+                "材质：%s" % material,
+            )
+        else:
+            window.logs.warning(
+                "设置",
+                "当前系统不支持已保存的窗口材质，已回退纯色",
+                "材质：%s" % material,
+            )
         return MATERIAL_SOLID
 
     def _load_theme_accent(self):
@@ -116,12 +137,18 @@ class WindowService:
         window = self.window
         raw = window.settings.value(THEME_ACCENT_SETTINGS_KEY, None)
         normalized = normalize_theme_accent(raw)
-        if raw is not None and str(raw).strip().casefold() != normalized:
-            window.logs.warning(
-                "设置",
-                "主题色配置无法识别，已回退默认",
-                "原值：%r；默认：%s" % (raw, normalized),
+        if raw is not None:
+            text = str(raw).strip().casefold()
+            recognized = any(
+                text in (accent, THEME_ACCENT_LABELS[accent].casefold())
+                for accent in THEME_ACCENTS
             )
+            if not recognized:
+                window.logs.warning(
+                    "设置",
+                    "主题色配置无法识别，已回退默认",
+                    "原值：%r；默认：%s" % (raw, normalized),
+                )
         return normalized
 
     def prepare_theme_accent(self, accent):

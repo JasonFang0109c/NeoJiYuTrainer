@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""启动遮罩：主窗口首次显示时用项目图标盖住界面，等首帧绘制完再移开。"""
-
-from time import monotonic
+"""启动遮罩：启动时用项目图标盖住界面，至少停留片刻后自动移开。"""
 
 from PySide6.QtCore import QSize, QTimer
 from PySide6.QtWidgets import QWidget
@@ -14,8 +12,8 @@ class AppSplashScreen(SplashScreen):
     """覆盖在主窗口上的启动遮罩。
 
     遮罩跟随主窗口尺寸变化，内容为项目图标、应用名、版本号与一条不确定
-    进度条。它只在启动时短暂出现，主窗口首帧绘制完成后由 ``finish()``
-    关闭，避免界面还在搭建时露出半成品布局。
+    进度条。它只在启动时短暂出现，至少停留 ``minimum_duration`` 毫秒后由
+    定时器调用 ``finish()`` 关闭，避免界面还在搭建时露出半成品布局。
 
     Attributes:
         title_label: 应用名，位于图标下方。
@@ -67,7 +65,6 @@ class AppSplashScreen(SplashScreen):
         self.progress.setFixedWidth(self.PROGRESS_WIDTH)
 
         self._minimum_duration = max(0, int(minimum_duration))
-        self._started_at = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.finish)
@@ -84,7 +81,6 @@ class AppSplashScreen(SplashScreen):
     def start(self):
         """显示遮罩并开始计时，计时结束后自动关闭。"""
         self._finished = False
-        self._started_at = monotonic()
         # 遮罩在窗口显示后才启动，此时不会再有父窗口的尺寸变化事件，
         # 需要主动对齐一次，否则遮罩会停在默认的空尺寸上。
         parent = self.parentWidget()

@@ -149,12 +149,10 @@ class DebugGuiService(QObject):
                 "调试命令执行失败",
                 "%s；%s" % (line, result.get("message") or "未知失败原因"),
             )
-        if result.get("action") == "exit":
-            self.window.quit_application()
 
     def _resume_guard_monitoring(self):
-        """确认没有新的调试命令占用会话后再恢复课堂助手定时器。"""
-        if self._worker is None and not self._guard_monitoring_paused:
+        """恢复课堂助手定时器；新防护命令已重新暂停时跳过。"""
+        if not self._guard_monitoring_paused:
             self.window._classroom_service.resume_guard_monitoring()
 
     def _failed(self, message, details):

@@ -10,7 +10,7 @@ import NeoJiYuTrainer.Shared.Paths as paths
 
 
 class PortableDataDirTests(unittest.TestCase):
-    """旧版数据目录改名到 data。"""
+    """旧版数据目录迁移到 Data，并把大小写变体修正为 Data。"""
 
     def setUp(self):
         parent = Path("Build") / "TestData"

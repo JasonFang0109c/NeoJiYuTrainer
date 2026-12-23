@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import ctypes
 import sys
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -59,6 +58,19 @@ def _result(ok: bool, message: str, action: str | None = None) -> dict:
     return {"ok": bool(ok), "message": str(message), "action": action}
 
 
+def _attempt(action, description):
+    """执行清理动作；失败只记 DEBUG，不打断当前调试命令。"""
+    try:
+        return action()
+    except Exception as error:
+        runtime.debug(
+            "调试",
+            description + "失败",
+            "%s：%s" % (type(error).__name__, error),
+        )
+        return None
+
+
 def _usage(name: str) -> str:
     """返回命令用法文本。"""
     command = COMMAND_BY_NAME.get(name)
@@ -95,19 +107,16 @@ def _finish_guard(context):
     """通知界面防护会话已经结束，清掉陈旧状态。"""
     callback = context.on_guard_stopped
     if callback is not None:
-        with suppress(Exception):
-            callback()
+        _attempt(callback, "清理防护状态")
 
 
 def _prepare_shutdown(context):
     """关机/重启前尽量卸掉注入端；失败不阻止系统动作。"""
     sessions, attached, _error = _guard_sessions(context)
     for session in sessions:
-        with suppress(Exception):
-            session.stop()
+        _attempt(session.stop, "停止防护会话")
         if attached:
-            with suppress(Exception):
-                session.detach()
+            _attempt(session.detach, "释放防护会话")
     if sessions:
         _finish_guard(context)
 
@@ -285,11 +294,10 @@ def _boom_guard(_arguments, context):
         return _result(False, "没有可操作的注入端：%s" % (error or "未启用课堂防护"))
     boomed = 0
     for session in sessions:
-        with suppress(Exception):
-            boomed += 1 if session.boom() else 0
+        if _attempt(session.boom, "通知注入端爆破"):
+            boomed += 1
         if attached:
-            with suppress(Exception):
-                session.detach()
+            _attempt(session.detach, "释放防护会话")
     if boomed:
         _finish_guard(context)
         return _result(True, "已通知 %d 个注入端退出" % boomed)
@@ -310,24 +318,22 @@ def _ckend(_arguments, context):
     finally:
         if attached:
             for session in sessions:
-                with suppress(Exception):
-                    session.detach()
+                _attempt(session.detach, "释放防护会话")
     _finish_guard(context)
     return _result(True, "已卸载注入端，极域进程继续运行")
 
 
 def _ukt(_arguments, context):
-    """对应上游调试命令 ukt：让注入端调用 LibTDMaster 解锁键鼠。"""
+    """让注入端调用 LibTDMaster 的解锁导出，解除被极域锁定的键盘与鼠标。"""
     sessions, attached, error = _guard_sessions(context)
     if not sessions:
         return _result(False, "没有可操作的注入端：%s" % (error or "未启用课堂防护"))
     sent = 0
     for session in sessions:
-        with suppress(Exception):
-            sent += 1 if session.unlock_keyboard() else 0
+        if _attempt(session.unlock_keyboard, "请求解锁键盘"):
+            sent += 1
         if attached:
-            with suppress(Exception):
-                session.detach()
+            _attempt(session.detach, "释放防护会话")
     if sent:
         return _result(True, "已请求 %d 个注入端解锁键盘" % sent)
     return _result(False, "注入端未响应解锁请求")
@@ -342,8 +348,7 @@ def _uj(_arguments, context):
     finally:
         if attached:
             for session in sessions:
-                with suppress(Exception):
-                    session.detach()
+                _attempt(session.detach, "释放防护会话")
     _finish_guard(context)
     return _result(
         True,
@@ -396,19 +401,21 @@ def _fuljydrv(_arguments, _context):
     return _result(True, message)
 
 
-def _unload_netfilter(_arguments, _context):
-    result = classroom.uninstall_net_filter()
+def _unload_netfilter(_arguments, context):
+    result = classroom.uninstall_net_filter(context.data_dir or portable_data_dir())
     return _result(bool(result.get("ok")), result.get("message") or "")
 
 
-def _jypasswd(arguments, _context):
+def _jypasswd(arguments, context):
     force = bool(arguments) and arguments[0].casefold().lstrip("-") in (
         "force",
         "knock",
         "force-knock",
         "true",
     )
-    result = classroom.read_password(force=force)
+    result = classroom.read_password(
+        force=force, data_dir=context.data_dir or portable_data_dir()
+    )
     password = result.get("password") or ""
     if password:
         return _result(True, "解锁密码：%s" % password)
@@ -522,7 +529,8 @@ def run_command(text, context=None):
         return _result(False, "未知命令：%s；输入 help 查看全部命令" % parts[0])
     try:
         result = handler(parts[1:], context)
-    except Exception as error:  # 调试命令不应因单条失败拖垮界面
+    # 调试命令不应因单条失败拖垮界面。
+    except Exception as error:
         runtime.exception("调试", "调试命令执行失败", error, "命令：%s" % name)
         return _result(False, str(error))
     if name == "jypasswd":
@@ -537,6 +545,5 @@ def run_command(text, context=None):
     else:
         runtime.warning("调试", "调试命令执行失败", "%s；%s" % (name, detail))
     if name in ("killst", "rerunst") and context.refresh_student is not None:
-        with suppress(Exception):
-            context.refresh_student()
+        _attempt(context.refresh_student, "刷新学生端状态")
     return result

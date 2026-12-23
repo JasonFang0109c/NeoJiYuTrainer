@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 """本机 IPv4 地址校验与出口地址选择。"""
 
+import ipaddress
+
 from NeoJiYuTrainer.System.Net import Native
 
 
@@ -21,6 +23,14 @@ def validate_listen_ip(value):
     normalized = Native.normalize_listen_ip(str(value).strip())
     if normalized is None:
         raise ValueError("发送端 IP 格式无效")
+    address = ipaddress.IPv4Address(normalized)
+    if (
+        address.is_unspecified
+        or address.is_multicast
+        or address.is_reserved
+        or normalized == "255.255.255.255"
+    ):
+        raise ValueError("发送端 IP 必须是目标可回连的单播地址")
     return normalized
 
 

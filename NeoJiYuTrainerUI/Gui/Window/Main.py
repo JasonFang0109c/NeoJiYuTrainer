@@ -63,7 +63,7 @@ from NeoJiYuTrainer.Shared.Paths import (
     portable_data_dir,
     portable_log_path,
 )
-from NeoJiYuTrainer.System.Windows.Hotkey import parse_hotkey
+from NeoJiYuTrainer.System.Windows.Hotkey import format_hotkey, parse_hotkey
 from NeoJiYuTrainer.System.Windows.Process import Relaunch
 from NeoJiYuTrainerUI.Features.About.Page import AboutPage
 from NeoJiYuTrainerUI.Features.Classroom.Page import (
@@ -391,7 +391,7 @@ class MainWindow(FluentWindow):
         with contextlib.suppress(Exception):
             classroom_native.reload_settings()
         with contextlib.suppress(Exception):
-            self._classroom_service.refresh_guard_policy()
+            self._classroom_service.refresh_guard_policy(reload=False)
 
     @Slot(str)
     def _log_storage_changed(self, message):
@@ -537,9 +537,9 @@ class MainWindow(FluentWindow):
         return self._window_service._load_close_behavior()
 
     def _load_hotkey(self, key, default):
-        """读取热键配置，空串表示用户主动禁用。"""
+        """读取热键配置并把上游数字编码显示为文本，空串表示用户主动禁用。"""
         value = self.settings.value(key, default)
-        return str(value) if value is not None else default
+        return format_hotkey(value) if value is not None else default
 
     def _register_hotkeys(self):
         """重新注册两个全局热键；失败只记日志，不阻塞启动。"""
@@ -575,7 +575,13 @@ class MainWindow(FluentWindow):
     def _toggle_window_visibility(self):
         """全局热键：显示或隐藏主窗口。"""
         if self.isVisible() and not self.isMinimized():
-            self._hide_to_tray()
+            if not self._hide_to_tray():
+                # 关闭托盘图标时仍可用热键收起窗口，再用同一个热键恢复。
+                self.hide()
+                self._studentproc_timer.stop()
+                self.logs.info(
+                    "应用", "主窗口已隐藏", "系统托盘未启用，可使用全局热键恢复"
+                )
         else:
             self.show_from_tray()
 
@@ -585,7 +591,7 @@ class MainWindow(FluentWindow):
 
     def _set_hotkey(self, kind, text):
         """保存并立即应用热键设置；写入失败时回滚界面与内存热键。"""
-        text = str(text or "").strip()
+        text = format_hotkey(text)
         if kind == "show_hide":
             previous = self.show_hide_hotkey
             setting_key = HOTKEY_SHOW_HIDE_SETTINGS_KEY
@@ -1179,6 +1185,13 @@ class MainWindow(FluentWindow):
         target = self.data_dir
         log_path = self.logs.log_path
         self.logs.log_path = None
+        if self._classroom_service.guard_active:
+            # 停宿主会连带卸载已注入的防护；先释放 Python 侧会话，避免界面
+            # 仍显示已启用、自动看护又因 guard_active 不再重新接管。
+            try:
+                self._classroom_service.stop_guard(blocking=True)
+            except Exception as error:
+                self.logs.warning("关于", "清除数据时停止课堂防护失败", str(error))
         # 宿主常驻后也会打开 Data 下的 INI/日志；不先停掉，删除目录后它会
         # 立刻把文件写回来。删除完成后若它原本在运行，再重新拉起。
         had_host = classroom_native.running()
@@ -1202,6 +1215,8 @@ class MainWindow(FluentWindow):
             if had_host:
                 with contextlib.suppress(Exception):
                     self._classroom_service._start_classroom_host()
+            if self.advanced.get("auto_guard"):
+                self._start_auto_guard()
             self.logs.error(
                 "关于", "清除本地数据失败", "目录：%s；异常：%s" % (target, error)
             )
@@ -1472,6 +1487,7 @@ class MainWindow(FluentWindow):
         if instance is not None:
             instance.close()
         self._navigation_closed = True
+        self._window_service.stop_watching_screen()
         self._navigation_refresh_timer.stop()
         self._task_dispatch_timer.stop()
         self._studentproc_timer.stop()

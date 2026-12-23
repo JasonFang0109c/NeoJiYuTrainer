@@ -1,12 +1,11 @@
-﻿// SPDX-License-Identifier: MIT
-// 课堂防护：注入学生端后按上游 NeoJiYuTrainerHooks 的判定逻辑拦截监视、控制、
+// SPDX-License-Identifier: MIT
+// 课堂防护：注入学生端后按上游 JiYuTrainerHooks 的判定逻辑拦截监视、控制、
 // 关窗、关机与杀进程，并在被控进程内提供确认对话框与运行白名单。
 //
-// 上游参考：NeoJiYuTrainerHost/NeoJiYuTrainerHooks/NeoJiYuTrainerHooks.cpp（MIT）。
+// 上游参考：JiYuTrainerHooks/JiYuTrainerHooks.cpp（MIT）。
 // 这里只保留 Win10+ 可用的用户态钩子，不加载驱动、不改系统设置。
 #include <windows.h>
 
-#include <objbase.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -230,8 +229,6 @@ namespace
         }
         if (mapping == nullptr || data == nullptr)
         {
-            if (mapping != nullptr)
-                CloseHandle(mapping);
             ReleaseSRWLockExclusive(&g_auth_lock);
             return false;
         }
@@ -491,7 +488,7 @@ namespace
             return payload.size() > 3;
         if (payload == L"ukt" || payload == L"ss2:0" || payload == L"ss:0")
             return true;
-        return payload.rfind(L"hw:", 0) == 0 || payload.rfind(L"hwf:", 0) == 0;
+        return payload.rfind(L"hw:", 0) == 0;
     }
 
     std::vector<std::wstring> g_pending_guard_logs;
@@ -712,7 +709,7 @@ namespace
             SendHostMessage(text.c_str());
             return;
         }
-        RejectNotifyArgs* args = new RejectNotifyArgs{text};
+        RejectNotifyArgs* args = new (std::nothrow) RejectNotifyArgs{text};
         if (args == nullptr)
             return;
         HANDLE thread = CreateThread(nullptr, 0, RejectNotifyThread, args, 0, nullptr);
@@ -736,9 +733,9 @@ namespace
             RefreshSelfProtectPid();
             return;
         }
-        if (text.rfind(L"hw:", 0) == 0 || text.rfind(L"hwf:", 0) == 0)
+        if (text.rfind(L"hw:", 0) == 0)
         {
-            const wchar_t* value = text.c_str() + (text[2] == L':' ? 3 : 4);
+            const wchar_t* value = text.c_str() + 3;
             HWND window = reinterpret_cast<HWND>(
                 static_cast<LONG_PTR>(wcstoull(value, nullptr, 16)));
             if (IsWindow(window))
@@ -803,6 +800,9 @@ namespace
         if (command == L"ckstat")
         {
             UnlockKeyboardWithLibTDMaster();
+            // 与上游一致：ckstat 查询也是受控确认，需回发 hkb:succ，
+            // 否则宿主收不到接管确认（首轮 succ 丢失时尤其明显）。
+            SendHostMessage(L"hkb:succ");
             return;
         }
         if (command == L"ckend")
@@ -1158,7 +1158,7 @@ namespace
 
     bool IsCanSizeWindow(HWND window)
     {
-        if (window == nullptr || !g_window_lock_ready || !IsWindow(window))
+        if (window == nullptr || !g_window_lock_ready)
         {
             return false;
         }
@@ -1167,17 +1167,18 @@ namespace
             std::find(g_can_size_windows.begin(), g_can_size_windows.end(), window) !=
             g_can_size_windows.end();
         LeaveCriticalSection(&g_window_lock);
-        if (found)
+        if (!found)
         {
-            // 列表里的窗口已销毁（句柄可能被系统复用），顺手清掉，
-            // 避免下一次同值句柄的缩放被误当成可改尺寸窗口。
-            if (!IsWindow(window))
-            {
-                RemoveCanSizeWindow(window);
-            }
-            return IsWindow(window) != FALSE;
+            return false;
         }
-        return false;
+        if (!IsWindow(window))
+        {
+            // 列表里的窗口已销毁（句柄可能被系统复用），清掉后再返回，
+            // 避免下一次同值句柄的缩放被误当成可改尺寸窗口。
+            RemoveCanSizeWindow(window);
+            return false;
+        }
+        return true;
     }
 
     void AddTrackedWindow(HWND window)
@@ -1511,7 +1512,8 @@ namespace
     struct ConfirmResult
     {
         HANDLE done;
-        volatile LONG decision; // ConfirmDecision
+        // 对应 ConfirmDecision 枚举。
+        volatile LONG decision;
     };
 
     struct ConfirmRequest
@@ -2057,7 +2059,7 @@ namespace
     // 状态窗口与看门狗心跳
     // ---------------------------------------------------------------------------
     //
-    // 行为对齐上游 NeoJiYuTrainerHooks.cpp：
+    // 行为对齐上游 JiYuTrainerHooks/JiYuTrainerHooks.cpp：
     //   MainWndProc（1753-1902 行）的三色指示灯、6666 ms 看门狗、2600 ms 自动滑出
     //   屏幕、WM_LBUTTONDOWN 拉回窗口、WM_TIMER 里 wcd 计数到 32768 归零；
     //   VSendMessageBack（571-603 行）里的心跳与 forceKill 分支、VBoom（561-570）。
@@ -2069,9 +2071,9 @@ namespace
     //      与上游同类窗口互相找到。
     //   2. 没有 .rc 资源，三色位图 IDB_BITMAP_RED/GREEN/GRRY 换成三个 STATIC 文字灯
     //      （● 运行 / ● 锁定 / ● 全屏），WM_CTLCOLORSTATIC 换文字色与底色表达灰/绿/红。
-    //   3. 上游 VBoom 会先 ShellExecute 主程序 -r2 再自杀；这里拿不到主程序路径
-    //      （GetModuleFileNameW(nullptr) 返回的是 StudentMain.exe），拉起主程序交给
-    //      Python 侧，DLL 只负责 JiyuGuardBoom 自身退出。
+    //   3. 上游 VSendMessageBack 在失联强制结束路径会先 ShellExecute 主程序 -r2
+    //      再退出；本项目的对应逻辑集中在 HandleHostLost，JiyuGuardBoom 主动爆破
+    //      只负责结束自身进程，不拉起主程序。
     //
     // 远程指令 wchide：现有 Remote.h 通道只用于逐条命令的允许/拒绝（CreateProcess
     // 钩子写 PENDING，桌面端回 ALLOW/DENY），没有可承载"隐藏状态窗口"这类控制消息
@@ -2132,7 +2134,6 @@ namespace
     DWORD g_guard_thread_id = 0;
     volatile LONG g_guard_stop = 0;
     volatile LONG g_guard_wd_count = 0;
-    bool g_guard_class_registered = false;
     HBRUSH g_guard_brushes[3] = {nullptr, nullptr, nullptr};
 
     HANDLE g_heartbeat_mapping = nullptr;
@@ -2467,7 +2468,16 @@ namespace
         {
             return entry;
         }
-        entry.reserve(wcslen(text) + 8);
+        // 时间戳在事件发生时就固定；路径尚未就绪时日志会先缓存，刷盘时再取
+        // 当前时间会让安装日志看起来晚于宿主收到的安装完成回复。
+        SYSTEMTIME now = {};
+        GetLocalTime(&now);
+        wchar_t prefix[96] = {};
+        swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ", now.wYear,
+                   now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
+                   now.wMilliseconds, GetCurrentProcessId());
+        entry.reserve(wcslen(prefix) + wcslen(text) + 8);
+        entry += prefix;
         entry += L"[";
         entry += level;
         entry += L"] ";
@@ -2504,14 +2514,7 @@ namespace
                 return;
             }
         }
-        SYSTEMTIME now = {};
-        GetLocalTime(&now);
-        wchar_t prefix[96] = {};
-        swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ", now.wYear,
-                   now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
-                   now.wMilliseconds, GetCurrentProcessId());
-        std::wstring line(prefix);
-        line += entry;
+        std::wstring line(entry);
         line += L"\r\n";
         const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, nullptr, 0,
                                               nullptr, nullptr);
@@ -2610,7 +2613,13 @@ namespace
         const DWORD kSendTimeout = 100;
         const DWORD kSendFlags = SMTO_ABORTIFHUNG | SMTO_NORMAL;
         DWORD_PTR ignored = 0;
-        int length = GetWindowTextLengthW(log);
+        DWORD_PTR length_result = 0;
+        if (SendMessageTimeoutW(log, WM_GETTEXTLENGTH, 0, 0, kSendFlags, kSendTimeout,
+                                &length_result) == 0)
+        {
+            return;
+        }
+        int length = static_cast<int>(length_result);
         if (length > 60000)
         {
             // 课堂一整天下来 EDIT 会无限增长，超过约 6 万字符整体清空，
@@ -2922,8 +2931,8 @@ namespace
     // 等价上游 VBoom（561-570 行）：先置停止位并拆状态窗口，再 ExitProcess。
     //
     // 这里刻意不拉起主程序：GetModuleFileNameW(nullptr) 拿到的是被注入进程
-    // （StudentMain.exe）的路径，不是主程序路径，猜出来只会拉起错的目标。拉起主程序
-    // 加 -r2 由 Python 侧在判定失联时完成，DLL 只提供"被要求自杀"的能力。
+    // （StudentMain.exe）的路径，不是主程序路径，猜出来只会拉起错的目标。失联
+    // 自动重启由 HandleHostLost 处理；DLL 这里只提供"被要求自杀"的能力。
     void BoomProcess(UINT exit_code = 0)
     {
         // 先置停止位：WM_DESTROY 看到后不再重建替代状态窗，等待循环能立即结束。
@@ -3226,7 +3235,8 @@ namespace
         case WM_TIMER:
         {
             if (wparam == kGuardTimerAutoHide)
-            { // 只跑一次：滑出屏幕顶部，然后按策略决定是否直接隐藏 / 关看门狗。
+            {
+                // 只跑一次：滑出屏幕顶部，然后按策略决定是否直接隐藏 / 关看门狗。
                 KillTimer(window, kGuardTimerAutoHide);
                 SlideGuardWindowOut(window);
                 if (HasReservedFlag(JIYU_GUARD_RESERVED_NO_VIRUS_WINDOW))
@@ -3362,7 +3372,6 @@ namespace
         {
             return false;
         }
-        g_guard_class_registered = true;
         return true;
     }
 
@@ -3493,8 +3502,9 @@ namespace
         wchar_t buffer[32] = {};
         GetPrivateProfileStringW(L"JTSettings", key, default_value ? L"TRUE" : L"FALSE",
                                  buffer, 32, ini_path.c_str());
-        return _wcsicmp(buffer, L"TRUE") == 0 || _wcsicmp(buffer, L"true") == 0 ||
-               _wcsicmp(buffer, L"1") == 0;
+        return _wcsicmp(buffer, L"TRUE") == 0 || _wcsicmp(buffer, L"1") == 0 ||
+               _wcsicmp(buffer, L"YES") == 0 || _wcsicmp(buffer, L"ON") == 0 ||
+               _wcsicmp(buffer, L"是") == 0;
     }
 
     bool ReadPolicyFromIni(unsigned int& flags, unsigned int& reserved)
@@ -3706,12 +3716,14 @@ namespace
             for (unsigned int index = 0; index < JIYU_GUARD_REMOTE_SLOTS; ++index)
             {
                 JiyuGuardRemoteEntry* entry = &g_remote_entries[index];
-                if (InterlockedCompareExchange(&entry->state, JIYU_GUARD_REMOTE_PENDING,
-                                               JIYU_GUARD_REMOTE_DENY) ==
-                    JIYU_GUARD_REMOTE_PENDING)
+                const LONG state = InterlockedCompareExchange(&entry->state, 0, 0);
+                if (state == JIYU_GUARD_REMOTE_PENDING)
                 {
+                    // 先写代号再改状态，与桌面端回写顺序一致。
                     entry->resolve_generation = entry->generation;
                     MemoryBarrier();
+                    InterlockedCompareExchange(&entry->state, JIYU_GUARD_REMOTE_DENY,
+                                               JIYU_GUARD_REMOTE_PENDING);
                 }
             }
         }
@@ -3840,10 +3852,21 @@ namespace
             }
             Sleep(25);
         }
-        const LONG current = slot->state;
-        if (slot->generation == static_cast<unsigned int>(generation))
+        // 桌面端可能刚好把 PENDING 回写成 ALLOW/DENY，单次 CAS 失败会留下
+        // 非空槽位；有界重试直到清空、代号变化或槽位被其他请求复用。
+        for (int attempt = 0; attempt < 40; ++attempt)
         {
-            InterlockedCompareExchange(&slot->state, JIYU_GUARD_REMOTE_EMPTY, current);
+            const LONG current = slot->state;
+            if (current == JIYU_GUARD_REMOTE_EMPTY ||
+                slot->generation != static_cast<unsigned int>(generation))
+            {
+                break;
+            }
+            if (InterlockedCompareExchange(&slot->state, JIYU_GUARD_REMOTE_EMPTY,
+                                           current) == current)
+            {
+                break;
+            }
         }
         SetLastError(ERROR_ACCESS_DENIED);
         return false;
@@ -3922,12 +3945,24 @@ namespace
     bool IsBenignProcess(const std::wstring& lower_path)
     {
         const std::wstring name = ExecutableBaseName(lower_path);
-        return name == L"jiyutrainer.exe" || name == L"explorer.exe" ||
-               name == L"sogouinput.exe" || name == L"sogoucloud.exe" ||
-               name == L"sogoutsf.exe" || name == L"sgtool.exe" ||
-               name == L"sogou.exe" || name == L"baidupinyin.exe" ||
-               name == L"baiduime.exe" || name == L"imebroker.exe" ||
-               name == L"chsime.exe";
+        // 上游按小写路径子串放行这些程序；本项目改名后仍要包含
+        // NeoJiYuTrainer.exe / _debug / 带版本后缀的 EXE（失联后由本程序重启）。
+        if (name.find(L"jiyutrainer") != std::wstring::npos ||
+            name == L"explorer.exe" || name == L"sogouinput.exe" ||
+            name == L"sogoucloud.exe" || name == L"sogoutsf.exe" ||
+            name == L"sgtool.exe" || name == L"sogou.exe" ||
+            name == L"baidupinyin.exe" || name == L"baiduime.exe" ||
+            name == L"imebroker.exe" || name == L"chsime.exe")
+        {
+            return true;
+        }
+        // 输入法组件常位于安装目录子进程且文件名与主程序不同，按上游
+        // 思路用路径片段识别 SogouInput / BaiduPinyin / InputMethod / IME。
+        return lower_path.find(L"sogouinput") != std::wstring::npos ||
+               lower_path.find(L"baidupinyin") != std::wstring::npos ||
+               lower_path.find(L"\\inputmethod\\") != std::wstring::npos ||
+               lower_path.find(L"\\ime\\") != std::wstring::npos ||
+               lower_path.find(L"explorer.exe") != std::wstring::npos;
     }
 
     std::wstring TruncateForLog(const std::wstring& text, size_t limit)
@@ -4079,7 +4114,8 @@ namespace
 
     HRESULT WINAPI HookDwmEnableComposition(UINT action)
     {
-        if (HasFlag(JIYU_GUARD_ANTI_MONITOR) && action == DWM_EC_DISABLECOMPOSITION)
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR) &&
+            action == DWM_EC_DISABLECOMPOSITION)
         {
             return S_OK;
         }
@@ -4088,7 +4124,7 @@ namespace
 
     UINT WINAPI HookSendInput(UINT count, LPINPUT inputs, int size)
     {
-        if (HasFlag(JIYU_GUARD_ANTI_CONTROL))
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL))
         {
             SetLastError(ERROR_ACCESS_DENIED);
             // 上游按“已吞掉的输入条数”返回，调用方据此判断输入是否生效。
@@ -4100,7 +4136,7 @@ namespace
     void WINAPI HookMouseEvent(DWORD flags, DWORD dx, DWORD dy, DWORD data,
                                ULONG_PTR extra)
     {
-        if (HasFlag(JIYU_GUARD_ANTI_CONTROL))
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_CONTROL))
         {
             return;
         }
@@ -4443,8 +4479,10 @@ namespace
         {
         case SW_SHOW:
         case SW_SHOWNORMAL:
-        case SW_MAXIMIZE: // 与 SW_SHOWMAXIMIZED 同值
-        case SW_MAX:      // 与 SW_SHOWDEFAULT 同值
+        // SW_MAXIMIZE 与 SW_SHOWMAXIMIZED 同值。
+        case SW_MAXIMIZE:
+        // SW_MAX 与 SW_SHOWDEFAULT 同值。
+        case SW_MAX:
         case SW_SHOWNA:
         case SW_SHOWNOACTIVATE:
             return true;
@@ -4475,8 +4513,12 @@ namespace
                     InterlockedExchange(&g_is_gb_founded, 0);
                 }
                 SetLockState(window, false);
-                // 与上游窗口子类的 WM_SHOWWINDOW(FALSE) 一致：隐藏窗口下次允许改尺寸。
-                AddCanSizeWindow(window);
+                // 与上游窗口子类的 WM_SHOWWINDOW(FALSE) 一致：隐藏过的广播
+                // 窗口下次允许改尺寸；黑屏窗口不加入，保持对其全屏缩放的拦截。
+                if (IsBroadcastTitle(title))
+                {
+                    AddCanSizeWindow(window);
+                }
             }
         }
         return TrueShowWindow ? TrueShowWindow(window, command) : FALSE;
@@ -5089,7 +5131,7 @@ namespace
     int __cdecl HookEncodeToJPEGBuffer(int a1, int a2, int a3, int a4, int a5,
                                        DWORD* a6, int a7, int a8, int a9)
     {
-        if (HasFlag(JIYU_GUARD_ANTI_MONITOR))
+        if (g_installed && HasFlag(JIYU_GUARD_ANTI_MONITOR))
         {
             return FALSE;
         }
@@ -5173,7 +5215,7 @@ namespace
     uint64_t g_hook_failed = 0;
 
     // 学生端与助手模式可能安装的全部钩子位数：0-36 为原有钩子，
-    // 37/38 是 CreateProcessAsUserW / CreateProcessWithTokenW。
+    // 37/38 是 CreateProcessAsUserW / CreateProcessWithTokenW，39-41 自保护。
     constexpr int kGuardHookTotal = 42;
 
     void HookOne(PVOID* target, PVOID hook, uint64_t bit)
@@ -5502,358 +5544,94 @@ namespace
     bool UnhookAll()
     {
         uint64_t remaining = g_hooked;
-        for (int bit = 0; bit < kGuardHookTotal; ++bit)
+        struct UnhookTarget
         {
-            const uint64_t mask = 1ull << bit;
+            int bit;
+            PVOID* target;
+        };
+        static const UnhookTarget kTargets[] = {
+            {0, reinterpret_cast<PVOID*>(&TrueGetDesktopWindow)},
+            {1, reinterpret_cast<PVOID*>(&TrueGetWindowDC)},
+            {2, reinterpret_cast<PVOID*>(&TrueCreateDCW)},
+            {3, reinterpret_cast<PVOID*>(&TrueDwmEnableComposition)},
+            {4, reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW)},
+            {5, reinterpret_cast<PVOID*>(&TrueSetWindowsHookExA)},
+            {6, reinterpret_cast<PVOID*>(&TrueSendInput)},
+            {7, reinterpret_cast<PVOID*>(&TrueMouseEvent)},
+            {8, reinterpret_cast<PVOID*>(&TrueTerminateProcess)},
+            {9, reinterpret_cast<PVOID*>(&TruePostMessageW)},
+            {10, reinterpret_cast<PVOID*>(&TrueSendMessageW)},
+            {11, reinterpret_cast<PVOID*>(&TrueCreateProcessW)},
+            {12, reinterpret_cast<PVOID*>(&TrueCreateProcessA)},
+            {13, reinterpret_cast<PVOID*>(&TrueWinExec)},
+            {14, reinterpret_cast<PVOID*>(&TrueSetForegroundWindow)},
+            {15, reinterpret_cast<PVOID*>(&TrueSetWindowPos)},
+            {16, reinterpret_cast<PVOID*>(&TrueDeferWindowPos)},
+            {17, reinterpret_cast<PVOID*>(&TrueMoveWindow)},
+            {18, reinterpret_cast<PVOID*>(&TrueShowWindow)},
+            {19, reinterpret_cast<PVOID*>(&TrueSetWindowLongW)},
+            {20, reinterpret_cast<PVOID*>(&TrueSetWindowLongA)},
+            {21, reinterpret_cast<PVOID*>(&TrueSetClassLongW)},
+            {22, reinterpret_cast<PVOID*>(&TrueSetClassLongA)},
+            {23, reinterpret_cast<PVOID*>(&TrueEnableMenuItem)},
+            {24, reinterpret_cast<PVOID*>(&TrueBringWindowToTop)},
+            {25, reinterpret_cast<PVOID*>(&TrueCreateFileW)},
+            {26, reinterpret_cast<PVOID*>(&TrueCreateFileA)},
+            {27, reinterpret_cast<PVOID*>(&TrueDeviceIoControl)},
+            {28, reinterpret_cast<PVOID*>(&TrueExitWindowsEx)},
+            {29, reinterpret_cast<PVOID*>(&TrueCallNextHookEx)},
+            {30, reinterpret_cast<PVOID*>(&TrueUnhookWindowsHookEx)},
+            {31, reinterpret_cast<PVOID*>(&TrueGetForegroundWindow)},
+            {32, reinterpret_cast<PVOID*>(&TrueOpenInputDesktop)},
+            {33, reinterpret_cast<PVOID*>(&TrueOpenDesktopA)},
+            {34, reinterpret_cast<PVOID*>(&TrueChangeDisplaySettingsW)},
+            {35, reinterpret_cast<PVOID*>(&TrueEncodeToJPEGBuffer)},
+            {36, reinterpret_cast<PVOID*>(&TrueFilterConnectCommunicationPort)},
+            {37, reinterpret_cast<PVOID*>(&TrueCreateProcessAsUserW)},
+            {38, reinterpret_cast<PVOID*>(&TrueCreateProcessWithTokenW)},
+            {39, reinterpret_cast<PVOID*>(&TrueOpenProcess)},
+            {40, reinterpret_cast<PVOID*>(&TrueNtOpenProcess)},
+            {41, reinterpret_cast<PVOID*>(&TrueNtTerminateProcess)},
+        };
+        for (const UnhookTarget& item : kTargets)
+        {
+            const uint64_t mask = 1ull << item.bit;
             if ((remaining & mask) == 0)
             {
                 continue;
             }
-            switch (bit)
-            {
-            case 0:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueGetDesktopWindow)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 1:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueGetWindowDC)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 2:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateDCW)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 3:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueDwmEnableComposition)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 4:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExW)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 5:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowsHookExA)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 6:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSendInput)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 7:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueMouseEvent)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 8:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueTerminateProcess)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 9:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TruePostMessageW)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 10:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSendMessageW)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 11:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateProcessW)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 12:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateProcessA)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 13:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueWinExec)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 14:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetForegroundWindow)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 15:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowPos)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 16:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueDeferWindowPos)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 17:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueMoveWindow)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 18:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueShowWindow)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 19:
-            {
 #ifdef _WIN64
-                const bool long_w =
+            if (item.bit == 19)
+            {
+                // 首次卸载成功的一半已恢复为原函数地址，重试时 Mhook_Unhook
+                // 会返回 FALSE；按当前指针是否已是原函数判断，避免 bit19
+                // 永久残留在 g_hooked。
+                HMODULE user32 = GetModuleHandleW(L"user32.dll");
+                const bool long_w_restored =
                     TrueSetWindowLongW == nullptr ||
+                    TrueSetWindowLongW == reinterpret_cast<SetWindowLongWFn>(
+                                              GetProcAddress(user32, "SetWindowLongW"));
+                const bool long_ptr_restored =
+                    TrueSetWindowLongPtrW == nullptr ||
+                    TrueSetWindowLongPtrW ==
+                        reinterpret_cast<SetWindowLongPtrWFn>(
+                            GetProcAddress(user32, "SetWindowLongPtrW"));
+                const bool long_w =
+                    long_w_restored ||
                     Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW));
                 const bool long_ptr =
-                    TrueSetWindowLongPtrW == nullptr ||
+                    long_ptr_restored ||
                     Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongPtrW));
                 if (long_w && long_ptr)
+                {
                     remaining &= ~mask;
-#else
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongW)))
-                    remaining &= ~mask;
-#endif
-                break;
+                }
+                continue;
             }
-            case 20:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetWindowLongA)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 21:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetClassLongW)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 22:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueSetClassLongA)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 23:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueEnableMenuItem)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 24:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueBringWindowToTop)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 25:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateFileW)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 26:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateFileA)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 27:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueDeviceIoControl)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 28:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueExitWindowsEx)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 29:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCallNextHookEx)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 30:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueUnhookWindowsHookEx)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 31:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueGetForegroundWindow)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 32:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueOpenInputDesktop)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 33:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueOpenDesktopA)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 34:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueChangeDisplaySettingsW)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 35:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueEncodeToJPEGBuffer)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 36:
-                if (Mhook_Unhook(
-                        reinterpret_cast<PVOID*>(&TrueFilterConnectCommunicationPort)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 37:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueCreateProcessAsUserW)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 38:
-                if (Mhook_Unhook(
-                        reinterpret_cast<PVOID*>(&TrueCreateProcessWithTokenW)))
-
-                {
-
-                    remaining &= ~mask;
-                }
-                break;
-            case 39:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueOpenProcess)))
-                {
-                    remaining &= ~mask;
-                }
-                break;
-            case 40:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueNtOpenProcess)))
-                {
-                    remaining &= ~mask;
-                }
-                break;
-            case 41:
-                if (Mhook_Unhook(reinterpret_cast<PVOID*>(&TrueNtTerminateProcess)))
-                {
-                    remaining &= ~mask;
-                }
-                break;
-            default:
-                break;
+#endif
+            if (Mhook_Unhook(item.target))
+            {
+                remaining &= ~mask;
             }
         }
         g_hooked = remaining;
@@ -6270,8 +6048,6 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     {
         SendHostMessage(L"hkb:quit");
     }
-    const bool guard_stopped = StopGuardWindow();
-    const bool confirm_stopped = StopConfirmThread();
     // 钩子函数可能仍在其它线程栈上；只有全部确认撤掉才允许调用方释放
     // DLL。失败位保留在 g_hooked 里，下次 Install 会先重试卸载。
     const bool unhooked = UnhookAll();
@@ -6306,6 +6082,15 @@ extern "C" __declspec(dllexport) int JiyuGuardUninstall()
     if (input_unhooked)
     {
         UnlockKeyboardWithLibTDMaster();
+    }
+    // 状态窗与确认线程放在撤钩子之后处理：任一步失败时保留状态窗，宿主
+    // 才能再次找到窗口发送 hk:ckend 重试卸载，而不是只能等下次安装。
+    bool guard_stopped = false;
+    bool confirm_stopped = false;
+    if (unhooked && input_unhooked)
+    {
+        guard_stopped = StopGuardWindow();
+        confirm_stopped = StopConfirmThread();
     }
     const bool uninstalled =
         guard_stopped && confirm_stopped && unhooked && input_unhooked;
@@ -6398,7 +6183,7 @@ extern "C" __declspec(dllexport) void JiyuGuardRefresh()
 }
 
 // 被要求自杀时等价上游 VBoom：先拆状态窗口再 ExitProcess。
-// 拉起主程序 -r2 由 Python 侧负责，见 BoomProcess 的注释。
+// 主动爆破不拉起主程序；失联重启由 HandleHostLost 处理，见 BoomProcess 注释。
 // 这是 Python/宿主主动发起的爆破，和失联自动重启无关，调用即生效；
 // 未启用自杀位时也允许，避免“停止防护”被旧策略卡住。
 extern "C" __declspec(dllexport) int JiyuGuardBoom()
@@ -6473,7 +6258,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)
         g_module = module;
         g_current_pid = GetCurrentProcessId();
         DisableThreadLibraryCalls(module);
-        // 先初始化三把锁：即使目标自检失败（Install 返回 -2），宿主随后
+        // 先初始化四把锁：即使目标自检失败（Install 返回 -2），宿主随后
         // 调 Uninstall 时 StopConfirmThread/DrainConfirmQueue 也不会对
         // 全零的 CRITICAL_SECTION 调用 EnterCriticalSection。
         EnsureLocks();

@@ -1,6 +1,6 @@
 ﻿# 课堂防护原生组件(NeoJiYuTrainerHooks)
 
-本目录对应 JiYuTrainer 上游的 `NeoJiYuTrainerHooks` 工程,是独立的原生项目边界:只放课堂防护 DLL、广播窗口菜单的 C++ 源码,不依赖 Python 代码即可编译。第一方源码位于 `Src/`，第三方 `Mhook/` 与 `DisasmLib/` 保留根目录原位。
+本目录对应 JiYuTrainer 上游的 `JiYuTrainerHooks` 工程，是独立的原生项目边界：只放课堂防护 DLL、广播窗口菜单的 C++ 源码，不依赖 Python 代码即可编译。第一方源码位于 `Src/`，第三方 `Mhook/` 与 `DisasmLib/` 保留根目录原位。
 
 `GuardX64.dll` / `GuardX86.dll`（构建时先产出 `Hooks.dll` 再按位数改名）是课堂助手的可选进程内防护模块，提供五类窄接口拦截与一个广播窗口菜单（完整模式共 42 个钩子）：
 

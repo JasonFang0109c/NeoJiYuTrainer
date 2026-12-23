@@ -15,7 +15,7 @@ from pathlib import Path
 
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 
-# 新进程的启动方式，取值与 ``NeoJiYuTrainer/Start/Service.py`` 的键一致。
+# 新进程的启动方式，取值与 ``NeoJiYuTrainer/Start/StartupNotice.py`` 的键一致。
 NOTICE_CRASH = "-r1"
 NOTICE_LOST = "-r2"
 NOTICE_RESTART = "-r3"

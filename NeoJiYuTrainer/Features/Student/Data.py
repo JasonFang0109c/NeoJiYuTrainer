@@ -23,7 +23,7 @@ STUDENT_UNINSTALL_KEY = "e-Learning Class V6.0"
 # 极域课堂的默认端口，学生端在运行时会独占本机该 UDP 端口。
 STUDENT_PORT = 4705
 
-# 手工指定过的程序路径，启动时优先使用，避免每次都扫注册表与磁盘。
+# 手工记住的学生端路径：卸载信息未命中时回退使用，避免每次扫描磁盘。
 STUDENT_EXE_SETTINGS_KEY = "core/student/exe_path"
 
 # 启动后等待学生端进程出现的上限：ShellExecute 到进程真正建好可能要几秒。
@@ -69,6 +69,8 @@ STUDENT_DIRECTORIES = (
             ],
             ["C:", "e-Learning Class"],
             ["C:", "多媒体教学管理系统V6.0 2016 豪华版"],
+            # 上游 LocateStudentMainLocation 的末尾候选：安装在盘符根目录的 2016 版。
+            ["C:", "极域课堂管理系统软件V6.0 2016 豪华版"],
         )
     )
     + tuple(

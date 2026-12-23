@@ -14,23 +14,13 @@ from pathlib import Path
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Resources import resource_path
 from NeoJiYuTrainer.System.Windows import Native
+from NeoJiYuTrainer.System.Windows.Guard import (
+    INJECT32_HELPER_NAME,
+    inject_mode_code,
+)
 from NeoJiYuTrainer.System.Windows.Process.Command import run_windows_command
 
-PROCESS_TERMINATE = 0x0001
-PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-SYNCHRONIZE = 0x00100000
-WAIT_TIMEOUT = 0x00000102
-ERROR_INVALID_PARAMETER = 87
-ERROR_ACCESS_DENIED = 5
-ERROR_NOT_FOUND = 1168
-WM_CLOSE = 0x0010
 CREATE_NO_WINDOW = 0x08000000
-_INJECT_MODE_CODES = {
-    "Auto": 0,
-    "RemoteThread": 0,
-    "NtCreateThread": 1,
-    "QueueUserAPC": 2,
-}
 
 _DEBUG_PRIVILEGE = None
 
@@ -373,13 +363,13 @@ def remote_exit_process(
             "injected": True,
         }
     enable_debug_privilege()
-    mode_code = _INJECT_MODE_CODES.get(str(inject_mode or "Auto"), 0)
+    mode_code = inject_mode_code(inject_mode or "Auto")
     error_text = ""
     is_32bit = False
     try:
         is_32bit = bool(Native.guard_wow64(pid))
         if is_32bit:
-            helper = resource_path("Native", "NeoJiYuTrainerInject32.exe")
+            helper = resource_path("Native", INJECT32_HELPER_NAME)
             if not helper.is_file():
                 raise OSError("缺少 32 位注入器：%s" % helper)
             completed = subprocess.run(

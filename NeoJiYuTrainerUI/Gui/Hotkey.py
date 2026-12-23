@@ -202,8 +202,6 @@ class HotkeyManager(QObject):
                     self._host_bits[hotkey_id] = hotkey_id & 0x0F
                     self._ensure_poll()
                     return True
-        if not self._installed and not self._ensure_window():
-            return False
         if not self._ensure_window():
             return False
         hotkey_id = self._next_id

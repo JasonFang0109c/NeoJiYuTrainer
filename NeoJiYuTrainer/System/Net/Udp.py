@@ -303,7 +303,10 @@ def _probe_silent_hosts(hosts, states):
         return
     alive = ping_hosts(pending)
     for host in pending:
-        if alive.get(host):
+        if host not in alive:
+            # 原生库缺失或地址无法探测时没有结论，保留默认“已送达”判定。
+            continue
+        if alive[host]:
             states[host] = (DeliveryState.DELIVERED, "")
         else:
             states[host] = (

@@ -18,6 +18,8 @@ DEVICE_ACTIONS = (
     ("b", "蓝屏", FIF.CLOSE),
 )
 
+_ACTION_LABELS = {key: "执行" + text for key, text, _ in DEVICE_ACTIONS}
+
 
 class DevicePage(NetworkPage):
     """选择设备操作，并预览当前目标会展开成哪些 IP。"""
@@ -27,7 +29,7 @@ class DevicePage(NetworkPage):
         row = QHBoxLayout()
         row.setSpacing(14)
         row.addWidget(BodyLabel("操作", self.content_card))
-        # 三项操作是互斥的单选，下拉框与设置页的选择器同款，占位也比
+        # 四种操作是互斥的单选，下拉框与设置页的选择器同款，占位也比
         # 分段选择器小，页面留出的高度都让给下面的预览表。
         self.action_box = FluentComboBox(self.content_card)
         for key, text, icon in DEVICE_ACTIONS:
@@ -62,7 +64,7 @@ class DevicePage(NetworkPage):
         self.update_preview()
 
     def action(self):
-        """返回当前选中的设备操作代码（r/s/l）。"""
+        """返回当前选中的设备操作代码（r/s/l/b）。"""
         return self.action_box.currentData() or "r"
 
     def set_action(self, key):
@@ -74,13 +76,7 @@ class DevicePage(NetworkPage):
     @Slot(int)
     def _update_action(self, index=0):
         """切换后同步发送按钮文案；``index`` 由下拉框信号传入，不参与判断。"""
-        labels = {
-            "r": "执行重启",
-            "s": "执行关机",
-            "l": "执行注销",
-            "b": "执行蓝屏",
-        }
-        self.footer.send_button.setText(labels[self.action()])
+        self.footer.send_button.setText(_ACTION_LABELS[self.action()])
 
     @Slot(str, object)
     def _on_target_changed(self, name, value):
@@ -134,7 +130,6 @@ class DevicePage(NetworkPage):
                 row, 1, QTableWidgetItem(str(self.targets.state.values["port"]))
             )
             self.preview.setRowHeight(row, 36)
-        self.preview_title.setText("目标预览")
         alias_text = "备注「%s」" % matched[0] if matched else ""
         parts = ["%d 个目标" % len(hosts)]
         if alias_text:

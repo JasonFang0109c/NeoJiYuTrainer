@@ -145,6 +145,38 @@ class ClassroomWindowCliTests(_TempDataCase):
         toggle.assert_called_once_with(self.data_dir)
         self.assertIn("已开启", output.getvalue())
 
+    def test_fake_full_closed_reports_success(self):
+        output = io.StringIO()
+        with (
+            patch.object(
+                classroom_cli.classroom,
+                "toggle_fake_full",
+                return_value={"enabled": False},
+            ),
+            redirect_stdout(output),
+        ):
+            code = classroom_cli._window_command(
+                _window_arguments(fake_full=True), self.data_dir
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("已关闭", output.getvalue())
+
+    def test_fake_full_refused_returns_one(self):
+        output = io.StringIO()
+        with (
+            patch.object(
+                classroom_cli.classroom,
+                "toggle_fake_full",
+                return_value={"enabled": False, "failed": True},
+            ),
+            redirect_stdout(output),
+        ):
+            code = classroom_cli._window_command(
+                _window_arguments(fake_full=True), self.data_dir
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("尚未锁屏", output.getvalue())
+
     def test_fake_full_failure_returns_one(self):
         output = io.StringIO()
         with (
@@ -217,6 +249,16 @@ class MessageInputTests(unittest.TestCase):
         with patch.object(message_service.sys, "stdin", fake):
             text = message_service.read_message(SimpleNamespace(msg=None, msg_file="-"))
         self.assertEqual(text, "纯文本")
+
+    def test_explicit_message_takes_precedence_over_file(self):
+        arguments = SimpleNamespace(msg="直接消息", msg_file="不存在的文件")
+        self.assertEqual(message_service.read_message(arguments), "直接消息")
+
+    def test_missing_message_source_is_treated_as_empty(self):
+        arguments = SimpleNamespace(msg=None, msg_file=None)
+        self.assertEqual(message_service.read_message(arguments), "")
+        with self.assertRaisesRegex(ValueError, "不能为空"):
+            message_cli.create_message_packets(arguments)
 
 
 class NamesCliTests(_TempDataCase):
@@ -360,8 +402,48 @@ class ShellRelayTests(unittest.TestCase):
         self.assertIn("目标输出", output.getvalue())
         self.assertIn("目标已断开", output.getvalue())
 
+    def test_waiting_prompt_is_not_reported_as_connected(self):
+        class WaitingServer:
+            def __init__(self):
+                self.connected = False
+                self.polls = 0
+
+            def poll(self):
+                self.polls += 1
+                if self.polls == 1:
+                    return "正在 0.0.0.0:1 等待目标连回…"
+                if self.polls == 2:
+                    self.connected = True
+                    return ""
+                if self.polls == 3:
+                    self.connected = False
+                    return "\n连接已断开\n"
+                return ""
+
+            def send(self, text):
+                pass
+
+        server = WaitingServer()
+        output = io.StringIO()
+        with (
+            patch.object(shell_cli.sys, "stdin", io.StringIO("")),
+            redirect_stdout(output),
+        ):
+            shell_cli.relay_shell(server, "10.0.0.1")
+        text = output.getvalue()
+        self.assertIn("等待目标连回", text)
+        self.assertEqual(server.polls, 3)
+        self.assertEqual(text.count("目标已连回"), 1)
+        self.assertIn("目标已断开", text)
+
 
 class StartupNoticeTests(unittest.TestCase):
+    def test_log_arguments_counts_string_file_as_one(self):
+        arguments = SimpleNamespace(group="logs", command="export", file="out.log")
+        with patch.object(cli.cli_log.LOG, "debug") as debug:
+            cli.log_arguments(arguments)
+        self.assertIn("file_count=1", debug.call_args.args[2])
+
     def test_only_first_argument_is_treated_as_startup_notice(self):
         self.assertEqual(
             split_startup_notice(["-r2", "remote", "scan"]),

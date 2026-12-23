@@ -21,7 +21,6 @@ from NeoJiYuTrainer.Shared.NativeLoader import LibraryProxy
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
 __all__ = [
-    "announce",
     "attach",
     "available",
     "close",
@@ -76,7 +75,6 @@ def _declare(library) -> None:
         "JiyuClassroomHostBye",
         "JiyuClassroomInject",
         "JiyuClassroomAttach",
-        "JiyuClassroomAnnounce",
         "JiyuClassroomReloadSettings",
         "JiyuClassroomStop",
         "JiyuClassroomRunning",
@@ -84,11 +82,12 @@ def _declare(library) -> None:
         "JiyuClassroomRerun",
         "JiyuClassroomUnloadVirus",
         "JiyuClassroomUnloadNetFilter",
-        "JiyuClassroomClose",
     ):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = ctypes.c_int
 
+    library.JiyuClassroomClose.argtypes = []
+    library.JiyuClassroomClose.restype = None
     library.JiyuClassroomInit.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
     library.JiyuClassroomInit.restype = ctypes.c_int
     library.JiyuClassroomAttach.argtypes = [ctypes.c_ulong]
@@ -219,14 +218,6 @@ def detach() -> None:
         library.JiyuClassroomDetach()
 
 
-def announce() -> bool:
-    """把主程序路径与 INI 路径发给注入端，对应上游 hk:path/hk:inipath。"""
-    library = _load()
-    if library is None:
-        return False
-    return bool(library.JiyuClassroomAnnounce())
-
-
 def reload_settings() -> bool:
     """让宿主重新读取 Data/NeoJiYuTrainer.ini 的课堂助手设置。"""
     library = _load()
@@ -347,12 +338,12 @@ def set_interval(milliseconds: int) -> bool:
     return bool(library.JiyuClassroomSetInterval(max(0, int(milliseconds))))
 
 
-def toggle_fake_full() -> bool:
-    """翻转假全屏，对应上游 ``SwitchFakeFull``；返回翻转后的状态。"""
+def toggle_fake_full() -> int:
+    """翻转假全屏，对应上游 ``SwitchFakeFull``；返回 1 开启、2 关闭、0 无法开启。"""
     library = _load()
     if library is None:
-        return False
-    return bool(library.JiyuClassroomFakeFull())
+        return 0
+    return int(library.JiyuClassroomFakeFull())
 
 
 def set_student_path(full_path) -> bool:

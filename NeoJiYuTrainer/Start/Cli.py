@@ -37,6 +37,9 @@ def start_logging():
 
 def log_arguments(arguments):
     """记录参数类别与数量，不把消息或命令正文写入日志。"""
+    files = getattr(arguments, "file", None)
+    # logs export 的 --file 是单个路径字符串，remote file 的是路径列表。
+    file_count = len(files) if isinstance(files, (list, tuple)) else int(bool(files))
     cli_log.LOG.debug(
         "命令行参数",
         "命令行",
@@ -51,7 +54,7 @@ def log_arguments(arguments):
             if getattr(arguments, "msg", None) or getattr(arguments, "msg_file", None)
             else "未提供",
             "已提供" if getattr(arguments, "c", None) else "未提供",
-            len(getattr(arguments, "file", None) or ()),
+            file_count,
             getattr(arguments, "l", None),
             getattr(arguments, "t", None),
         ),

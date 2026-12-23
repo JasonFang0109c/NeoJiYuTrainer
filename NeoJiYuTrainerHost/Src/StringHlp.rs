@@ -81,21 +81,21 @@ pub fn wide_find(slice: &[u16], needle: &str) -> Option<usize> {
 }
 
 /// 按上游 `StringHlp::StrToBoolW` 的取值集合判断布尔文本。
+///
+/// 额外接受 Python 设置层支持的 yes/on 写法，保证手工改写的 INI 在宿主、
+/// 注入端与界面读到的布尔值一致。
 pub fn str_to_bool(value: &[u16]) -> bool {
-    ["1", "true", "TRUE", "True", "是"]
-        .iter()
-        .any(|candidate| wide_eq_str(value, candidate))
+    [
+        "1", "true", "TRUE", "True", "yes", "YES", "Yes", "on", "ON", "On", "是",
+    ]
+    .iter()
+    .any(|candidate| wide_eq_str(value, candidate))
 }
 
 fn parse_signed_prefix(slice: &[u16]) -> i64 {
     let value = wide_trim(slice);
     let mut index = 0usize;
-    while index < value.len()
-        && (value[index] as u32 as u8 as char).is_ascii_whitespace()
-    {
-        if !matches!(value[index], 0x09..=0x0D | 0x20) {
-            break;
-        }
+    while index < value.len() && matches!(value[index], 0x09..=0x0D | 0x20) {
         index += 1;
     }
     let mut negative = false;

@@ -95,18 +95,34 @@ class DebugProcessTests(unittest.TestCase):
         remote.assert_not_called()
 
     def test_jypasswd_accepts_gui_style_force_flag(self):
+        with (
+            patch.object(debug, "portable_data_dir", return_value="D:/Data"),
+            patch.object(
+                debug.classroom,
+                "read_password",
+                return_value={"password": "secret", "error": ""},
+            ) as read,
+        ):
+            result = debug.run_command("jypasswd --force-knock")
+        self.assertTrue(result["ok"])
+        self.assertIn("secret", result["message"])
+        read.assert_called_once_with(force=True, data_dir="D:/Data")
+
+    def test_jypasswd_uses_context_data_dir(self):
         with patch.object(
             debug.classroom,
             "read_password",
             return_value={"password": "secret", "error": ""},
         ) as read:
-            result = debug.run_command("jypasswd --force-knock")
+            result = debug.run_command(
+                "jypasswd", debug.DebugContext(data_dir="D:/Custom")
+            )
         self.assertTrue(result["ok"])
-        self.assertIn("secret", result["message"])
-        read.assert_called_once_with(force=True)
+        read.assert_called_once_with(force=False, data_dir="D:/Custom")
 
     def test_jypasswd_does_not_write_password_to_log(self):
         with (
+            patch.object(debug, "portable_data_dir", return_value="D:/Data"),
             patch.object(
                 debug.classroom,
                 "read_password",
@@ -118,6 +134,29 @@ class DebugProcessTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertIn("secret-pass", result["message"])
         self.assertNotIn("secret-pass", repr(runtime.mock_calls))
+
+    def test_unload_netfilter_passes_data_dir(self):
+        result = {"ok": True, "message": "已卸载"}
+        with patch.object(
+            debug.classroom, "uninstall_net_filter", return_value=result
+        ) as unload:
+            output = debug.run_command(
+                "unload-netfilter", debug.DebugContext(data_dir="D:/Custom")
+            )
+        self.assertTrue(output["ok"])
+        unload.assert_called_once_with("D:/Custom")
+
+    def test_unload_netfilter_defaults_to_portable_data_dir(self):
+        result = {"ok": True, "message": "已卸载"}
+        with (
+            patch.object(debug, "portable_data_dir", return_value="D:/Data"),
+            patch.object(
+                debug.classroom, "uninstall_net_filter", return_value=result
+            ) as unload,
+        ):
+            output = debug.run_command("unload-netfilter")
+        self.assertTrue(output["ok"])
+        unload.assert_called_once_with("D:/Data")
 
     def test_findps_matches_exact_name(self):
         rows = [
@@ -312,6 +351,32 @@ class DebugCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(run.call_args.args[0], "kill 42")
         self.assertIn("ok", output)
+
+    def test_cli_does_not_duplicate_service_logging(self):
+        arguments = SimpleNamespace(command="killst")
+        with (
+            patch.object(
+                debug, "run_command", return_value={"ok": True, "message": "ok"}
+            ),
+            patch.object(debug_cli.cli_log, "LOG", Mock()) as log,
+        ):
+            code, _output = self._run(arguments)
+        self.assertEqual(code, 0)
+        log.info.assert_not_called()
+        log.warning.assert_not_called()
+
+    def test_guard_command_failure_still_logs_debug_and_continues(self):
+        class _Session:
+            def unlock_keyboard(self):
+                raise OSError("句柄失效")
+
+        context = debug.DebugContext(guard_sessions=(_Session(),))
+        with patch.object(debug.runtime, "debug") as debug_log:
+            result = debug.run_command("ukt", context)
+        self.assertFalse(result["ok"])
+        self.assertTrue(
+            any(call.args[1].endswith("失败") for call in debug_log.call_args_list)
+        )
 
 
 if __name__ == "__main__":

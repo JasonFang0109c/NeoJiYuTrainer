@@ -612,6 +612,22 @@ class StudentTests(OfflineCase):
         self.assertFalse(results[0]["confirmed"])
         self.assertIn("没有检测到", results[0]["output"])
 
+    def test_start_student_process_skips_wait_when_spawn_fails(self):
+        exe = self._install_dir()
+        with (
+            patch.object(student_service, "find_student_processes", return_value=[]),
+            patch.object(
+                student_service,
+                "_spawn",
+                return_value={"path": str(exe), "success": False, "output": "失败"},
+            ),
+            patch.object(student_service, "_wait_for_start") as wait,
+        ):
+            results = student_service.start_student_process(str(exe))
+        wait.assert_not_called()
+        self.assertFalse(results[0]["success"])
+        self.assertFalse(results[0]["confirmed"])
+
     def test_start_student_process_uses_shell_execute_without_extra_elevation(self):
         exe = self._install_dir()
         with (

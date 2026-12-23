@@ -166,9 +166,20 @@ class SingleInstance(QObject):
         # 管道名已带会话 ID，跨会话仍然隔离。
         server.setSocketOptions(QLocalServer.SocketOption.OtherAccessOption)
         if not server.listen(self.key):
-            # 上次异常退出可能遗留同名服务端，清理后重试一次。
+            # 可能是上次异常退出遗留的管道，也可能已有实例仍在监听只是
+            # 首次唤醒超时；能唤醒已有实例时不要清理它的服务。
+            if self.notify_existing():
+                server.deleteLater()
+                self.existing = True
+                self._log(
+                    "info",
+                    "已有实例在运行，已请求其恢复主窗口",
+                    "单实例标识：%s" % self.key,
+                )
+                return False
             QLocalServer.removeServer(self.key)
             if not server.listen(self.key):
+                server.deleteLater()
                 self._log("error", "单实例服务启动失败", "单实例标识：%s" % self.key)
                 return False
         server.newConnection.connect(self._handle_connection)
@@ -178,7 +189,7 @@ class SingleInstance(QObject):
         return True
 
     def acquire_later(self, retries=40, interval=250):
-        """崩溃重启时延迟监听：不通知旧实例，等它释放管道后再成为主实例。"""
+        """崩溃重启时延迟监听：旧实例仍在监听就等它退出，不抢占服务。"""
         if retries <= 0:
             self._log("error", "单实例服务启动失败", "单实例标识：%s" % self.key)
             return False
@@ -192,6 +203,10 @@ class SingleInstance(QObject):
         server = QLocalServer(self)
         server.setSocketOptions(QLocalServer.SocketOption.OtherAccessOption)
         if not server.listen(self.key):
+            # 能连上旧实例说明它还没有退出，等下一轮重试，不能清掉它的服务。
+            if self.notify_existing():
+                server.deleteLater()
+                return False
             QLocalServer.removeServer(self.key)
             if not server.listen(self.key):
                 server.deleteLater()
@@ -248,11 +263,6 @@ class SingleInstance(QObject):
             return
         if data.strip() == b"show:admin" and not Privileges.is_admin():
             self.elevated_pending = True
-            self._log(
-                "warning",
-                "收到管理员实例的启动请求，但当前实例不是管理员",
-                "请先退出旧实例，再以管理员身份重新运行本程序",
-            )
             self.elevatedActivation.emit()
 
     def close(self):
@@ -535,18 +545,6 @@ def main(notice=None, skip_single_instance=False):
     # 仅靠 Qt 的“最后一个窗口关闭”规则不足以让 exec() 返回。
     window.quitRequested.connect(application.quit)
     install_exception_logging(window.logs, relaunch=window.restart_after_crash)
-    report = Crash.pending_report(data_directory)
-    if report is not None:
-        summary = Crash.summary(report)
-        window.logs.warning(
-            "崩溃报告", "上次运行异常结束", "%s；报告：%s" % (summary, report)
-        )
-        window._notify(
-            "崩溃报告",
-            "上次运行异常结束，%s\n报告位于 %s" % (summary, report),
-            "警告",
-        )
-        Crash.clear_pending(data_directory)
     # 遮罩在窗口显示前创建：它会自动跟随父窗口尺寸并置顶，
     # 界面搭建期间的半成品布局不会露出来。
     splash = create_splash(window)
@@ -558,6 +556,19 @@ def main(notice=None, skip_single_instance=False):
         "主窗口已显示，进入事件循环",
         "单实例标识：%s；Python：%s" % (instance.key, sys.version.split()[0]),
     )
+    report = Crash.pending_report(data_directory)
+    if report is not None:
+        # 放到窗口显示后再提示，默认走窗口内 InfoBar 而不是托盘气泡。
+        summary = Crash.summary(report)
+        window.logs.warning(
+            "崩溃报告", "上次运行异常结束", "%s；报告：%s" % (summary, report)
+        )
+        window._notify(
+            "崩溃报告",
+            "上次运行异常结束，%s\n报告位于 %s" % (summary, report),
+            "警告",
+        )
+        Crash.clear_pending(data_directory)
     if notice is not None:
         text = startup_notice(notice)
         if text is not None:

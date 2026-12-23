@@ -15,7 +15,7 @@ from contextlib import suppress
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Resources import resource_path
 
-# 与 NeoJiYuTrainerNet/Src/Network/JyUdpAttack.rs 的扫描容量上限一致。
+# 单次扫描最多返回的主机数量；调用方传入更多地址时在 Python 侧截断。
 HOST_LIMIT = 4096
 HOST_IP_LENGTH = 16
 HOST_MAC_LENGTH = 18
@@ -64,8 +64,8 @@ _HOST_FOUND = ctypes.WINFUNCTYPE(
     None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
 )
 
-# x86 DLL 的 __stdcall 导出带 `_Name@字节数` 修饰；Python 按无修饰名查找，
-# 这里给出每个导出的参数栈大小，缺失时回退到修饰名。
+# 旧版 x86 DLL 的 __stdcall 导出带 `_Name@字节数` 修饰；当前 DLL 使用无修饰名，
+# Python 按无修饰名查找，缺失时按这里给出的参数栈大小回退到修饰名。
 _EXPORT_STACK = {
     "JiyuNetVersion": 0,
     "JiyuNetSendBatch": 32,

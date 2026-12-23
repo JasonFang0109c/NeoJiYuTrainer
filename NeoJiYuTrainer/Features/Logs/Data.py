@@ -134,10 +134,11 @@ class LogEntry:
         )
         continuation = ["    " + line for line in lines[1:]]
         if self.details:
-            detail_lines = (
-                self.details.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-            )
-            continuation.extend("    " + line for line in detail_lines)
+            # 详情常带末尾换行（如 traceback.format_exc()），不裁掉会多出一行
+            # 只有四个缩进空格的续行。
+            details = self.details.replace("\r\n", "\n").replace("\r", "\n").rstrip()
+            if details:
+                continuation.extend("    " + line for line in details.split("\n"))
         if continuation:
             text += "\n" + "\n".join(continuation)
         return text

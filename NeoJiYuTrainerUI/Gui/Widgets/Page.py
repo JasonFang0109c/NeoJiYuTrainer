@@ -335,7 +335,6 @@ class FileTreeWidget(TreeWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._hover_item = None
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
 
@@ -352,12 +351,7 @@ class FileTreeWidget(TreeWidget):
     def _set_hover_item(self, item):
         # 不去重：重建树之后页面缓存的悬停项可能仍然等于新条目，
         # 这里跳过通知就会让复选框一直不出现。重复通知由页面自己挡住。
-        self._hover_item = item
         self.hoverItemChanged.emit(item)
-
-    def reset_hover_item(self):
-        """清除悬停项，重建树时避免旧条目继续显示悬停状态。"""
-        self._hover_item = None
 
 
 class LogTableWidget(TableWidget):

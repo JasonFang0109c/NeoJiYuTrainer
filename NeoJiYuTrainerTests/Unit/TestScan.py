@@ -55,7 +55,7 @@ class ScanTests(unittest.TestCase):
         def progress_cb(done, total):
             progress.append((done, total))
 
-        def fake_scan(targets, local_ip=None, progress=None, cancel=None):
+        def fake_scan(targets, local_ip=None, progress=None, cancel=None, on_host=None):
             given.append(list(targets))
             progress(1, len(targets))
             progress(len(targets), len(targets))
@@ -116,7 +116,7 @@ class ScanAdapterTests(unittest.TestCase):
     def test_scan_uses_adapter_for_the_requested_subnet(self):
         calls = []
 
-        def fake_scan(targets, local_ip=None, progress=None, cancel=None):
+        def fake_scan(targets, local_ip=None, progress=None, cancel=None, on_host=None):
             calls.append(local_ip)
             return []
 

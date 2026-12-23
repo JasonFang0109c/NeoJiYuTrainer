@@ -32,7 +32,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowTextW, GetWindowThreadProcessId, HWND_MESSAGE, IsWindow, MSG,
     PostMessageW, PostQuitMessage, RegisterClassExW, SMTO_ABORTIFHUNG, SMTO_NORMAL,
     SendMessageTimeoutW, SendMessageW, TranslateMessage, WM_APP, WM_COPYDATA,
-    WM_HOTKEY, WNDCLASSEXW, WS_OVERLAPPED,
+    WM_DISPLAYCHANGE, WM_HOTKEY, WNDCLASSEXW, WS_OVERLAPPED,
 };
 
 const MAX_PATH: usize = 260;
@@ -43,14 +43,14 @@ struct AppState {
     part_ini: Vec<u16>,
     part_log: Vec<u16>,
     part_hooker: Vec<u16>,
+    hooker_explicit: bool,
     settings: SettingHlp,
 }
 
 impl AppState {
     fn new() -> Self {
-        // SAFETY: 输出缓冲区大小与长度参数一致，模块句柄为空表示当前进程映像。
         let mut module = [0u16; MAX_PATH];
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: module 是栈上 MAX_PATH 长度可写缓冲区，空句柄表示当前模块。
         let length = unsafe {
             GetModuleFileNameW(
                 std::ptr::null_mut(),
@@ -64,9 +64,17 @@ impl AppState {
         } else {
             crate::string_hlp::from_wide_buffer(&module[..length as usize])
         };
-        let full_dir = match full_path.iter().rposition(|&ch| ch == b'\\' as u16) {
+        // 运行数据统一放在主程序所在目录的 Data 下；未显式初始化数据目录时
+        // 也以它为默认值，避免把 INI 或日志写到 EXE 根目录。
+        let executable_dir = match full_path.iter().rposition(|&ch| ch == b'\\' as u16)
+        {
             Some(index) => full_path[..index].to_vec(),
             None => Vec::new(),
+        };
+        let full_dir = if executable_dir.is_empty() {
+            Vec::new()
+        } else {
+            join_path(&executable_dir, "Data")
         };
         let mut state = Self {
             full_path,
@@ -74,6 +82,7 @@ impl AppState {
             part_ini: Vec::new(),
             part_log: Vec::new(),
             part_hooker: Vec::new(),
+            hooker_explicit: false,
             settings: SettingHlp::new(&[]),
         };
         state.refresh_paths();
@@ -83,17 +92,18 @@ impl AppState {
     fn refresh_paths(&mut self) {
         self.part_ini = join_path(&self.full_dir, "NeoJiYuTrainer.ini");
         self.part_log = join_path(&self.full_dir, "Log\\Host.log");
-        self.part_hooker = join_path(&self.full_dir, "NeoJiYuTrainerHooks.dll");
+        // 数据目录可能在设置 hooker 之后再次刷新；显式传入的注入 DLL
+        // 路径必须保留，否则宿主会去 Data 目录找不存在的注入组件。
+        if !self.hooker_explicit {
+            self.part_hooker = join_path(&self.full_dir, "NeoJiYuTrainerHooks.dll");
+        }
     }
 
     fn set_data_dir(&mut self, dir: Option<&[u16]>) {
-        let valid = dir.map(|value| !value.is_empty()).unwrap_or(false);
-        if valid {
-            if let Some(value) = dir {
-                self.full_dir = value.to_vec();
-            }
-        } else {
-            self.refresh_paths();
+        if let Some(value) = dir
+            && !value.is_empty()
+        {
+            self.full_dir = value.to_vec();
         }
         self.refresh_paths();
         let log_dir = join_path(&self.full_dir, "Log");
@@ -130,6 +140,7 @@ impl AppState {
             && !value.is_empty()
         {
             self.part_hooker = value.to_vec();
+            self.hooker_explicit = true;
         }
     }
 
@@ -294,13 +305,13 @@ pub fn host_password() -> Vec<u16> {
 
 pub fn host_ready() -> bool {
     let window = host_window();
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: IsWindow 接受任意窗口句柄值并返回是否有效，不访问句柄指向的内存。
     !window.is_null() && unsafe { IsWindow(window) != 0 } && !worker_ptr().is_null()
 }
 
 pub fn host_call(message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let window = host_window();
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: 窗口句柄可能为空或已失效，IsWindow 只判断有效性。
     if window.is_null() || unsafe { IsWindow(window) == 0 } {
         return 0;
     }
@@ -325,7 +336,7 @@ fn notify_host(text: &[u16]) {
     buffer.push(0);
     // SAFETY: 回调指针由 Python 侧按 __stdcall(const wchar_t*) 契约提供，缓冲区有效。
     let function: unsafe extern "system" fn(*const u16) =
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: callback 非空由上方判空保证，签名与回调契约一致。
         unsafe { std::mem::transmute(callback) };
     // SAFETY: 同上。
     unsafe {
@@ -378,7 +389,7 @@ fn is_known_guard_message(payload: &[u16], expected_pid: u32) -> bool {
 }
 
 fn is_guard_sender_window(expected_pid: u32, sender: HWND) -> bool {
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: sender 可能为空或已失效，IsWindow 只判断有效性。
     if sender.is_null() || unsafe { IsWindow(sender) == 0 } {
         return false;
     }
@@ -387,7 +398,7 @@ fn is_guard_sender_window(expected_pid: u32, sender: HWND) -> bool {
     unsafe {
         GetWindowThreadProcessId(sender, &mut owner);
     }
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: GetCurrentProcessId 无参数，读取当前进程 ID。
     if owner != expected_pid || owner == unsafe { GetCurrentProcessId() } {
         return false;
     }
@@ -405,10 +416,10 @@ fn is_guard_sender_window(expected_pid: u32, sender: HWND) -> bool {
     }
     let class = crate::string_hlp::from_wide_buffer(&class[..class_len as usize]);
     let title = crate::string_hlp::from_wide_buffer(&title[..title_len as usize]);
-    let status_window = wide_eq_str(&class, "JiyuGuardStatusWindow")
-        && wide_eq_str(&title, "NeoJiYuTrainer Guard Window");
-    let sender_window = wide_eq_str(&class, "JiyuGuardSenderWindow")
-        && wide_eq_str(&title, "NeoJiYuTrainer Guard Sender");
+    let status_window = wide_eq_str(&class, crate::msg_center::GUARD_STATUS_CLASS)
+        && wide_eq_str(&title, crate::msg_center::GUARD_STATUS_TITLE);
+    let sender_window = wide_eq_str(&class, crate::msg_center::GUARD_SENDER_CLASS)
+        && wide_eq_str(&title, crate::msg_center::GUARD_SENDER_TITLE);
     status_window || sender_window
 }
 
@@ -457,20 +468,13 @@ unsafe extern "system" fn host_wnd_proc(
             1
         }
         message if message == WM_APP + 4 => {
-            with_worker(0, |worker| if worker.kill(true) { 1 } else { 0 })
+            with_worker(0, |worker| if worker.kill() { 1 } else { 0 })
         }
         message if message == WM_APP + 5 => {
-            with_worker(0, |worker| if worker.rerun(true) { 1 } else { 0 })
-        }
-        message
-            if message == WM_APP + 6
-                || message == WM_APP + 8
-                || message == WM_APP + 16 =>
-        {
-            0
+            with_worker(0, |worker| if worker.rerun() { 1 } else { 0 })
         }
         message if message == WM_APP + 7 => {
-            with_worker(0, |worker| if worker.switch_fake_full() { 1 } else { 0 })
+            with_worker(0, |worker| worker.switch_fake_full() as LRESULT)
         }
         message if message == WM_APP + 9 => {
             let force = wparam != 0;
@@ -558,6 +562,10 @@ unsafe extern "system" fn host_wnd_proc(
             with_worker((), |worker| worker.shutdown_helper_guards());
             1
         }
+        WM_DISPLAYCHANGE => {
+            with_worker((), |worker| worker.update_screen_size());
+            0
+        }
         WM_COPYDATA => {
             // SAFETY: lParam 按 WM_COPYDATA 约定指向 COPYDATASTRUCT。
             let data = lparam as *const COPYDATASTRUCT;
@@ -566,7 +574,7 @@ unsafe extern "system" fn host_wnd_proc(
                 let data = unsafe { &*data };
                 let expected_pid =
                     with_worker(0u32, |worker| worker.student_main_pid());
-                if data.dwData == 0x4A475544
+                if data.dwData == crate::msg_center::K_GUARD_COPYDATA_MAGIC
                     && !data.lpData.is_null()
                     && data.cbData as usize >= size_of::<u16>()
                     && data.cbData as usize <= 4096 * size_of::<u16>()
@@ -576,7 +584,7 @@ unsafe extern "system" fn host_wnd_proc(
                     let count = data.cbData as usize / size_of::<u16>();
                     // SAFETY: cbData 限制在 4096 个宽字符内，lpData 在消息处理期间有效。
                     let raw_slice =
-                        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+                        // SAFETY: data.lpData 非空且 cbData 限制在 4096 个宽字符内，消息处理期间有效。
                         unsafe { std::slice::from_raw_parts(data.lpData as *const u16, count) };
                     let raw = crate::string_hlp::from_wide_buffer(raw_slice);
                     let mut payload = Vec::new();
@@ -598,7 +606,7 @@ unsafe extern "system" fn host_wnd_proc(
             }
             1
         }
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: 窗口过程收到的消息参数由系统传入，转交默认窗口过程。
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
 }
@@ -606,9 +614,9 @@ unsafe extern "system" fn host_wnd_proc(
 unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
     let class_name = to_wide_nul("NeoJiYuTrainerHostWindow");
     let title = to_wide_nul("NeoJiYuTrainer Main Window");
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: 空模块名返回当前进程模块句柄，API 允许失败返回空。
     let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: WNDCLASSEXW 全零是合法初始值，字段随后逐项填写。
     let mut window_class: WNDCLASSEXW = unsafe { std::mem::zeroed() };
     window_class.cbSize = size_of::<WNDCLASSEXW>() as u32;
     window_class.lpfnWndProc = Some(host_wnd_proc);
@@ -621,7 +629,7 @@ unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
         let error = unsafe { GetLastError() };
         logger::error(format!("注册宿主窗口类失败：error={error}"));
     }
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: 类名与标题为有效宽字符串，窗口过程与实例句柄已注册。
     let window = unsafe {
         CreateWindowExW(
             0,
@@ -655,7 +663,7 @@ unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
             SetEvent(ready_event);
         }
     }
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: MSG 全零可初始化，由 GetMessageW 写入。
     let mut message: MSG = unsafe { std::mem::zeroed() };
     loop {
         // SAFETY: 标准线程消息循环。
@@ -688,7 +696,7 @@ unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
 /// 启动隐藏宿主线程；窗口已存在且有效时直接返回。
 pub fn start_host_worker() {
     let window = host_window();
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: IsWindow 接受任意句柄值并返回是否有效。
     if !window.is_null() && unsafe { IsWindow(window) != 0 } {
         return;
     }
@@ -703,7 +711,7 @@ pub fn start_host_worker() {
         }
         HOST_THREAD.store(0, Ordering::SeqCst);
     }
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: IsWindow 接受任意句柄值并返回是否有效。
     if !window.is_null() && unsafe { IsWindow(window) == 0 } {
         HOST_WINDOW.store(std::ptr::null_mut(), Ordering::SeqCst);
         HOST_WORKER.store(std::ptr::null_mut(), Ordering::SeqCst);
@@ -733,7 +741,7 @@ pub fn start_host_worker() {
         logger::error(format!("创建宿主线程失败：error={error}"));
     } else {
         if !ready.is_null() {
-            // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+            // SAFETY: ready 为 CreateEventW 返回的事件句柄且非空。
             let waited = unsafe { WaitForSingleObject(ready, 5000) };
             if waited != windows_sys::Win32::Foundation::WAIT_OBJECT_0 {
                 logger::warn("等待宿主窗口就绪超时（5000 毫秒）");
@@ -753,7 +761,7 @@ pub fn start_host_worker() {
 /// 请求宿主卸载当前受控学生端的防护 DLL；宿主正在注入时短暂等待后重试。
 pub fn request_unload_virus() -> bool {
     let window = host_window();
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: IsWindow 接受任意句柄值并返回是否有效。
     if window.is_null() || unsafe { IsWindow(window) == 0 } {
         return false;
     }
@@ -810,7 +818,7 @@ pub fn request_inject_sync() -> bool {
 /// 停止宿主线程并等待退出，超时保留线程与宿主对象。
 pub fn stop_host_worker() -> bool {
     let window = host_window();
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: IsWindow 接受任意句柄值并返回是否有效。
     if !window.is_null() && unsafe { IsWindow(window) != 0 } {
         let _ = request_unload_virus();
         let mut result = 0usize;
@@ -841,7 +849,7 @@ pub fn stop_host_worker() -> bool {
     }
     let thread = HOST_THREAD.load(Ordering::SeqCst) as HANDLE;
     if !thread.is_null() {
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: thread 为宿主线程句柄且非空。
         let waited = unsafe { WaitForSingleObject(thread, 60000) };
         if waited != windows_sys::Win32::Foundation::WAIT_OBJECT_0 {
             return false;
@@ -870,7 +878,7 @@ unsafe extern "system" fn hotkey_wnd_proc(
         let id = wparam as i32;
         let modifiers = (lparam as u32) & 0xFFFF;
         let key = ((lparam as u32) >> 16) & 0xFFFF;
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: hwnd 为热键窗口过程收到的有效窗口句柄。
         return if unsafe { RegisterHotKey(hwnd, id, modifiers, key) } != 0 {
             1
         } else {
@@ -878,33 +886,33 @@ unsafe extern "system" fn hotkey_wnd_proc(
         };
     }
     if message == WM_APP + 2 {
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: hwnd 为热键窗口过程收到的有效窗口句柄。
         return if unsafe { UnregisterHotKey(hwnd, wparam as i32) } != 0 {
             1
         } else {
             0
         };
     }
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: 热键窗口过程消息参数由系统传入，转交默认处理。
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
 unsafe extern "system" fn hotkey_thread(_param: *mut c_void) -> u32 {
     let class_name = to_wide_nul("NeoJiYuTrainerHotkeyHost");
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: 空模块名返回当前进程模块句柄，API 允许失败返回空。
     let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: WNDCLASSEXW 全零是合法初始值，字段随后逐项填写。
     let mut window_class: WNDCLASSEXW = unsafe { std::mem::zeroed() };
     window_class.cbSize = size_of::<WNDCLASSEXW>() as u32;
     window_class.lpfnWndProc = Some(hotkey_wnd_proc);
     window_class.hInstance = instance;
     window_class.lpszClassName = class_name.as_ptr();
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: window_class 字段有效，类名字符串在调用期间存活。
     unsafe {
         RegisterClassExW(&window_class);
     }
     let empty = to_wide_nul("");
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: 类名与空标题为有效宽字符串，窗口过程与实例句柄已注册。
     let window = unsafe {
         CreateWindowExW(
             0,
@@ -925,22 +933,28 @@ unsafe extern "system" fn hotkey_thread(_param: *mut c_void) -> u32 {
         // SAFETY: GetLastError 读取当前线程最后错误码。
         let error = unsafe { GetLastError() };
         logger::error(format!("创建热键窗口失败：error={error}"));
+        // 窗口创建失败时释放就绪事件，下一次注册可以重新创建线程与事件。
+        let ready = HOTKEY_READY_EVENT.swap(0, Ordering::SeqCst) as HANDLE;
+        if !ready.is_null() {
+            // SAFETY: 事件句柄由本线程关闭一次。
+            unsafe {
+                CloseHandle(ready);
+            }
+        }
+        return 0;
     }
     HOTKEY_WINDOW.store(window, Ordering::SeqCst);
     let ready = HOTKEY_READY_EVENT.load(Ordering::SeqCst) as HANDLE;
     if !ready.is_null() {
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: 事件句柄有效，通知等待方窗口已创建。
         unsafe {
             SetEvent(ready);
         }
     }
-    if window.is_null() {
-        return 0;
-    }
-    // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+    // SAFETY: MSG 全零可初始化，由 GetMessageW 写入。
     let mut message: MSG = unsafe { std::mem::zeroed() };
     loop {
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: message 可写，窗口句柄为空表示接收本线程消息。
         let result = unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) };
         if result <= 0 {
             if result < 0 {
@@ -965,7 +979,7 @@ fn ensure_hotkey_window() -> bool {
     }
     let ready = HOTKEY_READY_EVENT.load(Ordering::SeqCst) as HANDLE;
     if ready.is_null() {
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: 安全属性与事件名为空，创建手动复位事件。
         let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
         if event.is_null() {
             // SAFETY: GetLastError 读取当前线程最后错误码。
@@ -974,7 +988,7 @@ fn ensure_hotkey_window() -> bool {
             return false;
         }
         HOTKEY_READY_EVENT.store(event as usize, Ordering::SeqCst);
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: 事件句柄有效，线程参数为空。
         let thread = unsafe {
             CreateThread(
                 std::ptr::null(),
@@ -985,16 +999,25 @@ fn ensure_hotkey_window() -> bool {
                 std::ptr::null_mut(),
             )
         };
-        if !thread.is_null() {
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+        if thread.is_null() {
+            // SAFETY: GetLastError 读取当前线程最后错误码。
+            let error = unsafe { GetLastError() };
+            logger::error(format!("创建热键窗口线程失败：error={error}"));
+            HOTKEY_READY_EVENT.store(0, Ordering::SeqCst);
+            // SAFETY: 事件句柄由本函数创建，尚未交给线程。
             unsafe {
-                CloseHandle(thread);
+                CloseHandle(event);
             }
+            return false;
+        }
+        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+        unsafe {
+            CloseHandle(thread);
         }
     }
     let ready = HOTKEY_READY_EVENT.load(Ordering::SeqCst) as HANDLE;
     if !ready.is_null() {
-        // SAFETY: 窗口句柄、宽字符串与回调参数来自 Win32 回调或调用前校验，生命周期覆盖本次调用。
+        // SAFETY: ready 为 CreateEventW 返回的事件句柄且非空。
         unsafe {
             WaitForSingleObject(ready, 3000);
         }
@@ -1026,4 +1049,49 @@ pub fn hotkey_unregister(id: i32) -> i32 {
 /// 取出并清空已触发的热键位图。
 pub fn hotkey_take_mask() -> i32 {
     HOTKEY_MASK.swap(0, Ordering::SeqCst) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_state() -> AppState {
+        AppState {
+            full_path: Vec::new(),
+            full_dir: Vec::new(),
+            part_ini: Vec::new(),
+            part_log: Vec::new(),
+            part_hooker: Vec::new(),
+            hooker_explicit: false,
+            settings: SettingHlp::new(&[]),
+        }
+    }
+
+    #[test]
+    fn refresh_paths_keeps_explicit_hooker() {
+        let mut state = test_state();
+        state.set_hooker_path(Some(&to_wide("C:\\Bundle\\Native\\GuardX64.dll")));
+        state.full_dir = to_wide("C:\\Portable\\Data");
+        state.refresh_paths();
+        assert_eq!(
+            state.part_hooker,
+            to_wide("C:\\Bundle\\Native\\GuardX64.dll")
+        );
+        assert_eq!(
+            state.part_ini,
+            to_wide("C:\\Portable\\Data\\NeoJiYuTrainer.ini")
+        );
+        assert_eq!(state.part_log, to_wide("C:\\Portable\\Data\\Log\\Host.log"));
+    }
+
+    #[test]
+    fn refresh_paths_uses_data_default_without_explicit_hooker() {
+        let mut state = test_state();
+        state.full_dir = to_wide("C:\\Portable\\Data");
+        state.refresh_paths();
+        assert_eq!(
+            state.part_hooker,
+            to_wide("C:\\Portable\\Data\\NeoJiYuTrainerHooks.dll")
+        );
+    }
 }

@@ -98,8 +98,8 @@ WinUI 3 空白模板未显式设置窗口尺寸时默认约 1024×768（[winappC
 ### 落点
 
 - 常量与取值函数集中在 `NeoJiYuTrainerUI/Gui/Theme.py`：`card_fill()`、`card_stroke()`、`window_background(dark=None)`、`tone_color(tone)`（`ok`/`warning`/`error`/`neutral`）、`scroll_colors()`。
-- 卡片统一继承 `FluentCard`（在 `Gui/Widgets/Common.py` 用 `paintEvent` 画填充与描边），不直接用 `SimpleCardWidget`；对话框统一用 `FluentDialog`（QSS 覆盖组件库 10 像素圆角），不直接用 `Dialog`。卡片圆角由 `FluentCard.__init__` 统一设为 `SURFACE_CORNER_RADIUS`，`SectionCard`、`ShortcutCard`、`ActionCard` 继承即可。
-- 浮出层圆角覆盖到 `OVERLAY_CORNER_RADIUS`：`FluentDialog` 覆盖 `#centerWidget` 圆角；菜单用 `round_menu()` 把 9 像素改成 8（`FluentComboBox`、托盘菜单创建后调用）。`ToolTip` 保留组件库 4 像素；描边与阴影仍由组件库绘制。
+- 卡片统一继承 `FluentCard`（在 `Gui/Widgets/Common.py` 用 `paintEvent` 画填充与描边），不直接用 `SimpleCardWidget`；对话框统一用 `FluentDialog`（组件库 `Dialog` 的轻封装），不直接用 `Dialog`。卡片圆角由 `FluentCard.__init__` 统一设为 `SURFACE_CORNER_RADIUS`，`SectionCard`、`ShortcutCard`、`ActionCard` 继承即可。
+- 浮出层圆角覆盖到 `OVERLAY_CORNER_RADIUS`：菜单用 `round_menu()` 把 9 像素改成 8（`FluentComboBox`、托盘菜单创建后调用）；对话框沿用组件库默认样式。`ToolTip` 保留组件库 4 像素；描边与阴影仍由组件库绘制。
 - 数据表格表头统一由 `table_widget()` 安装 `ResizableHeader`：列边界两侧各 6 像素都可拖动并显示左右拖动光标；表格不直接用 `QHeaderView`，数据列不设 `Stretch`（文件树首列例外），末列默认跟随剩余宽度（日志表以内容列自适应为例外）。
 - 状态文字颜色走 `tone_color()`，滚动条走 `scroll_colors()`，不写 `#c42b1c` 等字面量；状态圆点与文字使用同一 `tone`。
 - 页面标题用 `page_heading()`，卡片标题用 `card_heading()`（传入说明时标题行最右端带 ⓘ，整体加入卡片，不用 `addLayout`）；所有 ⓘ 信息按钮统一右端对齐，见[信息按钮](#信息按钮)；解释收进 `info_button()` 的悬停提示，同一处只留一句常读提示。

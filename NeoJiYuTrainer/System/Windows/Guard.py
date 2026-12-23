@@ -6,11 +6,9 @@
 """
 
 import contextlib
-import os
 import struct
 import subprocess
 import sys
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,14 +41,8 @@ DEFAULT_INJECT_MODE = INJECT_AUTO
 INJECT32_HELPER_NAME = "NeoJiYuTrainerInject32.exe"
 INJECT32_TIMEOUT_MS = 30000
 CREATE_NO_WINDOW = 0x08000000
-GUARD_WINDOW_CLASS = "JiyuGuardStatusWindow"
-GUARD_WINDOW_TITLE = "NeoJiYuTrainer Guard Window"
-PYTHON_SENDER_CLASS = "NeoJiYuTrainerPythonSender"
-PYTHON_SENDER_TITLE = "NeoJiYuTrainer Python Sender"
 REMOTE_TIMEOUT_MS = 15000
 LIFECYCLE_TIMEOUT_MS = 30000
-APC_POLL_MS = 150
-APC_WAIT_MS = 5000
 
 POLICY_MAGIC = 0x3150474A
 POLICY_VERSION = 1
@@ -73,22 +65,9 @@ GUARD_EXT_ALLOW_RUN = 1 << 4
 GUARD_EXT_BAND_ALL_RUN = 1 << 5
 GUARD_EXT_SELF_PROTECT = 1 << 6
 
-HEARTBEAT_MAGIC = 0x3148474A
-HEARTBEAT_VERSION = 1
-HEARTBEAT_SIZE = 16
 HEARTBEAT_INTERVAL_MS = 6666
 
-REMOTE_MAGIC = 0x3152474A
-REMOTE_VERSION = 2
 REMOTE_SLOTS = 32
-REMOTE_COMMAND_CHARS = 1024
-REMOTE_PENDING = 1
-REMOTE_ALLOW = 2
-REMOTE_DENY = 3
-FILE_MAP_ALL_ACCESS = 0x000F001F
-REMOTE_HEADER_SIZE = 16
-REMOTE_ENTRY_SIZE = 2068
-REMOTE_SIZE = REMOTE_HEADER_SIZE + REMOTE_ENTRY_SIZE * REMOTE_SLOTS
 
 STATUS_MAGIC = 0x3153474A
 STATUS_VERSION = 1
@@ -96,11 +75,7 @@ STATUS_SIZE = 36
 # reserved 高位：注入端卸载不完整，钩子仍有残留。
 STATUS_RESIDUAL_FLAG = 0x80000000
 AUTH_MAGIC = 0x3141554A
-AUTH_VERSION = 1
 AUTH_SIZE = 40
-MODULE_MAGIC = 0x314D474A
-MODULE_VERSION = 1
-MODULE_SIZE = 24
 POLICY_SOURCE_NONE = 0
 POLICY_SOURCE_SHARED = 1
 POLICY_SOURCE_INI = 2
@@ -118,6 +93,11 @@ _MODE_CODES = {
 }
 
 
+def inject_mode_code(value):
+    """把注入方式标识或显示名转换成宿主使用的数值编码。"""
+    return _MODE_CODES[normalize_inject_mode(value)]
+
+
 def _inject32_failure_reason(code):
     """把 32 位注入器退出码转成排查提示。"""
     if code == 2:
@@ -130,9 +110,11 @@ def _inject32_failure_reason(code):
         return "等待远程 LoadLibraryW 超时"
     if code == 17:
         return "LoadLibraryW 返回空（目标自检拒绝或依赖缺失）"
-    if 200 <= code <= 299:
-        return "VirtualAllocEx 失败"
     if 300 <= code <= 427:
+        return "CreateRemoteThread 失败"
+    if 500 <= code <= 627:
+        return "VirtualAllocEx 失败"
+    if 700 <= code <= 827:
         return "CreateRemoteThread 失败"
     return "未知错误"
 
@@ -206,50 +188,6 @@ def _auth_executable_path(main_exe):
     if name == image_name or (name in python_names and image_name in python_names):
         return image
     return text
-
-
-class _AuthChannel:
-    """保持目标进程认证令牌的读取入口。"""
-
-    def __init__(self, pid):
-        self.pid = int(pid)
-        self.name = auth_name(pid)
-
-    def token(self):
-        """读取当前令牌；映射标识不是本项目协议时返回 ``None``。"""
-        return Native.guard_read_auth_token(self.pid)
-
-
-_AUTH_CHANNELS = {}
-_AUTH_LOCK = threading.Lock()
-
-
-def ensure_auth_channel(pid):
-    """打开目标进程认证共享内存并返回通道，尚未创建时返回 ``None``。"""
-    if not supported():
-        return None
-    try:
-        pid = int(pid)
-    except TypeError, ValueError:
-        runtime.debug("课堂防护", "认证通道 PID 无效", repr(pid))
-        return None
-    if pid <= 4:
-        runtime.debug("课堂防护", "认证通道 PID 无效", str(pid))
-        return None
-    with _AUTH_LOCK:
-        cached = _AUTH_CHANNELS.get(pid)
-        if cached is not None:
-            return cached
-        channel = _AuthChannel(pid)
-        if channel.token() is None:
-            runtime.debug(
-                "课堂防护",
-                "打开认证通道失败（可能尚未创建）",
-                "PID：%d" % pid,
-            )
-            return None
-        _AUTH_CHANNELS[pid] = channel
-        return channel
 
 
 def guard_module_base(pid):
@@ -402,13 +340,6 @@ def is_32bit(pid):
     return _is_wow64(pid)
 
 
-def thread_ids(pid):
-    """列出目标进程的全部线程号，供 ``QueueUserAPC`` 逐个投递。"""
-    if not supported():
-        return []
-    return Native.guard_enumerate_threads(int(pid))
-
-
 def _is_wow64(pid):
     """目标进程是否运行在 WOW64（32 位）下。"""
     return Native.guard_wow64(int(pid))
@@ -422,15 +353,6 @@ def export_rva(data, name):
 def export_rva_mapped(data, name):
     """从“已映射到内存”的 PE 映像里查导出 RVA。"""
     return Native.guard_export_rva(bytes(data), str(name), mapped=True)
-
-
-def _kernel32_export_address(pid, name):
-    """取目标进程中 kernel32 指定导出的绝对地址，兼容 32/64 位。"""
-    base = _module_base(pid, "kernel32.dll")
-    folder = "SysWOW64" if _is_wow64(pid) else "System32"
-    windir = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows"
-    path = Path(windir) / folder / "kernel32.dll"
-    return base + export_rva(path.read_bytes(), name)
 
 
 class RemoteProcess:
@@ -627,7 +549,7 @@ class GuardSession:
             if process is not None:
                 process.timeout_ms = previous
 
-    def attach(self, role="student"):
+    def attach(self, role=None):
         """连接到已经注入的 Guard DLL，不重新加载模块。"""
         self.role = str(role or self.role or "student")
         self.process = RemoteProcess(self.pid, self.inject_mode)
@@ -710,7 +632,7 @@ class GuardSession:
                 )
                 return
             try:
-                subprocess.run(
+                completed = subprocess.run(
                     [str(helper), "--unload", str(self.pid), name],
                     creationflags=CREATE_NO_WINDOW,
                     stdout=subprocess.DEVNULL,
@@ -723,6 +645,14 @@ class GuardSession:
                     "课堂防护",
                     "释放 32 位残留模块失败",
                     "PID：%d；模块：%s；原因：%s" % (self.pid, name, error),
+                )
+                return
+            if completed.returncode != 0:
+                runtime.warning(
+                    "课堂防护",
+                    "释放 32 位残留模块失败",
+                    "PID：%d；模块：%s；退出码：%d"
+                    % (self.pid, name, completed.returncode),
                 )
             return
         try:
@@ -928,7 +858,7 @@ class GuardSession:
             self.process.cancel_event = cancel_event
 
     def boom(self, cancel_event=None):
-        """让注入的 DLL 走失联自杀路径（模拟与桌面端失去联系）。"""
+        """请求注入端主动爆破退出，由注入的 DLL 结束受控进程。"""
         self._set_cancel_event(cancel_event)
         if self.role == "helper":
             return False

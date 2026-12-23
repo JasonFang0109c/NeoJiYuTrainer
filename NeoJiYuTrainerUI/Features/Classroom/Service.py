@@ -250,11 +250,11 @@ class ClassroomService:
 
     # ---- 动作 -------------------------------------------------------------
 
-    def _run_action(self, worker):
+    def _run_action(self, worker, cancellable=False):
         """启动一个动作线程；同一时刻只跑一个，避免窗口状态互相覆盖。"""
         if self._quit or self._action is not None or self.page is None:
             return False
-        self.page.set_busy(True)
+        self.page.set_busy(True, cancellable)
         worker.setObjectName("classroom-action")
         worker.progress.connect(self._action_progress)
         worker.completed.connect(self._action_done)
@@ -345,15 +345,18 @@ class ClassroomService:
         if "enabled" in result:
             previous = self._fake_full
             self._fake_full = bool(result["enabled"])
-            if self._fake_full:
+            if result.get("failed"):
+                message = "极域尚未锁屏/锁键，无法开启假全屏"
+                level = "警告"
+            elif self._fake_full:
                 message = "已开启假全屏"
                 level = "成功"
             elif previous:
                 message = "已还原广播窗口"
                 level = "成功"
             else:
-                message = "极域尚未锁屏/锁键，无法开启假全屏"
-                level = "警告"
+                message = "假全屏已关闭"
+                level = "成功"
             if level == "警告":
                 self.window.logs.warning(CATEGORY, message)
             else:
@@ -425,9 +428,9 @@ class ClassroomService:
             return False
         self.options["guard_flags"] = flags
         if self._guard is not None:
+            # save_option 已通知宿主重读并重写策略，这里只同步远程计时器。
             self.page.set_guard_state(True, flags)
             self._sync_remote_timer()
-            self._push_guard_policy()
             self.window._notify("课堂助手", "课堂防护策略已更新", "成功")
             return True
         if self._action is not None:
@@ -605,14 +608,18 @@ class ClassroomService:
         self._attach_guard_monitor(pid, notify=True)
 
     def _on_host_inject_failed(self, pid):
-        """宿主自动注入失败：清理失效监控会话并提示一次。"""
-        if self._quit or self.page is None:
+        """宿主注入失败：清理失效监控会话并提示一次。"""
+        if self._quit or self.page is None or pid <= 0:
             return
-        if self._guard is not None and pid > 0 and int(self._guard.pid) != pid:
+        action = getattr(self, "_action", None)
+        if action is not None and action.objectName() == "classroom-guard":
+            # 启用动作线程会通过 _guard_failed 统一回报失败与提示。
+            return
+        if self._guard is not None and int(self._guard.pid) != pid:
             return
         if self._guard is not None:
             self._clear_guard_runtime()
-        if pid and pid == getattr(self, "_host_failed_pid", 0):
+        if pid == getattr(self, "_host_failed_pid", 0):
             return
         self._host_failed_pid = pid
         self.window.logs.warning(
@@ -672,7 +679,6 @@ class ClassroomService:
         if not classroom.Native.running():
             self._start_classroom_host()
         self._sync_remote_timer()
-        self._auto_guard_failures = 0
         succeeded = getattr(self.window, "_auto_guard_succeeded", None)
         if succeeded is not None:
             succeeded()
@@ -717,11 +723,16 @@ class ClassroomService:
             if failed is not None:
                 failed()
 
-    def refresh_guard_policy(self):
-        """高级配置变化后把扩展位重新下发给已注入的 DLL。"""
-        if self._guard is None:
+    def refresh_guard_policy(self, reload=True):
+        """高级配置变化后把扩展位重新下发给已注入的 DLL。
+
+        Args:
+            reload: 是否先通知宿主重读设置；调用方已经重读过时传 False。
+        """
+        if self._guard is None or getattr(self, "_action", None) is not None:
             return
-        self._push_guard_policy()
+        if reload:
+            self._push_guard_policy()
         self._sync_heartbeat_timer()
 
     def _push_guard_policy(self):
@@ -827,6 +838,7 @@ class ClassroomService:
         )
         worker.setObjectName("classroom-guard-pid")
         worker.completed.connect(self._guard_pid_checked)
+        worker.failed.connect(self._guard_pid_probe_failed)
         # QThread.finished 不带参数，槽函数要 worker 引用时必须在连接处
         # 用默认参数捕获；直接连需要参数的槽会被 Qt 以 0 个参数调用，
         # 触发 TypeError 并让整个界面崩溃。
@@ -848,6 +860,19 @@ class ClassroomService:
             self._guard_pid_probe = None
         if getattr(self.window, "_quit_requested", False):
             QTimer.singleShot(0, self.window.close)
+
+    def _guard_pid_probe_failed(self, message, details=""):
+        """PID 探测失败：首次告警，避免每轮探测重复刷屏。"""
+        if self._quit or self._guard is None:
+            return
+        if getattr(self, "_guard_pid_probe_error", False):
+            return
+        self._guard_pid_probe_error = True
+        self.window.logs.warning(
+            CATEGORY,
+            "学生端进程检查失败",
+            "%s；%s" % (message, details) if details else str(message),
+        )
 
     def _detach_guard_monitor(self, message):
         """断开本地监控会话；宿主注入的钩子不在这里卸载。"""
@@ -875,6 +900,7 @@ class ClassroomService:
         """PID 探测结果：发现学生端重启/退出时等待宿主重新注入。"""
         if self._quit or self._guard is None or self.page is None:
             return
+        self._guard_pid_probe_error = False
         current = int(self._guard.pid)
         new_pid = int(pid or 0)
         if new_pid == current:
@@ -909,7 +935,7 @@ class ClassroomService:
         )
 
     def _host_notice(self, text):
-        """处理宿主直接发来的通知：黑屏窗口提示或右键菜单“帮助”。"""
+        """处理宿主直接发来的通知：黑屏窗口、注入结果与解锁结果。"""
         if self._quit:
             return
         if text == "black":
@@ -1132,7 +1158,8 @@ class ClassroomService:
                 cancel_event=cancel_event,
                 logs=self.window.logs,
                 category=CATEGORY,
-            )
+            ),
+            cancellable=True,
         )
         if not started and not self._quit and self._guard is not None:
             self._guard_pid_timer.start()
@@ -1188,7 +1215,7 @@ class ClassroomService:
         self.page.set_busy(True)
         force = self.page.force_knock
         worker = ProbeWorker(
-            partial(classroom.read_password, force),
+            partial(classroom.read_password, force, data_dir=self.window.data_dir),
             logs=self.window.logs,
             category=CATEGORY,
         )
@@ -1270,13 +1297,19 @@ class ClassroomService:
         name = OPTION_NAMES.get(key)
         if name:
             self.options[name] = value
-        if key in (
-            SETTINGS_GUARD_FLAGS,
-            SETTINGS_HIDE_CONTROL_WINDOW,
-            SETTINGS_ALLOW_RUN,
-            SETTINGS_BAND_ALL_RUN,
-        ) and (self._guard is not None):
-            self._push_guard_policy()
+        if (
+            key
+            in (
+                SETTINGS_GUARD_FLAGS,
+                SETTINGS_HIDE_CONTROL_WINDOW,
+                SETTINGS_ALLOW_RUN,
+                SETTINGS_BAND_ALL_RUN,
+            )
+            and (self._guard is not None)
+            and getattr(self, "_action", None) is None
+        ):
+            # classroom.save_option 已通知宿主重读设置并重写策略共享内存，
+            # 这里不再重复推送，只同步依赖这些键的界面状态与计时器。
             if key in (SETTINGS_GUARD_FLAGS, SETTINGS_ALLOW_RUN, SETTINGS_BAND_ALL_RUN):
                 self._sync_remote_timer()
             if key == SETTINGS_GUARD_FLAGS and self.page is not None:

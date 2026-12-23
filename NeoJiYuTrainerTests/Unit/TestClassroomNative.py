@@ -23,7 +23,6 @@ class _DecoratedLibrary:
 
 
 _EXPORTED_FUNCTIONS = {
-    "JiyuClassroomAnnounce",
     "JiyuClassroomAttach",
     "JiyuClassroomClose",
     "JiyuClassroomDetach",
@@ -142,12 +141,18 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(Native.locate(), 4242)
 
     def test_fake_full_toggles_and_returns_the_new_state(self):
-        self.assertTrue(Native.toggle_fake_full())
+        self.assertEqual(Native.toggle_fake_full(), 1)
+        self.library.action_result = 2
+        self.assertEqual(Native.toggle_fake_full(), 2)
         self.library.action_result = 0
-        self.assertFalse(Native.toggle_fake_full())
+        self.assertEqual(Native.toggle_fake_full(), 0)
         self.assertEqual(
             self.library.calls,
-            [("JiyuClassroomFakeFull",), ("JiyuClassroomFakeFull",)],
+            [
+                ("JiyuClassroomFakeFull",),
+                ("JiyuClassroomFakeFull",),
+                ("JiyuClassroomFakeFull",),
+            ],
         )
 
     def test_kill_and_rerun_return_booleans(self):

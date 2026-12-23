@@ -37,6 +37,7 @@ for _index in range(10):
     _VK_NAMES[str(_index)] = 0x30 + _index
 for _index in range(26):
     _VK_NAMES[chr(ord("A") + _index)] = 0x41 + _index
+_VK_LABELS = {value: name for name, value in _VK_NAMES.items()}
 
 
 @dataclass(frozen=True)
@@ -89,7 +90,7 @@ def parse_hotkey(text: str) -> ParsedHotkey | None:
             modifiers |= MOD_CONTROL
         if bits & HOTKEYF_ALT:
             modifiers |= MOD_ALT
-        if modifiers == 0 or virtual_key == 0:
+        if virtual_key == 0:
             return None
         return ParsedHotkey(modifiers, virtual_key)
     modifiers = 0
@@ -106,9 +107,34 @@ def parse_hotkey(text: str) -> ParsedHotkey | None:
             modifiers |= MOD_WIN
         elif upper:
             key_name = upper
-    if modifiers == 0 or key_name not in _VK_NAMES:
+    if key_name not in _VK_NAMES:
         return None
     return ParsedHotkey(modifiers, _VK_NAMES[key_name])
+
+
+def format_hotkey(text):
+    """把热键文本或上游数字编码规范成 ``Ctrl+Alt+H`` 形式。
+
+    无法识别的值原样返回（去掉首尾空白），空值返回空串。
+    """
+    raw = str(text or "").strip()
+    parsed = parse_hotkey(raw)
+    if parsed is None:
+        return raw
+    label = _VK_LABELS.get(parsed.virtual_key)
+    if label is None:
+        return raw
+    parts = []
+    if parsed.modifiers & MOD_CONTROL:
+        parts.append("Ctrl")
+    if parsed.modifiers & MOD_ALT:
+        parts.append("Alt")
+    if parsed.modifiers & MOD_SHIFT:
+        parts.append("Shift")
+    if parsed.modifiers & MOD_WIN:
+        parts.append("Win")
+    parts.append(label)
+    return "+".join(parts)
 
 
 # 宿主层：热键编码与注册都交给 NeoJiYuTrainerHost，与上游同一套实现。

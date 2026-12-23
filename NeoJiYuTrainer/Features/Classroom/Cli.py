@@ -27,6 +27,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
+from NeoJiYuTrainer.Features.Settings import Service as settings_service
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Resources import persistent_resource_path
 from NeoJiYuTrainer.System.Windows import Guard as guard
@@ -150,7 +151,7 @@ def _guard_command(arguments, data_dir):
                 for session in sessions:
                     session.detach()
     if arguments.unload_netfilter:
-        result = classroom.uninstall_net_filter()
+        result = classroom.uninstall_net_filter(data_dir)
         if result.get("ok"):
             cli_log.LOG.info(
                 "解除极域网络控制", GUARD_CATEGORY, result.get("message") or ""
@@ -400,8 +401,11 @@ def _window_command(arguments, data_dir):
             return 1
         if arguments.json:
             _print_json(result)
-        else:
-            print("假全屏已%s" % ("开启" if result.get("enabled") else "关闭"))
+            return 1 if result.get("failed") else 0
+        if result.get("failed"):
+            print("[-] 极域尚未锁屏/锁键，无法开启假全屏")
+            return 1
+        print("假全屏已%s" % ("开启" if result.get("enabled") else "关闭"))
         return 0
     for key, value in updates:
         result = classroom.save_option(key, value, data_dir)
@@ -433,7 +437,7 @@ def _window_command(arguments, data_dir):
 
 
 def _password_command(arguments, data_dir):
-    result = classroom.read_password(force=arguments.force_knock)
+    result = classroom.read_password(force=arguments.force_knock, data_dir=data_dir)
     if result.get("password"):
         print(result["password"])
         cli_log.LOG.info("破解密码", CATEGORY, "来源：%s" % result.get("source"))
@@ -511,7 +515,8 @@ def register(commands, defaults):
 
 def run_command(arguments):
     """按 classroom 子命令分发。"""
-    data_dir = None
+    # 与设置服务保持一致，让宿主读写 Data 目录而不是 EXE 所在目录。
+    data_dir = settings_service.portable_data_dir()
     if arguments.command == "guard":
         return _guard_command(arguments, data_dir)
     if arguments.command == "password":

@@ -118,6 +118,49 @@ class ClassroomCliHostTests(unittest.TestCase):
         payload = json.loads(output.getvalue())
         self.assertEqual(payload, {"stopped": True, "pid": 17600, "sessions": 1})
 
+    def test_run_command_forwards_portable_data_dir(self):
+        arguments = SimpleNamespace(command="window")
+        with (
+            patch.object(
+                classroom_cli.settings_service,
+                "portable_data_dir",
+                return_value=self.data_dir,
+            ),
+            patch.object(classroom_cli, "_window_command", return_value=0) as window,
+        ):
+            self.assertEqual(classroom_cli.run_command(arguments), 0)
+        window.assert_called_once_with(arguments, self.data_dir)
+
+    def test_password_command_passes_data_dir(self):
+        arguments = SimpleNamespace(force_knock=True)
+        result = {"password": "secret", "source": "knock", "error": ""}
+        with (
+            patch.object(
+                classroom_cli.classroom, "read_password", return_value=result
+            ) as read_password,
+            redirect_stdout(io.StringIO()),
+        ):
+            code = classroom_cli._password_command(arguments, self.data_dir)
+        self.assertEqual(code, 0)
+        read_password.assert_called_once_with(force=True, data_dir=self.data_dir)
+
+    def test_unload_netfilter_passes_data_dir(self):
+        output = io.StringIO()
+        with (
+            patch.object(
+                classroom_cli.classroom,
+                "uninstall_net_filter",
+                return_value={"ok": True, "message": "已解除网络控制"},
+            ) as uninstall,
+            redirect_stdout(output),
+        ):
+            code = classroom_cli._guard_command(
+                _arguments(unload_netfilter=True), self.data_dir
+            )
+        self.assertEqual(code, 0)
+        uninstall.assert_called_once_with(self.data_dir)
+        self.assertEqual(json.loads(output.getvalue())["message"], "已解除网络控制")
+
     def test_stop_reports_host_unload_failure_and_closes_host(self):
         output = io.StringIO()
         with (

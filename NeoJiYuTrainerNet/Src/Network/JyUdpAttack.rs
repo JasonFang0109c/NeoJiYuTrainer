@@ -8,16 +8,19 @@ use std::ptr;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::logger;
+use crate::logger::wide_nul as encode_wide_nul;
 use crate::net_utils::{
     self, AF_INET, FdSet, INVALID_SOCKET, SO_SNDTIMEO, SOCKET_ERROR, SockAddrIn,
     WsaSession, bind_udp_socket, close_socket, copy_c_string_bytes, create_udp_socket,
-    format_wsa_error, get_mac_by_ip, icmp_close, icmp_echo_with_handle, icmp_open,
-    is_canceled, is_port_unreachable, last_wsa_error, parse_ipv4_a, parse_ipv4_w,
-    read_arp_cache, read_arp_table, recv_byte, select_read, send_bytes, send_to,
-    set_detail, set_send_buffer, set_socket_timeout, sleep_ms, tick_count64,
+    format_ipv4 as ipv4_text, format_wsa_error, get_mac_by_ip, icmp_close,
+    icmp_echo_with_handle, icmp_open, is_canceled, is_port_unreachable, last_wsa_error,
+    parse_ipv4_a, parse_ipv4_w, read_arp_cache, read_arp_table, recv_byte, select_read,
+    send_bytes, send_to, set_detail, set_send_buffer, set_socket_timeout, sleep_ms,
+    tick_count64,
 };
 use crate::{
-    JiyuNetDelivery, JiyuNetHost, JiyuNetPayload, JiyuNetProgress, JiyuNetRoundProgress,
+    JiyuNetDelivery, JiyuNetHost, JiyuNetHostFound as HostFoundCallback,
+    JiyuNetPayload, JiyuNetProgress, JiyuNetRoundProgress,
 };
 
 const ICMP_WAIT_MS: u64 = 200;
@@ -66,16 +69,6 @@ struct BatchFailure {
     last_error: c_int,
     invalid: bool,
     addr: u32,
-}
-
-fn ipv4_text(address: u32) -> String {
-    format!(
-        "{}.{}.{}.{}",
-        address & 0xFF,
-        (address >> 8) & 0xFF,
-        (address >> 16) & 0xFF,
-        (address >> 24) & 0xFF
-    )
 }
 
 fn detail_text(detail: &[u8; 128]) -> String {
@@ -139,7 +132,7 @@ pub unsafe fn send_batch(
     let Some(_wsa) = WsaSession::start() else {
         return -1;
     };
-    let sock = create_udp_socket(true);
+    let sock = create_udp_socket();
     if sock == INVALID_SOCKET {
         return -1;
     }
@@ -240,12 +233,7 @@ pub unsafe fn send_batch(
 unsafe fn ping_chunk(indices: &[usize], hosts_addr: usize, cancel_addr: usize) {
     // SAFETY: 句柄由 icmp_open 创建并在结束时关闭。
     let Some(handle) = (unsafe { icmp_open() }) else {
-        for &index in indices {
-            // SAFETY: 各线程只写自己分到的互不重叠索引。
-            let host = unsafe { &mut *(hosts_addr as *mut TrackedHost).add(index) };
-            host.state = DELIVERY_NO_RESPONSE;
-            set_detail(&mut host.detail, b"ICMP handle unavailable");
-        }
+        // ICMP 探测不可用时保留默认“已送达”，与 Python 回退语义一致。
         return;
     };
     for &index in indices {
@@ -296,25 +284,17 @@ unsafe fn ping_pending(
         let mut handles = Vec::new();
         for chunk in &chunks {
             let indices: &[usize] = chunk.as_slice();
-            match std::thread::Builder::new()
+            // 线程创建失败时跳过该批探测，保留默认“已送达”判定。
+            if let Ok(handle) = std::thread::Builder::new()
                 .name("neojy-icmp".into())
                 .spawn_scoped(scope, move || {
                     // SAFETY: 每个线程只写自己分块里的索引。
                     unsafe {
                         ping_chunk(indices, hosts_addr, cancel_addr);
                     }
-                }) {
-                Ok(handle) => handles.push(handle),
-                Err(_) => {
-                    for &index in indices {
-                        // SAFETY: 主线程访问同一互不重叠索引集合。
-                        let host = unsafe {
-                            &mut *(hosts_addr as *mut TrackedHost).add(index)
-                        };
-                        host.state = DELIVERY_NO_RESPONSE;
-                        set_detail(&mut host.detail, b"cannot start ICMP probe thread");
-                    }
-                }
+                })
+            {
+                handles.push(handle);
             }
         }
         for handle in handles {
@@ -381,7 +361,7 @@ pub unsafe fn send_tracked(
             continue;
         };
         slot.dest.sin_addr = addr;
-        let sock = create_udp_socket(true);
+        let sock = create_udp_socket();
         if sock == INVALID_SOCKET {
             slot.state = DELIVERY_UNREACHABLE;
             slot.last_error = last_wsa_error();
@@ -601,21 +581,11 @@ pub unsafe fn send_tracked(
     total_sent
 }
 
-/// 发现主机回调：参数为 IP、MAC（均为 NUL 结尾 UTF-16 字符串）与上下文指针。
-pub type HostFoundCallback =
-    Option<unsafe extern "system" fn(*const u16, *const u16, *mut c_void)>;
-
 fn format_mac(mac: &[u8; 6]) -> String {
     format!(
         "{:02X}-{:02X}-{:02X}-{:02X}-{:02X}-{:02X}",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
     )
-}
-
-fn encode_wide_nul(text: &str) -> Vec<u16> {
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
-    wide.push(0);
-    wide
 }
 
 unsafe fn write_host_slot(
@@ -624,9 +594,9 @@ unsafe fn write_host_slot(
     capacity: usize,
     ip_text: &str,
     mac_text: &str,
-) -> bool {
+) {
     if index >= capacity {
-        return false;
+        return;
     }
     // SAFETY: 索引在 capacity 范围内，out 由调用方提供足够空间。
     let host = unsafe { &mut *(out_addr as *mut JiyuNetHost).add(index) };
@@ -638,7 +608,6 @@ unsafe fn write_host_slot(
     for (slot, value) in host.mac.iter_mut().zip(mac_text.encode_utf16()) {
         *slot = value;
     }
-    true
 }
 
 fn probe_unresolved(sock: usize, addresses: &[u32], reported: &[bool]) -> bool {
@@ -680,7 +649,7 @@ unsafe fn scan_fast_arp(
         return Some(0);
     }
     let _wsa = WsaSession::start()?;
-    let sock = create_udp_socket(true);
+    let sock = create_udp_socket();
     if sock == INVALID_SOCKET {
         return None;
     }
@@ -786,7 +755,10 @@ unsafe fn scan_fast_arp(
             sleep_ms(wait_ms as u32);
         }
     }
-    if !canceled && let Some(callback) = progress {
+    if !canceled
+        && resolved < total
+        && let Some(callback) = progress
+    {
         // SAFETY: 回调指针由调用方提供，user 原样回传。
         unsafe {
             callback(total as c_int, total as c_int, user_addr as *mut c_void);
@@ -877,9 +849,9 @@ unsafe fn scan_sendarp(
         if host_ptr.is_null() {
             continue;
         }
-        // SAFETY: host_ptr 是 NUL 结尾宽字符串。
+        // SAFETY: host_ptr 是 NUL 结尾宽字符串；空串会返回含结尾 NUL 的单元素序列。
         let address = unsafe { net_utils::copy_wide_string(host_ptr) };
-        if address.is_empty() {
+        if address.len() <= 1 {
             continue;
         }
         valid_hosts.push(address);
@@ -985,9 +957,8 @@ pub unsafe fn scan_network_ip_stream(
         if host_ptr.is_null() {
             continue;
         }
-        // SAFETY: host_ptr 是 NUL 结尾宽字符串。
-        let wide = unsafe { net_utils::copy_wide_string(host_ptr) };
-        if wide.len() <= 1 {
+        // SAFETY: host_ptr 为非空指针；首字符为 0 表示空字符串，应跳过。
+        if unsafe { *host_ptr } == 0 {
             continue;
         }
         // SAFETY: host_ptr 已确认为非空且为 NUL 结尾宽字符串。

@@ -367,7 +367,7 @@ fn inject(pid: u32, dll_path: &[u16]) -> i32 {
         unsafe {
             CloseHandle(process);
         }
-        return 200 + (error & 0x7F) as i32;
+        return 500 + (error & 0x7F) as i32;
     }
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
     if unsafe {
@@ -486,7 +486,7 @@ fn unload(pid: u32, module_name: &[u16]) -> i32 {
         unsafe {
             CloseHandle(process);
         }
-        return 400 + (error & 0x7F) as i32;
+        return 700 + (error & 0x7F) as i32;
     }
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
     let waited = unsafe { WaitForSingleObject(thread, 30000) };

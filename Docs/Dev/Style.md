@@ -41,7 +41,7 @@ uv sync
 - 4 空格缩进，双引号优先，两个顶层定义之间空两行，方法之间空一行。
 - 导入顺序为“标准库 / 第三方 / 本项目”，组间空一行；不使用通配符导入。
 - 不在一行写多条语句，不用行尾分号，不留行尾空白；不手工对齐 `=`、`:` 或续行括号。
-- 第一方源码文件首行写 `SPDX-License-Identifier` 标识：`NeoJiYuTrainer/`、原生项目、`Pack/`、`Scripts/` 与非界面测试用 `MIT`，`NeoJiYuTrainerUI/` 与 `NeoJiYuTrainerTests/Gui/` 用 `GPL-3.0-or-later`；第三方 `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` 保留原许可声明。模块许可说明见[许可证](../../README.md#许可证)。
+- 第一方源码文件首行写 `SPDX-License-Identifier` 标识：`NeoJiYuTrainer/`、原生项目、`Pack/`、`Scripts/` 与非界面测试用 `MIT`，`NeoJiYuTrainerUI/` 与 `NeoJiYuTrainerTests/Gui/` 用 `GPL-3.0-or-later`；带 shebang、`#requires` 或编码声明的脚本允许把 SPDX 写在第二行；第三方 `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` 保留原许可声明。模块许可说明见[许可证](../../README.md#许可证)。
 
 ## Docstring
 
@@ -96,20 +96,11 @@ self.table.blockSignals(True)
 
 ### C/C++ 文档注释
 
-对外导出或跨进程协议的 C 接口、公共结构体使用 Doxygen Javadoc 风格：标签用英文、正文用中文；内部实现沿用整行中文 `//` 注释。
-
-- `/** ... */` 写在声明上方，首行 `@brief` 为一句中文摘要。
-- 参数用 `@param`，返回值用 `@return`，失败条件用 `@throws` 或 `@note`；成员说明写在成员上方，不用行尾 `///<`。
-- 只写调用方需要知道的契约：单位、所有权、线程约束、失败返回值。
+对外导出或跨进程协议的 C 接口、公共结构体使用整行中文 `//` 注释写在声明上方，说明调用方需要知道的契约：单位、所有权、线程约束、失败返回值；内部实现沿用整行中文 `//` 注释。当前仓库不使用 `/** */` Doxygen 块，新代码保持一致。
 
 ```c
-/**
- * @brief 按报文容量把长文本拆成多条消息。
- *
- * @param content 待拆分文本，不能包含 NUL 字符。
- * @return 每轮产出的消息片段，拼接后与原文本一致。
- * @throws std::invalid_argument 文本包含 NUL 字符时抛出。
- */
+// 按报文容量把长文本拆成多条消息；content 不能包含 NUL 字符。
+// 返回拼接后与原文本一致的片段列表，非法输入抛出 std::invalid_argument。
 std::vector<std::string> SplitMessage(const std::string& content);
 ```
 

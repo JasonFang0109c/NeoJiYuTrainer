@@ -402,6 +402,19 @@ class SendTests(OfflineCase):
         )
         self.assertEqual(outcome.deliveries[0].state.text, "失败：目标未响应")
 
+    def test_send_tracked_treats_unavailable_echo_probe_as_sent(self):
+        client = MagicMock()
+        with (
+            patch.object(udp, "get_ip", return_value=["10.0.0.7"]),
+            patch.object(socket, "socket", return_value=client),
+            patch.object(udp, "ping_hosts", return_value={}),
+        ):
+            outcome = udp.send_tracked([[1]], "模拟目标", interval=0)
+        self.assertEqual(
+            [item.state for item in outcome.deliveries],
+            [net_data.DeliveryState.DELIVERED],
+        )
+
 
 class NativeTrackedSendTests(OfflineCase):
     """原生送达判定的 Python 适配层。"""

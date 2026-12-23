@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
-"""文档链接校验:确保文档之间的相对链接与锚点都能真正打开。"""
+"""文档链接校验：确保文档之间的相对链接与锚点都能真正打开。"""
 
+import os
 import re
 import subprocess
 import unittest
@@ -24,7 +25,7 @@ _heading_cache: dict[Path, set[str]] = {}
 
 
 def anchor_of(heading):
-    """按 GitHub 的规则把标题转成锚点:小写、去标点、空格改连字符。"""
+    """按 GitHub 的规则把标题转成锚点：小写、去标点、空格改连字符。"""
     text = heading.strip().lower()
     text = re.sub(r"[`*_]", "", text)
     text = re.sub(r"[^\w\u4e00-\u9fff\- ]", "", text)
@@ -32,7 +33,7 @@ def anchor_of(heading):
 
 
 def anchors(path):
-    """取出一个文档里的全部标题锚点,结果缓存避免重复解析。"""
+    """取出一个文档里的全部标题锚点，结果缓存避免重复解析。"""
     resolved = path.resolve()
     if resolved not in _heading_cache:
         found = set()
@@ -45,13 +46,30 @@ def anchors(path):
 
 
 def relative_target(document, href):
-    """把文档里的相对链接还原成实际路径,外部链接返回 None。"""
+    """把文档里的相对链接还原成实际路径，外部链接返回 None。"""
     if href.startswith(("http://", "https://", "mailto:")):
         return None
     target = href.partition("#")[0]
     if not target:
         return document
     return (document.parent / target).resolve()
+
+
+def lexical_reference(document, href):
+    """按链接原始拼写返回相对仓库根目录的路径，不访问磁盘。
+
+    大小写校验不能用 ``resolve()``：Windows 会把它规范成磁盘真实名称。
+    """
+    if href.startswith(("http://", "https://", "mailto:")):
+        return None
+    target = href.partition("#")[0]
+    if not target:
+        return None
+    candidate = Path(os.path.normpath(document.parent / target))
+    try:
+        return candidate.relative_to(ROOT).as_posix()
+    except ValueError:
+        return None
 
 
 def tracked_paths():
@@ -128,17 +146,21 @@ class DocumentLinkTests(unittest.TestCase):
         wrong = []
         for document in DOCUMENTS:
             for href in LINK.findall(document.read_text(encoding="utf-8")):
-                target = relative_target(document, href)
-                if target is None or not target.exists():
-                    continue
-                try:
-                    relative = target.resolve().relative_to(ROOT).as_posix()
-                except ValueError:
+                relative = lexical_reference(document, href)
+                if relative is None:
                     continue
                 actual = known.get(relative.lower())
                 if actual is not None and actual != relative:
                     wrong.append(f"{document.relative_to(ROOT)} -> {href}")
         self.assertEqual(wrong, [], "以下链接的大小写与磁盘上的路径不一致")
+
+    def test_casing_check_detects_wrong_case(self):
+        document = ROOT / "Docs" / "Dev" / "Structure.md"
+        relative = lexical_reference(document, "style.md")
+        self.assertEqual(relative, "Docs/Dev/style.md")
+        known = {path.lower(): path for path in tracked_paths()}
+        self.assertNotEqual(known.get(relative.lower()), relative)
+        self.assertIsNone(lexical_reference(document, "../../../outside.md"))
 
 
 class RepositoryUrlTests(unittest.TestCase):

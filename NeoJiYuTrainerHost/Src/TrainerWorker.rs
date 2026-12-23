@@ -10,19 +10,19 @@ use crate::path_helper;
 use crate::process_hlp;
 use crate::reg_hlp;
 use crate::string_hlp::{
-    concat_wide, format_pointer, from_wide_buffer, to_wide, wide_contains,
-    wide_eq_ignore_ascii_case, wide_eq_str, wide_to_string, wide_trim, wtoi, wtol,
+    concat_wide, format_pointer, from_wide_buffer, to_wide,
+    to_wide_nul as to_wide_nul_simple, wide_contains, wide_eq_ignore_ascii_case,
+    wide_eq_str, wide_to_string, wide_trim, wtoi, wtol,
 };
 use crate::string_split::split_wide;
 use crate::sys_hlp;
 use std::cell::{Ref, RefCell, RefMut};
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, HANDLE, HWND, LPARAM, LRESULT, RECT, STATUS_INVALID_CID,
-    STATUS_INVALID_HANDLE, WPARAM,
+    CloseHandle, GetLastError, HANDLE, HWND, LPARAM, RECT, STATUS_INVALID_CID,
+    STATUS_INVALID_HANDLE,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -34,8 +34,8 @@ use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_RELEASE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
 };
 use windows_sys::Win32::System::Registry::{
-    HKEY, KEY_READ, KEY_WOW64_64KEY, REG_BINARY, RegCloseKey, RegDeleteTreeW,
-    RegOpenKeyExW, RegQueryValueExW,
+    HKEY, KEY_READ, KEY_WOW64_64KEY, REG_BINARY, RegCloseKey, RegOpenKeyExW,
+    RegQueryValueExW,
 };
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
@@ -46,23 +46,20 @@ use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, EnumDesktopWindows, HDESK, OpenDesktopW,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CreateProcessW, CreateRemoteThread, GetCurrentThreadId,
-    GetExitCodeProcess, GetExitCodeThread, IsWow64Process, OpenProcess, OpenThread,
-    PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW, Sleep,
-    WaitForSingleObject,
+    CREATE_NO_WINDOW, CreateProcessW, CreateRemoteThread, GetExitCodeProcess,
+    GetExitCodeThread, IsWow64Process, OpenProcess, OpenThread, PROCESS_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW, Sleep, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::PathRemoveFileSpecW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, FindWindowExW, FindWindowW, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
-    GetClassNameW, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, HCBT_ACTIVATE, HWND_NOTOPMOST, HWND_TOPMOST, IDCANCEL,
-    IDYES, IsWindowVisible, KillTimer, MB_ICONERROR, MB_ICONEXCLAMATION, MB_TOPMOST,
-    MB_YESNOCANCEL, MSG, MSGBOXPARAMSW, MessageBoxIndirectW, MessageBoxW,
-    MsgWaitForMultipleObjects, PM_NOREMOVE, PeekMessageW, QS_SENDMESSAGE, SM_CXSCREEN,
-    SM_CYSCREEN, SW_HIDE, SWP_DRAWFRAME, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetTimer, SetWindowLongW, SetWindowPos,
-    SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, WH_CBT, WM_SIZE, WS_BORDER,
-    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_SYSMENU,
+    FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetWindowLongW,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST,
+    HWND_TOPMOST, IsWindowVisible, KillTimer, MSG, MsgWaitForMultipleObjects,
+    PM_NOREMOVE, PeekMessageW, PostMessageW, QS_SENDMESSAGE, SM_CXSCREEN, SM_CYSCREEN,
+    SW_HIDE, SWP_DRAWFRAME, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SendMessageW, SetTimer, SetWindowLongW, SetWindowPos, ShowWindow,
+    WM_APP, WM_SIZE, WS_BORDER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+    WS_OVERLAPPEDWINDOW, WS_SYSMENU,
 };
 
 const TIMER_RESET_PID: usize = 40115;
@@ -79,21 +76,16 @@ const MAX_PATH: usize = 260;
 type ThreadStartRoutine = Option<unsafe extern "system" fn(*mut c_void) -> u32>;
 
 static CURRENT_WORKER: AtomicPtr<TrainerWorker> = AtomicPtr::new(std::ptr::null_mut());
-static HOOKER_MODULE_NAME: OnceLock<Vec<u16>> = OnceLock::new();
 
 fn hooker_module_name(pid: u32) -> Vec<u16> {
     // 32 位目标实际由 Inject32 加载 GuardX86.dll；桌面端传进来的
     // PART_HOOKER 在 64 位 Python 下是 GuardX64.dll，卸载与日志必须按目标
-    // 位数取名。
+    // 位数取名。每次从当前 AppState 读取，重设 hooker 路径后立即生效。
     if is_wow64_target(pid) {
         return to_wide("GuardX86.dll");
     }
-    HOOKER_MODULE_NAME
-        .get_or_init(|| {
-            let full = app::part_path(PART_HOOKER);
-            path_helper::get_file_name(&full)
-        })
-        .clone()
+    let full = app::part_path(PART_HOOKER);
+    path_helper::get_file_name(&full)
 }
 
 fn handle_from_wide_z(value: &[u16]) -> Vec<u16> {
@@ -103,11 +95,11 @@ fn handle_from_wide_z(value: &[u16]) -> Vec<u16> {
 }
 
 fn wait_with_sent_messages(handle: HANDLE, timeout: u32) -> u32 {
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+    // SAFETY: GetTickCount 无参数，只读取系统滴答计数。
     let started =
         unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() };
     loop {
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: GetTickCount 无参数，只读取系统滴答计数。
         let elapsed =
             unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() }
                 .wrapping_sub(started);
@@ -126,7 +118,7 @@ fn wait_with_sent_messages(handle: HANDLE, timeout: u32) -> u32 {
         if wait == WAIT_FAILED {
             return WAIT_FAILED;
         }
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: MSG 全零可初始化，由 PeekMessageW 写入。
         let mut message: MSG = unsafe { std::mem::zeroed() };
         // SAFETY: 消息结构可写，仅取出 sent message 驱动系统分发。
         unsafe {
@@ -168,29 +160,25 @@ fn join_wide(directory: &[u16], name: &str) -> Vec<u16> {
     result
 }
 
-fn run_inject32_process(pid: u32, hooker_path: &[u16]) -> bool {
-    let directory = directory_of(hooker_path);
-    if directory.is_empty() {
-        logger::error("32 位注入失败：Hook DLL 路径无效");
-        return false;
-    }
-    let helper = join_wide(&directory, "NeoJiYuTrainerInject32.exe");
-    let dll = join_wide(&directory, "GuardX86.dll");
-    if !file_exists_wide(&helper) || !file_exists_wide(&dll) {
-        logger::error("32 位注入失败：缺少 NeoJiYuTrainerInject32.exe 或 GuardX86.dll");
-        return false;
-    }
-    let helper_z = handle_from_wide_z(&helper);
-    let mut command = to_wide(&format!(
-        "\"{}\" {pid} \"{}\"",
-        wide_to_string(&helper),
-        wide_to_string(&dll)
-    ));
+enum HelperOutcome {
+    Finished(u32),
+    Timeout,
+    CreateFailed(u32),
+}
+
+fn run_inject32_helper(
+    helper: &[u16],
+    command_line: &str,
+    timeout_ms: u32,
+    pump_messages: bool,
+) -> HelperOutcome {
+    let helper_z = handle_from_wide_z(helper);
+    let mut command = to_wide(command_line);
     command.push(0);
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+    // SAFETY: STARTUPINFOW 全零是合法初始值，cb 随后填写。
     let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
     startup.cb = size_of::<STARTUPINFOW>() as u32;
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+    // SAFETY: PROCESS_INFORMATION 全零可写，由 CreateProcessW 填充。
     let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: 应用与命令行均为有效宽字符串，结构体指针可写。
     let created = unsafe {
@@ -208,17 +196,18 @@ fn run_inject32_process(pid: u32, hooker_path: &[u16]) -> bool {
         )
     };
     if created == 0 {
-        logger::error2(format!(
-            "32 位注入失败：启动注入器错误 {}",
-            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-            unsafe { GetLastError() }
-        ));
-        return false;
+        // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
+        return HelperOutcome::CreateFailed(unsafe { GetLastError() });
     }
-    let waited = wait_with_sent_messages(process.hProcess, 30000);
+    let waited = if pump_messages {
+        wait_with_sent_messages(process.hProcess, timeout_ms)
+    } else {
+        // SAFETY: process.hProcess 由 CreateProcessW 返回且有效。
+        unsafe { WaitForSingleObject(process.hProcess, timeout_ms) }
+    };
     let mut exit_code = 1u32;
     if waited == WAIT_OBJECT_0 {
-        // SAFETY: process.hProcess 为有效进程句柄。
+        // SAFETY: process.hProcess 为有效进程句柄，exit_code 可写。
         unsafe {
             GetExitCodeProcess(process.hProcess, &mut exit_code);
         }
@@ -229,9 +218,42 @@ fn run_inject32_process(pid: u32, hooker_path: &[u16]) -> bool {
         CloseHandle(process.hProcess);
     }
     if waited != WAIT_OBJECT_0 {
-        logger::error("32 位注入器等待超时");
+        return HelperOutcome::Timeout;
+    }
+    HelperOutcome::Finished(exit_code)
+}
+
+fn run_inject32_process(pid: u32, hooker_path: &[u16]) -> bool {
+    let directory = directory_of(hooker_path);
+    if directory.is_empty() {
+        logger::error("32 位注入失败：Hook DLL 路径无效");
         return false;
     }
+    let helper = join_wide(&directory, "NeoJiYuTrainerInject32.exe");
+    let dll = join_wide(&directory, "GuardX86.dll");
+    if !file_exists_wide(&helper) || !file_exists_wide(&dll) {
+        logger::error(format!(
+            "32 位注入失败：缺少 NeoJiYuTrainerInject32.exe 或 GuardX86.dll（目录：{}）",
+            wide_to_string(&directory)
+        ));
+        return false;
+    }
+    let command = format!(
+        "\"{}\" {pid} \"{}\"",
+        wide_to_string(&helper),
+        wide_to_string(&dll)
+    );
+    let exit_code = match run_inject32_helper(&helper, &command, 30000, true) {
+        HelperOutcome::Finished(code) => code,
+        HelperOutcome::Timeout => {
+            logger::error("32 位注入器等待超时");
+            return false;
+        }
+        HelperOutcome::CreateFailed(error) => {
+            logger::error2(format!("32 位注入失败：启动注入器错误 {error}"));
+            return false;
+        }
+    };
     if exit_code != 0 {
         logger::error(format!(
             "32 位注入器未能加载 GuardX86.dll：{}（退出码 {exit_code}）",
@@ -357,58 +379,22 @@ fn run_call_export32_process(
         ));
         return false;
     }
-    let helper_z = handle_from_wide_z(&helper);
-    let mut command = to_wide(&format!(
+    let command = format!(
         "\"{}\" --call {pid} \"{}\" \"{module_name}\" \"{export_name}\"",
         wide_to_string(&helper),
         wide_to_string(&dll)
-    ));
-    command.push(0);
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-    let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
-    startup.cb = size_of::<STARTUPINFOW>() as u32;
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-    let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: 应用与命令行均为有效宽字符串，结构体指针可写。
-    let created = unsafe {
-        CreateProcessW(
-            helper_z.as_ptr(),
-            command.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            CREATE_NO_WINDOW,
-            std::ptr::null(),
-            std::ptr::null(),
-            &startup,
-            &mut process,
-        )
-    };
-    if created == 0 {
-        logger::error2(format!(
-            "32 位导出调用失败：启动注入器错误 {}",
-            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-            unsafe { GetLastError() }
-        ));
-        return false;
-    }
-    let waited = wait_with_sent_messages(process.hProcess, 30000);
-    let mut exit_code = 1u32;
-    if waited == WAIT_OBJECT_0 {
-        // SAFETY: process.hProcess 为有效进程句柄。
-        unsafe {
-            GetExitCodeProcess(process.hProcess, &mut exit_code);
+    );
+    let exit_code = match run_inject32_helper(&helper, &command, 30000, true) {
+        HelperOutcome::Finished(code) => code,
+        HelperOutcome::Timeout => {
+            logger::error("32 位导出调用等待超时");
+            return false;
         }
-    }
-    // SAFETY: 两个句柄由 CreateProcessW 返回且尚未关闭。
-    unsafe {
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-    }
-    if waited != WAIT_OBJECT_0 {
-        logger::error("32 位导出调用等待超时");
-        return false;
-    }
+        HelperOutcome::CreateFailed(error) => {
+            logger::error2(format!("32 位导出调用失败：启动注入器错误 {error}"));
+            return false;
+        }
+    };
     if exit_code != 0 {
         logger::error(format!(
             "32 位导出调用失败：{}（退出码 {exit_code}）",
@@ -434,9 +420,9 @@ fn describe_inject32_failure(code: u32) -> &'static str {
         27 => "无法读取防护 DLL 或缺少导出表",
         28 => "防护 DLL 中找不到 JiyuGuardInstall 导出",
         29 => "JiyuGuardInstall 返回失败",
-        200..=255 => "VirtualAllocEx 失败",
-        300..=399 => "CreateRemoteThread 失败",
-        400..=499 => "远程线程调用失败",
+        300..=427 => "CreateRemoteThread 失败",
+        500..=627 => "VirtualAllocEx 失败",
+        700..=827 => "卸载时 CreateRemoteThread 失败",
         _ => "未知错误",
     }
 }
@@ -467,63 +453,32 @@ fn run_unload32_process(pid: u32, module_name: &[u16]) -> bool {
         logger::error("32 位卸载失败：缺少 NeoJiYuTrainerInject32.exe");
         return false;
     }
-    let helper_z = handle_from_wide_z(&helper);
-    let mut command = to_wide(&format!(
+    let command = format!(
         "\"{}\" --unload {pid} \"{}\"",
         wide_to_string(&helper),
         wide_to_string(module_name)
-    ));
-    command.push(0);
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-    let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
-    startup.cb = size_of::<STARTUPINFOW>() as u32;
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-    let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: 应用与命令行均为有效宽字符串，结构体指针可写。
-    let created = unsafe {
-        CreateProcessW(
-            helper_z.as_ptr(),
-            command.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            CREATE_NO_WINDOW,
-            std::ptr::null(),
-            std::ptr::null(),
-            &startup,
-            &mut process,
-        )
-    };
-    if created == 0 {
-        logger::error2(format!(
-            "32 位卸载失败：启动卸载器错误 {}",
-            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-            unsafe { GetLastError() }
-        ));
-        return false;
-    }
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-    let waited = unsafe { WaitForSingleObject(process.hProcess, 20000) };
-    let mut exit_code = 1u32;
-    if waited == WAIT_OBJECT_0 {
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-        unsafe {
-            GetExitCodeProcess(process.hProcess, &mut exit_code);
+    );
+    match run_inject32_helper(&helper, &command, 20000, false) {
+        HelperOutcome::Finished(0) => true,
+        HelperOutcome::Finished(exit_code) => {
+            logger::error2(format!(
+                "32 位卸载器未能释放 {}（退出码 {exit_code}）",
+                wide_to_string(module_name)
+            ));
+            false
+        }
+        HelperOutcome::Timeout => {
+            logger::error2(format!(
+                "32 位卸载器未能释放 {}（退出码 1）",
+                wide_to_string(module_name)
+            ));
+            false
+        }
+        HelperOutcome::CreateFailed(error) => {
+            logger::error2(format!("32 位卸载失败：启动卸载器错误 {error}"));
+            false
         }
     }
-    // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-    unsafe {
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-    }
-    if waited != WAIT_OBJECT_0 || exit_code != 0 {
-        logger::error2(format!(
-            "32 位卸载器未能释放 {}（退出码 {exit_code}）",
-            wide_to_string(module_name)
-        ));
-        return false;
-    }
-    true
 }
 
 fn inject_dll(pid: u32, dll_path: &[u16]) -> bool {
@@ -590,7 +545,7 @@ fn inject_dll(pid: u32, dll_path: &[u16]) -> bool {
             load_library_name.as_ptr(),
         )
     };
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+    // SAFETY: load_proc 为 LoadLibraryW 函数指针，空指针不会转换使用。
     let start: ThreadStartRoutine = unsafe { std::mem::transmute(load_proc) };
     let Some(start) = start else {
         logger::error2("注入线程失败! 错误：无法解析 LoadLibraryW");
@@ -630,7 +585,7 @@ fn inject_dll(pid: u32, dll_path: &[u16]) -> bool {
     let wait_result = wait_with_sent_messages(remote_thread, 30000);
     let mut exit_code = 0u32;
     if wait_result == WAIT_OBJECT_0 {
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: remote_thread 为 CreateRemoteThread 返回的有效句柄，exit_code 可写。
         unsafe {
             GetExitCodeThread(remote_thread, &mut exit_code);
         }
@@ -638,7 +593,7 @@ fn inject_dll(pid: u32, dll_path: &[u16]) -> bool {
         logger::error("注入失败：等待远程 LoadLibraryW 超时");
     }
     if wait_result == WAIT_OBJECT_0 {
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: remote_process 有效，remote 由 VirtualAllocEx 分配且尚未释放。
         unsafe {
             VirtualFreeEx(remote_process, remote, 0, MEM_RELEASE);
         }
@@ -660,33 +615,56 @@ fn inject_dll(pid: u32, dll_path: &[u16]) -> bool {
     true
 }
 
-fn to_wide_nul_simple(text: &str) -> Vec<u16> {
-    let mut value = to_wide(text);
-    value.push(0);
-    value
+/// 清理卸载信息 DisplayIcon 常见的首尾引号与末尾“图标序号”。
+fn clean_display_icon(raw: &[u16]) -> Vec<u16> {
+    let text = wide_to_string(raw);
+    let mut value = text.trim().trim_matches('"').trim();
+    if let Some((path, index)) = value.rsplit_once(',') {
+        let digits = index.trim();
+        if !path.is_empty()
+            && !digits.is_empty()
+            && digits.chars().all(|ch| ch.is_ascii_digit())
+        {
+            value = path.trim().trim_matches('"').trim();
+        }
+    }
+    to_wide(value)
 }
 
-fn find_remote_module_base(pid: u32, module_name: &[u16]) -> usize {
-    // SAFETY: 快照参数合法。
-    let snapshot = unsafe {
-        CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
-    };
-    if snapshot == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
-        return 0;
+fn remote_module_base_checked(pid: u32, module_name: &[u16]) -> Option<usize> {
+    let mut snapshot = windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    for attempt in 0..5 {
+        // SAFETY: 快照参数合法，返回句柄在下方关闭。
+        snapshot = unsafe {
+            CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
+        };
+        if snapshot != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+            break;
+        }
+        // SAFETY: GetLastError 读取当前线程最后错误码。
+        let error = unsafe { GetLastError() };
+        // 目标进程刚启动时模块表可能尚未就绪（ERROR_PARTIAL_COPY），短暂重试。
+        if error != 299 || attempt == 4 {
+            return None;
+        }
+        // SAFETY: Sleep 只挂起当前线程。
+        unsafe {
+            Sleep(20);
+        }
     }
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+    // SAFETY: MODULEENTRY32W 全零是合法初始值，dwSize 随后填写。
     let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
-    let mut result = 0usize;
+    let mut result = Some(0usize);
     // SAFETY: snapshot 有效，entry 可写。
     if unsafe { Module32FirstW(snapshot, &mut entry) } != 0 {
+        let wanted = wide_to_string(module_name);
         loop {
-            if wide_eq_ignore_ascii_case(&entry.szModule, &wide_to_string(module_name))
-            {
-                result = entry.modBaseAddr as usize;
+            if wide_eq_ignore_ascii_case(&entry.szModule, &wanted) {
+                result = Some(entry.modBaseAddr as usize);
                 break;
             }
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: snapshot 与 entry 有效。
             if unsafe { Module32NextW(snapshot, &mut entry) } == 0 {
                 break;
             }
@@ -699,6 +677,10 @@ fn find_remote_module_base(pid: u32, module_name: &[u16]) -> usize {
     result
 }
 
+fn find_remote_module_base(pid: u32, module_name: &[u16]) -> usize {
+    remote_module_base_checked(pid, module_name).unwrap_or(0)
+}
+
 fn find_guard_window_for_process(pid: u32) -> HWND {
     let class = to_wide_nul_simple("JiyuGuardStatusWindow");
     let title = to_wide_nul_simple("NeoJiYuTrainer Guard Window");
@@ -706,14 +688,14 @@ fn find_guard_window_for_process(pid: u32) -> HWND {
     let mut window = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
     while !window.is_null() {
         let mut owner = 0u32;
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: window 为有效窗口句柄，owner 可写。
         unsafe {
             GetWindowThreadProcessId(window, &mut owner);
         }
         if owner == pid {
             return window;
         }
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: window 为上一轮返回的有效窗口句柄或空，类名与标题为有效宽字符串。
         window = unsafe {
             FindWindowExW(std::ptr::null_mut(), window, class.as_ptr(), title.as_ptr())
         };
@@ -907,6 +889,8 @@ fn un_decrypt_jiyu_knock(data: &mut [u8], output: &mut [u16; 34]) -> bool {
         return false;
     }
     let word_count = data.len() / 4;
+    // 上游分两次异或 0x5043_4C45 与 0x454C_4350，合并为一次等价异或。
+    const KNOCK_MASK: u32 = 0x5043_4C45 ^ 0x454C_4350;
     for index in 0..word_count {
         let offset = index * 4;
         let value = u32::from_le_bytes([
@@ -914,17 +898,7 @@ fn un_decrypt_jiyu_knock(data: &mut [u8], output: &mut [u16; 34]) -> bool {
             data[offset + 1],
             data[offset + 2],
             data[offset + 3],
-        ]) ^ 0x5043_4C45;
-        data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    }
-    for index in 0..word_count {
-        let offset = index * 4;
-        let value = u32::from_le_bytes([
-            data[offset],
-            data[offset + 1],
-            data[offset + 2],
-            data[offset + 3],
-        ]) ^ 0x454C_4350;
+        ]) ^ KNOCK_MASK;
         data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
     let start = data[0] as usize;
@@ -1043,7 +1017,6 @@ fn uninstall_helper_guard(pid: u32) -> bool {
 struct WorkerState {
     h_wnd_main: HWND,
     h_desktop: HDESK,
-    h_msg_box_hook: windows_sys::Win32::UI::WindowsAndMessaging::HHOOK,
     running: bool,
     virus_installed: bool,
     policy_mapping: HANDLE,
@@ -1092,14 +1065,10 @@ struct WorkerState {
 }
 
 impl WorkerState {
-    fn new(
-        h_wnd_main: HWND,
-        hook: windows_sys::Win32::UI::WindowsAndMessaging::HHOOK,
-    ) -> Self {
+    fn new(h_wnd_main: HWND) -> Self {
         Self {
             h_wnd_main,
             h_desktop: std::ptr::null_mut(),
-            h_msg_box_hook: hook,
             running: false,
             virus_installed: false,
             policy_mapping: std::ptr::null_mut(),
@@ -1156,20 +1125,11 @@ pub struct TrainerWorker {
 }
 
 impl TrainerWorker {
-    /// 创建核心状态并安装线程级 CBT 钩子。
+    /// 创建核心状态。
     pub fn new(callbacks: Box<dyn WorkerCallbacks>) -> Self {
         let main_hwnd = callbacks.main_hwnd();
-        // SAFETY: 当前线程有效，回调为模块内静态函数。
-        let hook = unsafe {
-            SetWindowsHookExW(
-                WH_CBT,
-                Some(cbt_proc),
-                std::ptr::null_mut(),
-                GetCurrentThreadId(),
-            )
-        };
         Self {
-            state: RefCell::new(WorkerState::new(main_hwnd, hook)),
+            state: RefCell::new(WorkerState::new(main_hwnd)),
             callbacks,
         }
     }
@@ -1264,12 +1224,12 @@ impl TrainerWorker {
         self.init_settings();
     }
 
-    fn update_screen_size(&self) {
+    pub fn update_screen_size(&self) {
         // SAFETY: GetSystemMetrics 无指针参数。
         let width = unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(SM_CXSCREEN)
         };
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: GetSystemMetrics 无参数，查询屏幕尺寸。
         let height = unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(SM_CYSCREEN)
         };
@@ -1453,6 +1413,45 @@ impl TrainerWorker {
         }
     }
 
+    /// 成功接管目标后清掉该 PID 的拒绝卸载标记与迟到的清理定时器。
+    fn clear_rejected_target(&self, pid: u32) {
+        let (cleared, hwnd) = {
+            let mut state = self.state_mut();
+            let cleared = state.rejected_pid == pid;
+            if cleared {
+                state.rejected_pid = 0;
+            }
+            (cleared, state.h_wnd_main)
+        };
+        if cleared && !hwnd.is_null() {
+            // SAFETY: hwnd 有效，取消该 PID 尚未触发的拒绝卸载定时器。
+            unsafe {
+                KillTimer(hwnd, TIMER_REJECT_UNLOAD);
+            }
+        }
+    }
+
+    /// 清除当前受控状态并恢复可能的假全屏窗口。
+    fn clear_controlled_target(&self, pid: u32) {
+        if self.state().student_main_pid != pid {
+            return;
+        }
+        if self.state().fake_full {
+            self.state_mut().fake_full = false;
+            self.fake_full(false);
+        }
+        {
+            let mut state = self.state_mut();
+            state.student_main_controlled = false;
+            state.virus_installed = false;
+            state.student_main_running_lock = false;
+            state.fake_full = false;
+            state.fake_broadcast_full = false;
+            state.fake_black_screen_full = false;
+        }
+        app::set_controlled_flag(false);
+    }
+
     /// 登记目标学生端 PID（命令行卸载等路径），并清掉该 PID 的拒绝状态。
     pub fn attach_injected_student(&self, pid: u32) {
         if pid <= 4 {
@@ -1461,8 +1460,6 @@ impl TrainerWorker {
         if !msg_center::ensure_guard_auth_channel(pid) {
             logger::warn("打开防护消息认证通道失败，将按令牌校验回报");
         }
-        let hwnd;
-        let cleared_reject;
         {
             let mut state = self.state_mut();
             state.student_main_pid = pid;
@@ -1473,18 +1470,8 @@ impl TrainerWorker {
             // 早期注入可能因学生端尚未加载 LibTDMaster.dll 被自检拒绝并回报
             // hkb:wtf；随后桌面端重试成功后要撤销该 PID 的过滤与待卸载标记。
             state.incorrect_pids.retain(|&value| value != pid);
-            cleared_reject = state.rejected_pid == pid;
-            if cleared_reject {
-                state.rejected_pid = 0;
-            }
-            hwnd = state.h_wnd_main;
         }
-        if cleared_reject && !hwnd.is_null() {
-            // SAFETY: hwnd 有效，取消该 PID 尚未触发的拒绝卸载定时器。
-            unsafe {
-                KillTimer(hwnd, TIMER_REJECT_UNLOAD);
-            }
-        }
+        self.clear_rejected_target(pid);
         app::set_controlled_flag(true);
         self.update_student_main_info();
     }
@@ -1495,6 +1482,10 @@ impl TrainerWorker {
             let mut state = self.state_mut();
             state.student_main_controlled = false;
             state.virus_installed = false;
+            state.student_main_running_lock = false;
+            state.fake_full = false;
+            state.fake_broadcast_full = false;
+            state.fake_black_screen_full = false;
             state.next_loop_get_ck_stat = false;
             state.auto_inject_pending = false;
         }
@@ -1514,13 +1505,17 @@ impl TrainerWorker {
         }
         if wide_eq_str(&parts[0], "hkb") {
             if wide_eq_str(&parts[1], "succ") {
-                {
+                let pid = {
                     let mut state = self.state_mut();
                     state.inject_failures = 0;
                     state.inject_retry_at = 0;
                     if state.student_main_pid > 4 {
                         state.virus_installed = true;
                     }
+                    state.student_main_pid
+                };
+                if pid > 4 {
+                    self.clear_rejected_target(pid);
                 }
                 self.set_controlled(true);
                 logger::info("Receive ctl success message ");
@@ -1544,6 +1539,8 @@ impl TrainerWorker {
                 self.manual_full(true);
             } else if wide_eq_str(&parts[1], "gbmnofull") {
                 if self.state().fake_full {
+                    self.state_mut().fake_full = false;
+                    self.send_message_to_virus(&to_wide("hk:fkfull:false"));
                     self.fake_full(false);
                 }
                 self.state_mut().gb_full_manual = false;
@@ -1569,14 +1566,26 @@ impl TrainerWorker {
                 let current = self.state().student_main_pid == pid;
                 if current {
                     // 刚启动的学生端可能尚未加载 LibTDMaster.dll，自检会
-                    // 暂时拒绝；不要永久拉黑当前 PID，卸载残留模块后重试。
+                    // 暂时拒绝；先重试几次，超过上限仍拒绝就过滤该 PID，
+                    // 让后续扫描可以选中其他候选，而不是一直卡在这个进程上。
                     self.note_inject_failure(pid, now);
+                    let failures = self.state().inject_failures;
+                    let exhausted = failures >= INJECT_RETRY_LIMIT;
                     {
                         let mut state = self.state_mut();
                         state.rejected_pid = pid;
                         state.student_main_controlled = false;
                         state.virus_installed = false;
                         state.auto_inject_pending = false;
+                        if exhausted {
+                            state.student_main_pid = 0;
+                            state.student_main_file_located_by_process = false;
+                            state.student_main_running_lock = false;
+                            state.fake_full = false;
+                            state.fake_broadcast_full = false;
+                            state.fake_black_screen_full = false;
+                            state.incorrect_pids.push(pid);
+                        }
                     }
                 } else {
                     self.add_filtered_pid(pid);
@@ -1590,15 +1599,29 @@ impl TrainerWorker {
                         SetTimer(hwnd, TIMER_REJECT_UNLOAD, 600, Some(timer_proc));
                     }
                 }
-                logger::text(format!(
-                    "StudentMain.exe [{pid}] 自检未通过，卸载残留模块后稍后重试"
-                ));
+                if self.state().student_main_pid == pid {
+                    logger::text(format!(
+                        "StudentMain.exe [{pid}] 自检未通过，卸载残留模块后稍后重试"
+                    ));
+                } else {
+                    logger::warn2(format!(
+                        "StudentMain.exe [{pid}] 连续自检失败，已过滤该目标并继续查找其他学生端"
+                    ));
+                }
                 self.update_student_main_info();
             } else if wide_eq_str(&parts[1], "quit") {
+                if self.state().fake_full {
+                    self.state_mut().fake_full = false;
+                    self.fake_full(false);
+                }
                 {
                     let mut state = self.state_mut();
                     state.student_main_controlled = false;
                     state.virus_installed = false;
+                    state.student_main_running_lock = false;
+                    state.fake_full = false;
+                    state.fake_broadcast_full = false;
+                    state.fake_black_screen_full = false;
                     state.auto_inject_pending = false;
                     state.inject_failures = 0;
                     state.inject_retry_at = 0;
@@ -1656,8 +1679,8 @@ impl TrainerWorker {
         self.update_student_main_info();
     }
 
-    /// 结束学生端；非自动模式会弹出确认框，失败后由上层继续尝试用户态结束。
-    pub fn kill(&self, auto_work: bool) -> bool {
+    /// 结束学生端；优先通过注入端爆破，未受控或爆破超时后由上层继续尝试用户态结束。
+    pub fn kill(&self) -> bool {
         let pid = self.student_main_pid();
         if pid <= 4 {
             logger::error("未找到极域主进程");
@@ -1665,35 +1688,13 @@ impl TrainerWorker {
         }
         let controlled = self.state().student_main_controlled;
         if controlled {
-            let mut use_virus = auto_work;
-            if !use_virus {
-                let hwnd = self.state().h_wnd_main;
-                let caption = to_wide_nul_simple("JiYuTrainer - 提示");
-                let text = to_wide_nul_simple("您是否希望使用病毒进行爆破？");
-                // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-                let mut params: MSGBOXPARAMSW = unsafe { std::mem::zeroed() };
-                params.cbSize = size_of::<MSGBOXPARAMSW>() as u32;
-                params.hwndOwner = hwnd;
-                params.lpszText = text.as_ptr();
-                params.lpszCaption = caption.as_ptr();
-                params.dwStyle = MB_ICONEXCLAMATION | MB_TOPMOST | MB_YESNOCANCEL;
-                // SAFETY: 参数结构体有效。
-                let result = unsafe { MessageBoxIndirectW(&params) };
-                if result == IDCANCEL {
-                    return false;
-                } else if result == IDYES {
-                    use_virus = true;
-                }
-            }
-            if use_virus {
-                let _ = self.send_message_to_virus(&to_wide("ss2:0"));
-                // 注入端处理 ss2:0 时会直接 ExitProcess，同步消息可能因为目标
-                // 正在退出而返回失败；以进程是否真正消失为准，避免再调用
-                // NtTerminateProcess 产生 STATUS_PROCESS_IS_TERMINATING 误报。
-                if self.wait_student_process_gone(pid, 2000) {
-                    self.clear_student_target_state();
-                    return true;
-                }
+            let _ = self.send_message_to_virus(&to_wide("ss2:0"));
+            // 注入端处理 ss2:0 时会直接 ExitProcess，同步消息可能因为目标
+            // 正在退出而返回失败；以进程是否真正消失为准，避免再调用
+            // NtTerminateProcess 产生 STATUS_PROCESS_IS_TERMINATING 误报。
+            if self.wait_student_process_gone(pid, 2000) {
+                self.clear_student_target_state();
+                return true;
             }
         }
         let current_pid = self.state().student_main_pid;
@@ -1739,22 +1740,9 @@ impl TrainerWorker {
         }
         if status != STATUS_INVALID_CID && status != STATUS_INVALID_HANDLE {
             logger::error(format!("结束进程错误：0x{status:08X}，请手动结束"));
-            if !auto_work {
-                let hwnd = self.state().h_wnd_main;
-                let text = to_wide_nul_simple(
-                    "无法结束极域电子教室，您需要使用其他工具手动结束",
-                );
-                let caption = to_wide_nul_simple("JiYuTrainer - 错误");
-                // SAFETY: 字符串与窗口句柄有效。
-                unsafe {
-                    MessageBoxW(hwnd, text.as_ptr(), caption.as_ptr(), MB_ICONERROR);
-                    CloseHandle(process);
-                }
-            } else {
-                // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-                unsafe {
-                    CloseHandle(process);
-                }
+            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+            unsafe {
+                CloseHandle(process);
             }
             return false;
         }
@@ -1767,7 +1755,7 @@ impl TrainerWorker {
     }
 
     /// 重新运行学生端。
-    pub fn rerun(&self, auto_work: bool) -> bool {
+    pub fn rerun(&self) -> bool {
         let (located, path) = {
             let state = self.state();
             (
@@ -1777,14 +1765,21 @@ impl TrainerWorker {
         };
         if !located {
             logger::warn("未找到极域电子教室");
-            if !auto_work {
-                self.callbacks.on_simple_message(&to_wide(
-                    "<h5>我们无法在此计算机上找到极域电子教室，您需要手动启动</h5>",
-                ));
-            }
             return false;
         }
         sys_hlp::run_application(&path, None)
+    }
+
+    fn request_announce_host_paths(&self) {
+        // 延后到宿主消息循环空闲时执行，避免注入刚结束就在消息线程里
+        // 同步等待注入端状态窗，和注入端回发的 hkb:succ 互相阻塞。
+        let hwnd = self.state().h_wnd_main;
+        if !hwnd.is_null() {
+            // SAFETY: hwnd 为宿主消息窗口句柄，PostMessageW 只投递消息。
+            unsafe {
+                PostMessageW(hwnd, WM_APP + 17, 0, 0);
+            }
+        }
     }
 
     /// 对应上游 `RunOperation(TrainerWorkerOp1)`：把主程序路径与 INI 路径发给注入端。
@@ -1803,7 +1798,7 @@ impl TrainerWorker {
                 rejected = true;
                 break;
             }
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: Sleep 只挂起当前线程。
             unsafe {
                 Sleep(10);
             }
@@ -1898,7 +1893,7 @@ impl TrainerWorker {
                 )
             };
             if queried == 0 {
-                // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+                // SAFETY: hkey 由 RegOpenKeyExW 打开成功且尚未关闭。
                 unsafe {
                     RegCloseKey(hkey);
                 }
@@ -1913,7 +1908,7 @@ impl TrainerWorker {
                 return false;
             }
             logger::warn2(format!("RegQueryValueEx Failed : {queried}"));
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: hkey 由 RegOpenKeyExW 打开成功且尚未关闭。
             unsafe {
                 RegCloseKey(hkey);
             }
@@ -1959,6 +1954,7 @@ impl TrainerWorker {
         let key = to_wide("DisplayIcon");
         match reg_hlp::read_key_string_64_and_32(&path32, &path64, &key, MAX_PATH) {
             Ok(data) => {
+                let data = clean_display_icon(&data);
                 if path_helper::exists(&data) {
                     let mut state = self.state_mut();
                     state.student_main_path = data;
@@ -1993,7 +1989,7 @@ impl TrainerWorker {
             "c:\\Program Files\\Mythware\\极域课堂管理系统软件V6.0 2016 豪华版\\StudentMain.exe",
             "C:\\Program Files\\Mythware\\e-Learning Class\\StudentMain.exe",
             "C:\\Program Files (x86)\\Mythware\\极域课堂管理系统软件V6.0 2016 豪华版\\StudentMain.exe",
-            "C:\\Program Files (x86)\\Mythware\\e - Learning Class\\StudentMain.exe",
+            "C:\\Program Files (x86)\\Mythware\\e-Learning Class\\StudentMain.exe",
             "C:\\e-Learning Class\\StudentMain.exe",
             "c:\\极域课堂管理系统软件V6.0 2016 豪华版\\StudentMain.exe",
         ];
@@ -2075,7 +2071,7 @@ impl TrainerWorker {
     fn flush_process(&self) -> bool {
         self.state_mut().system_processes.clear();
         let mut size = 0u32;
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: 空指针与零长度用于查询所需缓冲区大小，size 可写。
         let mut status = unsafe {
             nt_hlp::query_system_process_information(std::ptr::null_mut(), 0, &mut size)
         };
@@ -2093,7 +2089,7 @@ impl TrainerWorker {
             let buffer_size = size.saturating_add(64 * 1024);
             let mut words = vec![0u64; (buffer_size as usize).div_ceil(8)];
             let mut returned = 0u32;
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: words 缓冲区长度不少于 buffer_size 字节，returned 可写。
             let query_status = unsafe {
                 nt_hlp::query_system_process_information(
                     words.as_mut_ptr() as *mut c_void,
@@ -2154,6 +2150,10 @@ impl TrainerWorker {
                     state.student_main_pid = new_pid;
                     state.student_main_controlled = false;
                     state.virus_installed = false;
+                    state.student_main_running_lock = false;
+                    state.fake_full = false;
+                    state.fake_broadcast_full = false;
+                    state.fake_black_screen_full = false;
                     state.auto_inject_pending = false;
                     state.inject_failures = 0;
                     state.inject_retry_at = 0;
@@ -2163,7 +2163,7 @@ impl TrainerWorker {
             let has_guard = is_guard_installed(new_pid);
             let retry_due = self.inject_retry_due(new_pid, now);
             let should_attempt = pid_changed || auto_pending || retry_due;
-            if should_attempt || (pid_changed && has_guard) {
+            if should_attempt {
                 let auto_guard = self.state().auto_guard;
                 if has_guard {
                     // 目标里已经有本项目防护模块（上一次宿主异常退出残留或
@@ -2177,10 +2177,11 @@ impl TrainerWorker {
                         state.inject_retry_at = 0;
                         state.next_loop_get_ck_stat = true;
                     }
+                    self.clear_rejected_target(new_pid);
                     app::set_controlled_flag(true);
                     let newly_adopted = pid_changed || !installed_tracked;
                     if newly_adopted {
-                        self.announce_host_paths();
+                        self.request_announce_host_paths();
                         logger::text(format!(
                             "检测到 StudentMain.exe [{new_pid}] 已加载防护模块，直接接管"
                         ));
@@ -2209,6 +2210,7 @@ impl TrainerWorker {
                             state.inject_failures = 0;
                             state.inject_retry_at = 0;
                         }
+                        self.clear_rejected_target(new_pid);
                         logger::text(format!(
                             "向 StudentMain.exe [{new_pid}] 注入DLL成功"
                         ));
@@ -2225,7 +2227,7 @@ impl TrainerWorker {
                         )));
                         if self.state().inject_failures == INJECT_RETRY_LIMIT {
                             logger::error(format!(
-                                "向 StudentMain.exe [{new_pid}] 自动注入已重试 {INJECT_RETRY_LIMIT} 次仍失败，等待手动重试或学生端重启"
+                                "向 StudentMain.exe [{new_pid}] 自动注入连续失败 {INJECT_RETRY_LIMIT} 次，等待手动重试或学生端重启"
                             ));
                         }
                     } else {
@@ -2245,6 +2247,10 @@ impl TrainerWorker {
                 state.student_main_pid = 0;
                 state.student_main_controlled = false;
                 state.virus_installed = false;
+                state.student_main_running_lock = false;
+                state.fake_full = false;
+                state.fake_broadcast_full = false;
+                state.fake_black_screen_full = false;
                 state.auto_inject_pending = false;
                 state.inject_failures = 0;
                 state.inject_retry_at = 0;
@@ -2438,6 +2444,10 @@ impl TrainerWorker {
                 state.student_main_pid = new_pid;
                 state.student_main_controlled = false;
                 state.virus_installed = false;
+                state.student_main_running_lock = false;
+                state.fake_full = false;
+                state.fake_broadcast_full = false;
+                state.fake_black_screen_full = false;
                 state.auto_inject_pending = false;
                 state.inject_failures = 0;
                 state.inject_retry_at = 0;
@@ -2456,8 +2466,9 @@ impl TrainerWorker {
                 state.inject_retry_at = 0;
                 state.next_loop_get_ck_stat = true;
             }
+            self.clear_rejected_target(new_pid);
             app::set_controlled_flag(true);
-            self.announce_host_paths();
+            self.request_announce_host_paths();
             self.callbacks
                 .on_simple_message(&to_wide(&format!("inject_ok:{new_pid}")));
             self.update_student_main_info();
@@ -2475,6 +2486,7 @@ impl TrainerWorker {
                 state.inject_failures = 0;
                 state.inject_retry_at = 0;
             }
+            self.clear_rejected_target(new_pid);
             logger::text(format!("向 StudentMain.exe [{new_pid}] 注入DLL成功"));
             self.callbacks
                 .on_simple_message(&to_wide(&format!("inject_ok:{new_pid}")));
@@ -2528,21 +2540,9 @@ impl TrainerWorker {
         );
         self.state_mut().policy_mapping = mapping;
         let hooker = app::part_path(PART_HOOKER);
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-        let probe = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        let mut wow64 = false;
-        if !probe.is_null() {
-            let mut value = 0i32;
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe {
-                IsWow64Process(probe, &mut value);
-                CloseHandle(probe);
-            }
-            wow64 = value != 0;
-        }
         // 停止防护后模块映射仍保留在学生端，再次 LoadLibrary 不会重新执行
         // DllMain；必须识别已加载模块并远程调用 JiyuGuardInstall。
-        let loaded = if wow64 {
+        let loaded = if is_wow64_target(pid) {
             let dll = join_wide(&directory_of(&hooker), "GuardX86.dll");
             let module_name = to_wide("GuardX86.dll");
             if find_remote_module_base(pid, &module_name) != 0 {
@@ -2589,7 +2589,7 @@ impl TrainerWorker {
             }
             return false;
         }
-        self.announce_host_paths();
+        self.request_announce_host_paths();
         true
     }
 
@@ -2610,25 +2610,13 @@ impl TrainerWorker {
             && !state.virus_installed
             && !state.student_main_controlled
             && state.inject_failures > 0
-            && state.inject_failures <= INJECT_RETRY_LIMIT
+            && state.inject_failures < INJECT_RETRY_LIMIT
             && now >= state.inject_retry_at
     }
 
-    fn request_virus_uninstall(
-        &self,
-        pid: u32,
-        module_name: &[u16],
-        rejected: bool,
-    ) -> bool {
+    fn request_virus_uninstall(&self, pid: u32, rejected: bool) -> bool {
         if rejected {
-            if pid == self.state().student_main_pid {
-                {
-                    let mut state = self.state_mut();
-                    state.student_main_controlled = false;
-                    state.virus_installed = false;
-                }
-                app::set_controlled_flag(false);
-            }
+            self.clear_controlled_target(pid);
             return true;
         }
         let window = find_guard_window_for_process(pid);
@@ -2637,21 +2625,14 @@ impl TrainerWorker {
                 logger::error("注入端状态窗缺失但防护状态区仍在，保留 DLL");
                 return false;
             }
-            if pid == self.state().student_main_pid {
-                {
-                    let mut state = self.state_mut();
-                    state.student_main_controlled = false;
-                    state.virus_installed = false;
-                }
-                app::set_controlled_flag(false);
-            }
+            self.clear_controlled_target(pid);
             return true;
         }
         // SAFETY: window 有效；第二参数传空只读取返回的状态窗线程号。
         let guard_thread_id =
             unsafe { GetWindowThreadProcessId(window, std::ptr::null_mut()) };
         let guard_thread = if guard_thread_id != 0 {
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: 线程 ID 来自防护窗口线程，OpenThread 允许返回空句柄。
             unsafe { OpenThread(0x0010_0000u32, 0, guard_thread_id) }
         } else {
             std::ptr::null_mut()
@@ -2671,7 +2652,7 @@ impl TrainerWorker {
             logger::error("创建卸载确认事件失败");
             return false;
         }
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: done 为 CreateEventW 返回的事件句柄。
         unsafe {
             windows_sys::Win32::System::Threading::ResetEvent(done);
         }
@@ -2703,14 +2684,7 @@ impl TrainerWorker {
                     logger::error("注入端未确认卸载且仍有残留，保留 DLL 等待重试");
                     return false;
                 }
-                if pid == self.state().student_main_pid {
-                    {
-                        let mut state = self.state_mut();
-                        state.student_main_controlled = false;
-                        state.virus_installed = false;
-                    }
-                    app::set_controlled_flag(false);
-                }
+                self.clear_controlled_target(pid);
                 return true;
             }
             logger::error("向注入端发送卸载请求失败，状态窗线程未退出，保留 DLL");
@@ -2732,7 +2706,7 @@ impl TrainerWorker {
         }
         for _ in 0..50 {
             if !find_guard_window_for_process(pid).is_null() {
-                // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+                // SAFETY: Sleep 只挂起当前线程。
                 unsafe {
                     Sleep(20);
                 }
@@ -2758,20 +2732,12 @@ impl TrainerWorker {
             logger::error("注入端状态窗线程未退出，保留 DLL");
             return false;
         }
-        if pid == self.state().student_main_pid {
-            {
-                let mut state = self.state_mut();
-                state.student_main_controlled = false;
-                state.virus_installed = false;
-            }
-            app::set_controlled_flag(false);
-        }
-        let _ = module_name;
+        self.clear_controlled_target(pid);
         true
     }
 
     fn uninject_dll(&self, pid: u32, module_name: &[u16], rejected: bool) -> bool {
-        if !self.request_virus_uninstall(pid, module_name, rejected) {
+        if !self.request_virus_uninstall(pid, rejected) {
             return false;
         }
         if !rejected {
@@ -2783,6 +2749,22 @@ impl TrainerWorker {
         }
         if is_wow64_target(pid) {
             return run_unload32_process(pid, &to_wide("GuardX86.dll"));
+        }
+
+        let module_base = match remote_module_base_checked(pid, module_name) {
+            Some(base) => base,
+            None => {
+                logger::error("卸载病毒失败：读取目标模块列表失败");
+                return false;
+            }
+        };
+        if module_base == 0 {
+            logger::text(format!(
+                "模块已不在目标进程中：{}",
+                wide_to_string(module_name)
+            ));
+            self.clear_controlled_target(pid);
+            return true;
         }
         let process = match nt_hlp::open_process_nt(pid) {
             Ok(handle) => handle,
@@ -2803,154 +2785,25 @@ impl TrainerWorker {
                 return false;
             }
         };
-        let module_z = handle_from_wide_z(module_name);
-        let bytes = module_z.len() * size_of::<u16>();
-        // SAFETY: 句柄有效，地址参数为空。
-        let remote = unsafe {
-            VirtualAllocEx(process, std::ptr::null(), bytes, MEM_COMMIT, PAGE_READWRITE)
-        };
-        if remote.is_null() {
-            logger::error2(format!(
-                "卸载病毒失败：VirtualAllocEx 错误：{}",
-                // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-                unsafe { GetLastError() }
-            ));
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe {
-                CloseHandle(process);
-            }
-            return false;
-        }
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-        if unsafe {
-            WriteProcessMemory(
-                process,
-                remote,
-                module_z.as_ptr() as *const c_void,
-                bytes,
-                std::ptr::null_mut(),
-            )
-        } == 0
-        {
-            logger::error2(format!(
-                "卸载病毒失败：WriteProcessMemory 错误：{}",
-                // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-                unsafe { GetLastError() }
-            ));
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe {
-                VirtualFreeEx(process, remote, 0, MEM_RELEASE);
-                CloseHandle(process);
-            }
-            return false;
-        }
         let kernel32 = to_wide_nul_simple("Kernel32");
-        let get_module_name = b"GetModuleHandleW\0";
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-        let proc = unsafe {
-            GetProcAddress(
-                GetModuleHandleW(kernel32.as_ptr()),
-                get_module_name.as_ptr(),
-            )
-        };
-        let start: Option<unsafe extern "system" fn(*mut c_void) -> u32> =
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-            unsafe { std::mem::transmute(proc) };
-        let mut thread_id = 0u32;
-        let thread = if let Some(start) = start {
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-            unsafe {
-                CreateRemoteThread(
-                    process,
-                    std::ptr::null(),
-                    0,
-                    Some(start),
-                    remote,
-                    0,
-                    &mut thread_id,
-                )
-            }
-        } else {
-            std::ptr::null_mut()
-        };
-        if thread.is_null() {
-            logger::error2(format!(
-                "卸载病毒失败！创建远程线程失败：{}",
-                // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-                unsafe { GetLastError() }
-            ));
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe {
-                VirtualFreeEx(process, remote, 0, MEM_RELEASE);
-                CloseHandle(process);
-            }
-            return false;
-        }
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        if unsafe { WaitForSingleObject(thread, 5000) } != WAIT_OBJECT_0 {
-            logger::error2("卸载病毒失败：GetModuleHandle 超时");
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe {
-                CloseHandle(thread);
-            }
-            logger::warn2("卸载超时：保留远程路径缓冲区，避免释放后仍被读取");
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe {
-                CloseHandle(process);
-            }
-            return false;
-        }
-        let mut exit_code = 0u32;
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-        unsafe {
-            GetExitCodeThread(thread, &mut exit_code);
-        }
-        let mut remote_handle = exit_code as usize;
-        let snapshot_base = find_remote_module_base(pid, module_name);
-        if snapshot_base != 0 {
-            remote_handle = snapshot_base;
-        }
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        unsafe {
-            VirtualFreeEx(process, remote, 0, MEM_RELEASE);
-            CloseHandle(thread);
-        }
-        if remote_handle == 0 {
-            logger::text(format!(
-                "模块已不在目标进程中：{}",
-                wide_to_string(module_name)
-            ));
-            if pid == self.state().student_main_pid {
-                {
-                    let mut state = self.state_mut();
-                    state.student_main_controlled = false;
-                    state.virus_installed = false;
-                }
-                app::set_controlled_flag(false);
-            }
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe {
-                CloseHandle(process);
-            }
-            return true;
-        }
         let free_name = b"FreeLibrary\0";
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: kernel32 宽字符串有效，free_name 以 NUL 结尾。
         let free_proc = unsafe {
             GetProcAddress(GetModuleHandleW(kernel32.as_ptr()), free_name.as_ptr())
         };
         let free_start: Option<unsafe extern "system" fn(*mut c_void) -> u32> =
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: free_proc 来自 GetProcAddress，签名与 FreeLibrary 一致。
             unsafe { std::mem::transmute(free_proc) };
+        let mut thread_id = 0u32;
         let thread = if let Some(start) = free_start {
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: process 有效，参数为模块基址；线程句柄在下方关闭。
             unsafe {
                 CreateRemoteThread(
                     process,
                     std::ptr::null(),
                     0,
                     Some(start),
-                    remote_handle as *mut c_void,
+                    module_base as *mut c_void,
                     0,
                     &mut thread_id,
                 )
@@ -2961,7 +2814,7 @@ impl TrainerWorker {
         if thread.is_null() {
             logger::error2(format!(
                 "卸载病毒失败！创建远程线程失败：{}",
-                // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+                // SAFETY: GetLastError 读取当前线程最后错误码。
                 unsafe { GetLastError() }
             ));
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
@@ -2970,7 +2823,7 @@ impl TrainerWorker {
             }
             return false;
         }
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+        // SAFETY: 线程句柄由 CreateRemoteThread 返回且尚未关闭。
         let free_wait = unsafe { WaitForSingleObject(thread, 5000) };
         if free_wait != WAIT_OBJECT_0 {
             logger::error2("卸载病毒失败：FreeLibrary 超时");
@@ -2981,11 +2834,46 @@ impl TrainerWorker {
             }
             return false;
         }
+        let mut free_result = 0u32;
+        // SAFETY: thread 已完成，free_result 为可写局部变量。
+        let read_exit = unsafe { GetExitCodeThread(thread, &mut free_result) } != 0;
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
             CloseHandle(thread);
+        }
+        if !read_exit || free_result == 0 {
+            logger::error2("卸载病毒失败：FreeLibrary 返回失败");
+            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+            unsafe {
+                CloseHandle(process);
+            }
+            return false;
+        }
+        let mut removed = false;
+        for _ in 0..25 {
+            match remote_module_base_checked(pid, module_name) {
+                Some(0) => {
+                    removed = true;
+                    break;
+                }
+                Some(_) => {
+                    // SAFETY: Sleep 只挂起当前线程。
+                    unsafe {
+                        Sleep(20);
+                    }
+                }
+                None => break,
+            }
+        }
+        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+        unsafe {
             CloseHandle(process);
         }
+        if !removed {
+            logger::error2("卸载病毒失败：FreeLibrary 后模块仍在目标进程中");
+            return false;
+        }
+        self.clear_controlled_target(pid);
         true
     }
 
@@ -3048,83 +2936,125 @@ impl TrainerWorker {
     }
 
     /// 停止并删除极域网络过滤服务 `TDNetFilter`。
+    ///
+    /// 对齐上游 `MUnLoadDriverServiceWithMessage` 与 `MRegForceDeleteServiceRegkey`：
+    /// 只有删除服务成功才清理注册表，并同时删除 `Services` 键与
+    /// `Enum\Root\LEGACY_TDNETFILTER`；服务不存在或已标记删除时按未找到处理。
     pub fn unload_net_filter_driver(&self) -> bool {
+        const ERROR_SERVICE_DOES_NOT_EXIST: u32 = 1060;
+        const ERROR_SERVICE_NOT_ACTIVE: u32 = 1062;
+        const ERROR_SERVICE_MARKED_FOR_DELETE: u32 = 1072;
+        const DELETE_ACCESS: u32 = 0x0001_0000;
         // SAFETY: 服务管理器名称与参数为空，请求最小连接权限。
         let manager = unsafe {
             OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT)
         };
         if manager.is_null() {
-            logger::error(format!(
-                "解除网络控制失败：打开服务管理器错误 {}",
-                // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-                unsafe { GetLastError() }
-            ));
+            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
+            let error = unsafe { GetLastError() };
+            logger::error(format!("解除网络控制失败：打开服务管理器错误 {error}"));
             return false;
         }
         let service_name = to_wide_nul_simple("TDNetFilter");
-        // SAFETY: 管理器有效，服务名有效。
+        // SAFETY: 管理器有效，服务名有效，DELETE 访问掩码用于删除服务。
         let service = unsafe {
             OpenServiceW(
                 manager,
                 service_name.as_ptr(),
-                SERVICE_STOP | SERVICE_QUERY_STATUS | 0x0001_0000u32,
+                SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE_ACCESS,
             )
         };
-        let mut deleted = false;
-        let mut stopped = false;
-        if !service.is_null() {
+        if service.is_null() {
             // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-            let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
-            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-            stopped =
-                unsafe { ControlService(service, SERVICE_CONTROL_STOP, &mut status) }
-                    != 0;
-            if !stopped {
-                // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-                let error = unsafe { GetLastError() };
-                if error == 1062 {
-                    stopped = true;
-                } else {
-                    logger::error(format!("停止 TDNetFilter 服务失败：错误 {error}"));
-                }
-            }
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-            deleted = unsafe { DeleteService(service) } != 0;
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            let error = unsafe { GetLastError() };
+            // SAFETY: manager 为 OpenSCManagerW 返回的管理器句柄且尚未关闭。
             unsafe {
-                CloseServiceHandle(service);
+                CloseServiceHandle(manager);
             }
-        }
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-        unsafe {
-            CloseServiceHandle(manager);
-        }
-        let key =
-            to_wide_nul_simple("SYSTEM\\CurrentControlSet\\Services\\TDNetFilter");
-        // SAFETY: 常量根键与子键有效。
-        let key_deleted = unsafe {
-            RegDeleteTreeW(
-                windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE,
-                key.as_ptr(),
-            )
-        };
-        if key_deleted != 0 && !deleted {
-            logger::error("删除 TDNetFilter 服务与注册表键均未成功");
-        }
-        if !stopped {
-            logger::error("TDNetFilter 已标记删除但未能停止，请重启后确认");
+            match error {
+                ERROR_SERVICE_DOES_NOT_EXIST => {
+                    logger::text("TDNetFilter 驱动已卸载并删除，请不要重复操作");
+                }
+                ERROR_SERVICE_MARKED_FOR_DELETE => {
+                    logger::text("TDNetFilter 驱动已标记删除，可能已经被卸载");
+                }
+                _ => logger::error(format!("打开 TDNetFilter 服务失败：错误 {error}")),
+            }
             return false;
         }
-        logger::text(if deleted {
-            "已停止并删除 TDNetFilter 服务"
+        // SAFETY: SERVICE_STATUS 全零是合法初始值，ControlService 会填写。
+        let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        // SAFETY: service 为 OpenServiceW 返回的服务句柄，status 可写。
+        let stopped =
+            unsafe { ControlService(service, SERVICE_CONTROL_STOP, &mut status) } != 0;
+        if !stopped {
+            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
+            let error = unsafe { GetLastError() };
+            if error == ERROR_SERVICE_MARKED_FOR_DELETE {
+                // SAFETY: service 与 manager 均已打开且尚未关闭。
+                unsafe {
+                    CloseServiceHandle(service);
+                    CloseServiceHandle(manager);
+                }
+                logger::text("TDNetFilter 驱动已标记删除，可能已经被卸载");
+                return false;
+            }
+            if error == ERROR_SERVICE_NOT_ACTIVE {
+                logger::text("TDNetFilter 服务当前未运行，继续删除服务");
+            } else {
+                logger::error(format!(
+                    "停止 TDNetFilter 服务失败：错误 {error}，继续尝试删除"
+                ));
+            }
+        }
+        // SAFETY: service 为 OpenServiceW 返回的服务句柄且尚未关闭。
+        let deleted = unsafe { DeleteService(service) } != 0;
+        if !deleted {
+            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
+            let error = unsafe { GetLastError() };
+            // SAFETY: service 与 manager 均已打开且尚未关闭。
+            unsafe {
+                CloseServiceHandle(service);
+                CloseServiceHandle(manager);
+            }
+            if error == ERROR_SERVICE_MARKED_FOR_DELETE {
+                logger::text("TDNetFilter 驱动已标记删除，可能已经被卸载");
+            } else {
+                logger::error(format!("删除 TDNetFilter 服务失败：错误 {error}"));
+            }
+            return false;
+        }
+        // SAFETY: service 与 manager 均已打开且尚未关闭。
+        unsafe {
+            CloseServiceHandle(service);
+            CloseServiceHandle(manager);
+        }
+        let mut cleaned = true;
+        for key in [
+            "SYSTEM\\CurrentControlSet\\Services\\TDNetFilter",
+            "SYSTEM\\CurrentControlSet\\Enum\\Root\\LEGACY_TDNETFILTER",
+        ] {
+            let wide_key = to_wide_nul_simple(key);
+            // SAFETY: wide_key 为有效 NUL 结尾宽字符串；helper 处理键不存在。
+            let error =
+                unsafe { crate::reg_hlp::delete_registry_tree(wide_key.as_ptr()) };
+            if error != 0 {
+                cleaned = false;
+                logger::error2(format!(
+                    "删除 TDNetFilter 注册表键失败：HKLM\\{key}；错误 {error}"
+                ));
+            }
+        }
+        if cleaned {
+            logger::text("已停止并删除 TDNetFilter 服务");
         } else {
-            "已停止 TDNetFilter 服务，服务项仍保留"
-        });
-        true
+            logger::error("已删除 TDNetFilter 服务，但清理注册表项失败");
+        }
+        cleaned
     }
 
-    /// 翻转假全屏状态，仅极域锁屏/锁键时才允许从关到开。
-    pub fn switch_fake_full(&self) -> bool {
+    /// 翻转假全屏状态：1 表示已开启，2 表示已关闭，0 表示未锁屏/锁键无法开启。
+    pub fn switch_fake_full(&self) -> i32 {
         let (fake_full, locked) = {
             let state = self.state();
             (state.fake_full, state.student_main_running_lock)
@@ -3133,12 +3063,15 @@ impl TrainerWorker {
             self.state_mut().fake_full = false;
             self.send_message_to_virus(&to_wide("hk:fkfull:false"));
             self.fake_full(false);
+            2
         } else if locked {
             self.state_mut().fake_full = true;
             self.send_message_to_virus(&to_wide("hk:fkfull:true"));
             self.fake_full(true);
+            1
+        } else {
+            0
         }
-        self.state().fake_full
     }
 
     fn fake_full(&self, fk: bool) {
@@ -3313,7 +3246,7 @@ impl TrainerWorker {
             self.fix_window(broadcast, &to_wide("屏幕广播"));
             let w = (width as f64 * (3.0 / 4.0)) as i32;
             let h = (height as f64 * (4.0 / 5.0)) as i32;
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: broadcast 为窗口枚举得到的有效窗口句柄。
             unsafe {
                 SetWindowPos(
                     broadcast,
@@ -3338,7 +3271,7 @@ impl TrainerWorker {
             return;
         }
         if fk {
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: broadcast 为窗口枚举得到的有效窗口句柄。
             unsafe {
                 SetWindowLongW(
                     broadcast,
@@ -3356,12 +3289,12 @@ impl TrainerWorker {
                 );
             }
         } else {
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: broadcast 为窗口枚举得到的有效窗口句柄。
             unsafe {
                 SetWindowLongW(
                     broadcast,
                     GWL_EXSTYLE,
-                    GetWindowLongW(broadcast, GWL_EXSTYLE) ^ (WS_EX_TOPMOST as i32),
+                    GetWindowLongW(broadcast, GWL_EXSTYLE) & !(WS_EX_TOPMOST as i32),
                 );
                 SetWindowPos(
                     broadcast,
@@ -3382,7 +3315,7 @@ impl TrainerWorker {
             return false;
         }
         let mut pid = 0u32;
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄，pid 可写。
         unsafe {
             GetWindowThreadProcessId(hwnd, &mut pid);
         }
@@ -3431,11 +3364,9 @@ impl TrainerWorker {
     fn fix_window(&self, hwnd: HWND, text: &[u16]) {
         self.state_mut().last_resolve_window_count += 1;
         // SAFETY: hwnd 为窗口枚举得到的有效窗口。
-        let mut old_long = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) };
+        let old_long = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) };
         if wide_eq_str(text, "BlackScreen Window") {
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-            old_long = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) };
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄。
             unsafe {
                 SetWindowLongW(
                     hwnd,
@@ -3466,7 +3397,7 @@ impl TrainerWorker {
             if !allow_gb_top
                 && (old_long & WS_EX_TOPMOST as i32) == WS_EX_TOPMOST as i32
             {
-                // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+                // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄。
                 unsafe {
                     SetWindowLongW(
                         hwnd,
@@ -3485,7 +3416,7 @@ impl TrainerWorker {
                 }
             }
             if !gb_full_manual {
-                // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+                // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄。
                 unsafe {
                     SetWindowLongW(
                         hwnd,
@@ -3497,7 +3428,7 @@ impl TrainerWorker {
             }
         } else if auto_include {
             if (old_long & WS_EX_TOPMOST as i32) == WS_EX_TOPMOST as i32 {
-                // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+                // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄。
                 unsafe {
                     SetWindowLongW(
                         hwnd,
@@ -3515,7 +3446,7 @@ impl TrainerWorker {
                     );
                 }
             }
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄。
             unsafe {
                 SetWindowLongW(
                     hwnd,
@@ -3525,7 +3456,7 @@ impl TrainerWorker {
                 );
             }
         }
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+        // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄。
         unsafe {
             SetWindowPos(
                 hwnd,
@@ -3546,7 +3477,7 @@ impl TrainerWorker {
             state.first_black_screen_window = false;
         }
         let desktop = self.state().h_desktop;
-        // SAFETY: desktop 可能为空，EnumDesktopWindows 对空句柄返回失败。
+        // SAFETY: desktop 为空时 EnumDesktopWindows 使用当前桌面，回调参数为有效实例指针。
         unsafe {
             EnumDesktopWindows(
                 desktop,
@@ -3564,18 +3495,11 @@ impl Drop for TrainerWorker {
     fn drop(&mut self) {
         let state = self.state.get_mut();
         if !state.h_desktop.is_null() {
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
+            // SAFETY: h_desktop 由 OpenDesktopW 返回且尚未关闭。
             unsafe {
                 CloseDesktop(state.h_desktop);
             }
             state.h_desktop = std::ptr::null_mut();
-        }
-        if !state.h_msg_box_hook.is_null() {
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-            unsafe {
-                UnhookWindowsHookEx(state.h_msg_box_hook);
-            }
-            state.h_msg_box_hook = std::ptr::null_mut();
         }
         if !state.policy_mapping.is_null() {
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
@@ -3593,7 +3517,7 @@ impl Drop for TrainerWorker {
         if state.running {
             state.running = false;
             if !state.h_wnd_main.is_null() {
-                // SAFETY: 时间/系统信息结构体为栈上有效可写局部变量。
+                // SAFETY: h_wnd_main 非空且为宿主窗口句柄。
                 unsafe {
                     KillTimer(state.h_wnd_main, TIMER_RESET_PID);
                     KillTimer(state.h_wnd_main, TIMER_CK);
@@ -3682,66 +3606,10 @@ unsafe extern "system" fn timer_proc(
     } else if timer_id == TIMER_CK {
         worker.run_ck();
     } else if timer_id == TIMER_REJECT_UNLOAD {
-        // SAFETY: 时间/系统信息结构体为栈上有效可写局部变量。
+        // SAFETY: hwnd 为定时器消息对应的宿主窗口句柄。
         unsafe {
             KillTimer(hwnd, TIMER_REJECT_UNLOAD);
         }
         worker.unload_rejected_virus();
     }
-}
-
-unsafe extern "system" fn cbt_proc(
-    n_code: i32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    let worker = CURRENT_WORKER.load(Ordering::SeqCst);
-    if worker.is_null() {
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-        return unsafe { CallNextHookEx(std::ptr::null_mut(), n_code, wparam, lparam) };
-    }
-    // SAFETY: CURRENT_WORKER 在宿主线程有效。
-    let worker = unsafe { &*worker };
-    let hook = worker.state().h_msg_box_hook;
-    if n_code < 0 {
-        // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-        return unsafe { CallNextHookEx(hook, n_code, wparam, lparam) };
-    }
-    if n_code == HCBT_ACTIVATE as i32 {
-        let window = wparam as HWND;
-        // SAFETY: 钩子回调的 HWND 有效。
-        let owner = unsafe { GetWindow(window, GW_OWNER) };
-        let main_hwnd = worker.state().h_wnd_main;
-        if !owner.is_null() && owner == main_hwnd {
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-            let mut rect: RECT = unsafe { std::mem::zeroed() };
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-            let mut parent_rect: RECT = unsafe { std::mem::zeroed() };
-            // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-            unsafe {
-                GetWindowRect(window, &mut rect);
-                GetWindowRect(owner, &mut parent_rect);
-                let left = ((parent_rect.right - parent_rect.left)
-                    - (rect.right - rect.left))
-                    / 2
-                    + parent_rect.left;
-                let top = ((parent_rect.bottom - parent_rect.top)
-                    - (rect.bottom - rect.top))
-                    / 2
-                    + parent_rect.top;
-                SetWindowPos(
-                    window,
-                    std::ptr::null_mut(),
-                    left,
-                    top,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOZORDER,
-                );
-            }
-            return 0;
-        }
-    }
-    // SAFETY: 参数、句柄与缓冲区来自上层判空、系统 API 返回值或已校验契约。
-    unsafe { CallNextHookEx(hook, n_code, wparam, lparam) }
 }

@@ -24,8 +24,16 @@ $ErrorActionPreference = "Stop"
 $work = "C:\work\net"
 $out = "C:\src\Build\Native\Net"
 
-$running = docker inspect -f "{{.State.Running}}" $Container 2>$null
-if ($LASTEXITCODE -ne 0 -or $running -ne "true") {
+$previousPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = "Continue"
+    $running = (& docker inspect -f "{{.State.Running}}" $Container 2>$null)
+    $inspectExit = $LASTEXITCODE
+}
+finally {
+    $ErrorActionPreference = $previousPreference
+}
+if ($inspectExit -ne 0 -or "$running".Trim() -ne "true") {
     throw "容器 $Container 未运行，请先 docker start $Container"
 }
 

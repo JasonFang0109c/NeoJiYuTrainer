@@ -39,7 +39,7 @@
 | GUI | 双击 EXE；源码 `python -m NeoJiYuTrainer` | 首次启动显示使用须知，确认后进入图形界面 |
 | CLI | 完整版 `NeoJiYuTrainer-v<显示版本>.exe <分组> <子命令> ...`，或纯 CLI 版 `NeoJiYuTrainer_Cli-v<显示版本>.exe ...`；源码 `python -m NeoJiYuTrainer ...` | 在终端执行并按条目输出；分组为 `remote`、`classroom`、`names`、`logs`、`settings`、`debug`。纯 CLI 版无参数时显示帮助。 |
 
-完整版为窗口化程序：双击不创建控制台窗口；完整版带参数运行时把输出写回启动它的终端而不另开窗口，提示符会立即返回，需要等待时使用 `start /wait`。纯 CLI 版为控制台程序，直接在终端输出并等待结束。PowerShell 需写 `.\` 前缀，cmd 可直接写文件名；详细参数与示例见 [CLI 使用说明](Docs/Usage/Cli.md) 与 [CLI 示例](Docs/Usage/CliExamples.md)。
+完整版为窗口化程序：双击不创建控制台窗口；完整版带参数运行时把输出写回启动它的终端而不另开窗口，提示符会立即返回，需要等待时使用 `start /wait`。纯 CLI 版为控制台程序，直接在终端输出并等待结束。PowerShell 需写 `.\` 前缀，cmd 可直接写文件名；详细参数与示例见 [CLI 使用说明](Docs/Usage/Cli.md)。
 
 ## 下载
 
@@ -58,10 +58,8 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [GUI 模式使用说明](Docs/Usage/Gui.md) | 首次启动、权限、页面操作、课堂助手、文件传送、反弹终端、扫描、托盘与退出 |
-| [GUI 设置与调试](Docs/Usage/GuiSettings.md) | 设置页五张卡片、软件高级配置、调试页、运行日志、运行数据与排障 |
-| [CLI 模式使用说明](Docs/Usage/Cli.md) | 运行环境、命令总表、参数参考、行为限制与问题排查 |
-| [CLI 示例](Docs/Usage/CliExamples.md) | 消息、命令、文件、设备、终端、扫描、学生端、防护、日志与设置示例 |
+| [GUI 使用说明](Docs/Usage/Gui.md) | 启动、页面、设置、调试、日志、托盘与退出 |
+| [CLI 使用说明](Docs/Usage/Cli.md) | 命令格式、常用操作、示例与问题排查 |
 
 ### 开发文档
 

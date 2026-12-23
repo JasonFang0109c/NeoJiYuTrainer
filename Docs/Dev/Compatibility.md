@@ -17,13 +17,7 @@
 
 ## 验证命令
 
-本机 IP 报文自测：
-
-```powershell
-.\.venv\Scripts\python.exe -B .\Scripts\TestLocalIp.py
-```
-
-脚本自动选择本机局域网地址，在系统分配的空闲端口依次验证文本消息、远程命令、重启、关机、注销与连续发送，无需安装学生端；可用 `--target 127.0.0.1`、`--repeat`、`--port` 调整。
+本机 IP 报文自测见[开发与验证](Contributing.md#本机-ip-自测)。
 
 ## 参考来源
 

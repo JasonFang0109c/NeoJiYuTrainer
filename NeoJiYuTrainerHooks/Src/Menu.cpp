@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
 // 广播窗口子类化：右键菜单、显示时窗口化、ESC 退出假全屏与 TDDesk 布局，
 // 行为对应上游 JiYuTrainerHooks.cpp 的 VFixGuangBoWindow / JiYuWndProc /
-// JiYuTDDeskWndProc。菜单命令优先通过 hkb: 文本交给宿主执行，宿主不在时
-// 再退回本进程直接改样式。
+// JiYuTDDeskWndProc。菜单命令统一通过 hkb: 文本交给宿主执行，注入端只维护
+// 菜单勾选状态。
 #include <windows.h>
 
 #include <cwchar>
-#include <string>
-#include <vector>
 
 #include "Menu.h"
 #include "NeoJiYuTrainerHooks.h"
@@ -271,7 +269,11 @@ namespace
         {
             return;
         }
-        item->topmost = !item->topmost;
+        // 与上游 IDM_TOPMOST 一致：按窗口当前真实的 WS_EX_TOPMOST 决定
+        // 方向，不能只翻缓存；宿主修改置顶后缓存会过期导致反向操作。
+        const bool current_topmost =
+            (GetWindowLongPtrW(item->hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        item->topmost = !current_topmost;
         if (item->topmost)
         {
             // 上游在未允许广播置顶时先发 algbtop，让桌面端询问用户。
@@ -607,7 +609,7 @@ namespace
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
 
-} // namespace
+}
 
 void AddGuardMenuWindow(HWND hwnd)
 {

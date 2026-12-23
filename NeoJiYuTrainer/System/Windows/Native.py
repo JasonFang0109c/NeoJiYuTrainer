@@ -304,21 +304,17 @@ def _declare(library) -> None:
     library.JiyuGuardRemoteProcessFreeLibrary.restype = ctypes.c_int
 
 
-def _load(required=True):
+def _load():
     """懒加载宿主 DLL；失败时抛出带路径的 OSError。"""
     global _LIBRARY, _LOAD_FAILED
     with _LOCK:
         if _LIBRARY is not None:
             return _LIBRARY
         if _LOAD_FAILED:
-            if required:
-                raise OSError(_LOAD_FAILED)
-            return None
+            raise OSError(_LOAD_FAILED)
         if sys.platform != "win32":
             _LOAD_FAILED = "此功能仅支持 Windows"
-            if required:
-                raise OSError(_LOAD_FAILED)
-            return None
+            raise OSError(_LOAD_FAILED)
         path = resource_path("Native", _dll_name())
         try:
             library = LibraryProxy(ctypes.WinDLL(str(path)))
@@ -330,25 +326,19 @@ def _load(required=True):
                 "加载原生宿主失败",
                 "DLL：%s；路径：%s；原因：%s" % (_dll_name(), path, error),
             )
-            if required:
-                raise OSError(_LOAD_FAILED) from error
-            return None
+            raise OSError(_LOAD_FAILED) from error
         _LIBRARY = library
         return _LIBRARY
 
 
 def is_admin() -> bool:
     """当前进程是否具备管理员权限。"""
-    _load().JiyuSystemIsAdmin.restype = ctypes.c_int
     return bool(_load().JiyuSystemIsAdmin())
 
 
 def enable_privilege(name: str) -> bool:
     """尝试开启一个命名特权。"""
-    library = _load()
-    library.JiyuSystemEnablePrivilege.argtypes = [ctypes.c_wchar_p]
-    library.JiyuSystemEnablePrivilege.restype = ctypes.c_int
-    return bool(library.JiyuSystemEnablePrivilege(str(name)))
+    return bool(_load().JiyuSystemEnablePrivilege(str(name)))
 
 
 def _path_text(function, *args) -> str:
@@ -365,10 +355,7 @@ def process_path(pid: int) -> str:
 
 def current_image_path() -> str:
     """读取当前进程映像路径。"""
-    library = _load()
-    buffer = ctypes.create_unicode_buffer(32768)
-    ok = library.JiyuProcessCurrentImagePath(buffer, len(buffer))
-    return buffer.value if ok else ""
+    return _path_text(_load().JiyuProcessCurrentImagePath)
 
 
 def process_creation_time(pid: int):
@@ -399,7 +386,7 @@ def close_main_windows(pid: int) -> int:
 
 
 def process_is_critical(pid: int) -> bool:
-    """目标是否被系统标记为关键进程；查询失败时按关键处理。"""
+    """目标是否被系统标记为关键进程；查询失败时按已知关键系统进程名保守判断。"""
     library = _load()
     return bool(library.JiyuProcessIsCritical(int(pid)))
 

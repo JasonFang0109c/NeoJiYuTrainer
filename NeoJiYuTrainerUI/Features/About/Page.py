@@ -145,6 +145,9 @@ class AboutDetailCard(_ValueInsetMixin, SectionCard):
         if tooltip:
             detail.setToolTip(tooltip)
         row.addWidget(detail)
+        if url is None:
+            # 纯文字行留出与超链接内边距等宽的空白，右端才对得齐。
+            row.addSpacing(self.value_inset())
         self.body.addLayout(row)
         self.rows[key] = detail
         return detail

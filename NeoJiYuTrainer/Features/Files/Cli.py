@@ -32,7 +32,7 @@ def register(commands, defaults):
         type=int,
         default=120,
         metavar="SECONDS",
-        help="等待目标下载文件的秒数，默认 120",
+        help="目标开始下载后等待其完成的秒数，默认 120",
     )
 
 

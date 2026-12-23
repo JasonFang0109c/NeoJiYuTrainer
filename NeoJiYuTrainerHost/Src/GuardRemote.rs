@@ -642,46 +642,9 @@ fn native_thread_call(
     timeout_ms: u32,
     cancel: CancelCallback,
 ) -> Result<u32, RemoteError> {
-    let ntdll = to_wide_nul("ntdll.dll");
-    // SAFETY: 名称有效，返回模块句柄可能为空。
-    let module = unsafe { GetModuleHandleW(ntdll.as_ptr()) };
-    if module.is_null() {
-        return Err(RemoteError::Win32(current_error()));
-    }
-    let proc_name = b"NtCreateThreadEx\0";
-    // SAFETY: 模块有效，过程名 NUL 结尾。
-    let proc = unsafe { GetProcAddress(module, proc_name.as_ptr()) };
-    let Some(raw) = proc else {
-        return Err(RemoteError::Win32(127));
-    };
-    // SAFETY: raw 来自 ntdll 的 NtCreateThreadEx 导出，签名按系统调用约定转换。
-    let function = unsafe {
-        std::mem::transmute::<unsafe extern "system" fn() -> isize, NtCreateThreadExFn>(
-            raw,
-        )
-    };
-    let mut thread: HANDLE = ptr::null_mut();
-    // SAFETY: 函数指针来自 ntdll，参数与原生线程创建调用对应。
-    let status = unsafe {
-        function(
-            &mut thread,
-            THREAD_ALL_ACCESS,
-            ptr::null(),
-            process.process,
-            address as usize as *const c_void,
-            parameter as *const c_void,
-            0,
-            0,
-            0,
-            0,
-            ptr::null(),
-        )
-    };
-    if status < 0 {
-        return Err(RemoteError::NtCreateThreadFailed(status));
-    }
+    let thread = create_native_thread_raw(process, address, parameter)?;
     let result = wait_thread(thread, timeout_ms, cancel);
-    // SAFETY: thread 由 NtCreateThreadEx 返回。
+    // SAFETY: thread 由 NtCreateThreadEx 返回且尚未关闭。
     unsafe {
         CloseHandle(thread);
     }
@@ -966,20 +929,7 @@ fn apc_thread_call(
 }
 
 fn kernel32_export_address(pid: u32, name: &str) -> Result<u64, RemoteError> {
-    let base = module_base_internal(pid, "kernel32.dll")?;
-    let wow64 = is_wow64_internal(pid)?;
-    let folder = if wow64 { "SysWOW64" } else { "System32" };
-    let windir = std::env::var("SYSTEMROOT")
-        .or_else(|_| std::env::var("WINDIR"))
-        .unwrap_or_else(|_| "C:\\Windows".to_owned());
-    let path = Path::new(&windir).join(folder).join("kernel32.dll");
-    // SAFETY: 路径来自系统目录变量，文件读取失败按原始错误码返回。
-    let data = std::fs::read(path).map_err(|error| {
-        RemoteError::FileRead(error.raw_os_error().unwrap_or(1) as u32)
-    })?;
-    let rva = guard_pe::export_rva(&data, name, false).map_err(RemoteError::Pe)?;
-    base.checked_add(u64::from(rva))
-        .ok_or(RemoteError::InvalidArgument)
+    module_export_address(pid, "kernel32.dll", name)
 }
 
 /// 在目标进程加载 DLL，成功写出模块基址。
@@ -1070,9 +1020,10 @@ pub unsafe fn remote_load_library(
         completed = true;
         module_base_internal(process.pid, &module_name)
     })();
-    if completed {
-        // SAFETY: 远程缓冲区由本函数分配，仅释放一次；超时/取消路径保留
-        // 缓冲区，避免仍在排队的 APC 稍后读取已释放内存。
+    if completed && process.inject_mode != 2 {
+        // SAFETY: 非 APC 模式的远程线程已返回，缓冲区不再被引用。APC 模式
+        // 会向多个线程排队同一地址，成功后仍可能有线程稍后执行 APC，因此
+        // 与超时/取消路径一样保留缓冲区，避免读取已释放内存。
         unsafe {
             VirtualFreeEx(process.process, address, 0, MEM_RELEASE);
         }

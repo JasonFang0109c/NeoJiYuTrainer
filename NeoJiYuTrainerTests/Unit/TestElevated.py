@@ -5,6 +5,7 @@ import urllib.request
 from base64 import b64decode
 
 import NeoJiYuTrainer.Packets.Codec as codec
+import NeoJiYuTrainer.Packets.Constants as constants
 import NeoJiYuTrainer.Packets.Elevated as elevated
 from NeoJiYuTrainerTests.Fixtures.Offline import OfflineCase
 
@@ -46,7 +47,7 @@ class ElevatedTests(OfflineCase):
         command = elevated.elevated_command("127.0.0.1", "whoami")
         self.assertIn("DownloadString", command)
         self.assertRegex(command, r"/e-[A-Za-z0-9_-]+\.ps1")
-        self.assertLessEqual(len(command), 163)
+        self.assertLessEqual(len(command), constants.COMMAND_MAX_BYTES // 2)
         packets = elevated.elevated_packets("127.0.0.1", "whoami")
         self.assertEqual(len(packets), 1)
         self.assertEqual(packets[0], codec.pkg_sendlist("-c", command))

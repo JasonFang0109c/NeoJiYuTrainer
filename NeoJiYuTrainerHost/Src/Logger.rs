@@ -85,7 +85,7 @@ impl Logger {
         if level < self.level {
             return;
         }
-        // SAFETY: 时间/系统信息结构体为栈上有效可写局部变量。
+        // SAFETY: SYSTEMTIME 全零是合法初始值，GetLocalTime 随后覆盖。
         let mut time: SYSTEMTIME = unsafe { std::mem::zeroed() };
         // SAFETY: time 是有效的 SYSTEMTIME 输出缓冲区。
         unsafe {

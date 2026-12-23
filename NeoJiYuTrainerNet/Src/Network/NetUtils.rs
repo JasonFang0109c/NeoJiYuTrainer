@@ -36,6 +36,7 @@ pub const IPPROTO_UDP: c_int = WinSock::IPPROTO_UDP as c_int;
 pub const SOL_SOCKET: c_int = WinSock::SOL_SOCKET;
 pub const SO_REUSEADDR: c_int = WinSock::SO_REUSEADDR;
 /// Windows 独占绑定选项，阻止其他套接字复用同一端口。
+// Windows 将该选项定义为 -5，而 SO_REUSEADDR 为 4，按位取反恰好相等。
 pub const SO_EXCLUSIVEADDRUSE: c_int = !SO_REUSEADDR;
 pub const SO_SNDBUF: c_int = WinSock::SO_SNDBUF;
 pub const SO_SNDTIMEO: c_int = WinSock::SO_SNDTIMEO;
@@ -426,8 +427,7 @@ pub unsafe fn send_to(socket: Socket, data: &[u8], dest: &SockAddrIn) -> c_int {
     }
 }
 
-pub fn create_udp_socket(session_started: bool) -> Socket {
-    let _ = session_started;
+pub fn create_udp_socket() -> Socket {
     // SAFETY: 调用方已启动 Winsock。
     unsafe { socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP) }
 }
@@ -493,6 +493,11 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
     !all_zero
 }
 
+// MIB_IPNETROW（ipmib.h）每行 24 字节：dwIndex(0)、dwPhysAddrLen(4)、
+// bPhysAddr(8，最多 6 字节)、dwAddr(16)、dwType(20)；缓冲区开头 4 字节是行数。
+const ARP_ROW_SIZE: usize = 24;
+const ARP_PHYS_ADDR_OFFSET: usize = 8;
+
 /// 读取系统 ARP 缓存中已解析的 IPv4 与 MAC 地址表。
 pub fn read_arp_table() -> Vec<(u32, [u8; 6])> {
     let mut entries = Vec::new();
@@ -518,8 +523,8 @@ pub fn read_arp_table() -> Vec<(u32, [u8; 6])> {
     }
     let count = u32::from_ne_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
     for index in 0..count {
-        let offset = 4 + index * 24;
-        if offset + 24 > raw.len() {
+        let offset = 4 + index * ARP_ROW_SIZE;
+        if offset + ARP_ROW_SIZE > raw.len() {
             break;
         }
         let physical_len = u32::from_ne_bytes([
@@ -545,7 +550,8 @@ pub fn read_arp_table() -> Vec<(u32, [u8; 6])> {
         }
         let take = (physical_len as usize).min(6);
         let mut mac = [0u8; 6];
-        mac[..take].copy_from_slice(&raw[offset + 8..offset + 8 + take]);
+        let address_start = offset + ARP_PHYS_ADDR_OFFSET;
+        mac[..take].copy_from_slice(&raw[address_start..address_start + take]);
         if mac.iter().all(|&byte| byte == 0) {
             continue;
         }
@@ -605,6 +611,7 @@ pub unsafe fn icmp_echo_with_handle(
     if count == 0 {
         return false;
     }
+    // ICMP_ECHO_REPLY（ipexport.h）：Address 占前 4 字节，Status 在偏移 4，0 表示成功。
     let status = u32::from_ne_bytes([reply[4], reply[5], reply[6], reply[7]]);
     status == 0
 }
@@ -703,16 +710,22 @@ pub unsafe fn copy_c_string_bytes(source: *const c_char) -> Vec<u8> {
     result
 }
 
-pub fn format_peer_address(peer: &SockAddrIn) -> String {
-    let address = peer.sin_addr;
-    let ip = format!(
+pub fn format_ipv4(address: u32) -> String {
+    format!(
         "{}.{}.{}.{}",
         address & 0xFF,
         (address >> 8) & 0xFF,
         (address >> 16) & 0xFF,
         (address >> 24) & 0xFF
-    );
-    format!("{ip}:{}", u16::from_be(peer.sin_port))
+    )
+}
+
+pub fn format_peer_address(peer: &SockAddrIn) -> String {
+    format!(
+        "{}:{}",
+        format_ipv4(peer.sin_addr),
+        u16::from_be(peer.sin_port)
+    )
 }
 
 /// 从 FFI 句柄指针临时克隆一份 Arc 引用，不消耗句柄本身持有的强引用。
@@ -722,6 +735,19 @@ pub unsafe fn clone_arc<T>(pointer: *const T) -> std::sync::Arc<T> {
         std::sync::Arc::increment_strong_count(pointer);
         std::sync::Arc::from_raw(pointer)
     }
+}
+
+/// 回收已结束的线程句柄，保留仍在运行的句柄。
+pub fn prune_finished_threads(handles: &mut Vec<std::thread::JoinHandle<()>>) {
+    let mut active = Vec::with_capacity(handles.len());
+    for handle in handles.drain(..) {
+        if handle.is_finished() {
+            let _ = handle.join();
+        } else {
+            active.push(handle);
+        }
+    }
+    *handles = active;
 }
 
 /// 等待线程结束，超时返回 false；线程继续保持运行不阻塞调用方。

@@ -57,7 +57,7 @@ inline unsigned int JiyuGuardRemoteSize()
 // 看门狗心跳：名字 Local\JiyuGuardHeartbeat_<pid>，16 字节定长。
 //
 // DLL 安装时 counter 置 1，此后每 6666 ms 加一（对齐上游 TIMER_WATCH_DOG_SRV 的
-// wcd 计数节奏），到 32768 回到 1；0 只表示心跳已停止（卸载或看门狗被关闭）。
+// wcd 计数节奏），到 32768 回到 1；0 只在卸载时写入，关闭看门狗只停止计数。
 // Python 侧轮询 counter 是否在变，即可判断 DLL 是否还活着。
 // reserved 保留为定长字段，当前固定为 0。
 #define JIYU_GUARD_HEARTBEAT_MAGIC 0x3148474Au // 'JGH1'
