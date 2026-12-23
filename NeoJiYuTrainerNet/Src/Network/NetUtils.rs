@@ -204,7 +204,7 @@ pub unsafe fn parse_ipv4_w(host: *const u16) -> u32 {
     if ok == 1 { addr } else { 0 }
 }
 
-unsafe fn set_socket_option_i32(socket: Socket, name: c_int, value: i32) {
+fn set_socket_option_i32(socket: Socket, name: c_int, value: i32) {
     // SAFETY: value 在调用期间有效，长度与 setsockopt 要求一致。
     let result = unsafe {
         setsockopt(
@@ -224,24 +224,15 @@ unsafe fn set_socket_option_i32(socket: Socket, name: c_int, value: i32) {
 }
 
 pub fn set_reuse_addr(socket: Socket) {
-    // SAFETY: socket 为有效套接字；忽略 setsockopt 失败，与上游一致。
-    unsafe {
-        set_socket_option_i32(socket, SO_REUSEADDR, 1);
-    }
+    set_socket_option_i32(socket, SO_REUSEADDR, 1);
 }
 
 pub fn set_send_buffer(socket: Socket, bytes: i32) {
-    // SAFETY: 同上。
-    unsafe {
-        set_socket_option_i32(socket, SO_SNDBUF, bytes);
-    }
+    set_socket_option_i32(socket, SO_SNDBUF, bytes);
 }
 
 pub fn set_socket_timeout(socket: Socket, name: c_int, timeout_ms: i32) {
-    // SAFETY: 同上。
-    unsafe {
-        set_socket_option_i32(socket, name, timeout_ms);
-    }
+    set_socket_option_i32(socket, name, timeout_ms);
 }
 
 pub fn close_socket(socket: Socket) {
@@ -273,11 +264,8 @@ pub unsafe fn create_tcp_listener(
         logger::error(format!("创建 TCP 套接字失败：error={}", last_wsa_error()));
         return None;
     }
-    // SAFETY: listener 是刚创建的有效套接字。Windows 上监听套接字使用
-    // SO_EXCLUSIVEADDRUSE，避免其他进程抢占同一端口。
-    unsafe {
-        set_socket_option_i32(listener, SO_EXCLUSIVEADDRUSE, 1);
-    }
+    // Windows 上监听套接字使用 SO_EXCLUSIVEADDRUSE，避免其他进程抢占同一端口。
+    set_socket_option_i32(listener, SO_EXCLUSIVEADDRUSE, 1);
     let mut address = SockAddrIn {
         sin_family: AF_INET as u16,
         sin_port: port.to_be(),
@@ -337,7 +325,7 @@ pub unsafe fn create_tcp_listener(
     Some((listener, u16::from_be(actual.sin_port)))
 }
 
-pub unsafe fn select_read(sockets: &[Socket], timeout_ms: i32) -> (c_int, FdSet) {
+pub fn select_read(sockets: &[Socket], timeout_ms: i32) -> (c_int, FdSet) {
     let mut set = FdSet::new();
     for &socket in sockets {
         set.add(socket);
@@ -359,13 +347,13 @@ pub unsafe fn select_read(sockets: &[Socket], timeout_ms: i32) -> (c_int, FdSet)
     (ready, set)
 }
 
-pub unsafe fn recv_byte(socket: Socket) -> c_int {
+pub fn recv_byte(socket: Socket) -> c_int {
     let mut byte = 0u8;
     // SAFETY: byte 可写，长度 1。
     unsafe { recv(socket, &mut byte as *mut u8, 1, 0) }
 }
 
-pub unsafe fn recv_into(socket: Socket, buffer: &mut [u8]) -> c_int {
+pub fn recv_into(socket: Socket, buffer: &mut [u8]) -> c_int {
     if buffer.is_empty() {
         return 0;
     }
@@ -377,7 +365,7 @@ pub unsafe fn recv_into(socket: Socket, buffer: &mut [u8]) -> c_int {
     unsafe { recv(socket, buffer.as_mut_ptr(), length, 0) }
 }
 
-pub unsafe fn accept_client(listener: Socket, peer: &mut SockAddrIn) -> Socket {
+pub fn accept_client(listener: Socket, peer: &mut SockAddrIn) -> Socket {
     let mut length = mem::size_of::<SockAddrIn>() as c_int;
     // SAFETY: peer 可写，length 指向正确大小。
     unsafe {
@@ -389,7 +377,7 @@ pub unsafe fn accept_client(listener: Socket, peer: &mut SockAddrIn) -> Socket {
     }
 }
 
-pub unsafe fn connect_socket(socket: Socket, dest: &SockAddrIn) -> c_int {
+pub fn connect_socket(socket: Socket, dest: &SockAddrIn) -> c_int {
     // SAFETY: dest 为 sockaddr_in 布局。
     unsafe {
         connect(
@@ -400,7 +388,7 @@ pub unsafe fn connect_socket(socket: Socket, dest: &SockAddrIn) -> c_int {
     }
 }
 
-pub unsafe fn send_bytes(socket: Socket, data: &[u8]) -> c_int {
+pub fn send_bytes(socket: Socket, data: &[u8]) -> c_int {
     let length = match c_int::try_from(data.len()) {
         Ok(value) => value,
         Err(_) => return SOCKET_ERROR,
@@ -409,7 +397,7 @@ pub unsafe fn send_bytes(socket: Socket, data: &[u8]) -> c_int {
     unsafe { send(socket, data.as_ptr(), length, 0) }
 }
 
-pub unsafe fn send_to(socket: Socket, data: &[u8], dest: &SockAddrIn) -> c_int {
+pub fn send_to(socket: Socket, data: &[u8], dest: &SockAddrIn) -> c_int {
     let length = match c_int::try_from(data.len()) {
         Ok(value) => value,
         Err(_) => return SOCKET_ERROR,
@@ -433,7 +421,7 @@ pub fn create_udp_socket() -> Socket {
 }
 
 /// 把 UDP 套接字绑定到指定本地 IPv4（0 表示任意）与端口（0 由系统分配）。
-pub unsafe fn bind_udp_socket(socket: Socket, local_addr: u32, port: u16) -> bool {
+pub fn bind_udp_socket(socket: Socket, local_addr: u32, port: u16) -> bool {
     if socket == INVALID_SOCKET {
         return false;
     }
@@ -569,7 +557,7 @@ pub fn read_arp_cache() -> std::collections::HashSet<u32> {
 }
 
 /// 打开一次 IcmpSendEcho 句柄，失败返回 None。
-pub unsafe fn icmp_open() -> Option<isize> {
+pub fn icmp_open() -> Option<isize> {
     // SAFETY: IcmpCreateFile 无参数。
     let handle = unsafe { IcmpCreateFile() };
     let raw = handle as isize;
@@ -580,7 +568,7 @@ pub unsafe fn icmp_open() -> Option<isize> {
     }
 }
 
-pub unsafe fn icmp_close(handle: isize) {
+pub fn icmp_close(handle: isize) {
     // SAFETY: handle 由 icmp_open 创建且只关闭一次。
     unsafe {
         IcmpCloseHandle(handle as usize as _);
@@ -588,11 +576,7 @@ pub unsafe fn icmp_close(handle: isize) {
 }
 
 /// 用已打开的 Icmp 句柄发送一次回显并检查回复状态。
-pub unsafe fn icmp_echo_with_handle(
-    handle: isize,
-    address: u32,
-    timeout_ms: u32,
-) -> bool {
+pub fn icmp_echo_with_handle(handle: isize, address: u32, timeout_ms: u32) -> bool {
     let payload = b"NeoJiYuTrainer";
     let mut reply = [0u8; 512];
     // SAFETY: payload 与 reply 在调用期间有效，handle 由调用方保证有效。

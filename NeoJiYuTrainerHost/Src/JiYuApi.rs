@@ -77,11 +77,10 @@ fn ensure_started_with_init() {
 
 /// 返回原生宿主版本号（UTF-16、NUL 结尾的静态字符串）。
 ///
-/// # Safety
 /// 返回静态只读指针，调用方不得写入或释放。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuTrainerVersion@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuTrainerVersion() -> *const u16 {
+pub extern "system" fn JiyuTrainerVersion() -> *const u16 {
     VERSION.as_ptr()
 }
 
@@ -153,11 +152,10 @@ pub unsafe extern "system" fn JiyuClassroomInit(
 
 /// 启动宿主并开启课堂助手定时器。
 ///
-/// # Safety
-/// 无指针参数；调用方应确保宿主句柄已通过 `JiyuClassroomInit` 或本函数创建。
+/// 调用方应确保宿主句柄已通过 `JiyuClassroomInit` 或本函数创建。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomStart@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomStart() -> c_int {
+pub extern "system" fn JiyuClassroomStart() -> c_int {
     app::create_host();
     app::set_data_dir_value(None);
     app::start_host_worker();
@@ -168,11 +166,10 @@ pub unsafe extern "system" fn JiyuClassroomStart() -> c_int {
 
 /// 把目标学生端 PID 登记到宿主状态，供命令行卸载/调试命令定位目标。
 ///
-/// # Safety
-/// 无指针参数；调用方通过 C ABI 传递有效进程号。
+/// 调用方通过 C ABI 传递有效进程号。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomAttach@4"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomAttach(pid: u32) -> c_int {
+pub extern "system" fn JiyuClassroomAttach(pid: u32) -> c_int {
     if !app::host_ready() {
         return 0;
     }
@@ -182,11 +179,10 @@ pub unsafe extern "system" fn JiyuClassroomAttach(pid: u32) -> c_int {
 
 /// 清除宿主登记的受控目标。
 ///
-/// # Safety
-/// 无指针参数；只能在宿主就绪后调用，内部会检查就绪状态。
+/// 只能在宿主就绪后调用，内部会检查就绪状态。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomDetach@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomDetach() {
+pub extern "system" fn JiyuClassroomDetach() {
     if app::host_ready() {
         app::host_call_custom(19, 0, 0);
     }
@@ -194,11 +190,10 @@ pub unsafe extern "system" fn JiyuClassroomDetach() {
 
 /// 把主程序路径与 INI 路径发送给注入端。
 ///
-/// # Safety
-/// 无指针参数；调用方应先确保宿主已经初始化。
+/// 调用方应先确保宿主已经初始化。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomAnnounce@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomAnnounce() -> c_int {
+pub extern "system" fn JiyuClassroomAnnounce() -> c_int {
     if !app::host_ready() {
         return 0;
     }
@@ -208,14 +203,13 @@ pub unsafe extern "system" fn JiyuClassroomAnnounce() -> c_int {
 
 /// 让宿主重新读取课堂助手设置。
 ///
-/// # Safety
-/// 无指针参数；调用方应先确保宿主已经初始化。
+/// 调用方应先确保宿主已经初始化。
 #[cfg_attr(
     target_arch = "x86",
     unsafe(export_name = "_JiyuClassroomReloadSettings@0")
 )]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomReloadSettings() -> c_int {
+pub extern "system" fn JiyuClassroomReloadSettings() -> c_int {
     if !app::host_ready() {
         return 0;
     }
@@ -225,58 +219,53 @@ pub unsafe extern "system" fn JiyuClassroomReloadSettings() -> c_int {
 
 /// 停止课堂助手定时器并返回当前运行状态。
 ///
-/// # Safety
-/// 无指针参数；可在宿主线程未创建时调用。
+/// 可在宿主线程未创建时调用。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomStop@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomStop() -> c_int {
+pub extern "system" fn JiyuClassroomStop() -> c_int {
     app::host_call_custom(3, 0, 0);
     classroom_running()
 }
 
 /// 查询课堂助手定时器是否在运行。
 ///
-/// # Safety
-/// 无指针参数；内部会检查宿主窗口是否有效。
+/// 内部会检查宿主窗口是否有效。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomRunning@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomRunning() -> c_int {
+pub extern "system" fn JiyuClassroomRunning() -> c_int {
     classroom_running()
 }
 
 /// 返回最近一次上报的学生端进程号。
 ///
-/// # Safety
-/// 无指针参数；返回缓存的进程号，不访问指针。
+/// 返回缓存的进程号，不访问指针。
 #[cfg_attr(
     target_arch = "x86",
     unsafe(export_name = "_JiyuClassroomStudentPid@0")
 )]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomStudentPid() -> c_long {
+pub extern "system" fn JiyuClassroomStudentPid() -> c_long {
     app::host_pid() as c_long
 }
 
 /// 查询宿主是否已经控制学生端。
 ///
-/// # Safety
-/// 无指针参数；读取宿主原子状态。
+/// 读取宿主原子状态。
 #[cfg_attr(
     target_arch = "x86",
     unsafe(export_name = "_JiyuClassroomControlled@0")
 )]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomControlled() -> c_int {
+pub extern "system" fn JiyuClassroomControlled() -> c_int {
     if app::controlled() { 1 } else { 0 }
 }
 
 /// 结束当前学生端进程；优先尝试远程防护退出，再走原生终止。
 ///
-/// # Safety
-/// 无指针参数；会向宿主线程投递结束请求。
+/// 会向宿主线程投递结束请求。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomKill@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomKill() -> c_int {
+pub extern "system" fn JiyuClassroomKill() -> c_int {
     ensure_started_with_init();
     if app::host_call_custom(4, 0, 0) != 0 {
         1
@@ -287,11 +276,10 @@ pub unsafe extern "system" fn JiyuClassroomKill() -> c_int {
 
 /// 重新启动学生端。
 ///
-/// # Safety
-/// 无指针参数；会向宿主线程投递启动请求。
+/// 会向宿主线程投递启动请求。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomRerun@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomRerun() -> c_int {
+pub extern "system" fn JiyuClassroomRerun() -> c_int {
     ensure_started_with_init();
     if app::host_call_custom(5, 0, 0) != 0 {
         1
@@ -302,11 +290,10 @@ pub unsafe extern "system" fn JiyuClassroomRerun() -> c_int {
 
 /// 翻转假全屏状态：1 表示已开启，2 表示已关闭，0 表示未锁屏/锁键无法开启。
 ///
-/// # Safety
-/// 无指针参数；会向宿主线程投递翻转请求。
+/// 会向宿主线程投递翻转请求。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomFakeFull@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomFakeFull() -> c_int {
+pub extern "system" fn JiyuClassroomFakeFull() -> c_int {
     ensure_started_with_init();
     app::host_call_custom(7, 0, 0) as c_int
 }
@@ -342,11 +329,10 @@ pub unsafe extern "system" fn JiyuHotkeyToKeyCode(
 
 /// 在宿主热键线程上注册全局热键。
 ///
-/// # Safety
-/// 无指针参数；参数需符合 Win32 `RegisterHotKey` 约定。
+/// 参数需符合 Win32 `RegisterHotKey` 约定。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuHotkeyRegister@12"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuHotkeyRegister(
+pub extern "system" fn JiyuHotkeyRegister(
     id: c_int,
     modifiers: u32,
     key: u32,
@@ -356,31 +342,28 @@ pub unsafe extern "system" fn JiyuHotkeyRegister(
 
 /// 注销全局热键。
 ///
-/// # Safety
-/// 无指针参数；`id` 应为已注册的热键编号。
+/// `id` 应为已注册的热键编号。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuHotkeyUnregister@4"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuHotkeyUnregister(id: c_int) -> c_int {
+pub extern "system" fn JiyuHotkeyUnregister(id: c_int) -> c_int {
     app::hotkey_unregister(id)
 }
 
 /// 取出并清空已经触发的热键位图。
 ///
-/// # Safety
-/// 无指针参数；返回的位图由宿主原子变量维护。
+/// 返回的位图由宿主原子变量维护。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuHotkeyTake@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuHotkeyTake() -> c_int {
+pub extern "system" fn JiyuHotkeyTake() -> c_int {
     app::hotkey_take_mask()
 }
 
 /// 启动窗口扫描/修复与自动注入的看护流程。
 ///
-/// # Safety
-/// 无指针参数；内部按需创建宿主并启动线程。
+/// 内部按需创建宿主并启动线程。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomWatch@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomWatch() -> c_int {
+pub extern "system" fn JiyuClassroomWatch() -> c_int {
     app::create_host();
     app::set_data_dir_value(None);
     app::start_host_worker();
@@ -407,14 +390,13 @@ pub unsafe extern "system" fn JiyuClassroomSetNotifyCallback(
 
 /// 调整窗口扫描与状态查询间隔。
 ///
-/// # Safety
-/// 无指针参数；宿主未就绪时返回 0。
+/// 宿主未就绪时返回 0。
 #[cfg_attr(
     target_arch = "x86",
     unsafe(export_name = "_JiyuClassroomSetInterval@4")
 )]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomSetInterval(ms: c_int) -> c_int {
+pub extern "system" fn JiyuClassroomSetInterval(ms: c_int) -> c_int {
     if !app::host_ready() {
         return 0;
     }
@@ -423,11 +405,10 @@ pub unsafe extern "system" fn JiyuClassroomSetInterval(ms: c_int) -> c_int {
 
 /// 让宿主立即定位并注入当前学生端，作为课堂防护的唯一注入入口。
 ///
-/// # Safety
-/// 无指针参数；需先通过 `JiyuClassroomInit`/`JiyuClassroomWatch` 启动宿主。
+/// 需先通过 `JiyuClassroomInit`/`JiyuClassroomWatch` 启动宿主。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomInject@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomInject() -> c_int {
+pub extern "system" fn JiyuClassroomInject() -> c_int {
     if !app::host_ready() {
         return 0;
     }
@@ -436,11 +417,10 @@ pub unsafe extern "system" fn JiyuClassroomInject() -> c_int {
 
 /// 通知注入端解除宿主托管但保留钩子，供一次性命令行注入退出前调用。
 ///
-/// # Safety
-/// 无指针参数；宿主未就绪时返回 0。
+/// 宿主未就绪时返回 0。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomHostBye@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomHostBye() -> c_int {
+pub extern "system" fn JiyuClassroomHostBye() -> c_int {
     if !app::host_ready() {
         return 0;
     }
@@ -467,27 +447,25 @@ pub unsafe extern "system" fn JiyuClassroomStudentPath(full_path: *const u16) ->
 
 /// 解除当前学生端里的防护钩子（保留 DLL 映射）。
 ///
-/// # Safety
-/// 无指针参数；会向宿主线程投递卸载请求。
+/// 会向宿主线程投递卸载请求。
 #[cfg_attr(
     target_arch = "x86",
     unsafe(export_name = "_JiyuClassroomUnloadVirus@0")
 )]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomUnloadVirus() -> c_int {
+pub extern "system" fn JiyuClassroomUnloadVirus() -> c_int {
     if app::request_unload_virus() { 1 } else { 0 }
 }
 
 /// 停止并删除极域安装的 `TDNetFilter` 服务。
 ///
-/// # Safety
-/// 无指针参数；内部会按需创建宿主并投递卸载请求。
+/// 内部会按需创建宿主并投递卸载请求。
 #[cfg_attr(
     target_arch = "x86",
     unsafe(export_name = "_JiyuClassroomUnloadNetFilter@0")
 )]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomUnloadNetFilter() -> c_int {
+pub extern "system" fn JiyuClassroomUnloadNetFilter() -> c_int {
     ensure_started_with_init();
     if app::host_call_custom(12, 0, 0) != 0 {
         1
@@ -531,11 +509,10 @@ pub unsafe extern "system" fn JiyuClassroomPassword(
 
 /// 停止宿主线程并释放宿主全局对象。
 ///
-/// # Safety
-/// 无指针参数；应在进程退出前调用，调用后需要重新 `JiyuClassroomInit` 才能再使用。
+/// 应在进程退出前调用，调用后需要重新 `JiyuClassroomInit` 才能再使用。
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomClose@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
-pub unsafe extern "system" fn JiyuClassroomClose() {
+pub extern "system" fn JiyuClassroomClose() {
     if !app::stop_host_worker() {
         return;
     }

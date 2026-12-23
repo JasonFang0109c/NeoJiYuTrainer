@@ -61,8 +61,7 @@ struct ShellServer {
 fn reader_thread(server: Arc<ShellServer>, client: usize) {
     let mut buffer = [0u8; READ_SIZE];
     while !server.stop.load(Ordering::SeqCst) {
-        // SAFETY: client 来自 accept，buffer 可写。
-        let read = unsafe { recv_into(client, &mut buffer) };
+        let read = recv_into(client, &mut buffer);
         if read > 0 {
             let mut state = server.state.lock();
             if state.client == client {
@@ -93,14 +92,12 @@ fn reader_thread(server: Arc<ShellServer>, client: usize) {
 
 fn accept_thread(server: Arc<ShellServer>) {
     while !server.stop.load(Ordering::SeqCst) {
-        // SAFETY: listener 在 Stop 前有效。
-        let (ready, set) = unsafe { select_read(&[server.listener], 100) };
+        let (ready, set) = select_read(&[server.listener], 100);
         if ready <= 0 || !set.contains(server.listener) {
             continue;
         }
         let mut peer = SockAddrIn::default();
-        // SAFETY: listener 有效。
-        let client = unsafe { accept_client(server.listener, &mut peer) };
+        let client = accept_client(server.listener, &mut peer);
         if client == INVALID_SOCKET {
             continue;
         }

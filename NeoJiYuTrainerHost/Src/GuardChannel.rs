@@ -751,10 +751,7 @@ pub unsafe fn guard_read_auth_token(pid: u32, out_token: *mut u8) -> i32 {
 }
 
 /// 读取本项目 DLL 写入的模块身份基址，结构不匹配返回 0。
-///
-/// # Safety
-/// 无指针参数。
-pub unsafe fn guard_module_base(pid: u32) -> u64 {
+pub fn guard_module_base(pid: u32) -> u64 {
     let name = format!("Local\\JiyuGuardModule_{pid}");
     let mapping = match open_readonly_mapping(&name, MODULE_SIZE) {
         Ok(value) => value,

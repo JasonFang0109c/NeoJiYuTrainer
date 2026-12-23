@@ -435,8 +435,7 @@ fn probe_echo_chunk(
     available: &AtomicBool,
     timeout_ms: u32,
 ) {
-    // SAFETY: Icmp 句柄由 icmp_open 创建，并在本块结束时关闭。
-    let handle = unsafe { icmp_open() };
+    let handle = icmp_open();
     let Some(handle) = handle else {
         // 无法打开 ICMP 句柄表示探测不可用，调用方据此返回 -1，
         // 让上层保留“已送达”而不是把所有主机判成离线。
@@ -445,14 +444,10 @@ fn probe_echo_chunk(
     };
     for (index, octets) in chunk {
         let address = u32::from_le_bytes(*octets);
-        // SAFETY: handle 有效，地址与缓冲区由本线程持有。
-        let ok = unsafe { icmp_echo_with_handle(handle, address, timeout_ms) };
+        let ok = icmp_echo_with_handle(handle, address, timeout_ms);
         alive[*index].store(u8::from(ok), Ordering::Relaxed);
     }
-    // SAFETY: handle 由 icmp_open 创建且此处关闭一次。
-    unsafe {
-        icmp_close(handle);
-    }
+    icmp_close(handle);
 }
 
 /// 批量探测主机 ICMP 可达性，逐项写 1/0 结果，无效地址写 -1。

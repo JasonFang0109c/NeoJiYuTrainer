@@ -5,7 +5,8 @@ use crate::string_hlp::to_wide_nul;
 use parking_lot::Mutex;
 use std::ffi::c_void;
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+use std::sync::atomic::{AtomicPtr, Ordering};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::Memory::{
     FILE_MAP_READ, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
@@ -32,37 +33,36 @@ struct GuardAuthData {
 }
 
 struct AuthChannel {
-    mapping: HANDLE,
-    data: *mut GuardAuthData,
+    mapping: AtomicPtr<c_void>,
+    data: AtomicPtr<GuardAuthData>,
     pid: u32,
 }
-
-// SAFETY: 认证通道只在锁内读写；映射视图地址在进程地址空间内保持有效。
-unsafe impl Send for AuthChannel {}
 
 impl AuthChannel {
     const fn empty() -> Self {
         Self {
-            mapping: std::ptr::null_mut(),
-            data: std::ptr::null_mut(),
+            mapping: AtomicPtr::new(std::ptr::null_mut()),
+            data: AtomicPtr::new(std::ptr::null_mut()),
             pid: 0,
         }
     }
 
     fn close(&mut self) {
-        if !self.data.is_null() {
+        let data = self.data.load(Ordering::Relaxed);
+        if !data.is_null() {
             // SAFETY: 视图由 MapViewOfFile 创建且尚未解除映射。
             unsafe {
-                UnmapViewOfFile(view_address(self.data as *mut c_void));
+                UnmapViewOfFile(view_address(data as *mut c_void));
             }
-            self.data = std::ptr::null_mut();
+            self.data.store(std::ptr::null_mut(), Ordering::Relaxed);
         }
-        if !self.mapping.is_null() {
+        let mapping = self.mapping.load(Ordering::Relaxed);
+        if !mapping.is_null() {
             // SAFETY: mapping 由 OpenFileMappingW/CreateFileMappingW 返回。
             unsafe {
-                CloseHandle(self.mapping);
+                CloseHandle(mapping);
             }
-            self.mapping = std::ptr::null_mut();
+            self.mapping.store(std::ptr::null_mut(), Ordering::Relaxed);
         }
         self.pid = 0;
     }
@@ -134,9 +134,10 @@ pub fn ensure_guard_auth_channel(pid: u32) -> bool {
         return false;
     }
     let mut auth = auth_channel().lock();
-    if !auth.data.is_null() && auth.pid == pid {
+    let current_data = auth.data.load(Ordering::Relaxed);
+    if !current_data.is_null() && auth.pid == pid {
         // SAFETY: data 是仍有效的只读映射视图。
-        let data = unsafe { &*auth.data };
+        let data = unsafe { &*current_data };
         if data.magic == K_GUARD_AUTH_MAGIC && data.version == K_GUARD_AUTH_VERSION {
             return true;
         }
@@ -178,8 +179,8 @@ pub fn ensure_guard_auth_channel(pid: u32) -> bool {
         }
         return false;
     }
-    auth.mapping = mapping;
-    auth.data = data;
+    auth.mapping.store(mapping, Ordering::Relaxed);
+    auth.data.store(data, Ordering::Relaxed);
     auth.pid = pid;
     true
 }
@@ -196,11 +197,12 @@ pub fn validate_guard_auth_message(
     let mut token = [0u8; 32];
     {
         let auth = auth_channel().lock();
-        if auth.data.is_null() || auth.pid != pid {
+        let current_data = auth.data.load(Ordering::Relaxed);
+        if current_data.is_null() || auth.pid != pid {
             return false;
         }
         // SAFETY: auth.data 是有效映射视图，长度固定为 32 字节。
-        let data = unsafe { &*auth.data };
+        let data = unsafe { &*current_data };
         token.copy_from_slice(&data.token);
     }
     parse_auth_payload(text, &token, payload)
@@ -234,11 +236,12 @@ pub fn send_to_virus_result(text: &[u16], form: HWND) -> u8 {
     }
     let token = {
         let auth = auth_channel().lock();
-        if auth.data.is_null() || auth.pid != guard_pid {
+        let current_data = auth.data.load(Ordering::Relaxed);
+        if current_data.is_null() || auth.pid != guard_pid {
             return VIRUS_SEND_FAILED;
         }
         // SAFETY: auth.data 是有效映射视图。
-        unsafe { (*auth.data).token }
+        unsafe { (*current_data).token }
     };
     let payload = build_auth_payload(&token, text);
     let mut copy_data = COPYDATASTRUCT {

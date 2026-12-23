@@ -177,8 +177,7 @@ pub unsafe fn send_batch(
                             payload.length as usize,
                         )
                     };
-                    // SAFETY: sock 有效且 dest 已构造。
-                    let result = unsafe { send_to(sock, bytes, &dest) };
+                    let result = send_to(sock, bytes, &dest);
                     if result != SOCKET_ERROR {
                         sent += 1;
                     } else {
@@ -231,8 +230,7 @@ pub unsafe fn send_batch(
 }
 
 unsafe fn ping_chunk(indices: &[usize], hosts_addr: usize, cancel_addr: usize) {
-    // SAFETY: 句柄由 icmp_open 创建并在结束时关闭。
-    let Some(handle) = (unsafe { icmp_open() }) else {
+    let Some(handle) = icmp_open() else {
         // ICMP 探测不可用时保留默认“已送达”，与 Python 回退语义一致。
         return;
     };
@@ -242,19 +240,13 @@ unsafe fn ping_chunk(indices: &[usize], hosts_addr: usize, cancel_addr: usize) {
         }
         // SAFETY: 各线程只访问自己的索引。
         let host = unsafe { &mut *(hosts_addr as *mut TrackedHost).add(index) };
-        // SAFETY: handle 有效，host.dest.sin_addr 为网络序 IPv4。
-        let ok = unsafe {
-            icmp_echo_with_handle(handle, host.dest.sin_addr, ECHO_TIMEOUT_MS)
-        };
+        let ok = icmp_echo_with_handle(handle, host.dest.sin_addr, ECHO_TIMEOUT_MS);
         if !ok {
             host.state = DELIVERY_NO_RESPONSE;
             set_detail(&mut host.detail, b"host may be offline or blocks ICMP echo");
         }
     }
-    // SAFETY: 成对关闭句柄。
-    unsafe {
-        icmp_close(handle);
-    }
+    icmp_close(handle);
 }
 
 unsafe fn ping_pending(
@@ -371,8 +363,7 @@ pub unsafe fn send_tracked(
         slot.sock = sock;
         set_send_buffer(sock, 1 << 20);
         set_socket_timeout(sock, SO_SNDTIMEO, 1000);
-        // SAFETY: sock 与 slot.dest 均有效。
-        if unsafe { net_utils::connect_socket(sock, &slot.dest) } == SOCKET_ERROR {
+        if net_utils::connect_socket(sock, &slot.dest) == SOCKET_ERROR {
             let error = last_wsa_error();
             close_socket(sock);
             slot.sock = INVALID_SOCKET;
@@ -413,8 +404,7 @@ pub unsafe fn send_tracked(
                         payload.length as usize,
                     )
                 };
-                // SAFETY: sock 有效。
-                let result = unsafe { send_bytes(slot.sock, bytes) };
+                let result = send_bytes(slot.sock, bytes);
                 if result != SOCKET_ERROR {
                     slot.sent += 1;
                     total_sent += 1;
@@ -488,7 +478,7 @@ pub unsafe fn send_tracked(
                 let wait_ms = deadline.saturating_sub(batch_now).min(50);
                 // SAFETY: sockets 不超过 60 个。
                 let (ready, set): (c_int, FdSet) =
-                    unsafe { select_read(&sockets, wait_ms as i32) };
+                    select_read(&sockets, wait_ms as i32);
                 if ready == SOCKET_ERROR {
                     stop_wait = true;
                     break;
@@ -496,8 +486,7 @@ pub unsafe fn send_tracked(
                 for &index in batch {
                     let sock = state[index].sock;
                     if ready > 0 && set.contains(sock) {
-                        // SAFETY: sock 有效。
-                        let result = unsafe { recv_byte(sock) };
+                        let result = recv_byte(sock);
                         if result != SOCKET_ERROR {
                             remaining.push(index);
                             continue;
@@ -622,8 +611,7 @@ fn probe_unresolved(sock: usize, addresses: &[u32], reported: &[bool]) -> bool {
             sin_addr: address,
             sin_zero: [0; 8],
         };
-        // SAFETY: sock 有效，dest 为本地栈上 sockaddr_in。
-        let result = unsafe { send_to(sock, b"\0", &dest) };
+        let result = send_to(sock, b"\0", &dest);
         if result != SOCKET_ERROR {
             any_sent = true;
         }
@@ -653,8 +641,7 @@ unsafe fn scan_fast_arp(
     if sock == INVALID_SOCKET {
         return None;
     }
-    // SAFETY: sock 有效；local_value 为 0 时绑定任意地址，否则绑定到指定网卡。
-    if !unsafe { bind_udp_socket(sock, local_value, 0) } {
+    if !bind_udp_socket(sock, local_value, 0) {
         close_socket(sock);
         return None;
     }

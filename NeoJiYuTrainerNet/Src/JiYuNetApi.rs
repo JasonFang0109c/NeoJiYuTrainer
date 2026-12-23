@@ -87,10 +87,9 @@ static VERSION: [u16; 4] = [b'1' as u16, b'.' as u16, b'0' as u16, 0];
 
 /// 返回原生网络库版本号（UTF-16、NUL 结尾的静态字符串）。
 ///
-/// # Safety
 /// 返回静态只读指针，调用方不得写入或释放。
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuNetVersion() -> *const u16 {
+pub extern "system" fn JiyuNetVersion() -> *const u16 {
     VERSION.as_ptr()
 }
 

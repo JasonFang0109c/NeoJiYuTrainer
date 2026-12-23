@@ -95,9 +95,8 @@ fn run_sender_window() -> Result<HWND, u32> {
 
 /// 确保发送方隐藏窗口已创建，返回窗口句柄或 0。
 ///
-/// # Safety
-/// 无指针参数；内部在独立线程维护消息循环。
-pub unsafe fn ensure_sender_window() -> isize {
+/// 内部在独立线程维护消息循环。
+pub fn ensure_sender_window() -> isize {
     let existing = SENDER_HWND.load(Ordering::SeqCst);
     if existing != 0 {
         return existing;
@@ -142,10 +141,7 @@ pub unsafe fn ensure_sender_window() -> isize {
 }
 
 /// 查找注入端状态窗口，最多等待 `timeout_ms` 毫秒。
-///
-/// # Safety
-/// 无指针参数。
-pub unsafe fn find_guard_window(timeout_ms: u32) -> isize {
+pub fn find_guard_window(timeout_ms: u32) -> isize {
     let class_name = to_wide_nul(crate::msg_center::GUARD_STATUS_CLASS);
     let window_title = to_wide_nul(crate::msg_center::GUARD_STATUS_TITLE);
     let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
@@ -191,8 +187,7 @@ pub unsafe fn send_guard_message(hwnd: isize, text: *const u16) -> i32 {
     }
     // SAFETY: 调用方保证 text 为 NUL 结尾宽字符串。
     let text_units = unsafe { from_wide_ptr(text) };
-    // SAFETY: 发送方窗口由内部线程创建，调用只读取其句柄。
-    let sender = unsafe { ensure_sender_window() };
+    let sender = ensure_sender_window();
     if sender == 0 {
         logger::debug("发送宿主消息失败：发送方窗口不可用");
         return 0;

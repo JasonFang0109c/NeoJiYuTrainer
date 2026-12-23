@@ -44,8 +44,7 @@ fn read_request(client: usize, buffer: &mut [u8; READ_BUFFER_SIZE]) {
             break;
         }
         let capacity = buffer.len() - 1 - used;
-        // SAFETY: client 为有效连接，buffer 可写。
-        let read = unsafe { recv_into(client, &mut buffer[used..used + capacity]) };
+        let read = recv_into(client, &mut buffer[used..used + capacity]);
         if read <= 0 {
             break;
         }
@@ -195,14 +194,12 @@ fn script_client_thread(server: Arc<ScriptServer>, client: usize, client_ip: Str
 
 fn script_serve_thread(server: Arc<ScriptServer>) {
     while !server.stop.load(Ordering::SeqCst) {
-        // SAFETY: listener 有效直到 stop 设置后关闭。
-        let (ready, set) = unsafe { select_read(&[server.listener], 100) };
+        let (ready, set) = select_read(&[server.listener], 100);
         if ready <= 0 || !set.contains(server.listener) {
             continue;
         }
         let mut peer = SockAddrIn::default();
-        // SAFETY: listener 有效。
-        let client = unsafe { accept_client(server.listener, &mut peer) };
+        let client = accept_client(server.listener, &mut peer);
         if client == INVALID_SOCKET {
             continue;
         }
@@ -470,14 +467,12 @@ Content-Disposition: attachment\r\nConnection: close\r\n\r\n"
 
 fn file_serve_thread(server: Arc<FileServer>) {
     while !server.stop.load(Ordering::SeqCst) {
-        // SAFETY: listener 有效直到 Stop 在等待线程前关闭。
-        let (ready, set) = unsafe { select_read(&[server.listener], 100) };
+        let (ready, set) = select_read(&[server.listener], 100);
         if ready <= 0 || !set.contains(server.listener) {
             continue;
         }
         let mut peer = SockAddrIn::default();
-        // SAFETY: listener 有效。
-        let client = unsafe { accept_client(server.listener, &mut peer) };
+        let client = accept_client(server.listener, &mut peer);
         if client == INVALID_SOCKET {
             continue;
         }

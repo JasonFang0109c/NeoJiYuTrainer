@@ -21,11 +21,8 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 
 /// 当前进程是否具备管理员权限，返回 1 或 0。
-///
-/// # Safety
-/// 无指针参数。
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuSystemIsAdmin() -> c_int {
+pub extern "system" fn JiyuSystemIsAdmin() -> c_int {
     i32::from(privilege_hlp::is_admin())
 }
 
@@ -105,11 +102,8 @@ pub unsafe extern "system" fn JiyuProcessCreationTime(
 }
 
 /// 判断进程是否仍存活；`has_creation` 非零时同时比对创建时间。
-///
-/// # Safety
-/// 无指针参数。
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuProcessIsAlive(
+pub extern "system" fn JiyuProcessIsAlive(
     pid: u32,
     has_creation: c_int,
     creation: u64,
@@ -123,11 +117,8 @@ pub unsafe extern "system" fn JiyuProcessIsAlive(
 }
 
 /// 向进程的全部顶层窗口发送 WM_CLOSE，返回窗口数量。
-///
-/// # Safety
-/// 无指针参数。
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuProcessCloseMainWindows(pid: u32) -> c_int {
+pub extern "system" fn JiyuProcessCloseMainWindows(pid: u32) -> c_int {
     process_hlp::close_main_windows(pid) as c_int
 }
 
@@ -147,11 +138,8 @@ pub unsafe extern "system" fn JiyuProcessTerminateInjected(
 }
 
 /// 判断进程是否被系统标记为关键进程（查询失败时按已知关键系统进程名单保守判断）。
-///
-/// # Safety
-/// 无指针参数。
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuProcessIsCritical(pid: u32) -> c_int {
+pub extern "system" fn JiyuProcessIsCritical(pid: u32) -> c_int {
     i32::from(process_hlp::process_is_critical(pid))
 }
 
@@ -260,23 +248,15 @@ pub unsafe extern "system" fn JiyuGuardReadAuthToken(
 }
 
 /// 查找注入端状态窗口，最多等待 `timeout_ms` 毫秒，返回 HWND 数值。
-///
-/// # Safety
-/// 无指针参数。
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuGuardFindWindow(timeout_ms: u32) -> isize {
-    // SAFETY: 内部只调用窗口查找 API。
-    unsafe { guard_message::find_guard_window(timeout_ms) }
+pub extern "system" fn JiyuGuardFindWindow(timeout_ms: u32) -> isize {
+    guard_message::find_guard_window(timeout_ms)
 }
 
 /// 返回发送方隐藏窗口句柄，首次调用会在后台线程创建。
-///
-/// # Safety
-/// 无指针参数。
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuGuardSenderWindow() -> isize {
-    // SAFETY: 内部串行创建并维护窗口线程。
-    unsafe { guard_message::ensure_sender_window() }
+pub extern "system" fn JiyuGuardSenderWindow() -> isize {
+    guard_message::ensure_sender_window()
 }
 
 /// 向指定窗口发送带认证令牌的 `WM_COPYDATA` 文本，成功返回 1。
@@ -475,13 +455,9 @@ pub unsafe extern "system" fn JiyuGuardStatusClose(handle: *mut c_void) {
 }
 
 /// 读取模块身份共享内存中的加载基址，失败返回 0。
-///
-/// # Safety
-/// 无指针参数。
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn JiyuGuardModuleBase(pid: u32) -> u64 {
-    // SAFETY: 内部只打开只读映射并在返回前关闭。
-    unsafe { guard_channel::guard_module_base(pid) }
+pub extern "system" fn JiyuGuardModuleBase(pid: u32) -> u64 {
+    guard_channel::guard_module_base(pid)
 }
 
 /// 枚举目标进程模块，返回 Win32 错误码（0 表示成功）。
