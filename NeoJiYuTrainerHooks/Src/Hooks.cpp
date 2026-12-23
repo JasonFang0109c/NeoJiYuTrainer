@@ -3942,6 +3942,21 @@ namespace
         return slash == std::wstring::npos ? lower_path : lower_path.substr(slash + 1);
     }
 
+    bool IsOwnExecutable(const std::wstring& lower_path)
+    {
+        wchar_t path[MAX_PATH * 2] = {};
+        const DWORD length = GetModuleFileNameW(nullptr, path, _countof(path));
+        if (length == 0 || length >= _countof(path))
+        {
+            return false;
+        }
+        const std::wstring current = ToLowerString(
+            NormalizePath(std::wstring(path, static_cast<size_t>(length))));
+        const std::wstring candidate =
+            ToLowerString(NormalizePath(std::wstring(lower_path)));
+        return !current.empty() && current == candidate;
+    }
+
     bool IsBenignProcess(const std::wstring& lower_path)
     {
         const std::wstring name = ExecutableBaseName(lower_path);
@@ -4023,6 +4038,14 @@ namespace
         if (IsBenignProcess(lower) || IsWhitelisted(exe))
         {
             LogProcessDecision(exe, params, api_name, L"允许（常见程序或白名单）");
+            return true;
+        }
+        if (IsOwnExecutable(exe))
+        {
+            // 学生端断线后会用 CreateProcessW(自身, "Restart") 自动恢复；即使
+            // 开启 BandAllRunOp 也不能拦住它自己的重启，否则客户端会退出或进入
+            // 反复掉线循环。
+            LogProcessDecision(exe, params, api_name, L"允许（学生端自身）");
             return true;
         }
         if (base_name == L"tdchalk.exe")
@@ -5007,8 +5030,15 @@ namespace
         {
             if (hook == WH_CBT)
             {
-                SetLastError(ERROR_ACCESS_DENIED);
-                return nullptr;
+                // MFC 的 AfxHookWindowCreate 会用当前线程 ID 安装线程级 CBT
+                // 钩子来子类化本进程窗口；拦截它会让学生端抛
+                // CMemoryException 后 abort（Runtime Error）。只放行调用线程
+                // 自己的线程级钩子，全局/跨线程 CBT（如 LibTDProcHook）仍拒绝。
+                if (thread == 0 || thread != GetCurrentThreadId())
+                {
+                    SetLastError(ERROR_ACCESS_DENIED);
+                    return nullptr;
+                }
             }
             if (hook == WH_MOUSE_LL || hook == WH_MOUSE || hook == WH_KEYBOARD_LL)
             {
@@ -5027,8 +5057,12 @@ namespace
         {
             if (hook == WH_CBT)
             {
-                SetLastError(ERROR_ACCESS_DENIED);
-                return nullptr;
+                // 与 W 版一致：放行调用线程自己的线程级 CBT 钩子。
+                if (thread == 0 || thread != GetCurrentThreadId())
+                {
+                    SetLastError(ERROR_ACCESS_DENIED);
+                    return nullptr;
+                }
             }
             if (hook == WH_MOUSE_LL || hook == WH_MOUSE || hook == WH_KEYBOARD_LL)
             {
