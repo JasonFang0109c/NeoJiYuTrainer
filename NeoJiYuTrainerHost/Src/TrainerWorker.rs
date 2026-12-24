@@ -20,38 +20,41 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use windows_sys::Win32::Foundation::{
+use windows::Win32::Foundation::{
     CloseHandle, GetLastError, HANDLE, HWND, LPARAM, RECT, STATUS_INVALID_CID,
-    STATUS_INVALID_HANDLE,
+    STATUS_INVALID_HANDLE, WAIT_EVENT, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    WPARAM,
 };
-use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+use windows::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW,
     TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows_sys::Win32::System::Memory::{
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::Memory::{
     MEM_COMMIT, MEM_RELEASE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
 };
-use windows_sys::Win32::System::Registry::{
+use windows::Win32::System::Registry::{
     HKEY, KEY_READ, KEY_WOW64_64KEY, REG_BINARY, RegCloseKey, RegOpenKeyExW,
     RegQueryValueExW,
 };
-use windows_sys::Win32::System::Services::{
+use windows::Win32::System::Services::{
     CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
     SC_MANAGER_CONNECT, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_STATUS,
     SERVICE_STOP,
 };
-use windows_sys::Win32::System::StationsAndDesktops::{
-    CloseDesktop, EnumDesktopWindows, HDESK, OpenDesktopW,
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_ENUMERATE, EnumDesktopWindows, HDESK,
+    OpenDesktopW,
 };
-use windows_sys::Win32::System::Threading::{
+use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateProcessW, CreateRemoteThread, GetExitCodeProcess,
     GetExitCodeThread, IsWow64Process, OpenProcess, OpenThread, PROCESS_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW, Sleep, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, ResetEvent, STARTUPINFOW, Sleep,
+    THREAD_ACCESS_RIGHTS, WaitForSingleObject,
 };
-use windows_sys::Win32::UI::Shell::PathRemoveFileSpecW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::UI::Shell::PathRemoveFileSpecW;
+use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetWindowLongW,
     GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST,
     HWND_TOPMOST, IsWindowVisible, KillTimer, MSG, MsgWaitForMultipleObjects,
@@ -61,6 +64,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_APP, WM_SIZE, WS_BORDER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
     WS_OVERLAPPEDWINDOW, WS_SYSMENU,
 };
+use windows::core::{BOOL, PCSTR, PCWSTR, PWSTR};
 
 const TIMER_RESET_PID: usize = 40115;
 const HELPER_RETRY_MS: u64 = 15_000;
@@ -68,9 +72,6 @@ const TIMER_CK: usize = 40116;
 const TIMER_REJECT_UNLOAD: usize = 40117;
 const INJECT_RETRY_LIMIT: u32 = 6;
 const INJECT_RETRY_DELAY_MS: u64 = 2000;
-const WAIT_OBJECT_0: u32 = 0;
-const WAIT_TIMEOUT: u32 = 0x102;
-const WAIT_FAILED: u32 = u32::MAX;
 const MAX_PATH: usize = 260;
 
 type ThreadStartRoutine = Option<unsafe extern "system" fn(*mut c_void) -> u32>;
@@ -94,14 +95,13 @@ fn handle_from_wide_z(value: &[u16]) -> Vec<u16> {
     result
 }
 
-fn wait_with_sent_messages(handle: HANDLE, timeout: u32) -> u32 {
+fn wait_with_sent_messages(handle: HANDLE, timeout: u32) -> WAIT_EVENT {
     // SAFETY: GetTickCount 无参数，只读取系统滴答计数。
-    let started =
-        unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() };
+    let started = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
     loop {
         // SAFETY: GetTickCount 无参数，只读取系统滴答计数。
         let elapsed =
-            unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() }
+            unsafe { windows::Win32::System::SystemInformation::GetTickCount() }
                 .wrapping_sub(started);
         if elapsed >= timeout {
             return WAIT_TIMEOUT;
@@ -110,7 +110,7 @@ fn wait_with_sent_messages(handle: HANDLE, timeout: u32) -> u32 {
         let handles = [handle];
         // SAFETY: handles 数组包含一个有效句柄，等待期间有效。
         let wait = unsafe {
-            MsgWaitForMultipleObjects(1, handles.as_ptr(), 0, slice, QS_SENDMESSAGE)
+            MsgWaitForMultipleObjects(Some(&handles), false, slice, QS_SENDMESSAGE)
         };
         if wait == WAIT_OBJECT_0 {
             return WAIT_OBJECT_0;
@@ -122,7 +122,7 @@ fn wait_with_sent_messages(handle: HANDLE, timeout: u32) -> u32 {
         let mut message: MSG = unsafe { std::mem::zeroed() };
         // SAFETY: 消息结构可写，仅取出 sent message 驱动系统分发。
         unsafe {
-            PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+            let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
         }
     }
 }
@@ -146,7 +146,7 @@ fn file_exists_wide(path: &[u16]) -> bool {
     value.push(0);
     // SAFETY: value 为有效 NUL 结尾路径。
     unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetFileAttributesW(value.as_ptr())
+        windows::Win32::Storage::FileSystem::GetFileAttributesW(PCWSTR(value.as_ptr()))
             != u32::MAX
     }
 }
@@ -183,21 +183,21 @@ fn run_inject32_helper(
     // SAFETY: 应用与命令行均为有效宽字符串，结构体指针可写。
     let created = unsafe {
         CreateProcessW(
-            helper_z.as_ptr(),
-            command.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
+            PCWSTR(helper_z.as_ptr()),
+            Some(PWSTR(command.as_mut_ptr())),
+            None,
+            None,
+            false,
             CREATE_NO_WINDOW,
-            std::ptr::null(),
-            std::ptr::null(),
+            None,
+            PCWSTR::null(),
             &startup,
             &mut process,
         )
     };
-    if created == 0 {
-        // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-        return HelperOutcome::CreateFailed(unsafe { GetLastError() });
+    if let Err(error) = created {
+        let error = crate::sys_hlp::error_code(&error);
+        return HelperOutcome::CreateFailed(error);
     }
     let waited = if pump_messages {
         wait_with_sent_messages(process.hProcess, timeout_ms)
@@ -209,13 +209,13 @@ fn run_inject32_helper(
     if waited == WAIT_OBJECT_0 {
         // SAFETY: process.hProcess 为有效进程句柄，exit_code 可写。
         unsafe {
-            GetExitCodeProcess(process.hProcess, &mut exit_code);
+            let _ = GetExitCodeProcess(process.hProcess, &mut exit_code);
         }
     }
     // SAFETY: 两个句柄由 CreateProcessW 返回且尚未关闭。
     unsafe {
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
+        let _ = CloseHandle(process.hThread);
+        let _ = CloseHandle(process.hProcess);
     }
     if waited != WAIT_OBJECT_0 {
         return HelperOutcome::Timeout;
@@ -293,7 +293,8 @@ fn call_guard_export_x64(
         Ok(handle) => handle,
         Err(status) => {
             logger::error2(format!(
-                "调用防护导出失败：打开目标进程失败 0x{status:08X}"
+                "调用防护导出失败：打开目标进程失败 0x{:08X}",
+                status.0
             ));
             return false;
         }
@@ -301,7 +302,7 @@ fn call_guard_export_x64(
     let Some(start_addr) = base.checked_add(rva as usize) else {
         // SAFETY: process 句柄有效且尚未关闭。
         unsafe {
-            CloseHandle(process);
+            let _ = CloseHandle(process);
         }
         return false;
     };
@@ -310,39 +311,42 @@ fn call_guard_export_x64(
         unsafe { std::mem::transmute(start_addr as *const c_void) };
     let mut thread_id = 0u32;
     // SAFETY: 进程句柄有效，函数地址位于目标模块，参数为空。
-    let thread = unsafe {
+    let thread = match unsafe {
         CreateRemoteThread(
             process,
-            std::ptr::null(),
+            None,
             0,
             Some(function),
-            std::ptr::null_mut(),
+            None,
             0,
-            &mut thread_id,
+            Some(&mut thread_id),
         )
-    };
-    if thread.is_null() {
-        // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-        let error = unsafe { GetLastError() };
-        logger::error2(format!("调用防护导出失败：CreateRemoteThread 错误 {error}"));
-        // SAFETY: process 句柄有效且尚未关闭。
-        unsafe {
-            CloseHandle(process);
+    } {
+        Ok(thread) => thread,
+        Err(error) => {
+            let error = crate::sys_hlp::error_code(&error);
+            logger::error2(format!(
+                "调用防护导出失败：CreateRemoteThread 错误 {error}"
+            ));
+            // SAFETY: process 句柄有效且尚未关闭。
+            unsafe {
+                let _ = CloseHandle(process);
+            }
+            return false;
         }
-        return false;
-    }
+    };
     let waited = wait_with_sent_messages(thread, 30000);
     let mut exit_code = 0u32;
     if waited == WAIT_OBJECT_0 {
         // SAFETY: thread 是有效远程线程句柄。
         unsafe {
-            GetExitCodeThread(thread, &mut exit_code);
+            let _ = GetExitCodeThread(thread, &mut exit_code);
         }
     }
     // SAFETY: 两个句柄由对应 API 返回且尚未关闭。
     unsafe {
-        CloseHandle(thread);
-        CloseHandle(process);
+        let _ = CloseHandle(thread);
+        let _ = CloseHandle(process);
     }
     if waited != WAIT_OBJECT_0 {
         logger::error("调用防护导出失败：等待远程导出调用超时");
@@ -429,17 +433,18 @@ fn describe_inject32_failure(code: u32) -> &'static str {
 
 fn is_wow64_target(pid: u32) -> bool {
     // SAFETY: 参数均为有效值。
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if process.is_null() {
-        return false;
-    }
-    let mut wow64 = 0i32;
+    let process =
+        match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+            Ok(handle) => handle,
+            Err(_) => return false,
+        };
+    let mut wow64 = BOOL(0);
     // SAFETY: process 有效且 wow64 可写。
     unsafe {
-        IsWow64Process(process, &mut wow64);
-        CloseHandle(process);
+        let _ = IsWow64Process(process, &mut wow64);
+        let _ = CloseHandle(process);
     }
-    wow64 != 0
+    wow64.as_bool()
 }
 
 fn run_unload32_process(pid: u32, module_name: &[u16]) -> bool {
@@ -485,7 +490,7 @@ fn inject_dll(pid: u32, dll_path: &[u16]) -> bool {
     let remote_process = match nt_hlp::open_process_nt(pid) {
         Ok(handle) => handle,
         Err(status) => {
-            logger::error2(format!("注入病毒失败！打开进程失败：0x{status:08X}"));
+            logger::error2(format!("注入病毒失败！打开进程失败：0x{:08X}", status.0));
             return false;
         }
     };
@@ -493,46 +498,37 @@ fn inject_dll(pid: u32, dll_path: &[u16]) -> bool {
     let bytes = dll_z.len() * size_of::<u16>();
     // SAFETY: remote_process 是有效进程句柄；VirtualAllocEx 允许空地址。
     let remote = unsafe {
-        VirtualAllocEx(
-            remote_process,
-            std::ptr::null(),
-            bytes,
-            MEM_COMMIT,
-            PAGE_READWRITE,
-        )
+        VirtualAllocEx(remote_process, None, bytes, MEM_COMMIT, PAGE_READWRITE)
     };
     if remote.is_null() {
         logger::error2(format!(
             "注入失败：VirtualAllocEx 返回空，错误：{}",
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe { GetLastError() }
+            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
+            unsafe { GetLastError() }.0
         ));
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
-            CloseHandle(remote_process);
+            let _ = CloseHandle(remote_process);
         }
         return false;
     }
     // SAFETY: remote 在目标进程中可写，dll_z 长度匹配。
-    if unsafe {
+    let write_result = unsafe {
         WriteProcessMemory(
             remote_process,
             remote,
             dll_z.as_ptr() as *const c_void,
             bytes,
-            std::ptr::null_mut(),
+            None,
         )
-    } == 0
-    {
-        logger::error2(format!(
-            "注入失败：WriteProcessMemory 错误：{}",
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe { GetLastError() }
-        ));
+    };
+    if let Err(error) = write_result {
+        let error = crate::sys_hlp::error_code(&error);
+        logger::error2(format!("注入失败：WriteProcessMemory 错误：{error}"));
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
-            VirtualFreeEx(remote_process, remote, 0, MEM_RELEASE);
-            CloseHandle(remote_process);
+            let _ = VirtualFreeEx(remote_process, remote, 0, MEM_RELEASE);
+            let _ = CloseHandle(remote_process);
         }
         return false;
     }
@@ -540,10 +536,8 @@ fn inject_dll(pid: u32, dll_path: &[u16]) -> bool {
     let load_library_name = b"LoadLibraryW\0";
     // SAFETY: 模块与函数名有效。
     let load_proc = unsafe {
-        GetProcAddress(
-            GetModuleHandleW(kernel32.as_ptr()),
-            load_library_name.as_ptr(),
-        )
+        let module = GetModuleHandleW(PCWSTR(kernel32.as_ptr())).unwrap_or_default();
+        GetProcAddress(module, PCSTR(load_library_name.as_ptr()))
     };
     // SAFETY: load_proc 为 LoadLibraryW 函数指针，空指针不会转换使用。
     let start: ThreadStartRoutine = unsafe { std::mem::transmute(load_proc) };
@@ -551,43 +545,42 @@ fn inject_dll(pid: u32, dll_path: &[u16]) -> bool {
         logger::error2("注入线程失败! 错误：无法解析 LoadLibraryW");
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
-            VirtualFreeEx(remote_process, remote, 0, MEM_RELEASE);
-            CloseHandle(remote_process);
+            let _ = VirtualFreeEx(remote_process, remote, 0, MEM_RELEASE);
+            let _ = CloseHandle(remote_process);
         }
         return false;
     };
     let mut thread_id = 0u32;
     // SAFETY: 远程目标地址与函数指针对应。
-    let remote_thread = unsafe {
+    let remote_thread = match unsafe {
         CreateRemoteThread(
             remote_process,
-            std::ptr::null(),
+            None,
             0,
             Some(start),
-            remote,
+            Some(remote as *const c_void),
             0,
-            &mut thread_id,
+            Some(&mut thread_id),
         )
-    };
-    if remote_thread.is_null() {
-        logger::error2(format!(
-            "注入线程失败! 错误：CreateRemoteThread {}",
+    } {
+        Ok(thread) => thread,
+        Err(error) => {
+            let error = crate::sys_hlp::error_code(&error);
+            logger::error2(format!("注入线程失败! 错误：CreateRemoteThread {error}"));
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe { GetLastError() }
-        ));
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        unsafe {
-            VirtualFreeEx(remote_process, remote, 0, MEM_RELEASE);
-            CloseHandle(remote_process);
+            unsafe {
+                let _ = VirtualFreeEx(remote_process, remote, 0, MEM_RELEASE);
+                let _ = CloseHandle(remote_process);
+            }
+            return false;
         }
-        return false;
-    }
+    };
     let wait_result = wait_with_sent_messages(remote_thread, 30000);
     let mut exit_code = 0u32;
     if wait_result == WAIT_OBJECT_0 {
         // SAFETY: remote_thread 为 CreateRemoteThread 返回的有效句柄，exit_code 可写。
         unsafe {
-            GetExitCodeThread(remote_thread, &mut exit_code);
+            let _ = GetExitCodeThread(remote_thread, &mut exit_code);
         }
     } else {
         logger::error("注入失败：等待远程 LoadLibraryW 超时");
@@ -595,15 +588,15 @@ fn inject_dll(pid: u32, dll_path: &[u16]) -> bool {
     if wait_result == WAIT_OBJECT_0 {
         // SAFETY: remote_process 有效，remote 由 VirtualAllocEx 分配且尚未释放。
         unsafe {
-            VirtualFreeEx(remote_process, remote, 0, MEM_RELEASE);
+            let _ = VirtualFreeEx(remote_process, remote, 0, MEM_RELEASE);
         }
     } else {
         logger::warn2("注入超时：保留远程路径缓冲区，避免释放后仍被读取");
     }
     // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
     unsafe {
-        CloseHandle(remote_process);
-        CloseHandle(remote_thread);
+        let _ = CloseHandle(remote_process);
+        let _ = CloseHandle(remote_thread);
     }
     if wait_result != WAIT_OBJECT_0 {
         return false;
@@ -632,20 +625,23 @@ fn clean_display_icon(raw: &[u16]) -> Vec<u16> {
 }
 
 fn remote_module_base_checked(pid: u32, module_name: &[u16]) -> Option<usize> {
-    let mut snapshot = windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    let mut snapshot = HANDLE::default();
     for attempt in 0..5 {
         // SAFETY: 快照参数合法，返回句柄在下方关闭。
-        snapshot = unsafe {
+        match unsafe {
             CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
-        };
-        if snapshot != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
-            break;
-        }
-        // SAFETY: GetLastError 读取当前线程最后错误码。
-        let error = unsafe { GetLastError() };
-        // 目标进程刚启动时模块表可能尚未就绪（ERROR_PARTIAL_COPY），短暂重试。
-        if error != 299 || attempt == 4 {
-            return None;
+        } {
+            Ok(handle) => {
+                snapshot = handle;
+                break;
+            }
+            Err(error) => {
+                let error = crate::sys_hlp::error_code(&error);
+                // 目标进程刚启动时模块表可能尚未就绪（ERROR_PARTIAL_COPY），短暂重试。
+                if error != 299 || attempt == 4 {
+                    return None;
+                }
+            }
         }
         // SAFETY: Sleep 只挂起当前线程。
         unsafe {
@@ -657,7 +653,7 @@ fn remote_module_base_checked(pid: u32, module_name: &[u16]) -> Option<usize> {
     entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
     let mut result = Some(0usize);
     // SAFETY: snapshot 有效，entry 可写。
-    if unsafe { Module32FirstW(snapshot, &mut entry) } != 0 {
+    if unsafe { Module32FirstW(snapshot, &mut entry) }.is_ok() {
         let wanted = wide_to_string(module_name);
         loop {
             if wide_eq_ignore_ascii_case(&entry.szModule, &wanted) {
@@ -665,14 +661,14 @@ fn remote_module_base_checked(pid: u32, module_name: &[u16]) -> Option<usize> {
                 break;
             }
             // SAFETY: snapshot 与 entry 有效。
-            if unsafe { Module32NextW(snapshot, &mut entry) } == 0 {
+            if unsafe { Module32NextW(snapshot, &mut entry) }.is_err() {
                 break;
             }
         }
     }
     // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
     unsafe {
-        CloseHandle(snapshot);
+        let _ = CloseHandle(snapshot);
     }
     result
 }
@@ -685,27 +681,35 @@ fn find_guard_window_for_process(pid: u32) -> HWND {
     let class = to_wide_nul_simple(msg_center::GUARD_STATUS_CLASS);
     let title = to_wide_nul_simple(msg_center::GUARD_STATUS_TITLE);
     // SAFETY: 字符串有效。
-    let mut window = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
-    while !window.is_null() {
+    let mut window =
+        unsafe { FindWindowW(PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr())) }
+            .unwrap_or_default();
+    while !window.is_invalid() {
         let mut owner = 0u32;
         // SAFETY: window 为有效窗口句柄，owner 可写。
         unsafe {
-            GetWindowThreadProcessId(window, &mut owner);
+            let _ = GetWindowThreadProcessId(window, Some(&mut owner));
         }
         if owner == pid {
             return window;
         }
         // SAFETY: window 为上一轮返回的有效窗口句柄或空，类名与标题为有效宽字符串。
         window = unsafe {
-            FindWindowExW(std::ptr::null_mut(), window, class.as_ptr(), title.as_ptr())
-        };
+            FindWindowExW(
+                None,
+                Some(window),
+                PCWSTR(class.as_ptr()),
+                PCWSTR(title.as_ptr()),
+            )
+        }
+        .unwrap_or_default();
     }
-    std::ptr::null_mut()
+    HWND::default()
 }
 
 fn tick_now() -> u64 {
     // SAFETY: GetTickCount64 无参数，只返回系统启动以来的毫秒数。
-    unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
 }
 
 fn read_guard_status_words(pid: u32) -> Option<[u32; 9]> {
@@ -770,15 +774,15 @@ fn write_host_policy(
     self_protect: bool,
     self_protect_only: bool,
 ) -> bool {
-    if mapping.is_null() {
+    if mapping.is_invalid() {
         logger::error("写入课堂防护策略失败：共享内存映射句柄为空");
         return false;
     }
     // SAFETY: mapping 是有效的共享内存句柄。
     let view = unsafe {
-        windows_sys::Win32::System::Memory::MapViewOfFile(
+        windows::Win32::System::Memory::MapViewOfFile(
             mapping,
-            windows_sys::Win32::System::Memory::FILE_MAP_WRITE,
+            windows::Win32::System::Memory::FILE_MAP_WRITE,
             0,
             0,
             16,
@@ -786,7 +790,7 @@ fn write_host_policy(
     };
     if view.Value.is_null() {
         // SAFETY: GetLastError 读取当前线程最后错误码。
-        let error = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+        let error = unsafe { windows::Win32::Foundation::GetLastError() }.0;
         logger::error(format!("映射课堂防护策略共享内存失败：error={error}"));
         return false;
     }
@@ -832,7 +836,7 @@ fn write_host_policy(
         *policy.add(1) = 1;
         *policy.add(2) = flags;
         *policy.add(3) = reserved;
-        windows_sys::Win32::System::Memory::UnmapViewOfFile(view);
+        let _ = windows::Win32::System::Memory::UnmapViewOfFile(view);
     }
     true
 }
@@ -857,13 +861,13 @@ fn create_host_policy(
 ) -> HANDLE {
     let name = format!("Local\\JiyuGuardPolicy_{pid}");
     let mapping = crate::guard_channel::create_medium_mapping_handle(&name, 16);
-    if mapping.is_null() {
+    if mapping.is_invalid() {
         // SAFETY: GetLastError 读取当前线程最后错误码。
-        let error = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+        let error = unsafe { windows::Win32::Foundation::GetLastError() }.0;
         logger::error(format!(
             "创建课堂防护策略共享内存失败：pid={pid} error={error}"
         ));
-        return std::ptr::null_mut();
+        return HANDLE::default();
     }
     if !write_host_policy(
         mapping,
@@ -932,7 +936,7 @@ fn parse_process_entries(words: &[u64]) -> Vec<ProcessEntry> {
     let total_bytes = std::mem::size_of_val(words);
     if total_bytes
         < size_of::<
-            windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION,
+            windows::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION,
         >()
     {
         return Vec::new();
@@ -941,22 +945,27 @@ fn parse_process_entries(words: &[u64]) -> Vec<ProcessEntry> {
     let base = words.as_ptr() as *const u8;
     let mut offset = 0usize;
     loop {
-        if offset + size_of::<windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION>() > total_bytes {
+        if offset
+            + size_of::<
+                windows::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION,
+            >()
+            > total_bytes
+        {
             break;
         }
         // SAFETY: offset 已检查在快照范围内，缓冲区对齐满足结构体要求。
         let entry = unsafe {
             &*(base.add(offset)
-                as *const windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION)
+                as *const windows::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION)
         };
-        let pid = entry.UniqueProcessId as usize as u32;
+        let pid = entry.UniqueProcessId.0 as usize as u32;
         let image = if entry.ImageName.Buffer.is_null() || entry.ImageName.Length == 0 {
             Vec::new()
         } else {
             let chars = entry.ImageName.Length as usize / 2;
             // SAFETY: UNICODE_STRING.Buffer 指向快照内该进程名的宽字符。
             let slice =
-                unsafe { std::slice::from_raw_parts(entry.ImageName.Buffer, chars) };
+                unsafe { std::slice::from_raw_parts(entry.ImageName.Buffer.0, chars) };
             wide_trim(slice).to_vec()
         };
         entries.push(ProcessEntry { pid, image });
@@ -1068,10 +1077,10 @@ impl WorkerState {
     fn new(h_wnd_main: HWND) -> Self {
         Self {
             h_wnd_main,
-            h_desktop: std::ptr::null_mut(),
+            h_desktop: HDESK::default(),
             running: false,
             virus_installed: false,
-            policy_mapping: std::ptr::null_mut(),
+            policy_mapping: HANDLE::default(),
             helper_guards: Vec::new(),
             helper_failed: Vec::new(),
             helper_cleanup_done: false,
@@ -1111,8 +1120,8 @@ impl WorkerState {
             last_resolve_window_count: 0,
             fake_broadcast_full: false,
             fake_black_screen_full: false,
-            current_broadcast_wnd: std::ptr::null_mut(),
-            current_black_screen_wnd: std::ptr::null_mut(),
+            current_broadcast_wnd: HWND::default(),
+            current_black_screen_wnd: HWND::default(),
             system_processes: Vec::new(),
         }
     }
@@ -1192,19 +1201,19 @@ impl TrainerWorker {
 
     /// 初始化：打开默认桌面、定位学生端、刷新屏幕尺寸并读取设置。
     pub fn init(&self) {
-        let need_desktop = self.state().h_desktop.is_null();
+        let need_desktop = self.state().h_desktop.is_invalid();
         if need_desktop {
             let name = to_wide_nul_simple("Default");
             // SAFETY: 桌面名称有效，权限常量合法。
             let desktop = unsafe {
                 OpenDesktopW(
-                    name.as_ptr(),
-                    0,
-                    0,
-                    windows_sys::Win32::System::StationsAndDesktops::DESKTOP_ENUMERATE,
+                    PCWSTR(name.as_ptr()),
+                    DESKTOP_CONTROL_FLAGS(0),
+                    false,
+                    DESKTOP_ENUMERATE.0,
                 )
             };
-            self.state_mut().h_desktop = desktop;
+            self.state_mut().h_desktop = desktop.unwrap_or_default();
         }
         self.update_screen_size();
         if self.locate_student_main_location() {
@@ -1223,11 +1232,11 @@ impl TrainerWorker {
     pub fn update_screen_size(&self) {
         // SAFETY: GetSystemMetrics 无指针参数。
         let width = unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(SM_CXSCREEN)
+            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(SM_CXSCREEN)
         };
         // SAFETY: GetSystemMetrics 无参数，查询屏幕尺寸。
         let height = unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(SM_CYSCREEN)
+            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(SM_CYSCREEN)
         };
         let mut state = self.state_mut();
         state.screen_width = width;
@@ -1277,12 +1286,12 @@ impl TrainerWorker {
             }
             (state.running, state.h_wnd_main)
         };
-        if running && !hwnd.is_null() {
+        if running && !hwnd.is_invalid() {
             // SAFETY: hwnd 有效，计时器回调为模块内静态函数。
             unsafe {
-                KillTimer(hwnd, TIMER_CK);
+                let _ = KillTimer(Some(hwnd), TIMER_CK);
                 if ck > 0 {
-                    SetTimer(hwnd, TIMER_CK, ck as u32, Some(timer_proc));
+                    let _ = SetTimer(Some(hwnd), TIMER_CK, ck as u32, Some(timer_proc));
                 }
             }
         }
@@ -1316,7 +1325,7 @@ impl TrainerWorker {
                 ),
             )
         };
-        if mapping.is_null() {
+        if mapping.is_invalid() {
             logger::debug("跳过刷新课堂防护策略：尚未创建共享内存");
             return;
         }
@@ -1340,13 +1349,13 @@ impl TrainerWorker {
             state.running = true;
             (true, state.ck_interval, state.h_wnd_main)
         };
-        if started && !hwnd.is_null() {
+        if started && !hwnd.is_invalid() {
             // SAFETY: hwnd 有效，计时器回调为模块内静态函数。
             unsafe {
                 if ck > 0 {
-                    SetTimer(hwnd, TIMER_CK, ck as u32, Some(timer_proc));
+                    let _ = SetTimer(Some(hwnd), TIMER_CK, ck as u32, Some(timer_proc));
                 }
-                SetTimer(hwnd, TIMER_RESET_PID, 2000, Some(timer_proc));
+                let _ = SetTimer(Some(hwnd), TIMER_RESET_PID, 2000, Some(timer_proc));
             }
         }
     }
@@ -1365,11 +1374,11 @@ impl TrainerWorker {
         };
         if was_running {
             self.state_mut().running = false;
-            if !hwnd.is_null() {
+            if !hwnd.is_invalid() {
                 // SAFETY: hwnd 有效。
                 unsafe {
-                    KillTimer(hwnd, TIMER_RESET_PID);
-                    KillTimer(hwnd, TIMER_CK);
+                    let _ = KillTimer(Some(hwnd), TIMER_RESET_PID);
+                    let _ = KillTimer(Some(hwnd), TIMER_CK);
                 }
             }
         }
@@ -1398,12 +1407,12 @@ impl TrainerWorker {
             state.ck_interval = ms;
             (state.running, state.h_wnd_main)
         };
-        if !hwnd.is_null() && running {
+        if !hwnd.is_invalid() && running {
             // SAFETY: hwnd 有效。
             unsafe {
-                KillTimer(hwnd, TIMER_CK);
+                let _ = KillTimer(Some(hwnd), TIMER_CK);
                 if ms > 0 {
-                    SetTimer(hwnd, TIMER_CK, ms as u32, Some(timer_proc));
+                    let _ = SetTimer(Some(hwnd), TIMER_CK, ms as u32, Some(timer_proc));
                 }
             }
         }
@@ -1419,10 +1428,10 @@ impl TrainerWorker {
             }
             (cleared, state.h_wnd_main)
         };
-        if cleared && !hwnd.is_null() {
+        if cleared && !hwnd.is_invalid() {
             // SAFETY: hwnd 有效，取消该 PID 尚未触发的拒绝卸载定时器。
             unsafe {
-                KillTimer(hwnd, TIMER_REJECT_UNLOAD);
+                let _ = KillTimer(Some(hwnd), TIMER_REJECT_UNLOAD);
             }
         }
     }
@@ -1516,7 +1525,7 @@ impl TrainerWorker {
                 self.set_controlled(true);
                 logger::info("Receive ctl success message ");
                 let hwnd = self.state().h_wnd_main;
-                let message = to_wide(&format!("hs:{}", format_pointer(hwnd)));
+                let message = to_wide(&format!("hs:{}", format_pointer(hwnd.0)));
                 self.send_message_to_virus(&message);
             } else if wide_eq_str(&parts[1], "immck") {
                 logger::info("Receive  immck message ");
@@ -1589,10 +1598,15 @@ impl TrainerWorker {
                 }
                 app::set_controlled_flag(false);
                 let hwnd = self.state().h_wnd_main;
-                if !hwnd.is_null() {
+                if !hwnd.is_invalid() {
                     // SAFETY: hwnd 有效，定时器回调为模块内静态函数。
                     unsafe {
-                        SetTimer(hwnd, TIMER_REJECT_UNLOAD, 600, Some(timer_proc));
+                        let _ = SetTimer(
+                            Some(hwnd),
+                            TIMER_REJECT_UNLOAD,
+                            600,
+                            Some(timer_proc),
+                        );
                     }
                 }
                 if self.state().student_main_pid == pid {
@@ -1701,7 +1715,7 @@ impl TrainerWorker {
                     self.clear_student_target_state();
                     return true;
                 }
-                logger::error(format!("打开进程错误：0x{status:08X}，请手动结束"));
+                logger::error(format!("打开进程错误：0x{:08X}，请手动结束", status.0));
                 return false;
             }
         };
@@ -1710,7 +1724,7 @@ impl TrainerWorker {
             self.clear_student_target_state();
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(process);
+                let _ = CloseHandle(process);
             }
             return true;
         }
@@ -1719,33 +1733,33 @@ impl TrainerWorker {
             self.clear_student_target_state();
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(process);
+                let _ = CloseHandle(process);
             }
             return true;
         }
-        if status == windows_sys::Win32::Foundation::STATUS_ACCESS_DENIED {
+        if status == windows::Win32::Foundation::STATUS_ACCESS_DENIED {
             let current_pid = self.student_main_pid();
             logger::warn(format!(
                 "用户态结束学生端失败（PID {current_pid}），需要管理员权限或更高权限"
             ));
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(process);
+                let _ = CloseHandle(process);
             }
             return false;
         }
         if status != STATUS_INVALID_CID && status != STATUS_INVALID_HANDLE {
-            logger::error(format!("结束进程错误：0x{status:08X}，请手动结束"));
+            logger::error(format!("结束进程错误：0x{:08X}，请手动结束", status.0));
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(process);
+                let _ = CloseHandle(process);
             }
             return false;
         }
         self.clear_student_target_state();
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
-            CloseHandle(process);
+            let _ = CloseHandle(process);
         }
         true
     }
@@ -1770,10 +1784,10 @@ impl TrainerWorker {
         // 延后到宿主消息循环空闲时执行，避免注入刚结束就在消息线程里
         // 同步等待注入端状态窗，和注入端回发的 hkb:succ 互相阻塞。
         let hwnd = self.state().h_wnd_main;
-        if !hwnd.is_null() {
+        if !hwnd.is_invalid() {
             // SAFETY: hwnd 为宿主消息窗口句柄，PostMessageW 只投递消息。
             unsafe {
-                PostMessageW(hwnd, WM_APP + 17, 0, 0);
+                let _ = PostMessageW(Some(hwnd), WM_APP + 17, WPARAM(0), LPARAM(0));
             }
         }
     }
@@ -1862,18 +1876,18 @@ impl TrainerWorker {
         let mut path_w = path;
         path_w.push(0);
         let key_name = to_wide_nul_simple("Knock1");
-        let mut hkey: HKEY = std::ptr::null_mut();
+        let mut hkey: HKEY = HKEY::default();
         // SAFETY: 路径与键名为有效宽字符串，输出句柄可写。
         let opened = unsafe {
             RegOpenKeyExW(
-                windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE,
-                path_w.as_ptr(),
-                0,
+                windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+                PCWSTR(path_w.as_ptr()),
+                None,
                 KEY_WOW64_64KEY | KEY_READ,
                 &mut hkey,
             )
         };
-        if opened == 0 {
+        if opened.0 == 0 {
             let mut data = [0u8; 120];
             let mut value_type = REG_BINARY;
             let mut cb_data = data.len() as u32;
@@ -1881,17 +1895,17 @@ impl TrainerWorker {
             let queried = unsafe {
                 RegQueryValueExW(
                     hkey,
-                    key_name.as_ptr(),
-                    std::ptr::null(),
-                    &mut value_type,
-                    data.as_mut_ptr(),
-                    &mut cb_data,
+                    PCWSTR(key_name.as_ptr()),
+                    None,
+                    Some(&mut value_type),
+                    Some(data.as_mut_ptr()),
+                    Some(&mut cb_data),
                 )
             };
-            if queried == 0 {
+            if queried.0 == 0 {
                 // SAFETY: hkey 由 RegOpenKeyExW 打开成功且尚未关闭。
                 unsafe {
-                    RegCloseKey(hkey);
+                    let _ = RegCloseKey(hkey);
                 }
                 let length = (cb_data as usize).min(data.len());
                 let mut output = [0u16; 34];
@@ -1903,13 +1917,13 @@ impl TrainerWorker {
                 logger::warn2("UnDecryptJiyuKnock failed !");
                 return false;
             }
-            logger::warn2(format!("RegQueryValueEx Failed : {queried}"));
+            logger::warn2(format!("RegQueryValueEx Failed : {}", queried.0));
             // SAFETY: hkey 由 RegOpenKeyExW 打开成功且尚未关闭。
             unsafe {
-                RegCloseKey(hkey);
+                let _ = RegCloseKey(hkey);
             }
         } else {
-            logger::warn2(format!("RegOpenKeyEx Failed : {opened}"));
+            logger::warn2(format!("RegOpenKeyEx Failed : {}", opened.0));
         }
         false
     }
@@ -2026,7 +2040,7 @@ impl TrainerWorker {
                     let mut dir_buffer = buffer;
                     // SAFETY: dir_buffer 是有效可写缓冲区，包含完整路径。
                     unsafe {
-                        PathRemoveFileSpecW(dir_buffer.as_mut_ptr());
+                        let _ = PathRemoveFileSpecW(PWSTR(dir_buffer.as_mut_ptr()));
                     }
                     let dir = from_wide_buffer(&dir_buffer);
                     let dll_path = join_wide(&dir, "LibTDMaster.dll");
@@ -2035,7 +2049,7 @@ impl TrainerWorker {
                         logger::text(format!("奇怪的 StudentMain.exe [{}]", entry.pid));
                         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
                         unsafe {
-                            CloseHandle(process);
+                            let _ = CloseHandle(process);
                         }
                         continue;
                     }
@@ -2056,7 +2070,7 @@ impl TrainerWorker {
                 }
                 // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
                 unsafe {
-                    CloseHandle(process);
+                    let _ = CloseHandle(process);
                 }
             }
             *out_first_pid = entry.pid;
@@ -2079,12 +2093,13 @@ impl TrainerWorker {
             nt_hlp::query_system_process_information(std::ptr::null_mut(), 0, &mut size)
         };
         for _ in 0..3 {
-            if status != windows_sys::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH
+            if status != windows::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH
                 || size == 0
             {
                 if !nt_hlp::nt_success(status) {
                     logger::error2(format!(
-                        "NtQuerySystemInformation failed ! 0x{status:08X}"
+                        "NtQuerySystemInformation failed ! 0x{:08X}",
+                        status.0
                     ));
                 }
                 return nt_hlp::nt_success(status);
@@ -2105,11 +2120,10 @@ impl TrainerWorker {
                 self.state_mut().system_processes = words;
                 return true;
             }
-            if query_status
-                != windows_sys::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH
-            {
+            if query_status != windows::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH {
                 logger::error2(format!(
-                    "NtQuerySystemInformation failed ! 0x{query_status:08X}"
+                    "NtQuerySystemInformation failed ! 0x{:08X}",
+                    query_status.0
                 ));
                 return false;
             }
@@ -2277,7 +2291,7 @@ impl TrainerWorker {
             let _ = uninstall_helper_guard(entry.pid);
             // SAFETY: policy_mapping 由 create_host_policy 返回且只关闭一次。
             unsafe {
-                CloseHandle(entry.policy_mapping);
+                let _ = CloseHandle(entry.policy_mapping);
             }
         }
         self.state_mut().helper_failed.clear();
@@ -2324,7 +2338,7 @@ impl TrainerWorker {
             let _ = uninstall_helper_guard(pid);
             // SAFETY: policy_mapping 由 create_host_policy 返回且只关闭一次。
             unsafe {
-                CloseHandle(entry.policy_mapping);
+                let _ = CloseHandle(entry.policy_mapping);
             }
         }
         let now = tick_now();
@@ -2385,7 +2399,7 @@ impl TrainerWorker {
                 pid, settings.0, settings.1, settings.2, settings.3, settings.4,
                 settings.5, settings.6, settings.7, settings.8, settings.9, true,
             );
-            if mapping.is_null() {
+            if mapping.is_invalid() {
                 self.state_mut()
                     .helper_failed
                     .push((pid, now + HELPER_RETRY_MS));
@@ -2422,7 +2436,7 @@ impl TrainerWorker {
             } else {
                 // SAFETY: mapping 由 create_host_policy 返回且只关闭一次。
                 unsafe {
-                    CloseHandle(mapping);
+                    let _ = CloseHandle(mapping);
                 }
                 self.state_mut()
                     .helper_failed
@@ -2537,12 +2551,12 @@ impl TrainerWorker {
         };
         let old_mapping = {
             let mut state = self.state_mut();
-            std::mem::replace(&mut state.policy_mapping, std::ptr::null_mut())
+            std::mem::take(&mut state.policy_mapping)
         };
-        if !old_mapping.is_null() {
+        if !old_mapping.is_invalid() {
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(old_mapping);
+                let _ = CloseHandle(old_mapping);
             }
         }
         let mapping = create_host_policy(
@@ -2592,10 +2606,15 @@ impl TrainerWorker {
                 state.rejected_pid = pid;
             }
             let hwnd = self.state().h_wnd_main;
-            if !hwnd.is_null() {
+            if !hwnd.is_invalid() {
                 // SAFETY: hwnd 有效，定时器回调为模块内静态函数。
                 unsafe {
-                    SetTimer(hwnd, TIMER_REJECT_UNLOAD, 600, Some(timer_proc));
+                    let _ = SetTimer(
+                        Some(hwnd),
+                        TIMER_REJECT_UNLOAD,
+                        600,
+                        Some(timer_proc),
+                    );
                 }
             }
             return false;
@@ -2631,7 +2650,7 @@ impl TrainerWorker {
             return true;
         }
         let window = find_guard_window_for_process(pid);
-        if window.is_null() {
+        if window.is_invalid() {
             if is_guard_status_present(pid) {
                 logger::error("注入端状态窗缺失但防护状态区仍在，保留 DLL");
                 return false;
@@ -2640,32 +2659,34 @@ impl TrainerWorker {
             return true;
         }
         // SAFETY: window 有效；第二参数传空只读取返回的状态窗线程号。
-        let guard_thread_id =
-            unsafe { GetWindowThreadProcessId(window, std::ptr::null_mut()) };
+        let guard_thread_id = unsafe { GetWindowThreadProcessId(window, None) };
         let guard_thread = if guard_thread_id != 0 {
-            // SAFETY: 线程 ID 来自防护窗口线程，OpenThread 允许返回空句柄。
-            unsafe { OpenThread(0x0010_0000u32, 0, guard_thread_id) }
+            // SAFETY: 线程 ID 来自防护窗口线程，OpenThread 失败返回默认空句柄。
+            unsafe {
+                OpenThread(THREAD_ACCESS_RIGHTS(0x0010_0000u32), false, guard_thread_id)
+            }
+            .unwrap_or_default()
         } else {
-            std::ptr::null_mut()
+            HANDLE::default()
         };
-        if guard_thread.is_null() {
+        if guard_thread.is_invalid() {
             logger::error("无法打开注入端状态窗线程，保留 DLL");
             return false;
         }
         let done = crate::guard_channel::create_medium_event(&format!(
             "Local\\JiyuGuardUnloadDone_{pid}"
         ));
-        if done.is_null() {
+        if done.is_invalid() {
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(guard_thread);
+                let _ = CloseHandle(guard_thread);
             }
             logger::error("创建卸载确认事件失败");
             return false;
         }
         // SAFETY: done 为 CreateEventW 返回的事件句柄。
         unsafe {
-            windows_sys::Win32::System::Threading::ResetEvent(done);
+            let _ = ResetEvent(done);
         }
         let send_result = self.send_message_to_virus_result(&to_wide("hk:ckend"));
         if send_result != msg_center::VIRUS_SEND_OK {
@@ -2674,8 +2695,8 @@ impl TrainerWorker {
                 // 卸载，不再等 3 秒兜底，避免退出流程被系统判定为无响应。
                 // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
                 unsafe {
-                    CloseHandle(guard_thread);
-                    CloseHandle(done);
+                    let _ = CloseHandle(guard_thread);
+                    let _ = CloseHandle(done);
                 }
                 logger::error("注入端拒绝卸载请求，保留 DLL");
                 return false;
@@ -2685,12 +2706,12 @@ impl TrainerWorker {
                 unsafe { WaitForSingleObject(guard_thread, 3000) == WAIT_OBJECT_0 };
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(guard_thread);
-                CloseHandle(done);
+                let _ = CloseHandle(guard_thread);
+                let _ = CloseHandle(done);
             }
             if exited {
                 if is_guard_status_present(pid)
-                    || !find_guard_window_for_process(pid).is_null()
+                    || !find_guard_window_for_process(pid).is_invalid()
                 {
                     logger::error("注入端未确认卸载且仍有残留，保留 DLL 等待重试");
                     return false;
@@ -2705,18 +2726,18 @@ impl TrainerWorker {
         let waited = unsafe { WaitForSingleObject(done, 20000) };
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
-            CloseHandle(done);
+            let _ = CloseHandle(done);
         }
         if waited != WAIT_OBJECT_0 {
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(guard_thread);
+                let _ = CloseHandle(guard_thread);
             }
             logger::error("注入端未确认卸载完成，保留 DLL 以免在加载锁下强卸");
             return false;
         }
         for _ in 0..50 {
-            if !find_guard_window_for_process(pid).is_null() {
+            if !find_guard_window_for_process(pid).is_invalid() {
                 // SAFETY: Sleep 只挂起当前线程。
                 unsafe {
                     Sleep(20);
@@ -2730,9 +2751,10 @@ impl TrainerWorker {
             unsafe { WaitForSingleObject(guard_thread, 3000) == WAIT_OBJECT_0 };
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
-            CloseHandle(guard_thread);
+            let _ = CloseHandle(guard_thread);
         }
-        if is_guard_status_present(pid) || !find_guard_window_for_process(pid).is_null()
+        if is_guard_status_present(pid)
+            || !find_guard_window_for_process(pid).is_invalid()
         {
             logger::error(
                 "注入端卸载不完整：防护状态区或状态窗仍在，保留 DLL 等待重试",
@@ -2792,7 +2814,10 @@ impl TrainerWorker {
                     }
                     return true;
                 }
-                logger::error2(format!("卸载病毒失败！打开进程失败：0x{status:08X}"));
+                logger::error2(format!(
+                    "卸载病毒失败！打开进程失败：0x{:08X}",
+                    status.0
+                ));
                 return false;
             }
         };
@@ -2800,63 +2825,76 @@ impl TrainerWorker {
         let free_name = b"FreeLibrary\0";
         // SAFETY: kernel32 宽字符串有效，free_name 以 NUL 结尾。
         let free_proc = unsafe {
-            GetProcAddress(GetModuleHandleW(kernel32.as_ptr()), free_name.as_ptr())
+            let module =
+                GetModuleHandleW(PCWSTR(kernel32.as_ptr())).unwrap_or_default();
+            GetProcAddress(module, PCSTR(free_name.as_ptr()))
         };
         let free_start: Option<unsafe extern "system" fn(*mut c_void) -> u32> =
             // SAFETY: free_proc 来自 GetProcAddress，签名与 FreeLibrary 一致。
             unsafe { std::mem::transmute(free_proc) };
         let mut thread_id = 0u32;
-        let thread = if let Some(start) = free_start {
-            // SAFETY: process 有效，参数为模块基址；线程句柄在下方关闭。
-            unsafe {
-                CreateRemoteThread(
-                    process,
-                    std::ptr::null(),
-                    0,
-                    Some(start),
-                    module_base as *mut c_void,
-                    0,
-                    &mut thread_id,
-                )
+        let thread = match free_start {
+            Some(start) => {
+                // SAFETY: process 有效，参数为模块基址；线程句柄在下方关闭。
+                match unsafe {
+                    CreateRemoteThread(
+                        process,
+                        None,
+                        0,
+                        Some(start),
+                        Some(module_base as *const c_void),
+                        0,
+                        Some(&mut thread_id),
+                    )
+                } {
+                    Ok(thread) => thread,
+                    Err(error) => {
+                        let error = crate::sys_hlp::error_code(&error);
+                        logger::error2(format!(
+                            "卸载病毒失败！创建远程线程失败：{error}"
+                        ));
+                        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+                        unsafe {
+                            let _ = CloseHandle(process);
+                        }
+                        return false;
+                    }
+                }
             }
-        } else {
-            std::ptr::null_mut()
-        };
-        if thread.is_null() {
-            logger::error2(format!(
-                "卸载病毒失败！创建远程线程失败：{}",
+            None => {
                 // SAFETY: GetLastError 读取当前线程最后错误码。
-                unsafe { GetLastError() }
-            ));
-            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-            unsafe {
-                CloseHandle(process);
+                let error = unsafe { GetLastError() }.0;
+                logger::error2(format!("卸载病毒失败！创建远程线程失败：{error}"));
+                // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+                unsafe {
+                    let _ = CloseHandle(process);
+                }
+                return false;
             }
-            return false;
-        }
+        };
         // SAFETY: 线程句柄由 CreateRemoteThread 返回且尚未关闭。
         let free_wait = unsafe { WaitForSingleObject(thread, 5000) };
         if free_wait != WAIT_OBJECT_0 {
             logger::error2("卸载病毒失败：FreeLibrary 超时");
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(thread);
-                CloseHandle(process);
+                let _ = CloseHandle(thread);
+                let _ = CloseHandle(process);
             }
             return false;
         }
         let mut free_result = 0u32;
         // SAFETY: thread 已完成，free_result 为可写局部变量。
-        let read_exit = unsafe { GetExitCodeThread(thread, &mut free_result) } != 0;
+        let read_exit = unsafe { GetExitCodeThread(thread, &mut free_result) }.is_ok();
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
-            CloseHandle(thread);
+            let _ = CloseHandle(thread);
         }
         if !read_exit || free_result == 0 {
             logger::error2("卸载病毒失败：FreeLibrary 返回失败");
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(process);
+                let _ = CloseHandle(process);
             }
             return false;
         }
@@ -2878,7 +2916,7 @@ impl TrainerWorker {
         }
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
-            CloseHandle(process);
+            let _ = CloseHandle(process);
         }
         if !removed {
             logger::error2("卸载病毒失败：FreeLibrary 后模块仍在目标进程中");
@@ -2933,7 +2971,7 @@ impl TrainerWorker {
             if !controlled
                 && !installed
                 && !is_guard_status_present(pid)
-                && find_guard_window_for_process(pid).is_null()
+                && find_guard_window_for_process(pid).is_invalid()
             {
                 return true;
             }
@@ -2957,55 +2995,58 @@ impl TrainerWorker {
         const ERROR_SERVICE_MARKED_FOR_DELETE: u32 = 1072;
         const DELETE_ACCESS: u32 = 0x0001_0000;
         // SAFETY: 服务管理器名称与参数为空，请求最小连接权限。
-        let manager = unsafe {
-            OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT)
+        let manager = match unsafe {
+            OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)
+        } {
+            Ok(manager) => manager,
+            Err(error) => {
+                let error = crate::sys_hlp::error_code(&error);
+                logger::error(format!("解除网络控制失败：打开服务管理器错误 {error}"));
+                return false;
+            }
         };
-        if manager.is_null() {
-            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-            let error = unsafe { GetLastError() };
-            logger::error(format!("解除网络控制失败：打开服务管理器错误 {error}"));
-            return false;
-        }
         let service_name = to_wide_nul_simple("TDNetFilter");
         // SAFETY: 管理器有效，服务名有效，DELETE 访问掩码用于删除服务。
-        let service = unsafe {
+        let service = match unsafe {
             OpenServiceW(
                 manager,
-                service_name.as_ptr(),
+                PCWSTR(service_name.as_ptr()),
                 SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE_ACCESS,
             )
+        } {
+            Ok(service) => service,
+            Err(error) => {
+                let error = crate::sys_hlp::error_code(&error);
+                // SAFETY: manager 为 OpenSCManagerW 返回的管理器句柄且尚未关闭。
+                unsafe {
+                    let _ = CloseServiceHandle(manager);
+                }
+                match error {
+                    ERROR_SERVICE_DOES_NOT_EXIST => {
+                        logger::text("TDNetFilter 驱动已卸载并删除，请不要重复操作");
+                    }
+                    ERROR_SERVICE_MARKED_FOR_DELETE => {
+                        logger::text("TDNetFilter 驱动已标记删除，可能已经被卸载");
+                    }
+                    _ => logger::error(format!(
+                        "打开 TDNetFilter 服务失败：错误 {error}"
+                    )),
+                }
+                return false;
+            }
         };
-        if service.is_null() {
-            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-            let error = unsafe { GetLastError() };
-            // SAFETY: manager 为 OpenSCManagerW 返回的管理器句柄且尚未关闭。
-            unsafe {
-                CloseServiceHandle(manager);
-            }
-            match error {
-                ERROR_SERVICE_DOES_NOT_EXIST => {
-                    logger::text("TDNetFilter 驱动已卸载并删除，请不要重复操作");
-                }
-                ERROR_SERVICE_MARKED_FOR_DELETE => {
-                    logger::text("TDNetFilter 驱动已标记删除，可能已经被卸载");
-                }
-                _ => logger::error(format!("打开 TDNetFilter 服务失败：错误 {error}")),
-            }
-            return false;
-        }
         // SAFETY: SERVICE_STATUS 全零是合法初始值，ControlService 会填写。
         let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
         // SAFETY: service 为 OpenServiceW 返回的服务句柄，status 可写。
         let stopped =
-            unsafe { ControlService(service, SERVICE_CONTROL_STOP, &mut status) } != 0;
-        if !stopped {
-            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-            let error = unsafe { GetLastError() };
+            unsafe { ControlService(service, SERVICE_CONTROL_STOP, &mut status) };
+        if let Err(error) = stopped {
+            let error = crate::sys_hlp::error_code(&error);
             if error == ERROR_SERVICE_MARKED_FOR_DELETE {
                 // SAFETY: service 与 manager 均已打开且尚未关闭。
                 unsafe {
-                    CloseServiceHandle(service);
-                    CloseServiceHandle(manager);
+                    let _ = CloseServiceHandle(service);
+                    let _ = CloseServiceHandle(manager);
                 }
                 logger::text("TDNetFilter 驱动已标记删除，可能已经被卸载");
                 return false;
@@ -3019,14 +3060,13 @@ impl TrainerWorker {
             }
         }
         // SAFETY: service 为 OpenServiceW 返回的服务句柄且尚未关闭。
-        let deleted = unsafe { DeleteService(service) } != 0;
-        if !deleted {
-            // SAFETY: 读取当前线程最近一次 Win32 错误码，无内存安全前置条件。
-            let error = unsafe { GetLastError() };
+        let deleted = unsafe { DeleteService(service) };
+        if let Err(error) = deleted {
+            let error = crate::sys_hlp::error_code(&error);
             // SAFETY: service 与 manager 均已打开且尚未关闭。
             unsafe {
-                CloseServiceHandle(service);
-                CloseServiceHandle(manager);
+                let _ = CloseServiceHandle(service);
+                let _ = CloseServiceHandle(manager);
             }
             if error == ERROR_SERVICE_MARKED_FOR_DELETE {
                 logger::text("TDNetFilter 驱动已标记删除，可能已经被卸载");
@@ -3037,8 +3077,8 @@ impl TrainerWorker {
         }
         // SAFETY: service 与 manager 均已打开且尚未关闭。
         unsafe {
-            CloseServiceHandle(service);
-            CloseServiceHandle(manager);
+            let _ = CloseServiceHandle(service);
+            let _ = CloseServiceHandle(manager);
         }
         let mut cleaned = true;
         for key in [
@@ -3095,35 +3135,36 @@ impl TrainerWorker {
                 state.screen_height,
             )
         };
-        if !broadcast.is_null() {
+        if !broadcast.is_invalid() {
             if fk {
                 // SAFETY: 窗口句柄有效，样式常量合法。
                 unsafe {
                     SetWindowLongW(
                         broadcast,
                         GWL_EXSTYLE,
-                        GetWindowLongW(broadcast, GWL_EXSTYLE) | (WS_EX_TOPMOST as i32),
+                        GetWindowLongW(broadcast, GWL_EXSTYLE)
+                            | (WS_EX_TOPMOST.0 as i32),
                     );
                     SetWindowLongW(
                         broadcast,
                         GWL_STYLE,
                         GetWindowLongW(broadcast, GWL_STYLE)
-                            ^ ((WS_BORDER | WS_OVERLAPPEDWINDOW) as i32),
+                            ^ ((WS_BORDER | WS_OVERLAPPEDWINDOW).0 as i32),
                     );
-                    SetWindowPos(
+                    let _ = SetWindowPos(
                         broadcast,
-                        HWND_TOPMOST,
+                        Some(HWND_TOPMOST),
                         0,
                         0,
                         width,
                         height,
                         SWP_SHOWWINDOW,
                     );
-                    SendMessageW(
+                    let _ = SendMessageW(
                         broadcast,
                         WM_SIZE,
-                        0,
-                        make_wparam(width, height) as LPARAM,
+                        Some(WPARAM(0)),
+                        Some(LPARAM(make_wparam(width, height) as isize)),
                     );
                 }
                 self.state_mut().fake_broadcast_full = true;
@@ -3135,9 +3176,9 @@ impl TrainerWorker {
                 let h = (height as f64 * (4.0 / 5.0)) as i32;
                 // SAFETY: 窗口句柄有效。
                 unsafe {
-                    SetWindowPos(
+                    let _ = SetWindowPos(
                         broadcast,
-                        std::ptr::null_mut(),
+                        None,
                         (width - w) / 2,
                         (height - h) / 2,
                         w,
@@ -3148,35 +3189,35 @@ impl TrainerWorker {
                 logger::text("取消广播窗口假装全屏状态");
             }
         }
-        if !black.is_null() {
+        if !black.is_invalid() {
             if fk {
                 // SAFETY: 窗口句柄有效。
                 unsafe {
                     SetWindowLongW(
                         black,
                         GWL_EXSTYLE,
-                        GetWindowLongW(black, GWL_EXSTYLE) | (WS_EX_TOPMOST as i32),
+                        GetWindowLongW(black, GWL_EXSTYLE) | (WS_EX_TOPMOST.0 as i32),
                     );
                     SetWindowLongW(
                         black,
                         GWL_STYLE,
                         GetWindowLongW(black, GWL_STYLE)
-                            ^ ((WS_BORDER | WS_OVERLAPPEDWINDOW) as i32),
+                            ^ ((WS_BORDER | WS_OVERLAPPEDWINDOW).0 as i32),
                     );
-                    SetWindowPos(
+                    let _ = SetWindowPos(
                         black,
-                        HWND_TOPMOST,
+                        Some(HWND_TOPMOST),
                         0,
                         0,
                         width,
                         height,
                         SWP_SHOWWINDOW,
                     );
-                    SendMessageW(
+                    let _ = SendMessageW(
                         black,
                         WM_SIZE,
-                        0,
-                        make_wparam(width, height) as LPARAM,
+                        Some(WPARAM(0)),
+                        Some(LPARAM(make_wparam(width, height) as isize)),
                     );
                 }
                 self.state_mut().fake_black_screen_full = true;
@@ -3192,7 +3233,7 @@ impl TrainerWorker {
                 let state = self.state();
                 (state.current_broadcast_wnd, state.current_black_screen_wnd)
             };
-            if broadcast_now.is_null() && black_now.is_null() {
+            if broadcast_now.is_invalid() && black_now.is_invalid() {
                 let (fake_broadcast, fake_black) = {
                     let state = self.state();
                     (state.fake_broadcast_full, state.fake_black_screen_full)
@@ -3219,7 +3260,7 @@ impl TrainerWorker {
                 state.screen_height,
             )
         };
-        if broadcast.is_null() {
+        if broadcast.is_invalid() {
             return;
         }
         if fk {
@@ -3228,29 +3269,29 @@ impl TrainerWorker {
                 SetWindowLongW(
                     broadcast,
                     GWL_EXSTYLE,
-                    GetWindowLongW(broadcast, GWL_EXSTYLE) | (WS_EX_TOPMOST as i32),
+                    GetWindowLongW(broadcast, GWL_EXSTYLE) | (WS_EX_TOPMOST.0 as i32),
                 );
                 SetWindowLongW(
                     broadcast,
                     GWL_STYLE,
                     (GetWindowLongW(broadcast, GWL_STYLE)
-                        ^ ((WS_BORDER | WS_OVERLAPPEDWINDOW) as i32))
-                        | (WS_SYSMENU as i32),
+                        ^ ((WS_BORDER | WS_OVERLAPPEDWINDOW).0 as i32))
+                        | (WS_SYSMENU.0 as i32),
                 );
-                SetWindowPos(
+                let _ = SetWindowPos(
                     broadcast,
-                    HWND_TOPMOST,
+                    Some(HWND_TOPMOST),
                     0,
                     0,
                     width,
                     height,
                     SWP_SHOWWINDOW,
                 );
-                SendMessageW(
+                let _ = SendMessageW(
                     broadcast,
                     WM_SIZE,
-                    0,
-                    make_wparam(width, height) as LPARAM,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(make_wparam(width, height) as isize)),
                 );
             }
         } else {
@@ -3259,9 +3300,9 @@ impl TrainerWorker {
             let h = (height as f64 * (4.0 / 5.0)) as i32;
             // SAFETY: broadcast 为窗口枚举得到的有效窗口句柄。
             unsafe {
-                SetWindowPos(
+                let _ = SetWindowPos(
                     broadcast,
-                    std::ptr::null_mut(),
+                    None,
                     (width - w) / 2,
                     (height - h) / 2,
                     w,
@@ -3278,7 +3319,7 @@ impl TrainerWorker {
             if fk { "true" } else { "false" }
         ));
         let broadcast = self.state().current_broadcast_wnd;
-        if broadcast.is_null() {
+        if broadcast.is_invalid() {
             return;
         }
         if fk {
@@ -3287,11 +3328,11 @@ impl TrainerWorker {
                 SetWindowLongW(
                     broadcast,
                     GWL_EXSTYLE,
-                    GetWindowLongW(broadcast, GWL_EXSTYLE) | (WS_EX_TOPMOST as i32),
+                    GetWindowLongW(broadcast, GWL_EXSTYLE) | (WS_EX_TOPMOST.0 as i32),
                 );
-                SetWindowPos(
+                let _ = SetWindowPos(
                     broadcast,
-                    HWND_TOPMOST,
+                    Some(HWND_TOPMOST),
                     0,
                     0,
                     0,
@@ -3305,11 +3346,11 @@ impl TrainerWorker {
                 SetWindowLongW(
                     broadcast,
                     GWL_EXSTYLE,
-                    GetWindowLongW(broadcast, GWL_EXSTYLE) & !(WS_EX_TOPMOST as i32),
+                    GetWindowLongW(broadcast, GWL_EXSTYLE) & !(WS_EX_TOPMOST.0 as i32),
                 );
-                SetWindowPos(
+                let _ = SetWindowPos(
                     broadcast,
-                    HWND_NOTOPMOST,
+                    Some(HWND_NOTOPMOST),
                     0,
                     0,
                     0,
@@ -3328,7 +3369,7 @@ impl TrainerWorker {
         let mut pid = 0u32;
         // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄，pid 可写。
         unsafe {
-            GetWindowThreadProcessId(hwnd, &mut pid);
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
         }
         pid == expected_pid
     }
@@ -3382,18 +3423,19 @@ impl TrainerWorker {
                 SetWindowLongW(
                     hwnd,
                     GWL_EXSTYLE,
-                    (old_long ^ (WS_EX_APPWINDOW as i32)) | (WS_EX_NOACTIVATE as i32),
+                    (old_long ^ (WS_EX_APPWINDOW.0 as i32))
+                        | (WS_EX_NOACTIVATE.0 as i32),
                 );
-                SetWindowPos(
+                let _ = SetWindowPos(
                     hwnd,
-                    std::ptr::null_mut(),
+                    None,
                     20,
                     20,
                     90,
                     150,
                     SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE,
                 );
-                ShowWindow(hwnd, SW_HIDE);
+                let _ = ShowWindow(hwnd, SW_HIDE);
             }
         }
         let (allow_gb_top, gb_full_manual, auto_include) = {
@@ -3406,18 +3448,18 @@ impl TrainerWorker {
         };
         if Self::check_window_text_is_gb(text) {
             if !allow_gb_top
-                && (old_long & WS_EX_TOPMOST as i32) == WS_EX_TOPMOST as i32
+                && (old_long & WS_EX_TOPMOST.0 as i32) == WS_EX_TOPMOST.0 as i32
             {
                 // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄。
                 unsafe {
                     SetWindowLongW(
                         hwnd,
                         GWL_EXSTYLE,
-                        old_long ^ (WS_EX_TOPMOST as i32),
+                        old_long ^ (WS_EX_TOPMOST.0 as i32),
                     );
-                    SetWindowPos(
+                    let _ = SetWindowPos(
                         hwnd,
-                        HWND_NOTOPMOST,
+                        Some(HWND_NOTOPMOST),
                         0,
                         0,
                         0,
@@ -3433,22 +3475,22 @@ impl TrainerWorker {
                         hwnd,
                         GWL_STYLE,
                         GetWindowLongW(hwnd, GWL_STYLE)
-                            | ((WS_BORDER | WS_OVERLAPPEDWINDOW) as i32),
+                            | ((WS_BORDER | WS_OVERLAPPEDWINDOW).0 as i32),
                     );
                 }
             }
         } else if auto_include {
-            if (old_long & WS_EX_TOPMOST as i32) == WS_EX_TOPMOST as i32 {
+            if (old_long & WS_EX_TOPMOST.0 as i32) == WS_EX_TOPMOST.0 as i32 {
                 // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄。
                 unsafe {
                     SetWindowLongW(
                         hwnd,
                         GWL_EXSTYLE,
-                        old_long ^ (WS_EX_TOPMOST as i32),
+                        old_long ^ (WS_EX_TOPMOST.0 as i32),
                     );
-                    SetWindowPos(
+                    let _ = SetWindowPos(
                         hwnd,
-                        HWND_NOTOPMOST,
+                        Some(HWND_NOTOPMOST),
                         0,
                         0,
                         0,
@@ -3463,15 +3505,15 @@ impl TrainerWorker {
                     hwnd,
                     GWL_STYLE,
                     GetWindowLongW(hwnd, GWL_STYLE)
-                        | ((WS_BORDER | WS_OVERLAPPEDWINDOW) as i32),
+                        | ((WS_BORDER | WS_OVERLAPPEDWINDOW).0 as i32),
                 );
             }
         }
         // SAFETY: hwnd 为窗口枚举得到的有效窗口句柄。
         unsafe {
-            SetWindowPos(
+            let _ = SetWindowPos(
                 hwnd,
-                std::ptr::null_mut(),
+                None,
                 0,
                 0,
                 0,
@@ -3488,12 +3530,17 @@ impl TrainerWorker {
             state.first_black_screen_window = false;
         }
         let desktop = self.state().h_desktop;
+        let desktop = if desktop.is_invalid() {
+            None
+        } else {
+            Some(desktop)
+        };
         // SAFETY: desktop 为空时 EnumDesktopWindows 使用当前桌面，回调参数为有效实例指针。
         unsafe {
-            EnumDesktopWindows(
+            let _ = EnumDesktopWindows(
                 desktop,
                 Some(enum_windows_proc),
-                self as *const TrainerWorker as LPARAM,
+                LPARAM(self as *const TrainerWorker as isize),
             );
         }
         let hwnd = self.state().h_wnd_main;
@@ -3505,33 +3552,33 @@ impl TrainerWorker {
 impl Drop for TrainerWorker {
     fn drop(&mut self) {
         let state = self.state.get_mut();
-        if !state.h_desktop.is_null() {
+        if !state.h_desktop.is_invalid() {
             // SAFETY: h_desktop 由 OpenDesktopW 返回且尚未关闭。
             unsafe {
-                CloseDesktop(state.h_desktop);
+                let _ = CloseDesktop(state.h_desktop);
             }
-            state.h_desktop = std::ptr::null_mut();
+            state.h_desktop = HDESK::default();
         }
-        if !state.policy_mapping.is_null() {
+        if !state.policy_mapping.is_invalid() {
             // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
             unsafe {
-                CloseHandle(state.policy_mapping);
+                let _ = CloseHandle(state.policy_mapping);
             }
-            state.policy_mapping = std::ptr::null_mut();
+            state.policy_mapping = HANDLE::default();
         }
         for helper in state.helper_guards.drain(..) {
             // SAFETY: 句柄由 create_host_policy 返回且只关闭一次。
             unsafe {
-                CloseHandle(helper.policy_mapping);
+                let _ = CloseHandle(helper.policy_mapping);
             }
         }
         if state.running {
             state.running = false;
-            if !state.h_wnd_main.is_null() {
+            if !state.h_wnd_main.is_invalid() {
                 // SAFETY: h_wnd_main 非空且为宿主窗口句柄。
                 unsafe {
-                    KillTimer(state.h_wnd_main, TIMER_RESET_PID);
-                    KillTimer(state.h_wnd_main, TIMER_CK);
+                    let _ = KillTimer(Some(state.h_wnd_main), TIMER_RESET_PID);
+                    let _ = KillTimer(Some(state.h_wnd_main), TIMER_CK);
                 }
             }
         }
@@ -3551,31 +3598,31 @@ fn make_wparam(low: i32, high: i32) -> usize {
     ((low as u16) as usize) | (((high as u16) as usize) << 16)
 }
 
-unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // SAFETY: lparam 是 run_ck 传入的有效 TrainerWorker 指针。
-    let worker = unsafe { &*(lparam as *const TrainerWorker) };
+    let worker = unsafe { &*(lparam.0 as *const TrainerWorker) };
     // SAFETY: Windows 提供的窗口句柄有效。
     unsafe {
-        if IsWindowVisible(hwnd) != 0 && worker.check_is_jiyu_window(hwnd) {
+        if IsWindowVisible(hwnd).as_bool() && worker.check_is_jiyu_window(hwnd) {
             let mut class = [0u16; 64];
-            let class_len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+            let class_len = GetClassNameW(hwnd, &mut class);
             if class_len > 0
                 && wide_eq_str(
                     &class[..class_len as usize],
                     msg_center::GUARD_STATUS_CLASS,
                 )
             {
-                return 1;
+                return BOOL(1);
             }
             let mut text = [0u16; 50];
-            let text_len = GetWindowTextW(hwnd, text.as_mut_ptr(), text.len() as i32);
+            let text_len = GetWindowTextW(hwnd, &mut text);
             let text = if text_len > 0 {
                 from_wide_buffer(&text[..text_len as usize])
             } else {
                 Vec::new()
             };
             let mut rect: RECT = std::mem::zeroed();
-            GetWindowRect(hwnd, &mut rect);
+            let _ = GetWindowRect(hwnd, &mut rect);
             if worker.check_is_target_window(&text, hwnd) {
                 msg_center::append_illegal_window(hwnd);
                 worker.fix_window(hwnd, &text);
@@ -3600,7 +3647,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
             }
         }
     }
-    1
+    BOOL(1)
 }
 
 unsafe extern "system" fn timer_proc(
@@ -3622,7 +3669,7 @@ unsafe extern "system" fn timer_proc(
     } else if timer_id == TIMER_REJECT_UNLOAD {
         // SAFETY: hwnd 为定时器消息对应的宿主窗口句柄。
         unsafe {
-            KillTimer(hwnd, TIMER_REJECT_UNLOAD);
+            let _ = KillTimer(Some(hwnd), TIMER_REJECT_UNLOAD);
         }
         worker.unload_rejected_virus();
     }

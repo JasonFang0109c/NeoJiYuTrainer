@@ -2,7 +2,8 @@
 //! 路径辅助：只保留定位学生端所需的取文件名与存在性判断。
 
 use crate::string_hlp::wide_trim;
-use windows_sys::Win32::UI::Shell::PathFileExistsW;
+use windows::Win32::UI::Shell::PathFileExistsW;
+use windows::core::PCWSTR;
 
 /// 取路径中最后一个 `\`、`/` 或 `:` 之后的部分。
 pub fn get_file_name(path: &[u16]) -> Vec<u16> {
@@ -25,5 +26,5 @@ pub fn exists(path: &[u16]) -> bool {
     let mut terminated = value.to_vec();
     terminated.push(0);
     // SAFETY: terminated 是有效的 NUL 结尾宽字符串。
-    unsafe { PathFileExistsW(terminated.as_ptr()) != 0 }
+    unsafe { PathFileExistsW(PCWSTR(terminated.as_ptr())).is_ok() }
 }

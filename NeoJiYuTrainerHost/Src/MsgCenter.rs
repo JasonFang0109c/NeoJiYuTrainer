@@ -6,15 +6,16 @@ use parking_lot::Mutex;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
-use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows_sys::Win32::System::Memory::{
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Memory::{
     FILE_MAP_READ, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_NORMAL,
     SendMessageTimeoutW, WM_COPYDATA,
 };
+use windows::core::PCWSTR;
 
 pub(crate) const K_GUARD_COPYDATA_MAGIC: usize = 0x4A475544;
 const K_GUARD_AUTH_MAGIC: u32 = 0x3141554A;
@@ -52,7 +53,7 @@ impl AuthChannel {
         if !data.is_null() {
             // SAFETY: 视图由 MapViewOfFile 创建且尚未解除映射。
             unsafe {
-                UnmapViewOfFile(view_address(data as *mut c_void));
+                let _ = UnmapViewOfFile(view_address(data as *mut c_void));
             }
             self.data.store(std::ptr::null_mut(), Ordering::Relaxed);
         }
@@ -60,7 +61,7 @@ impl AuthChannel {
         if !mapping.is_null() {
             // SAFETY: mapping 由 OpenFileMappingW/CreateFileMappingW 返回。
             unsafe {
-                CloseHandle(mapping);
+                let _ = CloseHandle(HANDLE(mapping));
             }
             self.mapping.store(std::ptr::null_mut(), Ordering::Relaxed);
         }
@@ -76,8 +77,8 @@ impl Drop for AuthChannel {
 
 fn view_address(
     ptr: *mut c_void,
-) -> windows_sys::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS {
-    windows_sys::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS { Value: ptr }
+) -> windows::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS {
+    windows::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS { Value: ptr }
 }
 
 fn auth_channel() -> &'static Mutex<AuthChannel> {
@@ -145,10 +146,12 @@ pub fn ensure_guard_auth_channel(pid: u32) -> bool {
     auth.close();
     let name = to_wide_nul(&format!("Local\\JiyuGuardAuth_{pid}"));
     // SAFETY: name 为有效 NUL 结尾字符串。
-    let mapping = unsafe { OpenFileMappingW(FILE_MAP_READ, 0, name.as_ptr()) };
-    if mapping.is_null() {
-        return false;
-    }
+    let mapping = match unsafe {
+        OpenFileMappingW(FILE_MAP_READ.0, false, PCWSTR(name.as_ptr()))
+    } {
+        Ok(mapping) => mapping,
+        Err(_) => return false,
+    };
     // SAFETY: mapping 有效，请求只读视图。
     let view = unsafe {
         MapViewOfFile(
@@ -163,7 +166,7 @@ pub fn ensure_guard_auth_channel(pid: u32) -> bool {
     if data.is_null() {
         // SAFETY: mapping 有效。
         unsafe {
-            CloseHandle(mapping);
+            let _ = CloseHandle(mapping);
         }
         return false;
     }
@@ -174,12 +177,12 @@ pub fn ensure_guard_auth_channel(pid: u32) -> bool {
     if !valid {
         // SAFETY: 视图由 MapViewOfFile 创建。
         unsafe {
-            UnmapViewOfFile(view);
-            CloseHandle(mapping);
+            let _ = UnmapViewOfFile(view);
+            let _ = CloseHandle(mapping);
         }
         return false;
     }
-    auth.mapping.store(mapping, Ordering::Relaxed);
+    auth.mapping.store(mapping.0, Ordering::Relaxed);
     auth.data.store(data, Ordering::Relaxed);
     auth.pid = pid;
     true
@@ -221,14 +224,14 @@ pub fn send_to_virus_result(text: &[u16], form: HWND) -> u8 {
         let class = to_wide_nul(GUARD_STATUS_CLASS);
         let title = to_wide_nul(GUARD_STATUS_TITLE);
         // SAFETY: 类名与标题均为有效 NUL 结尾字符串。
-        unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) }
+        match unsafe { FindWindowW(PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr())) } {
+            Ok(window) => window,
+            Err(_) => return VIRUS_SEND_FAILED,
+        }
     };
-    if receive_window.is_null() {
-        return VIRUS_SEND_FAILED;
-    }
     let mut guard_pid = 0u32;
     // SAFETY: receive_window 是刚找到的有效窗口句柄。
-    if unsafe { GetWindowThreadProcessId(receive_window, &mut guard_pid) } == 0
+    if unsafe { GetWindowThreadProcessId(receive_window, Some(&mut guard_pid)) } == 0
         || guard_pid == 0
         || !ensure_guard_auth_channel(guard_pid)
     {
@@ -262,13 +265,14 @@ pub fn send_to_virus_result(text: &[u16], form: HWND) -> u8 {
         SendMessageTimeoutW(
             receive_window,
             WM_COPYDATA,
-            form as WPARAM,
-            &mut copy_data as *mut COPYDATASTRUCT as LPARAM,
+            WPARAM(form.0 as usize),
+            LPARAM(&mut copy_data as *mut COPYDATASTRUCT as isize),
             SMTO_ABORTIFHUNG | SMTO_NORMAL,
             timeout,
-            &mut result,
+            Some(&mut result),
         )
-    };
+    }
+    .0;
     if sent == 0 {
         VIRUS_SEND_FAILED
     } else if result != 0 {
@@ -288,8 +292,8 @@ static ILLEGAL_WINDOWS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// 把窗口加入下一次 `RunCk` 后要同步给注入端的名单。
 pub fn append_illegal_window(window: HWND) {
     let mut windows = ILLEGAL_WINDOWS.lock();
-    if !windows.contains(&(window as usize)) {
-        windows.push(window as usize);
+    if !windows.contains(&(window.0 as usize)) {
+        windows.push(window.0 as usize);
     }
 }
 
@@ -300,8 +304,8 @@ pub fn send_hwnd_list(from_window: HWND) {
         std::mem::take(&mut *guard)
     };
     for raw in windows {
-        let window = raw as HWND;
-        let value = crate::string_hlp::format_pointer(window);
+        let window = HWND(raw as *mut c_void);
+        let value = crate::string_hlp::format_pointer(window.0);
         let message = crate::string_hlp::to_wide(&format!("hw:{value}"));
         // send_to_virus 需要非 NUL 结尾的文本，payload 会自行补 NUL。
         send_to_virus(&message, from_window);

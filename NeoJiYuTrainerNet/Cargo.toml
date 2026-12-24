@@ -12,7 +12,7 @@ path = "Src/JiYuNetApi.rs"
 [dependencies]
 parking_lot = "0.13"
 httparse = "1.10"
-windows-sys = { version = "0.101.0", features = [
+windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinSock",

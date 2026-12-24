@@ -11,24 +11,28 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
-use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
-};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+use windows::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW,
     TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,
 };
-use windows_sys::Win32::System::LibraryLoader::{
+use windows::Win32::System::LibraryLoader::{
     GetModuleFileNameW, GetModuleHandleW, GetProcAddress,
 };
-use windows_sys::Win32::System::Memory::{
+use windows::Win32::System::Memory::{
     MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
 };
-use windows_sys::Win32::System::Threading::{
+use windows::Win32::System::Threading::{
     CreateRemoteThread, GetExitCodeThread, OpenProcess, PROCESS_CREATE_THREAD,
     PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
     Sleep, WaitForSingleObject,
 };
+use windows::core::{PCSTR, PCWSTR};
+
+fn win32_error(error: &windows::core::Error) -> u32 {
+    windows::core::WIN32_ERROR::from_error(error)
+        .map_or(error.code().0 as u32, |code| code.0)
+}
 
 const MAX_PATH: usize = 260;
 const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
@@ -262,20 +266,23 @@ fn load_kernel32_name() -> Vec<u16> {
 }
 
 fn find_module_base(pid: u32, module_name: &[u16]) -> usize {
-    let mut snapshot = INVALID_HANDLE_VALUE;
+    let mut snapshot = HANDLE::default();
     for attempt in 0..5 {
         // SAFETY: 快照参数有效。
-        snapshot = unsafe {
+        match unsafe {
             CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
-        };
-        if snapshot != INVALID_HANDLE_VALUE {
-            break;
-        }
-        // SAFETY: GetLastError 读取当前线程错误码。
-        let error = unsafe { GetLastError() };
-        // 目标进程刚启动时模块表可能尚未就绪（ERROR_PARTIAL_COPY），短暂重试。
-        if error != 299 || attempt == 4 {
-            return 0;
+        } {
+            Ok(handle) => {
+                snapshot = handle;
+                break;
+            }
+            Err(error) => {
+                let error = win32_error(&error);
+                // 目标进程刚启动时模块表可能尚未就绪（ERROR_PARTIAL_COPY），短暂重试。
+                if error != 299 || attempt == 4 {
+                    return 0;
+                }
+            }
         }
         // SAFETY: Sleep 只挂起当前线程。
         unsafe {
@@ -287,21 +294,21 @@ fn find_module_base(pid: u32, module_name: &[u16]) -> usize {
     entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
     let mut base = 0usize;
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
-    if unsafe { Module32FirstW(snapshot, &mut entry) } != 0 {
+    if unsafe { Module32FirstW(snapshot, &mut entry) }.is_ok() {
         loop {
             if wide_eq_ignore_ascii_case(&entry.szModule, module_name) {
                 base = entry.modBaseAddr as usize;
                 break;
             }
             // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
-            if unsafe { Module32NextW(snapshot, &mut entry) } == 0 {
+            if unsafe { Module32NextW(snapshot, &mut entry) }.is_err() {
                 break;
             }
         }
     }
     // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
     unsafe {
-        CloseHandle(snapshot);
+        let _ = CloseHandle(snapshot);
     }
     base
 }
@@ -311,11 +318,8 @@ fn free_library_address(pid: u32) -> usize {
     let mut path = [0u16; MAX_PATH];
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
     let length = unsafe {
-        GetModuleFileNameW(
-            GetModuleHandleW(kernel32.as_ptr()),
-            path.as_mut_ptr(),
-            path.len() as u32,
-        )
+        let module = GetModuleHandleW(PCWSTR(kernel32.as_ptr())).unwrap_or_default();
+        GetModuleFileNameW(Some(module), &mut path)
     };
     if length != 0 {
         let path_slice = wide_trim(&path[..length as usize]).to_vec();
@@ -332,8 +336,11 @@ fn free_library_address(pid: u32) -> usize {
     }
     let name = b"FreeLibrary\0";
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
-    unsafe { GetProcAddress(GetModuleHandleW(kernel32.as_ptr()), name.as_ptr()) }
-        .map_or(0, |func| func as usize)
+    unsafe {
+        let module = GetModuleHandleW(PCWSTR(kernel32.as_ptr())).unwrap_or_default();
+        GetProcAddress(module, PCSTR(name.as_ptr()))
+    }
+    .map_or(0, |func| func as usize)
 }
 
 fn inject(pid: u32, dll_path: &[u16]) -> i32 {
@@ -342,11 +349,11 @@ fn inject(pid: u32, dll_path: &[u16]) -> i32 {
         | PROCESS_VM_WRITE
         | PROCESS_VM_READ
         | PROCESS_QUERY_INFORMATION;
-    // SAFETY: pid 由命令行提供，API 允许失败返回空句柄。
-    let process = unsafe { OpenProcess(access, 0, pid) };
-    if process.is_null() {
-        return 10;
-    }
+    // SAFETY: pid 由命令行提供，API 允许失败返回错误。
+    let process = match unsafe { OpenProcess(access, false, pid) } {
+        Ok(handle) => handle,
+        Err(_) => return 10,
+    };
     let mut path = wide_trim(dll_path).to_vec();
     path.push(0);
     let bytes = path.len() * size_of::<u16>();
@@ -354,36 +361,37 @@ fn inject(pid: u32, dll_path: &[u16]) -> i32 {
     let remote = unsafe {
         VirtualAllocEx(
             process,
-            std::ptr::null(),
+            None,
             bytes,
             MEM_COMMIT | MEM_RESERVE,
             PAGE_READWRITE,
         )
     };
     if remote.is_null() {
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        let error = unsafe { GetLastError() };
+        // SAFETY: GetLastError 读取当前线程错误码。
+        let error = unsafe { GetLastError() }.0;
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
-            CloseHandle(process);
+            let _ = CloseHandle(process);
         }
         return 500 + (error & 0x7F) as i32;
     }
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
     if unsafe {
-        windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory(
+        windows::Win32::System::Diagnostics::Debug::WriteProcessMemory(
             process,
             remote,
             path.as_ptr() as *const c_void,
             bytes,
-            std::ptr::null_mut(),
+            None,
         )
-    } == 0
+    }
+    .is_err()
     {
         // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
         unsafe {
-            VirtualFreeEx(process, remote, 0, MEM_RELEASE);
-            CloseHandle(process);
+            let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+            let _ = CloseHandle(process);
         }
         return 12;
     }
@@ -391,51 +399,63 @@ fn inject(pid: u32, dll_path: &[u16]) -> i32 {
     let load_name = b"LoadLibraryW\0";
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
     let load_proc = unsafe {
-        GetProcAddress(GetModuleHandleW(kernel32.as_ptr()), load_name.as_ptr())
+        let module = GetModuleHandleW(PCWSTR(kernel32.as_ptr())).unwrap_or_default();
+        GetProcAddress(module, PCSTR(load_name.as_ptr()))
     };
     let start: Option<unsafe extern "system" fn(*mut c_void) -> u32> =
         // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
         unsafe { std::mem::transmute(load_proc) };
-    let thread = if let Some(start) = start {
-        // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
-        unsafe {
-            CreateRemoteThread(
-                process,
-                std::ptr::null(),
-                0,
-                Some(start),
-                remote,
-                0,
-                std::ptr::null_mut(),
-            )
+    let thread = match start {
+        Some(start) => {
+            // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
+            match unsafe {
+                CreateRemoteThread(
+                    process,
+                    None,
+                    0,
+                    Some(start),
+                    Some(remote as *const c_void),
+                    0,
+                    None,
+                )
+            } {
+                Ok(thread) => thread,
+                Err(error) => {
+                    let error = win32_error(&error);
+                    // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+                    unsafe {
+                        let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+                        let _ = CloseHandle(process);
+                    }
+                    return 300 + (error & 0x7F) as i32;
+                }
+            }
         }
-    } else {
-        std::ptr::null_mut()
+        None => {
+            // SAFETY: GetLastError 读取当前线程错误码。
+            let error = unsafe { GetLastError() }.0;
+            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+            unsafe {
+                let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+                let _ = CloseHandle(process);
+            }
+            return 300 + (error & 0x7F) as i32;
+        }
     };
-    if thread.is_null() {
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        let error = unsafe { GetLastError() };
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        unsafe {
-            VirtualFreeEx(process, remote, 0, MEM_RELEASE);
-            CloseHandle(process);
-        }
-        return 300 + (error & 0x7F) as i32;
-    }
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
     let waited = unsafe { WaitForSingleObject(thread, 30000) };
     let mut exit_code = 0u32;
     if waited == WAIT_OBJECT_0 {
         // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
         unsafe {
-            GetExitCodeThread(thread, &mut exit_code);
-            VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+            let _ = GetExitCodeThread(thread, &mut exit_code);
+            let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
         }
     }
     // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
     unsafe {
-        CloseHandle(thread);
-        CloseHandle(process);
+        let _ = CloseHandle(thread);
+        let _ = CloseHandle(process);
     }
     if waited != WAIT_OBJECT_0 {
         return 15;
@@ -455,52 +475,62 @@ fn unload(pid: u32, module_name: &[u16]) -> i32 {
         | PROCESS_VM_WRITE
         | PROCESS_VM_READ;
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
-    let process = unsafe { OpenProcess(access, 0, pid) };
-    if process.is_null() {
-        return 22;
-    }
+    let process = match unsafe { OpenProcess(access, false, pid) } {
+        Ok(handle) => handle,
+        Err(_) => return 22,
+    };
     let free_library = free_library_address(pid);
     let free_fn: Option<unsafe extern "system" fn(*mut c_void) -> u32> =
         // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
         unsafe { std::mem::transmute(free_library) };
-    let thread = if let Some(start) = free_fn {
-        // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
-        unsafe {
-            CreateRemoteThread(
-                process,
-                std::ptr::null(),
-                0,
-                Some(start),
-                base as *mut c_void,
-                0,
-                std::ptr::null_mut(),
-            )
+    let thread = match free_fn {
+        Some(start) => {
+            // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
+            match unsafe {
+                CreateRemoteThread(
+                    process,
+                    None,
+                    0,
+                    Some(start),
+                    Some(base as *const c_void),
+                    0,
+                    None,
+                )
+            } {
+                Ok(thread) => thread,
+                Err(error) => {
+                    let error = win32_error(&error);
+                    // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+                    unsafe {
+                        let _ = CloseHandle(process);
+                    }
+                    return 700 + (error & 0x7F) as i32;
+                }
+            }
         }
-    } else {
-        std::ptr::null_mut()
+        None => {
+            // SAFETY: GetLastError 读取当前线程错误码。
+            let error = unsafe { GetLastError() }.0;
+            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+            unsafe {
+                let _ = CloseHandle(process);
+            }
+            return 700 + (error & 0x7F) as i32;
+        }
     };
-    if thread.is_null() {
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        let error = unsafe { GetLastError() };
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        unsafe {
-            CloseHandle(process);
-        }
-        return 700 + (error & 0x7F) as i32;
-    }
     // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
     let waited = unsafe { WaitForSingleObject(thread, 30000) };
     let mut exit_code = 0u32;
     if waited == WAIT_OBJECT_0 {
         // SAFETY: 进程句柄、远程内存与模块信息来自命令行参数校验及 Win32 API 返回值。
         unsafe {
-            GetExitCodeThread(thread, &mut exit_code);
+            let _ = GetExitCodeThread(thread, &mut exit_code);
         }
     }
     // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
     unsafe {
-        CloseHandle(thread);
-        CloseHandle(process);
+        let _ = CloseHandle(thread);
+        let _ = CloseHandle(process);
     }
     if waited != WAIT_OBJECT_0 {
         return 24;
@@ -527,14 +557,12 @@ fn module_export_address(pid: u32, module_name: &str, export_name: &str) -> usiz
         return 0;
     }
     // SAFETY: 当前 32 位进程已加载同位数模块，取自身模块文件路径解析导出。
-    let handle = unsafe { GetModuleHandleW(module_w.as_ptr()) };
-    if handle.is_null() {
+    let Ok(handle) = (unsafe { GetModuleHandleW(PCWSTR(module_w.as_ptr())) }) else {
         return 0;
-    }
+    };
     let mut path = [0u16; MAX_PATH];
     // SAFETY: 路径缓冲区有效，长度参数匹配。
-    let length =
-        unsafe { GetModuleFileNameW(handle, path.as_mut_ptr(), path.len() as u32) };
+    let length = unsafe { GetModuleFileNameW(Some(handle), &mut path) };
     if length == 0 || length as usize >= path.len() {
         return 0;
     }
@@ -555,11 +583,11 @@ fn exit_process(pid: u32, exit_code: u32) -> i32 {
         | PROCESS_VM_OPERATION
         | PROCESS_VM_READ
         | PROCESS_VM_WRITE;
-    // SAFETY: pid 由命令行提供，API 允许失败返回空句柄。
-    let process = unsafe { OpenProcess(access, 0, pid) };
-    if process.is_null() {
-        return 30;
-    }
+    // SAFETY: pid 由命令行提供，API 允许失败返回错误。
+    let process = match unsafe { OpenProcess(access, false, pid) } {
+        Ok(handle) => handle,
+        Err(_) => return 30,
+    };
     let mut address = module_export_address(pid, "ntdll.dll", "RtlExitUserProcess");
     if address == 0 {
         address = module_export_address(pid, "kernel32.dll", "ExitProcess");
@@ -567,7 +595,7 @@ fn exit_process(pid: u32, exit_code: u32) -> i32 {
     if address == 0 {
         // SAFETY: 进程句柄由 OpenProcess 返回且尚未关闭。
         unsafe {
-            CloseHandle(process);
+            let _ = CloseHandle(process);
         }
         return 31;
     }
@@ -581,30 +609,31 @@ fn exit_process(pid: u32, exit_code: u32) -> i32 {
         },
     );
     // SAFETY: 进程句柄与函数地址有效，参数为退出码。
-    let thread = unsafe {
+    let thread = match unsafe {
         CreateRemoteThread(
             process,
-            std::ptr::null(),
+            None,
             0,
             start,
-            exit_code as usize as *mut c_void,
+            Some(exit_code as usize as *const c_void),
             0,
-            std::ptr::null_mut(),
+            None,
         )
-    };
-    if thread.is_null() {
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        let error = unsafe { GetLastError() };
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        unsafe {
-            CloseHandle(process);
+    } {
+        Ok(thread) => thread,
+        Err(error) => {
+            let error = win32_error(&error);
+            // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
+            unsafe {
+                let _ = CloseHandle(process);
+            }
+            return 300 + (error & 0x7F) as i32;
         }
-        return 300 + (error & 0x7F) as i32;
-    }
+    };
     // SAFETY: 线程与进程句柄有效且尚未关闭。
     unsafe {
-        CloseHandle(thread);
-        CloseHandle(process);
+        let _ = CloseHandle(thread);
+        let _ = CloseHandle(process);
     }
     0
 }
@@ -628,11 +657,11 @@ fn call_export(
         return 28;
     }
     let access = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION;
-    // SAFETY: pid 由命令行提供，API 允许失败返回空句柄。
-    let process = unsafe { OpenProcess(access, 0, pid) };
-    if process.is_null() {
-        return 10;
-    }
+    // SAFETY: pid 由命令行提供，API 允许失败返回错误。
+    let process = match unsafe { OpenProcess(access, false, pid) } {
+        Ok(handle) => handle,
+        Err(_) => return 10,
+    };
     let start_addr = base.wrapping_add(rva as usize);
     // SAFETY: start_addr 是目标模块内导出的可执行函数入口，参数为空。
     let start: Option<unsafe extern "system" fn(*mut c_void) -> u32> = Some(unsafe {
@@ -642,39 +671,31 @@ fn call_export(
         >(start_addr as *const c_void)
     });
     // SAFETY: 进程句柄与函数地址均有效，远程线程无参数。
-    let thread = unsafe {
-        CreateRemoteThread(
-            process,
-            std::ptr::null(),
-            0,
-            start,
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-        )
-    };
-    if thread.is_null() {
-        // SAFETY: 进程句柄由 OpenProcess 返回且尚未关闭。
-        let error = unsafe { GetLastError() };
-        // SAFETY: 进程句柄有效且尚未关闭。
-        unsafe {
-            CloseHandle(process);
-        }
-        return 300 + (error & 0x7F) as i32;
-    }
+    let thread =
+        match unsafe { CreateRemoteThread(process, None, 0, start, None, 0, None) } {
+            Ok(thread) => thread,
+            Err(error) => {
+                let error = win32_error(&error);
+                // SAFETY: 进程句柄由 OpenProcess 返回且尚未关闭。
+                unsafe {
+                    let _ = CloseHandle(process);
+                }
+                return 300 + (error & 0x7F) as i32;
+            }
+        };
     // SAFETY: 线程句柄由 CreateRemoteThread 返回且有效。
     let waited = unsafe { WaitForSingleObject(thread, 30000) };
     let mut exit_code = 0u32;
     if waited == WAIT_OBJECT_0 {
         // SAFETY: 线程句柄有效，输出变量可写。
         unsafe {
-            GetExitCodeThread(thread, &mut exit_code);
+            let _ = GetExitCodeThread(thread, &mut exit_code);
         }
     }
     // SAFETY: 两个句柄由对应 API 返回且尚未关闭。
     unsafe {
-        CloseHandle(thread);
-        CloseHandle(process);
+        let _ = CloseHandle(thread);
+        let _ = CloseHandle(process);
     }
     if waited != WAIT_OBJECT_0 {
         return 24;

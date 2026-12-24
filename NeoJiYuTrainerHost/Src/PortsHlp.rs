@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Windows 端口表读取：GetExtendedUdpTable / GetExtendedTcpTable。
 
-use windows_sys::Win32::NetworkManagement::IpHelper::{
+use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, GetExtendedUdpTable, TCP_TABLE_OWNER_PID_ALL,
     UDP_TABLE_OWNER_PID,
 };
@@ -70,7 +70,14 @@ pub unsafe fn enumerate_ports(
         0 => match read_table(|buffer, size| {
             // SAFETY: buffer 与 size 由调用方按 IpHelper 契约提供。
             unsafe {
-                GetExtendedUdpTable(buffer, size, 0, AF_INET, UDP_TABLE_OWNER_PID, 0)
+                GetExtendedUdpTable(
+                    Some(buffer),
+                    size,
+                    false,
+                    AF_INET,
+                    UDP_TABLE_OWNER_PID,
+                    0,
+                )
             }
         }) {
             Ok(data) => (data, UDP_ROW_SIZE, true, false),
@@ -80,9 +87,9 @@ pub unsafe fn enumerate_ports(
             // SAFETY: buffer 与 size 由调用方按 IpHelper 契约提供。
             unsafe {
                 GetExtendedTcpTable(
-                    buffer,
+                    Some(buffer),
                     size,
-                    0,
+                    false,
                     AF_INET,
                     TCP_TABLE_OWNER_PID_ALL,
                     0,
@@ -96,9 +103,9 @@ pub unsafe fn enumerate_ports(
             // SAFETY: buffer 与 size 由调用方按 IpHelper 契约提供。
             unsafe {
                 GetExtendedTcpTable(
-                    buffer,
+                    Some(buffer),
                     size,
-                    0,
+                    false,
                     AF_INET6,
                     TCP_TABLE_OWNER_PID_ALL,
                     0,

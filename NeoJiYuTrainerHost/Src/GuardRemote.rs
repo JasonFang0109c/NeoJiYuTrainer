@@ -9,39 +9,43 @@ use std::mem::size_of;
 use std::path::Path;
 use std::ptr;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::WAIT_FAILED;
-use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
-use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-use windows_sys::Win32::System::Diagnostics::Debug::{
+use windows::Win32::Foundation::WAIT_FAILED;
+use windows::Win32::Foundation::WAIT_TIMEOUT;
+use windows::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
+use windows::Win32::System::Diagnostics::Debug::{
     ReadProcessMemory, WriteProcessMemory,
 };
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW,
-    TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPTHREAD, THREADENTRY32,
-    Thread32First, Thread32Next,
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CREATE_TOOLHELP_SNAPSHOT_FLAGS, CreateToolhelp32Snapshot, MODULEENTRY32W,
+    Module32FirstW, Module32NextW, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,
+    TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows_sys::Win32::System::Memory::{
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::Memory::{
     MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
 };
-use windows_sys::Win32::System::Threading::{
+use windows::Win32::System::Threading::{
     CreateRemoteThread, GetExitCodeThread, IsWow64Process, LPTHREAD_START_ROUTINE,
-    OpenProcess, OpenThread, PROCESS_CREATE_THREAD, PROCESS_QUERY_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ,
-    PROCESS_VM_WRITE, QueueUserAPC, Sleep, THREAD_ALL_ACCESS, THREAD_SET_CONTEXT,
-    WaitForSingleObject,
+    OpenProcess, OpenThread, PROCESS_ACCESS_RIGHTS, PROCESS_CREATE_THREAD,
+    PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION,
+    PROCESS_VM_READ, PROCESS_VM_WRITE, QueueUserAPC, Sleep, THREAD_ALL_ACCESS,
+    THREAD_SET_CONTEXT, WaitForSingleObject,
 };
+use windows::core::{BOOL, PCSTR, PCWSTR};
 
 const APC_POLL_MS: u32 = 150;
 const APC_WAIT_MS: u64 = 5000;
-const PROCESS_ACCESS: u32 = PROCESS_CREATE_THREAD
-    | PROCESS_VM_OPERATION
-    | PROCESS_VM_WRITE
-    | PROCESS_VM_READ
-    | PROCESS_QUERY_INFORMATION;
-const MODULE_ACCESS: u32 = TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32;
-const THREAD_ACCESS: u32 = TH32CS_SNAPTHREAD;
+const PROCESS_ACCESS: PROCESS_ACCESS_RIGHTS = PROCESS_ACCESS_RIGHTS(
+    PROCESS_CREATE_THREAD.0
+        | PROCESS_VM_OPERATION.0
+        | PROCESS_VM_WRITE.0
+        | PROCESS_VM_READ.0
+        | PROCESS_QUERY_INFORMATION.0,
+);
+const MODULE_ACCESS: CREATE_TOOLHELP_SNAPSHOT_FLAGS =
+    CREATE_TOOLHELP_SNAPSHOT_FLAGS(TH32CS_SNAPMODULE.0 | TH32CS_SNAPMODULE32.0);
+const THREAD_ACCESS: CREATE_TOOLHELP_SNAPSHOT_FLAGS =
+    CREATE_TOOLHELP_SNAPSHOT_FLAGS(TH32CS_SNAPTHREAD.0);
 /// 取消检查回调；返回非零表示用户请求取消。
 pub type CancelCallback = Option<unsafe extern "system" fn() -> i32>;
 
@@ -93,10 +97,10 @@ pub struct RemoteProcess {
 
 impl Drop for RemoteProcess {
     fn drop(&mut self) {
-        if !self.process.is_null() {
+        if !self.process.is_invalid() {
             // SAFETY: process 由 OpenProcess 打开，Drop 只关闭一次。
             unsafe {
-                CloseHandle(self.process);
+                let _ = CloseHandle(self.process);
             }
         }
     }
@@ -112,18 +116,19 @@ pub unsafe fn open_remote_process(
     out_error: *mut u32,
 ) -> *mut c_void {
     // SAFETY: OpenProcess 参数为 PID 与固定访问权限。
-    let process = unsafe { OpenProcess(PROCESS_ACCESS, 0, pid) };
-    if process.is_null() {
-        // SAFETY: GetLastError 读取当前线程错误码。
-        let error = unsafe { GetLastError() };
-        if !out_error.is_null() {
-            // SAFETY: 调用方保证 out_error 可写。
-            unsafe {
-                *out_error = error;
+    let process = match unsafe { OpenProcess(PROCESS_ACCESS, false, pid) } {
+        Ok(handle) => handle,
+        Err(error) => {
+            let error = crate::sys_hlp::error_code(&error);
+            if !out_error.is_null() {
+                // SAFETY: 调用方保证 out_error 可写。
+                unsafe {
+                    *out_error = error;
+                }
             }
+            return ptr::null_mut();
         }
-        return ptr::null_mut();
-    }
+    };
     Box::into_raw(Box::new(RemoteProcess {
         pid,
         process,
@@ -168,7 +173,7 @@ fn process_name_from_path(path: &str) -> String {
 
 fn current_error() -> u32 {
     // SAFETY: GetLastError 读取当前线程错误码。
-    unsafe { GetLastError() }
+    unsafe { GetLastError().0 }
 }
 
 /// 枚举模块回调：模块名、基址、上下文。
@@ -176,17 +181,21 @@ pub type ModuleEnumCallback =
     Option<unsafe extern "system" fn(*const u16, u64, *mut c_void)>;
 
 fn module_base_internal(pid: u32, name: &str) -> Result<u64, RemoteError> {
-    let mut snapshot = ptr::null_mut();
+    let mut snapshot = HANDLE::default();
     for attempt in 0..5 {
         // SAFETY: 快照参数固定，返回句柄在下方关闭。
-        snapshot = unsafe { CreateToolhelp32Snapshot(MODULE_ACCESS, pid) };
-        if snapshot as isize != -1 {
-            break;
-        }
-        let error = current_error();
-        // 目标进程刚启动时模块表可能尚未就绪（ERROR_PARTIAL_COPY），短暂重试。
-        if error != 299 || attempt == 4 {
-            return Err(RemoteError::ModuleSnapshot(error));
+        match unsafe { CreateToolhelp32Snapshot(MODULE_ACCESS, pid) } {
+            Ok(handle) => {
+                snapshot = handle;
+                break;
+            }
+            Err(error) => {
+                let error = crate::sys_hlp::error_code(&error);
+                // 目标进程刚启动时模块表可能尚未就绪（ERROR_PARTIAL_COPY），短暂重试。
+                if error != 299 || attempt == 4 {
+                    return Err(RemoteError::ModuleSnapshot(error));
+                }
+            }
         }
         // SAFETY: Sleep 只挂起当前线程。
         unsafe {
@@ -197,15 +206,17 @@ fn module_base_internal(pid: u32, name: &str) -> Result<u64, RemoteError> {
     let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
     // SAFETY: snapshot 有效，entry 可写。
-    let mut ok = unsafe { Module32FirstW(snapshot, &mut entry) } != 0;
-    if !ok {
-        let error = current_error();
-        // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
-        unsafe {
-            CloseHandle(snapshot);
+    let mut ok = match unsafe { Module32FirstW(snapshot, &mut entry) } {
+        Ok(()) => true,
+        Err(error) => {
+            let error = crate::sys_hlp::error_code(&error);
+            // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
+            unsafe {
+                let _ = CloseHandle(snapshot);
+            }
+            return Err(RemoteError::ModuleSnapshot(error));
         }
-        return Err(RemoteError::ModuleSnapshot(error));
-    }
+    };
     let wanted = name.to_ascii_lowercase();
     let mut found: Option<u64> = None;
     while ok {
@@ -214,11 +225,11 @@ fn module_base_internal(pid: u32, name: &str) -> Result<u64, RemoteError> {
             break;
         }
         // SAFETY: snapshot 与 entry 有效。
-        ok = unsafe { Module32NextW(snapshot, &mut entry) } != 0;
+        ok = unsafe { Module32NextW(snapshot, &mut entry) }.is_ok();
     }
     // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
     unsafe {
-        CloseHandle(snapshot);
+        let _ = CloseHandle(snapshot);
     }
     found.ok_or(RemoteError::ModuleNotFound)
 }
@@ -233,23 +244,25 @@ pub unsafe fn enumerate_modules(
     context: *mut c_void,
 ) -> u32 {
     // SAFETY: 快照参数固定，返回句柄在下方关闭。
-    let snapshot = unsafe { CreateToolhelp32Snapshot(MODULE_ACCESS, pid) };
-    if snapshot as isize == -1 {
-        return current_error();
-    }
+    let snapshot = match unsafe { CreateToolhelp32Snapshot(MODULE_ACCESS, pid) } {
+        Ok(handle) => handle,
+        Err(error) => return crate::sys_hlp::error_code(&error),
+    };
     // SAFETY: MODULEENTRY32W 全零是合法初始值，dwSize 随后填写。
     let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
     // SAFETY: snapshot 有效，entry 可写。
-    let mut ok = unsafe { Module32FirstW(snapshot, &mut entry) } != 0;
-    if !ok {
-        let error = current_error();
-        // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
-        unsafe {
-            CloseHandle(snapshot);
+    let mut ok = match unsafe { Module32FirstW(snapshot, &mut entry) } {
+        Ok(()) => true,
+        Err(error) => {
+            let error = crate::sys_hlp::error_code(&error);
+            // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
+            unsafe {
+                let _ = CloseHandle(snapshot);
+            }
+            return error;
         }
-        return error;
-    }
+    };
     while ok {
         if let Some(call) = callback {
             let mut name = Vec::with_capacity(260);
@@ -268,11 +281,11 @@ pub unsafe fn enumerate_modules(
             }
         }
         // SAFETY: snapshot 与 entry 有效。
-        ok = unsafe { Module32NextW(snapshot, &mut entry) } != 0;
+        ok = unsafe { Module32NextW(snapshot, &mut entry) }.is_ok();
     }
     // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
     unsafe {
-        CloseHandle(snapshot);
+        let _ = CloseHandle(snapshot);
     }
     0
 }
@@ -290,19 +303,19 @@ pub unsafe fn enumerate_threads(
     context: *mut c_void,
 ) -> u32 {
     // SAFETY: 快照参数固定，返回句柄在下方关闭。
-    let snapshot = unsafe { CreateToolhelp32Snapshot(THREAD_ACCESS, 0) };
-    if snapshot as isize == -1 {
-        return current_error();
-    }
+    let snapshot = match unsafe { CreateToolhelp32Snapshot(THREAD_ACCESS, 0) } {
+        Ok(handle) => handle,
+        Err(error) => return crate::sys_hlp::error_code(&error),
+    };
     // SAFETY: THREADENTRY32 全零是合法初始值，dwSize 随后填写。
     let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
     entry.dwSize = size_of::<THREADENTRY32>() as u32;
     // SAFETY: snapshot 有效，entry 可写。
-    let mut ok = unsafe { Thread32First(snapshot, &mut entry) } != 0;
+    let mut ok = unsafe { Thread32First(snapshot, &mut entry) }.is_ok();
     if !ok {
         // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
         unsafe {
-            CloseHandle(snapshot);
+            let _ = CloseHandle(snapshot);
         }
         return 0;
     }
@@ -316,11 +329,11 @@ pub unsafe fn enumerate_threads(
             }
         }
         // SAFETY: snapshot 与 entry 有效。
-        ok = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
+        ok = unsafe { Thread32Next(snapshot, &mut entry) }.is_ok();
     }
     // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
     unsafe {
-        CloseHandle(snapshot);
+        let _ = CloseHandle(snapshot);
     }
     0
 }
@@ -328,46 +341,49 @@ pub unsafe fn enumerate_threads(
 fn thread_ids_internal(pid: u32) -> Vec<u32> {
     let mut found = Vec::new();
     // SAFETY: 快照参数固定，返回句柄在下方关闭。
-    let snapshot = unsafe { CreateToolhelp32Snapshot(THREAD_ACCESS, 0) };
-    if snapshot as isize == -1 {
-        return found;
-    }
+    let snapshot = match unsafe { CreateToolhelp32Snapshot(THREAD_ACCESS, 0) } {
+        Ok(handle) => handle,
+        Err(_) => return found,
+    };
     // SAFETY: THREADENTRY32 全零是合法初始值，dwSize 随后填写。
     let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
     entry.dwSize = size_of::<THREADENTRY32>() as u32;
     // SAFETY: snapshot 有效，entry 可写。
-    let mut ok = unsafe { Thread32First(snapshot, &mut entry) } != 0;
+    let mut ok = unsafe { Thread32First(snapshot, &mut entry) }.is_ok();
     while ok {
         if entry.th32OwnerProcessID == pid {
             found.push(entry.th32ThreadID);
         }
         // SAFETY: snapshot 与 entry 有效。
-        ok = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
+        ok = unsafe { Thread32Next(snapshot, &mut entry) }.is_ok();
     }
     // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
     unsafe {
-        CloseHandle(snapshot);
+        let _ = CloseHandle(snapshot);
     }
     found
 }
 
 fn is_wow64_internal(pid: u32) -> Result<bool, RemoteError> {
     // SAFETY: OpenProcess 使用固定查询权限。
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if process.is_null() {
-        return Err(RemoteError::Win32(current_error()));
-    }
-    let mut flag = 0i32;
+    let process =
+        match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+            Ok(handle) => handle,
+            Err(error) => {
+                return Err(RemoteError::Win32(crate::sys_hlp::error_code(&error)));
+            }
+        };
+    let mut flag = BOOL(0);
     // SAFETY: process 有效，flag 为可写输出。
     let ok = unsafe { IsWow64Process(process, &mut flag) };
     // SAFETY: process 由 OpenProcess 打开。
     unsafe {
-        CloseHandle(process);
+        let _ = CloseHandle(process);
     }
-    if ok == 0 {
-        return Err(RemoteError::Win32(current_error()));
+    if let Err(error) = ok {
+        return Err(RemoteError::Win32(crate::sys_hlp::error_code(&error)));
     }
-    Ok(flag != 0)
+    Ok(flag.as_bool())
 }
 
 /// 判断目标进程是否为 WOW64（32 位）。
@@ -413,11 +429,11 @@ fn read_remote_bytes(
             address as usize as *const c_void,
             buffer.as_mut_ptr() as *mut c_void,
             length,
-            &mut read,
+            Some(&mut read),
         )
     };
-    if ok == 0 {
-        return Err(RemoteError::Win32(current_error()));
+    if let Err(error) = ok {
+        return Err(RemoteError::Win32(crate::sys_hlp::error_code(&error)));
     }
     buffer.truncate(read.min(length));
     Ok(buffer)
@@ -454,11 +470,11 @@ pub unsafe fn remote_read_memory(
             address as usize as *const c_void,
             out as *mut c_void,
             capacity,
-            &mut read,
+            Some(&mut read),
         )
     };
-    if ok == 0 {
-        let error = current_error();
+    if let Err(error) = ok {
+        let error = crate::sys_hlp::error_code(&error);
         if !out_error.is_null() {
             // SAFETY: 调用方保证 out_error 可写。
             unsafe {
@@ -575,8 +591,8 @@ fn wait_thread(
     }
     let mut code = 0u32;
     // SAFETY: thread 有效，code 为可写输出。
-    if unsafe { GetExitCodeThread(thread, &mut code) } == 0 {
-        return Err(RemoteError::Win32(current_error()));
+    if let Err(error) = unsafe { GetExitCodeThread(thread, &mut code) } {
+        return Err(RemoteError::Win32(crate::sys_hlp::error_code(&error)));
     }
     Ok(code)
 }
@@ -599,24 +615,26 @@ fn remote_thread_call(
         })
     };
     // SAFETY: process 有效，start 为解析出的函数地址，parameter 由调用方保证。
-    let thread = unsafe {
+    let thread = match unsafe {
         CreateRemoteThread(
             process.process,
-            ptr::null::<SECURITY_ATTRIBUTES>(),
+            None,
             0,
             start,
-            parameter,
+            Some(parameter as *const c_void),
             0,
-            ptr::null_mut(),
+            None,
         )
+    } {
+        Ok(handle) => handle,
+        Err(error) => {
+            return Err(RemoteError::Win32(crate::sys_hlp::error_code(&error)));
+        }
     };
-    if thread.is_null() {
-        return Err(RemoteError::Win32(current_error()));
-    }
     let result = wait_thread(thread, timeout_ms, cancel);
     // SAFETY: thread 由 CreateRemoteThread 打开。
     unsafe {
-        CloseHandle(thread);
+        let _ = CloseHandle(thread);
     }
     result
 }
@@ -646,7 +664,7 @@ fn native_thread_call(
     let result = wait_thread(thread, timeout_ms, cancel);
     // SAFETY: thread 由 NtCreateThreadEx 返回且尚未关闭。
     unsafe {
-        CloseHandle(thread);
+        let _ = CloseHandle(thread);
     }
     result
 }
@@ -672,13 +690,15 @@ fn create_native_thread_raw(
 ) -> Result<HANDLE, RemoteError> {
     let ntdll = to_wide_nul("ntdll.dll");
     // SAFETY: 名称有效，返回模块句柄可能为空。
-    let module = unsafe { GetModuleHandleW(ntdll.as_ptr()) };
-    if module.is_null() {
-        return Err(RemoteError::Win32(current_error()));
-    }
+    let module = match unsafe { GetModuleHandleW(PCWSTR(ntdll.as_ptr())) } {
+        Ok(module) => module,
+        Err(error) => {
+            return Err(RemoteError::Win32(crate::sys_hlp::error_code(&error)));
+        }
+    };
     let proc_name = b"NtCreateThreadEx\0";
     // SAFETY: 模块有效，过程名 NUL 结尾。
-    let proc = unsafe { GetProcAddress(module, proc_name.as_ptr()) };
+    let proc = unsafe { GetProcAddress(module, PCSTR(proc_name.as_ptr())) };
     let Some(raw) = proc else {
         return Err(RemoteError::Win32(127));
     };
@@ -688,12 +708,12 @@ fn create_native_thread_raw(
             raw,
         )
     };
-    let mut thread: HANDLE = ptr::null_mut();
+    let mut thread: HANDLE = HANDLE::default();
     // SAFETY: 函数指针来自 ntdll，参数与原生线程创建调用对应。
     let status = unsafe {
         function(
             &mut thread,
-            THREAD_ALL_ACCESS,
+            THREAD_ALL_ACCESS.0,
             ptr::null(),
             process.process,
             address as usize as *const c_void,
@@ -730,10 +750,11 @@ fn start_remote_exit(
             let mut queued = 0usize;
             for tid in targets {
                 // SAFETY: tid 来自线程快照，只请求设置上下文权限。
-                let thread = unsafe { OpenThread(THREAD_SET_CONTEXT, 0, tid) };
-                if thread.is_null() {
+                let Ok(thread) =
+                    (unsafe { OpenThread(THREAD_SET_CONTEXT, false, tid) })
+                else {
                     continue;
-                }
+                };
                 // SAFETY: thread 有效，apc 函数地址与参数由调用方提供。
                 let ok = unsafe { QueueUserAPC(Some(apc), thread, exit_code as usize) };
                 if ok != 0 {
@@ -741,7 +762,7 @@ fn start_remote_exit(
                 }
                 // SAFETY: thread 由 OpenThread 打开。
                 unsafe {
-                    CloseHandle(thread);
+                    let _ = CloseHandle(thread);
                 }
             }
             if queued == 0 {
@@ -753,7 +774,7 @@ fn start_remote_exit(
             let thread = create_native_thread_raw(process, address, parameter)?;
             // SAFETY: thread 由 NtCreateThreadEx 返回。
             unsafe {
-                CloseHandle(thread);
+                let _ = CloseHandle(thread);
             }
             Ok(())
         }
@@ -770,23 +791,25 @@ fn start_remote_exit(
                 })
             };
             // SAFETY: process 有效，start 为解析出的函数地址，parameter 为退出码。
-            let thread = unsafe {
+            let thread = match unsafe {
                 CreateRemoteThread(
                     process.process,
-                    ptr::null::<SECURITY_ATTRIBUTES>(),
+                    None,
                     0,
                     start,
-                    parameter,
+                    Some(parameter as *const c_void),
                     0,
-                    ptr::null_mut(),
+                    None,
                 )
+            } {
+                Ok(handle) => handle,
+                Err(error) => {
+                    return Err(RemoteError::Win32(crate::sys_hlp::error_code(&error)));
+                }
             };
-            if thread.is_null() {
-                return Err(RemoteError::Win32(current_error()));
-            }
             // SAFETY: thread 由 CreateRemoteThread 返回。
             unsafe {
-                CloseHandle(thread);
+                let _ = CloseHandle(thread);
             }
             Ok(())
         }
@@ -834,17 +857,19 @@ pub unsafe fn exit_remote_process(
         return 11;
     }
     // SAFETY: OpenProcess 参数为 PID 与固定访问权限。
-    let process_handle = unsafe { OpenProcess(PROCESS_ACCESS, 0, pid) };
-    if process_handle.is_null() {
-        let error = current_error();
-        if !out_error.is_null() {
-            // SAFETY: 调用方保证 out_error 可写。
-            unsafe {
-                *out_error = error;
+    let process_handle = match unsafe { OpenProcess(PROCESS_ACCESS, false, pid) } {
+        Ok(handle) => handle,
+        Err(error) => {
+            let error = crate::sys_hlp::error_code(&error);
+            if !out_error.is_null() {
+                // SAFETY: 调用方保证 out_error 可写。
+                unsafe {
+                    *out_error = error;
+                }
             }
+            return 1;
         }
-        return 1;
-    }
+    };
     let process = RemoteProcess {
         pid,
         process: process_handle,
@@ -890,10 +915,9 @@ fn apc_thread_call(
     let mut queued = 0usize;
     for tid in targets {
         // SAFETY: tid 来自线程快照，只请求设置上下文权限。
-        let thread = unsafe { OpenThread(THREAD_SET_CONTEXT, 0, tid) };
-        if thread.is_null() {
+        let Ok(thread) = (unsafe { OpenThread(THREAD_SET_CONTEXT, false, tid) }) else {
             continue;
-        }
+        };
         // SAFETY: thread 有效，apc 函数地址与参数由调用方提供。
         let ok = unsafe { QueueUserAPC(Some(apc), thread, parameter as usize) };
         if ok != 0 {
@@ -901,7 +925,7 @@ fn apc_thread_call(
         }
         // SAFETY: thread 由 OpenThread 打开。
         unsafe {
-            CloseHandle(thread);
+            let _ = CloseHandle(thread);
         }
     }
     if queued == 0 {
@@ -918,7 +942,7 @@ fn apc_thread_call(
         }
         // SAFETY: Sleep 只挂起当前线程。
         unsafe {
-            windows_sys::Win32::System::Threading::Sleep(APC_POLL_MS);
+            Sleep(APC_POLL_MS);
         }
         waited += u64::from(APC_POLL_MS);
         if module_base_internal(pid, module_name).is_ok() {
@@ -969,7 +993,7 @@ pub unsafe fn remote_load_library(
     let address = unsafe {
         VirtualAllocEx(
             process.process,
-            ptr::null(),
+            None,
             bytes_len,
             MEM_COMMIT | MEM_RESERVE,
             PAGE_READWRITE,
@@ -995,11 +1019,11 @@ pub unsafe fn remote_load_library(
                 address as *const c_void,
                 path_z.as_ptr() as *const c_void,
                 bytes_len,
-                &mut written,
+                Some(&mut written),
             )
         };
-        if ok == 0 {
-            return Err(RemoteError::Win32(current_error()));
+        if let Err(error) = ok {
+            return Err(RemoteError::Win32(crate::sys_hlp::error_code(&error)));
         }
         let load_address = kernel32_export_address(process.pid, "LoadLibraryW")?;
         if process.inject_mode == 2 {
@@ -1025,7 +1049,7 @@ pub unsafe fn remote_load_library(
         // 会向多个线程排队同一地址，成功后仍可能有线程稍后执行 APC，因此
         // 与超时/取消路径一样保留缓冲区，避免读取已释放内存。
         unsafe {
-            VirtualFreeEx(process.process, address, 0, MEM_RELEASE);
+            let _ = VirtualFreeEx(process.process, address, 0, MEM_RELEASE);
         }
     }
     match result {

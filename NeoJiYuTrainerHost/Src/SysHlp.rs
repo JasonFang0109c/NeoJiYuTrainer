@@ -3,19 +3,24 @@
 
 use crate::string_hlp::to_wide_nul;
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::LocalFree;
-use windows_sys::Win32::System::Diagnostics::Debug::FormatMessageW;
-use windows_sys::Win32::System::SystemInformation::{
+use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::System::Diagnostics::Debug::FormatMessageW;
+use windows::Win32::System::SystemInformation::{
     GetNativeSystemInfo, PROCESSOR_ARCHITECTURE_AMD64, PROCESSOR_ARCHITECTURE_IA64,
     SYSTEM_INFO,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_SHIFT,
-};
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_NORMAL;
+use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_NORMAL;
+use windows::core::{PCWSTR, PWSTR};
 
 static ARCHITECTURE: OnceLock<bool> = OnceLock::new();
+
+/// 把 `windows` crate 的错误还原为原始 Win32 错误码，供日志与状态码分类。
+pub fn error_code(error: &windows::core::Error) -> u32 {
+    windows::core::WIN32_ERROR::from_error(error)
+        .map_or(error.code().0 as u32, |code| code.0)
+}
 
 /// 用系统默认程序打开文件或可执行程序。
 pub fn run_application(path: &[u16], arguments: Option<&[u16]>) -> bool {
@@ -36,15 +41,15 @@ pub fn run_application(path: &[u16], arguments: Option<&[u16]>) -> bool {
     // SAFETY: 路径、操作与参数均为有效的 NUL 结尾宽字符串。
     let result = unsafe {
         ShellExecuteW(
-            std::ptr::null_mut(),
-            operation.as_ptr(),
-            path_z.as_ptr(),
-            args_ptr,
-            std::ptr::null(),
+            None,
+            PCWSTR(operation.as_ptr()),
+            PCWSTR(path_z.as_ptr()),
+            PCWSTR(args_ptr),
+            PCWSTR::null(),
             SW_NORMAL,
         )
     };
-    result as isize > 32
+    result.0 as isize > 32
 }
 
 /// 把 Win32 错误码格式化为去除了尾部换行的系统文本。
@@ -53,15 +58,15 @@ pub fn convert_error_code_to_string(code: u32) -> String {
     // SAFETY: 按 FORMAT_MESSAGE_ALLOCATE_BUFFER 约定传入指针地址，由系统分配缓冲区。
     let length = unsafe {
         FormatMessageW(
-            windows_sys::Win32::System::Diagnostics::Debug::FORMAT_MESSAGE_ALLOCATE_BUFFER
-                | windows_sys::Win32::System::Diagnostics::Debug::FORMAT_MESSAGE_FROM_SYSTEM
-                | windows_sys::Win32::System::Diagnostics::Debug::FORMAT_MESSAGE_IGNORE_INSERTS,
-            std::ptr::null(),
+            windows::Win32::System::Diagnostics::Debug::FORMAT_MESSAGE_ALLOCATE_BUFFER
+                | windows::Win32::System::Diagnostics::Debug::FORMAT_MESSAGE_FROM_SYSTEM
+                | windows::Win32::System::Diagnostics::Debug::FORMAT_MESSAGE_IGNORE_INSERTS,
+            None,
             code,
             0,
-            &mut buffer as *mut *mut u16 as *mut u16,
+            PWSTR(&mut buffer as *mut *mut u16 as *mut u16),
             0,
-            std::ptr::null_mut(),
+            None,
         )
     };
     if length == 0 || buffer.is_null() {
@@ -73,7 +78,7 @@ pub fn convert_error_code_to_string(code: u32) -> String {
     };
     // SAFETY: buffer 来自 FormatMessageW 的 LocalAlloc 分配，必须用 LocalFree 释放。
     unsafe {
-        LocalFree(buffer as *mut core::ffi::c_void);
+        let _ = LocalFree(Some(HLOCAL(buffer as *mut core::ffi::c_void)));
     }
     text.trim_end_matches(['\r', '\n']).to_string()
 }
@@ -116,13 +121,13 @@ pub unsafe fn hotkey_ctl_to_key_code(
     let mode = (low >> 8) as u8;
     let mut modifiers = 0u32;
     if (mode as u32 & HOTKEYF_ALT) == HOTKEYF_ALT {
-        modifiers |= MOD_ALT;
+        modifiers |= MOD_ALT.0;
     }
     if (mode as u32 & HOTKEYF_CONTROL) == HOTKEYF_CONTROL {
-        modifiers |= MOD_CONTROL;
+        modifiers |= MOD_CONTROL.0;
     }
     if (mode as u32 & HOTKEYF_SHIFT) == HOTKEYF_SHIFT {
-        modifiers |= MOD_SHIFT;
+        modifiers |= MOD_SHIFT.0;
     }
     // SAFETY: 调用方按 # Safety 保证两个输出指针有效。
     unsafe {

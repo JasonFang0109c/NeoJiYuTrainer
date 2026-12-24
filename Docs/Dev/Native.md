@@ -22,7 +22,7 @@ docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Native/Doc
 docker compose up -d
 ```
 
-访问 Rust 官方分发源较慢时可加 `--build-arg RUSTUP_DIST_SERVER=https://rsproxy.cn`。两个 Rust 工程由 `Cargo.lock` 锁定 [windows-sys](https://crates.io/crates/windows-sys)（0.101.0）与 [parking_lot](https://crates.io/crates/parking_lot)（0.13.0），网络库另用 [httparse](https://crates.io/crates/httparse)（1.10.1）解析 HTTP 请求；各自 `.cargo/config.toml` 配置静态 CRT 与 rsproxy 稀疏镜像；如需官方 crates.io，删除其中的 `[source.crates-io]` 替换段即可，`--locked` 构建不变。
+访问 Rust 官方分发源较慢时可加 `--build-arg RUSTUP_DIST_SERVER=https://rsproxy.cn`。两个 Rust 工程由 `Cargo.lock` 锁定 [windows](https://crates.io/crates/windows)（0.101.0）与 [parking_lot](https://crates.io/crates/parking_lot)（0.13.0），网络库另用 [httparse](https://crates.io/crates/httparse)（1.10.1）解析 HTTP 请求；各自 `.cargo/config.toml` 配置静态 CRT 与 rsproxy 稀疏镜像；如需官方 crates.io，删除其中的 `[source.crates-io]` 替换段即可，`--locked` 构建不变。`windows` crate 生成的绑定代码远多于原 `windows-sys`，首次完整编译耗时明显更长；三个原生 `Build.ps1` 通过 `Pack/Native/BuildCommon.ps1` 只把源码复制到容器 `C:\work` 的本地目录（不复制宿主机 `target` 缓存），避免绑定目录写入不完整产物。
 
 检查容器工具（应输出 `True` 或版本号）：
 

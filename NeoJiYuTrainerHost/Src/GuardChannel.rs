@@ -7,14 +7,17 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr;
 use std::sync::atomic::{AtomicI32, Ordering};
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, LocalFree};
-use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
-use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-use windows_sys::Win32::System::Memory::{
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
+};
+use windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_MAPPED_VIEW_ADDRESS,
     MapViewOfFile, OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile,
 };
-use windows_sys::Win32::System::Threading::CreateEventW;
+use windows::Win32::System::Threading::CreateEventW;
+use windows::core::{BOOL, PCWSTR};
 
 const POLICY_MAGIC: u32 = 0x3150_474A;
 const POLICY_VERSION: u32 = 1;
@@ -130,59 +133,63 @@ impl Drop for Mapping {
     fn drop(&mut self) {
         // SAFETY: view 由 MapViewOfFile 返回且只释放一次；handle 由映射 API 打开。
         unsafe {
-            UnmapViewOfFile(self.view);
-            CloseHandle(self.handle);
+            let _ = UnmapViewOfFile(self.view);
+            let _ = CloseHandle(self.handle);
         }
     }
 }
 
 fn current_error() -> u32 {
     // SAFETY: GetLastError 读取当前线程错误码，无内存安全前置条件。
-    unsafe { GetLastError() }
+    unsafe { GetLastError().0 }
 }
 
 fn create_with_medium_attributes(
     name: &str,
-    create: impl FnOnce(*const SECURITY_ATTRIBUTES, *const u16) -> HANDLE,
-) -> HANDLE {
+    create: impl FnOnce(
+        Option<*const SECURITY_ATTRIBUTES>,
+        PCWSTR,
+    ) -> windows::core::Result<HANDLE>,
+) -> windows::core::Result<HANDLE> {
     let name_z = to_wide_nul(name);
     let sddl_z = to_wide_nul(SHARED_MAPPING_SDDL);
-    let mut descriptor: *mut c_void = ptr::null_mut();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
     // SAFETY: SDDL 与输出指针有效，调用失败时 descriptor 保持为空。
     let converted = unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl_z.as_ptr(),
+            PCWSTR(sddl_z.as_ptr()),
             1,
             &mut descriptor,
-            ptr::null_mut(),
+            None,
         )
     };
-    let mut attributes = SECURITY_ATTRIBUTES {
+    let converted_ok = converted.is_ok();
+    let attributes = SECURITY_ATTRIBUTES {
         nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor,
-        bInheritHandle: 0,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: BOOL(0),
     };
-    let attributes_ptr = if converted != 0 {
-        &mut attributes as *const SECURITY_ATTRIBUTES
+    let attributes_ptr = if converted_ok {
+        Some(&attributes as *const SECURITY_ATTRIBUTES)
     } else {
-        ptr::null()
+        None
     };
-    let handle = create(attributes_ptr, name_z.as_ptr());
-    if converted != 0 && !descriptor.is_null() {
+    let result = create(attributes_ptr, PCWSTR(name_z.as_ptr()));
+    if converted_ok && !descriptor.0.is_null() {
         // SAFETY: descriptor 由转换 API 分配，需用 LocalFree 释放。
         unsafe {
-            LocalFree(descriptor);
+            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
         }
     }
-    handle
+    result
 }
 
-fn create_medium_mapping_raw(name: &str, size: usize) -> Result<HANDLE, u32> {
-    let handle = create_with_medium_attributes(name, |attributes, name_ptr| {
+fn create_medium_mapping_raw(name: &str, size: usize) -> windows::core::Result<HANDLE> {
+    create_with_medium_attributes(name, |attributes, name_ptr| {
         // SAFETY: 名称为 NUL 结尾宽字符串，安全属性按是否转换成功传入。
         unsafe {
             CreateFileMappingW(
-                windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE,
+                INVALID_HANDLE_VALUE,
                 attributes,
                 PAGE_READWRITE,
                 0,
@@ -190,18 +197,14 @@ fn create_medium_mapping_raw(name: &str, size: usize) -> Result<HANDLE, u32> {
                 name_ptr,
             )
         }
-    });
-    if handle.is_null() {
-        return Err(current_error());
-    }
-    Ok(handle)
+    })
 }
 
 /// 以中等完整性安全描述符创建或打开命名共享内存，返回裸映射句柄。
 ///
 /// 供需要自行映射视图（例如宿主策略）的调用方复用同一套安全属性。
 pub fn create_medium_mapping_handle(name: &str, size: usize) -> HANDLE {
-    create_medium_mapping_raw(name, size).unwrap_or(ptr::null_mut())
+    create_medium_mapping_raw(name, size).unwrap_or_default()
 }
 
 /// 以中等完整性安全描述符创建或打开命名自动复位事件。
@@ -211,19 +214,21 @@ pub fn create_medium_mapping_handle(name: &str, size: usize) -> HANDLE {
 pub fn create_medium_event(name: &str) -> HANDLE {
     create_with_medium_attributes(name, |attributes, name_ptr| {
         // SAFETY: 名称为 NUL 结尾宽字符串，创建初始未触发的自动复位事件。
-        unsafe { CreateEventW(attributes, 0, 0, name_ptr) }
+        unsafe { CreateEventW(attributes, false, false, name_ptr) }
     })
+    .unwrap_or_default()
 }
 
 fn create_medium_mapping(name: &str, size: usize) -> Result<Mapping, u32> {
-    let handle = create_medium_mapping_raw(name, size)?;
+    let handle = create_medium_mapping_raw(name, size)
+        .map_err(|error| crate::sys_hlp::error_code(&error))?;
     // SAFETY: handle 有效，请求读写视图。
     let view = unsafe { MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, size) };
     if view.Value.is_null() {
         let error = current_error();
         // SAFETY: handle 由 CreateFileMappingW 打开。
         unsafe {
-            CloseHandle(handle);
+            let _ = CloseHandle(handle);
         }
         return Err(error);
     }
@@ -233,17 +238,16 @@ fn create_medium_mapping(name: &str, size: usize) -> Result<Mapping, u32> {
 fn open_readonly_mapping(name: &str, size: usize) -> Result<Mapping, u32> {
     let name_z = to_wide_nul(name);
     // SAFETY: 名称为 NUL 结尾宽字符串，只请求只读视图。
-    let handle = unsafe { OpenFileMappingW(FILE_MAP_READ, 0, name_z.as_ptr()) };
-    if handle.is_null() {
-        return Err(current_error());
-    }
+    let handle =
+        unsafe { OpenFileMappingW(FILE_MAP_READ.0, false, PCWSTR(name_z.as_ptr())) }
+            .map_err(|error| crate::sys_hlp::error_code(&error))?;
     // SAFETY: handle 有效，请求只读视图。
     let view = unsafe { MapViewOfFile(handle, FILE_MAP_READ, 0, 0, size) };
     if view.Value.is_null() {
         let error = current_error();
         // SAFETY: handle 由 OpenFileMappingW 打开。
         unsafe {
-            CloseHandle(handle);
+            let _ = CloseHandle(handle);
         }
         return Err(error);
     }

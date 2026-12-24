@@ -10,13 +10,13 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use crate::logger;
 use crate::logger::wide_nul as encode_wide_nul;
 use crate::net_utils::{
-    self, AF_INET, FdSet, INVALID_SOCKET, SO_SNDTIMEO, SOCKET_ERROR, SockAddrIn,
+    self, FdSet, INVALID_SOCKET, SO_SNDTIMEO, SOCKADDR_IN, SOCKET, SOCKET_ERROR,
     WsaSession, bind_udp_socket, close_socket, copy_c_string_bytes, create_udp_socket,
     format_ipv4 as ipv4_text, format_wsa_error, get_mac_by_ip, icmp_close,
     icmp_echo_with_handle, icmp_open, is_canceled, is_port_unreachable, last_wsa_error,
     parse_ipv4_a, parse_ipv4_w, read_arp_cache, read_arp_table_into, recv_byte,
-    select_read, send_bytes, send_to, set_detail, set_send_buffer, set_socket_timeout,
-    sleep_ms, tick_count64,
+    select_read, send_bytes, send_to, set_detail, set_send_buffer, set_sockaddr_addr,
+    set_socket_timeout, sleep_ms, sockaddr_addr, sockaddr_in, tick_count64,
 };
 use crate::{
     JiyuNetDelivery, JiyuNetHost, JiyuNetHostFound as HostFoundCallback,
@@ -40,8 +40,8 @@ pub const DELIVERY_UNREACHABLE: i32 = 2;
 pub const DELIVERY_NO_RESPONSE: i32 = 3;
 
 struct TrackedHost {
-    dest: SockAddrIn,
-    sock: usize,
+    dest: SOCKADDR_IN,
+    sock: SOCKET,
     sent: i32,
     state: i32,
     failed: u32,
@@ -52,7 +52,7 @@ struct TrackedHost {
 impl TrackedHost {
     fn new() -> Self {
         Self {
-            dest: SockAddrIn::default(),
+            dest: SOCKADDR_IN::default(),
             sock: INVALID_SOCKET,
             sent: 0,
             state: DELIVERY_DELIVERED,
@@ -132,10 +132,9 @@ pub unsafe fn send_batch(
     let Some(_wsa) = WsaSession::start() else {
         return -1;
     };
-    let sock = create_udp_socket();
-    if sock == INVALID_SOCKET {
+    let Some(sock) = create_udp_socket() else {
         return -1;
-    }
+    };
     net_utils::set_reuse_addr(sock);
     set_send_buffer(sock, 1 << 20);
     let cancel_addr = cancel as usize;
@@ -155,12 +154,7 @@ pub unsafe fn send_batch(
                     failures[host_index as usize].invalid = true;
                     continue;
                 };
-                let dest = SockAddrIn {
-                    sin_family: AF_INET as u16,
-                    sin_port: port.to_be(),
-                    sin_addr: addr,
-                    sin_zero: [0; 8],
-                };
+                let dest = sockaddr_in(addr, port);
                 for payload_index in 0..payload_count {
                     if is_canceled(cancel_addr) {
                         return sent;
@@ -240,7 +234,8 @@ unsafe fn ping_chunk(indices: &[usize], hosts_addr: usize, cancel_addr: usize) {
         }
         // SAFETY: 各线程只访问自己的索引。
         let host = unsafe { &mut *(hosts_addr as *mut TrackedHost).add(index) };
-        let ok = icmp_echo_with_handle(handle, host.dest.sin_addr, ECHO_TIMEOUT_MS);
+        let ok =
+            icmp_echo_with_handle(handle, sockaddr_addr(&host.dest), ECHO_TIMEOUT_MS);
         if !ok {
             host.state = DELIVERY_NO_RESPONSE;
             set_detail(&mut host.detail, b"host may be offline or blocks ICMP echo");
@@ -261,7 +256,7 @@ unsafe fn ping_pending(
     let unresolved: Vec<usize> = pending
         .iter()
         .copied()
-        .filter(|&index| !resolved.contains(&hosts[index].dest.sin_addr))
+        .filter(|&index| !resolved.contains(&sockaddr_addr(&hosts[index].dest)))
         .collect();
     if unresolved.is_empty() {
         return;
@@ -340,26 +335,20 @@ pub unsafe fn send_tracked(
             let delivery = &mut *out.add(index);
             net_utils::copy_c_string_truncated(&mut delivery.host, host_ptr);
         }
-        slot.dest = SockAddrIn {
-            sin_family: AF_INET as u16,
-            sin_port: port.to_be(),
-            sin_addr: 0,
-            sin_zero: [0; 8],
-        };
+        slot.dest = sockaddr_in(0, port);
         // SAFETY: host_ptr 为 NUL 结尾 IPv4 字符串或空指针。
         let Some(addr) = (unsafe { parse_ipv4_a(host_ptr) }) else {
             slot.state = DELIVERY_UNREACHABLE;
             set_detail(&mut slot.detail, b"invalid IPv4 address");
             continue;
         };
-        slot.dest.sin_addr = addr;
-        let sock = create_udp_socket();
-        if sock == INVALID_SOCKET {
+        set_sockaddr_addr(&mut slot.dest, addr);
+        let Some(sock) = create_udp_socket() else {
             slot.state = DELIVERY_UNREACHABLE;
             slot.last_error = last_wsa_error();
             format_wsa_error(slot.last_error, &mut slot.detail);
             continue;
-        }
+        };
         slot.sock = sock;
         set_send_buffer(sock, 1 << 20);
         set_socket_timeout(sock, SO_SNDTIMEO, 1000);
@@ -473,7 +462,7 @@ pub unsafe fn send_tracked(
                 }
                 let end = (start + SELECT_BATCH).min(pending.len());
                 let batch = &pending[start..end];
-                let sockets: Vec<usize> =
+                let sockets: Vec<SOCKET> =
                     batch.iter().map(|&index| state[index].sock).collect();
                 let wait_ms = deadline.saturating_sub(batch_now).min(50);
                 // SAFETY: sockets 不超过 60 个。
@@ -548,8 +537,9 @@ pub unsafe fn send_tracked(
         }
         // SAFETY: hosts 至少有 host_count 个元素。
         let host_ptr = unsafe { *hosts.add(index) };
-        let target = if slot.dest.sin_addr != 0 {
-            ipv4_text(slot.dest.sin_addr)
+        let address = sockaddr_addr(&slot.dest);
+        let target = if address != 0 {
+            ipv4_text(address)
         } else {
             // SAFETY: host_ptr 指向调用方保证有效的 C 字符串，仅在失败路径读取。
             unsafe { host_text(host_ptr) }
@@ -599,18 +589,13 @@ unsafe fn write_host_slot(
     }
 }
 
-fn probe_unresolved(sock: usize, addresses: &[u32], reported: &[bool]) -> bool {
+fn probe_unresolved(sock: SOCKET, addresses: &[u32], reported: &[bool]) -> bool {
     let mut any_sent = false;
     for (index, &address) in addresses.iter().enumerate() {
         if reported[index] || address == 0 {
             continue;
         }
-        let dest = SockAddrIn {
-            sin_family: AF_INET as u16,
-            sin_port: ARP_PROBE_PORT.to_be(),
-            sin_addr: address,
-            sin_zero: [0; 8],
-        };
+        let dest = sockaddr_in(address, ARP_PROBE_PORT);
         let result = send_to(sock, b"\0", &dest);
         if result != SOCKET_ERROR {
             any_sent = true;
@@ -637,10 +622,7 @@ unsafe fn scan_fast_arp(
         return Some(0);
     }
     let _wsa = WsaSession::start()?;
-    let sock = create_udp_socket();
-    if sock == INVALID_SOCKET {
-        return None;
-    }
+    let sock = create_udp_socket()?;
     if !bind_udp_socket(sock, local_value, 0) {
         close_socket(sock);
         return None;

@@ -10,9 +10,10 @@ use std::os::windows::ffi::OsStringExt;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::SYSTEMTIME;
-use windows_sys::Win32::System::Diagnostics::Debug::OutputDebugStringW;
-use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::Foundation::SYSTEMTIME;
+use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::core::PCWSTR;
 
 /// 单个日志文件上限与保留的旧备份数量，与 Python 侧 Rotation.py 保持一致。
 const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
@@ -55,7 +56,7 @@ fn output_debug(message: &str) {
     let wide = to_wide_nul(message);
     // SAFETY: wide 是 NUL 结尾的宽字符串。
     unsafe {
-        OutputDebugStringW(wide.as_ptr());
+        OutputDebugStringW(PCWSTR(wide.as_ptr()));
     }
 }
 
@@ -85,12 +86,8 @@ impl Logger {
         if level < self.level {
             return;
         }
-        // SAFETY: SYSTEMTIME 全零是合法初始值，GetLocalTime 随后覆盖。
-        let mut time: SYSTEMTIME = unsafe { std::mem::zeroed() };
-        // SAFETY: time 是有效的 SYSTEMTIME 输出缓冲区。
-        unsafe {
-            GetLocalTime(&mut time);
-        }
+        // SAFETY: GetLocalTime 无指针参数，直接返回当前本地时间。
+        let time: SYSTEMTIME = unsafe { GetLocalTime() };
         let line = format!(
             "[{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}] [{}] {}\n",
             time.wYear,

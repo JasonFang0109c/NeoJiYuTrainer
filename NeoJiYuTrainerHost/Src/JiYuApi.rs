@@ -53,15 +53,16 @@ mod system_hlp;
 use crate::string_hlp::from_wide_ptr;
 use std::ffi::c_void;
 use std::os::raw::{c_int, c_long};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+
+fn host_call(offset: u32, wparam: usize, lparam: isize) -> isize {
+    app::host_call_custom(offset, WPARAM(wparam), LPARAM(lparam)).0
+}
 
 static VERSION: [u16; 4] = [b'1' as u16, b'.' as u16, b'0' as u16, 0];
 
 fn classroom_running() -> c_int {
-    if app::host_call_custom(14, 0, 0) != 0 {
-        1
-    } else {
-        0
-    }
+    if host_call(14, 0, 0) != 0 { 1 } else { 0 }
 }
 
 fn ensure_started_with_init() {
@@ -69,7 +70,7 @@ fn ensure_started_with_init() {
         app::create_host();
         app::set_data_dir_value(None);
         app::start_host_worker();
-        app::host_call_custom(1, 0, 0);
+        host_call(1, 0, 0);
     }
 }
 
@@ -144,7 +145,7 @@ pub unsafe extern "system" fn JiyuClassroomInit(
         app::set_hooker_path_value(Some(&path));
     }
     app::start_host_worker();
-    app::host_call_custom(1, 0, 0);
+    host_call(1, 0, 0);
     if app::host_ready() { 1 } else { 0 }
 }
 
@@ -157,8 +158,8 @@ pub extern "system" fn JiyuClassroomStart() -> c_int {
     app::create_host();
     app::set_data_dir_value(None);
     app::start_host_worker();
-    app::host_call_custom(1, 0, 0);
-    app::host_call_custom(2, 0, 0);
+    host_call(1, 0, 0);
+    host_call(2, 0, 0);
     classroom_running()
 }
 
@@ -171,7 +172,7 @@ pub extern "system" fn JiyuClassroomAttach(pid: u32) -> c_int {
     if !app::host_ready() {
         return 0;
     }
-    let result = app::host_call_custom(18, pid as usize, 0);
+    let result = host_call(18, pid as usize, 0);
     if result != 0 { 1 } else { 0 }
 }
 
@@ -182,7 +183,7 @@ pub extern "system" fn JiyuClassroomAttach(pid: u32) -> c_int {
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub extern "system" fn JiyuClassroomDetach() {
     if app::host_ready() {
-        app::host_call_custom(19, 0, 0);
+        host_call(19, 0, 0);
     }
 }
 
@@ -195,7 +196,7 @@ pub extern "system" fn JiyuClassroomAnnounce() -> c_int {
     if !app::host_ready() {
         return 0;
     }
-    let result = app::host_call_custom(17, 0, 0);
+    let result = host_call(17, 0, 0);
     if result != 0 { 1 } else { 0 }
 }
 
@@ -211,7 +212,7 @@ pub extern "system" fn JiyuClassroomReloadSettings() -> c_int {
     if !app::host_ready() {
         return 0;
     }
-    let result = app::host_call_custom(20, 0, 0);
+    let result = host_call(20, 0, 0);
     if result != 0 { 1 } else { 0 }
 }
 
@@ -221,7 +222,7 @@ pub extern "system" fn JiyuClassroomReloadSettings() -> c_int {
 #[cfg_attr(target_arch = "x86", unsafe(export_name = "_JiyuClassroomStop@0"))]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub extern "system" fn JiyuClassroomStop() -> c_int {
-    app::host_call_custom(3, 0, 0);
+    host_call(3, 0, 0);
     classroom_running()
 }
 
@@ -265,11 +266,7 @@ pub extern "system" fn JiyuClassroomControlled() -> c_int {
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub extern "system" fn JiyuClassroomKill() -> c_int {
     ensure_started_with_init();
-    if app::host_call_custom(4, 0, 0) != 0 {
-        1
-    } else {
-        0
-    }
+    if host_call(4, 0, 0) != 0 { 1 } else { 0 }
 }
 
 /// 重新启动学生端。
@@ -279,11 +276,7 @@ pub extern "system" fn JiyuClassroomKill() -> c_int {
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub extern "system" fn JiyuClassroomRerun() -> c_int {
     ensure_started_with_init();
-    if app::host_call_custom(5, 0, 0) != 0 {
-        1
-    } else {
-        0
-    }
+    if host_call(5, 0, 0) != 0 { 1 } else { 0 }
 }
 
 /// 翻转假全屏状态：1 表示已开启，2 表示已关闭，0 表示未锁屏/锁键无法开启。
@@ -293,7 +286,7 @@ pub extern "system" fn JiyuClassroomRerun() -> c_int {
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub extern "system" fn JiyuClassroomFakeFull() -> c_int {
     ensure_started_with_init();
-    app::host_call_custom(7, 0, 0) as c_int
+    host_call(7, 0, 0) as c_int
 }
 
 /// 把热键控制码解析为修饰键位图和虚拟键。
@@ -365,8 +358,8 @@ pub extern "system" fn JiyuClassroomWatch() -> c_int {
     app::create_host();
     app::set_data_dir_value(None);
     app::start_host_worker();
-    app::host_call_custom(1, 0, 0);
-    app::host_call_custom(2, 0, 0);
+    host_call(1, 0, 0);
+    host_call(2, 0, 0);
     classroom_running()
 }
 
@@ -398,7 +391,7 @@ pub extern "system" fn JiyuClassroomSetInterval(ms: c_int) -> c_int {
     if !app::host_ready() {
         return 0;
     }
-    app::host_call_custom(15, 0, ms as isize) as c_int
+    host_call(15, 0, ms as isize) as c_int
 }
 
 /// 让宿主立即定位并注入当前学生端，作为课堂防护的唯一注入入口。
@@ -422,11 +415,7 @@ pub extern "system" fn JiyuClassroomHostBye() -> c_int {
     if !app::host_ready() {
         return 0;
     }
-    if app::host_call_custom(22, 0, 0) == 1 {
-        1
-    } else {
-        0
-    }
+    if host_call(22, 0, 0) == 1 { 1 } else { 0 }
 }
 
 /// 手工指定学生端路径并写回配置。
@@ -439,7 +428,7 @@ pub extern "system" fn JiyuClassroomHostBye() -> c_int {
 )]
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub unsafe extern "system" fn JiyuClassroomStudentPath(full_path: *const u16) -> c_int {
-    let result = app::host_call_custom(10, 0, full_path as isize);
+    let result = host_call(10, 0, full_path as isize);
     if result != 0 { 1 } else { 0 }
 }
 
@@ -465,11 +454,7 @@ pub extern "system" fn JiyuClassroomUnloadVirus() -> c_int {
 #[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
 pub extern "system" fn JiyuClassroomUnloadNetFilter() -> c_int {
     ensure_started_with_init();
-    if app::host_call_custom(12, 0, 0) != 0 {
-        1
-    } else {
-        0
-    }
+    if host_call(12, 0, 0) != 0 { 1 } else { 0 }
 }
 
 /// 读取解锁密码；`force` 非零时按 Knock1 重新解密。
@@ -491,7 +476,7 @@ pub unsafe extern "system" fn JiyuClassroomPassword(
         *buffer = 0;
     }
     ensure_started_with_init();
-    if app::host_call_custom(9, usize::from(force != 0), 0) == 0 {
+    if host_call(9, usize::from(force != 0), 0) == 0 {
         return 0;
     }
     let password = app::host_password();

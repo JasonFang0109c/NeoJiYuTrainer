@@ -3,32 +3,32 @@
 
 use crate::logger;
 use std::ffi::c_void;
-use windows_sys::Wdk::Foundation::{NtClose, OBJECT_ATTRIBUTES};
-use windows_sys::Wdk::System::SystemInformation::{
+use windows::Wdk::Foundation::{NtClose, OBJECT_ATTRIBUTES};
+use windows::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS, SystemProcessInformation,
 };
-use windows_sys::Wdk::System::Threading::{
-    NtOpenProcess, NtQueryInformationProcess, NtTerminateProcess,
+use windows::Wdk::System::Threading::{
+    NtOpenProcess, NtQueryInformationProcess, NtTerminateProcess, PROCESSINFOCLASS,
     ProcessImageFileNameWin32,
 };
-use windows_sys::Win32::Foundation::{
+use windows::Win32::Foundation::{
     HANDLE, NTSTATUS, STATUS_ACCESS_DENIED, STATUS_BUFFER_OVERFLOW,
     STATUS_BUFFER_TOO_SMALL, STATUS_INFO_LENGTH_MISMATCH, STATUS_UNSUCCESSFUL,
     UNICODE_STRING,
 };
-use windows_sys::Win32::System::Threading::PROCESS_ALL_ACCESS;
-use windows_sys::Win32::System::WindowsProgramming::CLIENT_ID;
+use windows::Win32::System::Threading::PROCESS_ALL_ACCESS;
+use windows::Win32::System::WindowsProgramming::CLIENT_ID;
 
 /// 目标进程已经处于退出过程；结束请求视为已达成目的，不当作错误。
-pub const STATUS_PROCESS_IS_TERMINATING: NTSTATUS = 0xC000_010A_u32 as NTSTATUS;
+pub const STATUS_PROCESS_IS_TERMINATING: NTSTATUS = NTSTATUS(0xC000_010A_u32 as i32);
 
 /// Windows 约定：非负 NTSTATUS 表示成功。
 pub fn nt_success(status: NTSTATUS) -> bool {
-    status >= 0
+    status.0 >= 0
 }
 
 fn handle_from_id(id: u32) -> HANDLE {
-    id as usize as HANDLE
+    HANDLE(id as usize as *mut c_void)
 }
 
 /// 用 `NtOpenProcess` 打开目标进程，保留上游对 PID 0/4 的拒绝与全权限请求。
@@ -41,12 +41,17 @@ pub fn open_process_nt(pid: u32) -> Result<HANDLE, NTSTATUS> {
     attributes.Length = std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32;
     let client_id = CLIENT_ID {
         UniqueProcess: handle_from_id(pid),
-        UniqueThread: std::ptr::null_mut(),
+        UniqueThread: HANDLE::default(),
     };
-    let mut handle: HANDLE = std::ptr::null_mut();
+    let mut handle: HANDLE = HANDLE::default();
     // SAFETY: 属性与客户端 ID 在调用期间有效，输出句柄指针可写。
     let status = unsafe {
-        NtOpenProcess(&mut handle, PROCESS_ALL_ACCESS, &attributes, &client_id)
+        NtOpenProcess(
+            &mut handle,
+            PROCESS_ALL_ACCESS.0,
+            &attributes,
+            Some(&client_id),
+        )
     };
     if nt_success(status) {
         Ok(handle)
@@ -57,11 +62,14 @@ pub fn open_process_nt(pid: u32) -> Result<HANDLE, NTSTATUS> {
 
 /// 结束目标进程；传入 `handle` 时直接使用，否则按 PID 新开进程。
 pub fn terminate_process_nt(pid: u32, handle: HANDLE) -> NTSTATUS {
-    if !handle.is_null() {
+    if !handle.is_invalid() {
         // SAFETY: 句柄由调用方提供且有效。
-        let status = unsafe { NtTerminateProcess(handle, 0) };
+        let status = unsafe { NtTerminateProcess(Some(handle), NTSTATUS(0)) };
         if !nt_success(status) && status != STATUS_PROCESS_IS_TERMINATING {
-            logger::error(format!("TerminateProcess failed NTSTATUS : 0x{status:08X}"));
+            logger::error(format!(
+                "TerminateProcess failed NTSTATUS : 0x{:08X}",
+                status.0
+            ));
         }
         return status;
     }
@@ -73,16 +81,17 @@ pub fn terminate_process_nt(pid: u32, handle: HANDLE) -> NTSTATUS {
         Err(status) => return status,
     };
     // SAFETY: process 是 open_process_nt 返回的有效句柄。
-    let status = unsafe { NtTerminateProcess(process, 0) };
-    if !process.is_null() {
+    let status = unsafe { NtTerminateProcess(Some(process), NTSTATUS(0)) };
+    if !process.is_invalid() {
         // SAFETY: 使用 NtClose 关闭刚打开的句柄。
         unsafe {
-            NtClose(process);
+            let _ = NtClose(process);
         }
     }
     if !nt_success(status) && status != STATUS_PROCESS_IS_TERMINATING {
         logger::error(format!(
-            "TerminateProcess failed : (PID : {pid}) NTSTATUS : 0x{status:08X}"
+            "TerminateProcess failed : (PID : {pid}) NTSTATUS : 0x{:08X}",
+            status.0
         ));
     }
     status
@@ -90,7 +99,7 @@ pub fn terminate_process_nt(pid: u32, handle: HANDLE) -> NTSTATUS {
 
 fn query_process_variable_size(
     handle: HANDLE,
-    class: windows_sys::Wdk::System::Threading::PROCESSINFOCLASS,
+    class: PROCESSINFOCLASS,
 ) -> Result<Vec<u8>, NTSTATUS> {
     let mut return_length = 0u32;
     // SAFETY: 首次查询只获取所需长度，空缓冲区由 NtQueryInformationProcess 接受。
@@ -133,7 +142,7 @@ fn query_process_variable_size(
 
 /// 读取目标进程的 Win32 完整镜像路径，语义与上游 `MGetProcessFullPathEx` 一致。
 pub fn get_process_full_path_ex(handle: HANDLE, output: &mut [u16]) -> bool {
-    if handle.is_null() || output.is_empty() {
+    if handle.is_invalid() || output.is_empty() {
         return false;
     }
     let buffer = match query_process_variable_size(handle, ProcessImageFileNameWin32) {
@@ -153,7 +162,7 @@ pub fn get_process_full_path_ex(handle: HANDLE, output: &mut [u16]) -> bool {
     }
     if chars > 0 && !name.Buffer.is_null() {
         // SAFETY: Buffer 指向缓冲区内的 UTF-16 字符，长度由 Length 限定。
-        let source = unsafe { std::slice::from_raw_parts(name.Buffer, chars) };
+        let source = unsafe { std::slice::from_raw_parts(name.Buffer.0, chars) };
         output[..chars].copy_from_slice(source);
     } else {
         chars = 0;

@@ -8,9 +8,9 @@ use std::io::{self, Write};
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::SYSTEMTIME;
-use windows_sys::Win32::System::Diagnostics::Debug::OutputDebugStringW;
-use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::core::PCWSTR;
 
 const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const LOG_BACKUP_COUNT: usize = 5;
@@ -47,7 +47,7 @@ fn output_debug(message: &str) {
     let wide = wide_nul(message);
     // SAFETY: wide 是 NUL 结尾的宽字符串。
     unsafe {
-        OutputDebugStringW(wide.as_ptr());
+        OutputDebugStringW(PCWSTR::from_raw(wide.as_ptr()));
     }
 }
 
@@ -113,12 +113,8 @@ impl Logger {
     }
 
     fn write(&mut self, level: LogLevel, message: &str) {
-        // SAFETY: time 为栈上有效可写局部变量。
-        let mut time: SYSTEMTIME = unsafe { std::mem::zeroed() };
-        // SAFETY: GetLocalTime 写入有效的 SYSTEMTIME。
-        unsafe {
-            GetLocalTime(&mut time);
-        }
+        // SAFETY: GetLocalTime 无参数，直接返回当前本地时间。
+        let time = unsafe { GetLocalTime() };
         let line = format!(
             "[{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}] [{}] [{}] {}\n",
             time.wYear,

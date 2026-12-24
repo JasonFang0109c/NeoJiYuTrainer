@@ -33,8 +33,9 @@ function Invoke-NativeBuild {
     Assert-NativeContainer -Container $Container
 
     docker exec $Container cmd /c "if exist $WorkDir rmdir /s /q $WorkDir"
-    docker exec $Container cmd /c "xcopy /E /I /Y C:\src\$SourceName $WorkDir >nul"
-    if ($LASTEXITCODE -ne 0) {
+    # 不复制宿主机 target 缓存：绑定目录写入可能留下截断产物，且缓存会掩盖源码变化。
+    docker exec $Container cmd /c "robocopy C:\src\$SourceName $WorkDir /E /XD target /NFL /NDL /NJH /NJS /NP /NC /NS >nul"
+    if ($LASTEXITCODE -ge 8) {
         throw "${Label}源码复制失败：$LASTEXITCODE"
     }
 

@@ -7,18 +7,19 @@ use crate::string_hlp::{from_wide_ptr, to_wide_nul};
 use parking_lot::Mutex;
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, WPARAM};
-use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::Sleep;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::Sleep;
+use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW,
     GetWindowThreadProcessId, MSG, RegisterClassExW, SMTO_ABORTIFHUNG,
-    SendMessageTimeoutW, TranslateMessage, WM_COPYDATA, WNDCLASSEXW, WS_POPUP,
+    SendMessageTimeoutW, TranslateMessage, WINDOW_EX_STYLE, WM_COPYDATA, WNDCLASSEXW,
+    WS_POPUP,
 };
+use windows::core::PCWSTR;
 
 const PYTHON_SENDER_CLASS: &str = "NeoJiYuTrainerPythonSender";
 const PYTHON_SENDER_TITLE: &str = "NeoJiYuTrainer Python Sender";
@@ -33,7 +34,7 @@ unsafe extern "system" fn sender_window_proc(
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
-) -> isize {
+) -> LRESULT {
     // SAFETY: 窗口过程参数由系统传入，交给默认处理。
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
@@ -41,53 +42,52 @@ unsafe extern "system" fn sender_window_proc(
 fn run_sender_window() -> Result<HWND, u32> {
     let class_name = to_wide_nul(PYTHON_SENDER_CLASS);
     let window_title = to_wide_nul(PYTHON_SENDER_TITLE);
-    // SAFETY: 空模块名返回当前进程模块句柄，可为空。
-    let instance = unsafe { GetModuleHandleW(ptr::null()) };
+    // SAFETY: 空模块名返回当前进程模块句柄，失败时返回默认空句柄。
+    let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
     // SAFETY: WNDCLASSEXW 全零是合法初始值，随后填写需要的字段。
     let mut window_class: WNDCLASSEXW = unsafe { std::mem::zeroed() };
     window_class.cbSize = size_of::<WNDCLASSEXW>() as u32;
     window_class.lpfnWndProc = Some(sender_window_proc);
-    window_class.hInstance = instance;
-    window_class.lpszClassName = class_name.as_ptr();
+    window_class.hInstance = instance.into();
+    window_class.lpszClassName = PCWSTR(class_name.as_ptr());
     // SAFETY: 窗口类结构有效，类名字符串在调用期间有效。
     let atom = unsafe { RegisterClassExW(&window_class) };
     if atom == 0 {
         // SAFETY: GetLastError 读取当前线程错误码。
-        let error = unsafe { GetLastError() };
+        let error = unsafe { GetLastError() }.0;
         if error != ERROR_CLASS_ALREADY_EXISTS {
             return Err(error);
         }
     }
     // SAFETY: 类已注册，标题与类名有效，句柄参数为空。
-    let hwnd = unsafe {
+    let hwnd = match unsafe {
         CreateWindowExW(
-            0,
-            class_name.as_ptr(),
-            window_title.as_ptr(),
+            WINDOW_EX_STYLE(0),
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR(window_title.as_ptr()),
             WS_POPUP,
             0,
             0,
             0,
             0,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            instance,
-            ptr::null(),
+            None,
+            None,
+            Some(instance.into()),
+            None,
         )
+    } {
+        Ok(hwnd) => hwnd,
+        Err(error) => return Err(crate::sys_hlp::error_code(&error)),
     };
-    if hwnd.is_null() {
-        // SAFETY: GetLastError 读取当前线程错误码。
-        return Err(unsafe { GetLastError() });
-    }
-    SENDER_HWND.store(hwnd as usize as isize, Ordering::SeqCst);
+    SENDER_HWND.store(hwnd.0 as usize as isize, Ordering::SeqCst);
     // SAFETY: MSG 全零是合法初始值，GetMessageW 会填充它。
     let mut message: MSG = unsafe { std::mem::zeroed() };
     // SAFETY: 消息循环只读取本线程队列，窗口句柄有效。
-    while unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) } > 0 {
+    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         // SAFETY: message 有效。
         unsafe {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
+            let _ = TranslateMessage(&message);
+            let _ = DispatchMessageW(&message);
         }
     }
     Ok(hwnd)
@@ -147,9 +147,11 @@ pub fn find_guard_window(timeout_ms: u32) -> isize {
     let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
     loop {
         // SAFETY: 类名与标题为有效 NUL 结尾宽字符串。
-        let hwnd = unsafe { FindWindowW(class_name.as_ptr(), window_title.as_ptr()) };
-        if !hwnd.is_null() {
-            return hwnd as usize as isize;
+        let hwnd = unsafe {
+            FindWindowW(PCWSTR(class_name.as_ptr()), PCWSTR(window_title.as_ptr()))
+        };
+        if let Ok(hwnd) = hwnd {
+            return hwnd.0 as usize as isize;
         }
         if Instant::now() >= deadline {
             return 0;
@@ -169,10 +171,10 @@ pub unsafe fn send_guard_message(hwnd: isize, text: *const u16) -> i32 {
     if hwnd == 0 || text.is_null() {
         return 0;
     }
-    let window = hwnd as usize as HWND;
+    let window = HWND(hwnd as usize as *mut c_void);
     let mut guard_pid = 0u32;
     // SAFETY: 窗口句柄来自调用方，输出 PID 可写。
-    let _ = unsafe { GetWindowThreadProcessId(window, &mut guard_pid) };
+    let _ = unsafe { GetWindowThreadProcessId(window, Some(&mut guard_pid)) };
     if guard_pid == 0 {
         logger::debug("发送宿主消息失败：目标窗口没有有效 PID");
         return 0;
@@ -204,16 +206,17 @@ pub unsafe fn send_guard_message(hwnd: isize, text: *const u16) -> i32 {
         SendMessageTimeoutW(
             window,
             WM_COPYDATA,
-            sender as usize as WPARAM,
-            &mut copy_data as *mut COPYDATASTRUCT as LPARAM,
+            WPARAM(sender as usize),
+            LPARAM(&mut copy_data as *mut COPYDATASTRUCT as isize),
             SMTO_ABORTIFHUNG,
             1000,
-            &mut result,
+            Some(&mut result),
         )
-    };
+    }
+    .0;
     if sent == 0 || result == 0 {
         // SAFETY: GetLastError 读取当前线程错误码。
-        let error = unsafe { GetLastError() };
+        let error = unsafe { GetLastError() }.0;
         logger::warn(format!(
             "发送防护宿主消息失败：hwnd={hwnd} sent={sent} result={result} error={error}"
         ));

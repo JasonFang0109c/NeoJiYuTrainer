@@ -11,17 +11,17 @@ use std::thread::{self, JoinHandle};
 
 use crate::logger;
 use crate::net_utils::{
-    INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SockAddrIn, WSAETIMEDOUT, WSAEWOULDBLOCK,
-    WsaSession, accept_client, close_socket, create_tcp_listener, format_peer_address,
-    join_timeout, last_wsa_error, prune_finished_threads, recv_into, select_read,
-    send_all_raw, set_socket_timeout, shutdown_socket,
+    INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SOCKADDR_IN, SOCKET, WSAETIMEDOUT,
+    WSAEWOULDBLOCK, WsaSession, accept_client, close_socket, create_tcp_listener,
+    format_peer_address, join_timeout, last_wsa_error, prune_finished_threads,
+    recv_into, select_read, send_all_raw, set_socket_timeout, shutdown_socket,
 };
 
 const READ_SIZE: usize = 8192;
 const INCOMING_LIMIT: usize = 1024 * 1024;
 
 struct ShellState {
-    client: usize,
+    client: SOCKET,
     incoming: VecDeque<u8>,
     address: String,
 }
@@ -50,7 +50,7 @@ impl ShellState {
 }
 
 struct ShellServer {
-    listener: usize,
+    listener: SOCKET,
     accept_thread: Mutex<Option<JoinHandle<()>>>,
     readers: Mutex<Vec<JoinHandle<()>>>,
     stop: AtomicBool,
@@ -58,7 +58,7 @@ struct ShellServer {
     _wsa: WsaSession,
 }
 
-fn reader_thread(server: Arc<ShellServer>, client: usize) {
+fn reader_thread(server: Arc<ShellServer>, client: SOCKET) {
     let mut buffer = [0u8; READ_SIZE];
     while !server.stop.load(Ordering::SeqCst) {
         let read = recv_into(client, &mut buffer);
@@ -73,7 +73,7 @@ fn reader_thread(server: Arc<ShellServer>, client: usize) {
             break;
         }
         let error = last_wsa_error();
-        if error == WSAETIMEDOUT || error == WSAEWOULDBLOCK {
+        if error == WSAETIMEDOUT.0 || error == WSAEWOULDBLOCK.0 {
             continue;
         }
         logger::warn(format!("读取终端输出失败：error={error}"));
@@ -96,11 +96,10 @@ fn accept_thread(server: Arc<ShellServer>) {
         if ready <= 0 || !set.contains(server.listener) {
             continue;
         }
-        let mut peer = SockAddrIn::default();
-        let client = accept_client(server.listener, &mut peer);
-        if client == INVALID_SOCKET {
+        let mut peer = SOCKADDR_IN::default();
+        let Ok(client) = accept_client(server.listener, &mut peer) else {
             continue;
-        }
+        };
         set_socket_timeout(client, SO_SNDTIMEO, 1000);
         set_socket_timeout(client, SO_RCVTIMEO, 500);
         let address = format_peer_address(&peer);

@@ -3,7 +3,7 @@
 //!
 //! Python 取代上游主程序后，宿主只保留课堂助手真正需要的路径编号与回调接口。
 
-use windows_sys::Win32::Foundation::HWND;
+use windows::Win32::Foundation::HWND;
 
 /// 配置文件部件编号，与上游 `PART_*` 保持一致。
 pub const PART_INI: i32 = -1;

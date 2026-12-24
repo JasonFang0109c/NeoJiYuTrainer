@@ -2,9 +2,10 @@
 //! 项目 INI 设置读写：用 Win32 Profile API 保持与上游 `SettingHlp` 一致。
 
 use crate::string_hlp::{from_wide_buffer, str_to_bool, to_wide_nul, wtoi};
-use windows_sys::Win32::System::WindowsProgramming::{
+use windows::Win32::System::WindowsProgramming::{
     GetPrivateProfileStringW, WritePrivateProfileStringW,
 };
+use windows::core::PCWSTR;
 
 /// 绑定一个 INI 路径的设置访问器。
 #[derive(Clone)]
@@ -38,12 +39,11 @@ impl SettingHlp {
         // SAFETY: 所有字符串指针均指向有效 NUL 结尾缓冲区，输出缓冲区大小正确。
         unsafe {
             GetPrivateProfileStringW(
-                app_w.as_ptr(),
-                key_w.as_ptr(),
-                default_w.as_ptr(),
-                buffer.as_mut_ptr(),
-                buffer.len() as u32,
-                path_w.as_ptr(),
+                PCWSTR(app_w.as_ptr()),
+                PCWSTR(key_w.as_ptr()),
+                PCWSTR(default_w.as_ptr()),
+                Some(&mut buffer[..]),
+                PCWSTR(path_w.as_ptr()),
             );
         }
         str_to_bool(&from_wide_buffer(&buffer))
@@ -59,12 +59,11 @@ impl SettingHlp {
         // SAFETY: 所有字符串指针均指向有效 NUL 结尾缓冲区，输出缓冲区大小正确。
         unsafe {
             GetPrivateProfileStringW(
-                app_w.as_ptr(),
-                key_w.as_ptr(),
-                default_w.as_ptr(),
-                buffer.as_mut_ptr(),
-                buffer.len() as u32,
-                path_w.as_ptr(),
+                PCWSTR(app_w.as_ptr()),
+                PCWSTR(key_w.as_ptr()),
+                PCWSTR(default_w.as_ptr()),
+                Some(&mut buffer[..]),
+                PCWSTR(path_w.as_ptr()),
             );
         }
         wtoi(&from_wide_buffer(&buffer))
@@ -82,17 +81,16 @@ impl SettingHlp {
         let default_w = to_wide_nul(default_value);
         let app_w = to_wide_nul(app_key);
         let path_w = self.path_nul();
-        let size = buffer_size.saturating_add(1);
+        let size = buffer_size.saturating_add(1).min(u32::MAX as usize);
         let mut buffer = vec![0u16; size];
         // SAFETY: 所有字符串指针均指向有效 NUL 结尾缓冲区，输出缓冲区大小正确。
         unsafe {
             GetPrivateProfileStringW(
-                app_w.as_ptr(),
-                key_w.as_ptr(),
-                default_w.as_ptr(),
-                buffer.as_mut_ptr(),
-                size.min(u32::MAX as usize) as u32,
-                path_w.as_ptr(),
+                PCWSTR(app_w.as_ptr()),
+                PCWSTR(key_w.as_ptr()),
+                PCWSTR(default_w.as_ptr()),
+                Some(&mut buffer[..]),
+                PCWSTR(path_w.as_ptr()),
             );
         }
         from_wide_buffer(&buffer)
@@ -120,11 +118,12 @@ impl SettingHlp {
         // SAFETY: 所有指针均指向有效 NUL 结尾缓冲区。
         unsafe {
             WritePrivateProfileStringW(
-                app_w.as_ptr(),
-                key_w.as_ptr(),
-                value_w.as_ptr(),
-                path_w.as_ptr(),
-            ) != 0
+                PCWSTR(app_w.as_ptr()),
+                PCWSTR(key_w.as_ptr()),
+                PCWSTR(value_w.as_ptr()),
+                PCWSTR(path_w.as_ptr()),
+            )
+            .is_ok()
         }
     }
 }

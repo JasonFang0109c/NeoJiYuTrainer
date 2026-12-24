@@ -7,7 +7,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use windows_sys::Win32::Networking::WinSock::gethostname;
+use windows::Win32::Networking::WinSock::gethostname;
 
 const ECHO_WORKERS: usize = 32;
 
@@ -299,8 +299,8 @@ fn is_usable_local_address(octets: [u8; 4], target: Option<[u8; 4]>) -> bool {
 
 fn hostname_candidates() -> Vec<[u8; 4]> {
     let mut buffer = [0u8; 257];
-    // SAFETY: buffer 可写且长度与 gethostname 参数一致。
-    let result = unsafe { gethostname(buffer.as_mut_ptr(), buffer.len() as i32) };
+    // SAFETY: buffer 可写，gethostname 会写入 NUL 结尾主机名。
+    let result = unsafe { gethostname(&mut buffer) };
     if result != 0 {
         return Vec::new();
     }

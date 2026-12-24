@@ -15,10 +15,11 @@ use std::thread::{self, JoinHandle};
 use crate::JiyuFileServerStatus;
 use crate::logger;
 use crate::net_utils::{
-    INVALID_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, SockAddrIn, WsaSession, accept_client,
+    SO_RCVTIMEO, SO_SNDTIMEO, SOCKADDR_IN, SOCKET, WsaSession, accept_client,
     clone_arc, close_socket, copy_c_string_bytes, copy_wide_string,
     create_tcp_listener, format_ipv4, join_timeout, prune_finished_threads, recv_into,
-    select_read, send_all_bytes, set_socket_timeout, shutdown_socket, tick_count64,
+    select_read, send_all_bytes, set_socket_timeout, shutdown_socket, sockaddr_addr,
+    tick_count64,
 };
 
 const READ_BUFFER_SIZE: usize = 2048;
@@ -26,7 +27,7 @@ const FILE_CHUNK_SIZE: usize = 256 * 1024;
 // 请求头整体读取截止时间：只有单次 recv 超时挡不住每秒发一个字节的慢客户端。
 const REQUEST_READ_TIMEOUT_MS: u64 = 3000;
 
-fn send_not_found(client: usize) {
+fn send_not_found(client: SOCKET) {
     let body = b"not found";
     let header = b"HTTP/1.0 404 Not Found\r\nContent-Type: text/plain\r\n\
 Content-Length: 9\r\nConnection: close\r\n\r\n";
@@ -35,7 +36,7 @@ Content-Length: 9\r\nConnection: close\r\n\r\n";
 }
 
 /// 读到空行、缓冲满或整体超时为止；慢速客户端不能长期占住请求线程。
-fn read_request(client: usize, buffer: &mut [u8; READ_BUFFER_SIZE]) {
+fn read_request(client: SOCKET, buffer: &mut [u8; READ_BUFFER_SIZE]) {
     buffer.fill(0);
     let deadline = tick_count64() + REQUEST_READ_TIMEOUT_MS;
     let mut used = 0usize;
@@ -135,7 +136,7 @@ fn script_path_matches(server_path: &[u8], request_path: &[u8]) -> bool {
 }
 
 struct ScriptServer {
-    listener: usize,
+    listener: SOCKET,
     stop: AtomicBool,
     body: Mutex<Vec<u8>>,
     path: Vec<u8>,
@@ -143,13 +144,13 @@ struct ScriptServer {
     served_count: AtomicI32,
     // 按客户端 IP 去重，记录完整取走脚本文本的来源地址。
     clients: Mutex<Vec<String>>,
-    sockets: Mutex<Vec<usize>>,
+    sockets: Mutex<Vec<SOCKET>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
     serve_thread: Mutex<Option<JoinHandle<()>>>,
     _wsa: WsaSession,
 }
 
-fn serve_script(server: &ScriptServer, client: usize) -> bool {
+fn serve_script(server: &ScriptServer, client: SOCKET) -> bool {
     let body = server.body.lock().clone();
     let header = format!(
         "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\
@@ -163,7 +164,7 @@ Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
     false
 }
 
-fn script_client_thread(server: Arc<ScriptServer>, client: usize, client_ip: String) {
+fn script_client_thread(server: Arc<ScriptServer>, client: SOCKET, client_ip: String) {
     set_socket_timeout(client, SO_RCVTIMEO, 1000);
     set_socket_timeout(client, SO_SNDTIMEO, 1000);
     let mut request = [0u8; READ_BUFFER_SIZE];
@@ -198,13 +199,12 @@ fn script_serve_thread(server: Arc<ScriptServer>) {
         if ready <= 0 || !set.contains(server.listener) {
             continue;
         }
-        let mut peer = SockAddrIn::default();
-        let client = accept_client(server.listener, &mut peer);
-        if client == INVALID_SOCKET {
+        let mut peer = SOCKADDR_IN::default();
+        let Ok(client) = accept_client(server.listener, &mut peer) else {
             continue;
-        }
+        };
         prune_finished_threads(&mut server.workers.lock());
-        let client_ip = format_ipv4(peer.sin_addr);
+        let client_ip = format_ipv4(sockaddr_addr(&peer));
         server.sockets.lock().push(client);
         let worker_server = Arc::clone(&server);
         match thread::Builder::new()
@@ -370,7 +370,7 @@ pub unsafe fn script_server_stop(handle: *mut c_void) {
     close_socket(server.listener);
     // 先 shutdown 活动客户端，让阻塞在读取请求上的线程尽快返回，再逐个等待；
     // 关闭句柄仍由各自工作线程负责，避免句柄被重复关闭。
-    let active: Vec<usize> = server.sockets.lock().clone();
+    let active: Vec<SOCKET> = server.sockets.lock().clone();
     for socket in active {
         shutdown_socket(socket);
     }
@@ -385,7 +385,7 @@ pub unsafe fn script_server_stop(handle: *mut c_void) {
 }
 
 struct FileServer {
-    listener: usize,
+    listener: SOCKET,
     stop: AtomicBool,
     token: Vec<u8>,
     script: Mutex<Vec<u8>>,
@@ -403,7 +403,7 @@ struct FileServer {
     _wsa: WsaSession,
 }
 
-fn serve_file(server: &FileServer, client: usize, index: usize) {
+fn serve_file(server: &FileServer, client: SOCKET, index: usize) {
     if index >= server.paths.len() || index >= server.sizes.len() {
         server.error_code.store(4, Ordering::SeqCst);
         send_not_found(client);
@@ -471,11 +471,10 @@ fn file_serve_thread(server: Arc<FileServer>) {
         if ready <= 0 || !set.contains(server.listener) {
             continue;
         }
-        let mut peer = SockAddrIn::default();
-        let client = accept_client(server.listener, &mut peer);
-        if client == INVALID_SOCKET {
+        let mut peer = SOCKADDR_IN::default();
+        let Ok(client) = accept_client(server.listener, &mut peer) else {
             continue;
-        }
+        };
         set_socket_timeout(client, SO_RCVTIMEO, 1000);
         set_socket_timeout(client, SO_SNDTIMEO, 1000);
         let mut request = [0u8; READ_BUFFER_SIZE];

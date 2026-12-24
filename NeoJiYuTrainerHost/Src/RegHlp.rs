@@ -4,13 +4,14 @@
 use crate::logger;
 use crate::string_hlp::from_wide_ptr;
 use crate::sys_hlp::is_64_bit_os;
-use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_PATH_NOT_FOUND,
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_PATH_NOT_FOUND, WIN32_ERROR,
 };
-use windows_sys::Win32::System::Registry::{
+use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_READ, KEY_WOW64_64KEY, REG_SZ,
     RegCloseKey, RegDeleteKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegQueryValueExW,
 };
+use windows::core::PCWSTR;
 
 fn read_key_string(
     path: &[u16],
@@ -24,40 +25,40 @@ fn read_key_string(
     path_w.push(0);
     let mut key_w = key_name.to_vec();
     key_w.push(0);
-    let mut hkey: HKEY = std::ptr::null_mut();
+    let mut hkey: HKEY = HKEY::default();
     // SAFETY: 路径与键名均为有效 NUL 结尾宽字符串，输出句柄指针有效。
     let opened = unsafe {
         RegOpenKeyExW(
             HKEY_LOCAL_MACHINE,
-            path_w.as_ptr(),
-            0,
+            PCWSTR(path_w.as_ptr()),
+            None,
             KEY_READ | KEY_WOW64_64KEY,
             &mut hkey,
         )
     };
-    if opened != 0 {
-        return Err(opened);
+    if opened.0 != 0 {
+        return Err(opened.0);
     }
     let mut data = vec![0u16; count];
-    let mut value_type: u32 = REG_SZ;
+    let mut value_type = REG_SZ;
     let mut bytes = (count * 2) as u32;
     // SAFETY: hkey 有效，缓冲区长度与字节数一致，类型指针有效。
     let queried = unsafe {
         RegQueryValueExW(
             hkey,
-            key_w.as_ptr(),
-            std::ptr::null(),
-            &mut value_type,
-            data.as_mut_ptr() as *mut u8,
-            &mut bytes,
+            PCWSTR(key_w.as_ptr()),
+            None,
+            Some(&mut value_type),
+            Some(data.as_mut_ptr() as *mut u8),
+            Some(&mut bytes),
         )
     };
     // SAFETY: hkey 来自 RegOpenKeyExW。
     unsafe {
-        RegCloseKey(hkey);
+        let _ = RegCloseKey(hkey);
     }
-    if queried != 0 {
-        return Err(queried);
+    if queried.0 != 0 {
+        return Err(queried.0);
     }
     data[count - 1] = 0;
     Ok(crate::string_hlp::wide_trim(&data).to_vec())
@@ -93,17 +94,17 @@ pub unsafe fn delete_registry_tree(subkey: *const u16) -> u32 {
             .any(|part| part.is_empty() || part == "." || part == "..")
     {
         logger::warn("拒绝删除空的或非法的注册表子键路径");
-        return ERROR_INVALID_PARAMETER;
+        return ERROR_INVALID_PARAMETER.0;
     }
     let mut subkey_z: Vec<u16> = subkey_text.encode_utf16().collect();
     subkey_z.push(0);
-    let mut key: HKEY = std::ptr::null_mut();
+    let mut key: HKEY = HKEY::default();
     // SAFETY: 注册表根键常量与 NUL 结尾子键路径有效，输出句柄可写。
     let opened = unsafe {
         RegOpenKeyExW(
             HKEY_LOCAL_MACHINE,
-            subkey_z.as_ptr(),
-            0,
+            PCWSTR(subkey_z.as_ptr()),
+            None,
             KEY_ALL_ACCESS | KEY_WOW64_64KEY,
             &mut key,
         )
@@ -111,28 +112,33 @@ pub unsafe fn delete_registry_tree(subkey: *const u16) -> u32 {
     if opened == ERROR_FILE_NOT_FOUND || opened == ERROR_PATH_NOT_FOUND {
         return 0;
     }
-    if opened != 0 {
-        return opened;
+    if opened.0 != 0 {
+        return opened.0;
     }
     // SAFETY: 已打开的子键句柄有效，空子键名删除整棵子树。
-    let tree_result = unsafe { RegDeleteTreeW(key, std::ptr::null()) };
+    let tree_result = unsafe { RegDeleteTreeW(key, PCWSTR::null()) };
     // SAFETY: key 由 RegOpenKeyExW 打开。
     unsafe {
-        RegCloseKey(key);
+        let _ = RegCloseKey(key);
     }
-    if tree_result != 0
+    if tree_result != WIN32_ERROR(0)
         && tree_result != ERROR_FILE_NOT_FOUND
         && tree_result != ERROR_PATH_NOT_FOUND
     {
-        return tree_result;
+        return tree_result.0;
     }
     // SAFETY: 子树已清理，在 64 位视图中删除键本身。
     let key_result = unsafe {
-        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, subkey_z.as_ptr(), KEY_WOW64_64KEY, 0)
+        RegDeleteKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(subkey_z.as_ptr()),
+            KEY_WOW64_64KEY.0,
+            None,
+        )
     };
     if key_result == ERROR_FILE_NOT_FOUND || key_result == ERROR_PATH_NOT_FOUND {
         0
     } else {
-        key_result
+        key_result.0
     }
 }
