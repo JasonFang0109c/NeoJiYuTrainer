@@ -14,9 +14,9 @@ use crate::net_utils::{
     WsaSession, bind_udp_socket, close_socket, copy_c_string_bytes, create_udp_socket,
     format_ipv4 as ipv4_text, format_wsa_error, get_mac_by_ip, icmp_close,
     icmp_echo_with_handle, icmp_open, is_canceled, is_port_unreachable, last_wsa_error,
-    parse_ipv4_a, parse_ipv4_w, read_arp_cache, read_arp_table, recv_byte, select_read,
-    send_bytes, send_to, set_detail, set_send_buffer, set_socket_timeout, sleep_ms,
-    tick_count64,
+    parse_ipv4_a, parse_ipv4_w, read_arp_cache, read_arp_table_into, recv_byte,
+    select_read, send_bytes, send_to, set_detail, set_send_buffer, set_socket_timeout,
+    sleep_ms, tick_count64,
 };
 use crate::{
     JiyuNetDelivery, JiyuNetHost, JiyuNetHostFound as HostFoundCallback,
@@ -674,12 +674,13 @@ unsafe fn scan_fast_arp(
     let mut written = 0usize;
     let mut resolved = 0usize;
     let mut canceled = false;
+    let mut arp_buffer = Vec::new();
     while resolved < valid_count {
         if is_canceled(cancel_addr) {
             canceled = true;
             break;
         }
-        for (address, mac) in read_arp_table() {
+        for (address, mac) in read_arp_table_into(&mut arp_buffer) {
             let Some(&input_index) = address_index.get(&address) else {
                 continue;
             };

@@ -22,38 +22,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$work = "C:\work\neohost"
-$out = "C:\src\Build\Native\NeoJiYuTrainerHost"
-
-$previousPreference = $ErrorActionPreference
-try {
-    $ErrorActionPreference = "Continue"
-    $running = (& docker inspect -f "{{.State.Running}}" $Container 2>$null)
-    $inspectExit = $LASTEXITCODE
-}
-finally {
-    $ErrorActionPreference = $previousPreference
-}
-if ($inspectExit -ne 0 -or "$running".Trim() -ne "true") {
-    throw "容器 $Container 未运行，请先 docker start $Container"
-}
-
-docker exec $Container cmd /c "if exist $work rmdir /s /q $work"
-docker exec $Container cmd /c "xcopy /E /I /Y C:\src\NeoJiYuTrainerHost $work >nul"
-if ($LASTEXITCODE -ne 0) {
-    throw "原生宿主源码复制失败：$LASTEXITCODE"
-}
-
-foreach ($arch in @("x64", "x86")) {
-    docker exec $Container cmd /c "call C:\src\NeoJiYuTrainerHost\Build.bat $arch $work $out"
-    if ($LASTEXITCODE -ne 0) {
-        throw "原生宿主 $arch 构建失败：$LASTEXITCODE"
-    }
-}
-
-$resources = Join-Path $PSScriptRoot "..\NeoJiYuTrainer\Resources\Native"
-$outHost = Join-Path $PSScriptRoot "..\Build\Native\NeoJiYuTrainerHost"
-Copy-Item (Join-Path $outHost "NeoJiYuTrainerHostX64.dll") $resources -Force
-Copy-Item (Join-Path $outHost "NeoJiYuTrainerHostX86.dll") $resources -Force
-Copy-Item (Join-Path $outHost "NeoJiYuTrainerInject32.exe") $resources -Force
-Write-Host "构建产物:Build\Native\NeoJiYuTrainerHost（已同步 Resources\Native）"
+. (Join-Path $PSScriptRoot "..\Pack\Native\BuildCommon.ps1")
+Invoke-NativeBuild -Container $Container -SourceName "NeoJiYuTrainerHost" `
+    -WorkDir "C:\work\neohost" -OutDir "C:\src\Build\Native\NeoJiYuTrainerHost" `
+    -Label "原生宿主" -Artifacts @(
+    "NeoJiYuTrainerHostX64.dll",
+    "NeoJiYuTrainerHostX86.dll",
+    "NeoJiYuTrainerInject32.exe"
+)

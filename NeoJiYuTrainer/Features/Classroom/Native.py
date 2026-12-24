@@ -119,6 +119,8 @@ def _declare(library) -> None:
 def _load():
     """懒加载 DLL；失败时记住原因并返回 None。"""
     global _LIBRARY, _LOAD_FAILED
+    if _LIBRARY is not None:
+        return _LIBRARY
     with _LOCK:
         if _LIBRARY is not None:
             return _LIBRARY

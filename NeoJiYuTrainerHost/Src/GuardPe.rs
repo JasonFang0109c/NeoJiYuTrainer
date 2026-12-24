@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! 从 PE 文件或已映射映像解析导出函数 RVA，保留原有错误分类。
 
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+
 const ERROR_INVALID_MZ_FILE: i32 = 1;
 const ERROR_INVALID_MZ_MAPPED: i32 = 2;
 const ERROR_INVALID_PE_SIGNATURE: i32 = 3;
@@ -23,6 +26,7 @@ fn read_u32(data: &[u8], offset: usize) -> Result<u32, i32> {
 struct FileSection {
     virtual_size: u32,
     virtual_address: u32,
+    raw_size: u32,
     raw_pointer: u32,
 }
 
@@ -45,6 +49,7 @@ fn parse_file_sections(
         sections.push(FileSection {
             virtual_size: read_u32(data, base + 8)?,
             virtual_address: read_u32(data, base + 12)?,
+            raw_size: read_u32(data, base + 16)?,
             raw_pointer: read_u32(data, base + 20)?,
         });
     }
@@ -53,7 +58,7 @@ fn parse_file_sections(
 
 fn file_to_offset(sections: &[FileSection], rva: u32) -> Result<usize, i32> {
     for section in sections {
-        let span = u64::from(section.virtual_size.max(1));
+        let span = u64::from(section.virtual_size.max(section.raw_size));
         if rva < section.virtual_address
             || u64::from(rva - section.virtual_address) >= span
         {
@@ -162,4 +167,22 @@ pub fn export_rva(data: &[u8], name: &str, mapped: bool) -> Result<u32, i32> {
     } else {
         export_rva_file(data, name)
     }
+}
+
+/// 读取宽字符路径指向的磁盘文件；空路径、过大文件或读取失败返回 `None`。
+pub fn read_whole_file(path: &[u16]) -> Option<Vec<u8>> {
+    let end = path
+        .iter()
+        .position(|&value| value == 0)
+        .unwrap_or(path.len());
+    if end == 0 {
+        return None;
+    }
+    let path_buf = std::path::PathBuf::from(OsString::from_wide(&path[..end]));
+    let size = std::fs::metadata(&path_buf).ok()?.len();
+    if size == 0 || size > 64 * 1024 * 1024 {
+        return None;
+    }
+    let data = std::fs::read(&path_buf).ok()?;
+    (data.len() as u64 == size).then_some(data)
 }

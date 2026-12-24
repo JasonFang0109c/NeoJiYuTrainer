@@ -279,11 +279,11 @@ fn call_guard_export_x64(
         ));
         return false;
     }
-    let Some(data) = crate::pe_helper::read_whole_file(dll_path) else {
+    let Some(data) = crate::guard_pe::read_whole_file(dll_path) else {
         logger::error("调用防护导出失败：读取防护 DLL 失败");
         return false;
     };
-    let Some(rva) = crate::pe_helper::export_rva(&data, export_name) else {
+    let Ok(rva) = crate::guard_pe::export_rva(&data, export_name, false) else {
         logger::error(format!(
             "调用防护导出失败：防护 DLL 缺少 {export_name} 导出"
         ));
@@ -682,8 +682,8 @@ fn find_remote_module_base(pid: u32, module_name: &[u16]) -> usize {
 }
 
 fn find_guard_window_for_process(pid: u32) -> HWND {
-    let class = to_wide_nul_simple("JiyuGuardStatusWindow");
-    let title = to_wide_nul_simple("NeoJiYuTrainer Guard Window");
+    let class = to_wide_nul_simple(msg_center::GUARD_STATUS_CLASS);
+    let title = to_wide_nul_simple(msg_center::GUARD_STATUS_TITLE);
     // SAFETY: 字符串有效。
     let mut window = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
     while !window.is_null() {
@@ -972,9 +972,9 @@ fn parse_process_entries(words: &[u64]) -> Vec<ProcessEntry> {
     entries
 }
 
-fn helper_process_pids(words: &[u64]) -> Vec<u32> {
+fn helper_process_pids(entries: &[ProcessEntry]) -> Vec<u32> {
     let mut result = Vec::new();
-    for entry in parse_process_entries(words) {
+    for entry in entries {
         if entry.pid <= 4 {
             continue;
         }
@@ -1175,14 +1175,10 @@ impl TrainerWorker {
         self.state().incorrect_pids.contains(&pid)
     }
 
-    fn clear_filtered_pid(&self) {
-        let entries = {
-            let state = self.state();
-            if state.system_processes.is_empty() {
-                return;
-            }
-            parse_process_entries(&state.system_processes)
-        };
+    fn clear_filtered_pid(&self, entries: &[ProcessEntry]) {
+        if entries.is_empty() {
+            return;
+        }
         let mut state = self.state_mut();
         state
             .incorrect_pids
@@ -2006,8 +2002,11 @@ impl TrainerWorker {
         false
     }
 
-    fn locate_student_main(&self, out_first_pid: &mut u32) -> bool {
-        let entries = self.process_entries();
+    fn locate_student_main(
+        &self,
+        entries: &[ProcessEntry],
+        out_first_pid: &mut u32,
+    ) -> bool {
         if entries.is_empty() {
             return false;
         }
@@ -2061,15 +2060,19 @@ impl TrainerWorker {
                 }
             }
             *out_first_pid = entry.pid;
-            self.clear_filtered_pid();
+            self.clear_filtered_pid(entries);
             return true;
         }
-        self.clear_filtered_pid();
+        self.clear_filtered_pid(entries);
         false
     }
 
     fn flush_process(&self) -> bool {
-        self.state_mut().system_processes.clear();
+        let mut words = {
+            let mut state = self.state_mut();
+            std::mem::take(&mut state.system_processes)
+        };
+        words.clear();
         let mut size = 0u32;
         // SAFETY: 空指针与零长度用于查询所需缓冲区大小，size 可写。
         let mut status = unsafe {
@@ -2087,7 +2090,8 @@ impl TrainerWorker {
                 return nt_hlp::nt_success(status);
             }
             let buffer_size = size.saturating_add(64 * 1024);
-            let mut words = vec![0u64; (buffer_size as usize).div_ceil(8)];
+            words.clear();
+            words.resize((buffer_size as usize).div_ceil(8), 0);
             let mut returned = 0u32;
             // SAFETY: words 缓冲区长度不少于 buffer_size 字节，returned 可写。
             let query_status = unsafe {
@@ -2132,8 +2136,9 @@ impl TrainerWorker {
         if need_stat {
             self.send_message_to_virus(&to_wide("hk:ckstat"));
         }
+        let entries = self.process_entries();
         let mut new_pid = 0u32;
-        if self.locate_student_main(&mut new_pid) {
+        if self.locate_student_main(&entries, &mut new_pid) {
             let now = tick_now();
             let (old_pid, auto_pending, installed_tracked) = {
                 let state = self.state();
@@ -2259,7 +2264,7 @@ impl TrainerWorker {
             logger::text("极域主进程 StudentMain.exe 已退出");
             self.update_student_main_info();
         }
-        self.sync_helper_guards();
+        self.sync_helper_guards_with(&entries);
     }
 
     /// 宿主关闭前卸载所有由自保护自动注入的助手防护。
@@ -2279,9 +2284,14 @@ impl TrainerWorker {
     }
 
     fn sync_helper_guards(&self) {
+        let entries = self.process_entries();
+        self.sync_helper_guards_with(&entries);
+    }
+
+    fn sync_helper_guards_with(&self, entries: &[ProcessEntry]) {
         let (enabled, all_pids, pids, cleanup_needed) = {
             let state = self.state();
-            let all_pids = helper_process_pids(&state.system_processes);
+            let all_pids = helper_process_pids(entries);
             let enabled = state.user_self_protect;
             let pids = if enabled {
                 all_pids.clone()
@@ -2431,8 +2441,9 @@ impl TrainerWorker {
         if !self.flush_process() {
             return false;
         }
+        let entries = self.process_entries();
         let mut new_pid = 0u32;
-        if !self.locate_student_main(&mut new_pid) {
+        if !self.locate_student_main(&entries, &mut new_pid) {
             logger::error("启用课堂防护失败：未找到学生端进程 StudentMain.exe");
             return false;
         }
@@ -3549,7 +3560,10 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
             let mut class = [0u16; 64];
             let class_len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
             if class_len > 0
-                && wide_eq_str(&class[..class_len as usize], "JiyuGuardStatusWindow")
+                && wide_eq_str(
+                    &class[..class_len as usize],
+                    msg_center::GUARD_STATUS_CLASS,
+                )
             {
                 return 1;
             }

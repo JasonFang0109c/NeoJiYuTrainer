@@ -486,8 +486,8 @@ pub unsafe fn get_mac_by_ip(ip: *const u16, src_ip: u32, mac: &mut [u8; 6]) -> b
 const ARP_ROW_SIZE: usize = 24;
 const ARP_PHYS_ADDR_OFFSET: usize = 8;
 
-/// 读取系统 ARP 缓存中已解析的 IPv4 与 MAC 地址表。
-pub fn read_arp_table() -> Vec<(u32, [u8; 6])> {
+/// 读取系统 ARP 缓存到调用方提供的缓冲区，返回已解析的 IPv4 与 MAC 地址表。
+pub fn read_arp_table_into(buffer: &mut Vec<u8>) -> Vec<(u32, [u8; 6])> {
     let mut entries = Vec::new();
     let mut size = 0u32;
     // SAFETY: 查询所需缓冲区大小。
@@ -496,7 +496,8 @@ pub fn read_arp_table() -> Vec<(u32, [u8; 6])> {
         logger::debug(format!("读取 ARP 缓存大小失败：code={first} size={size}"));
         return entries;
     }
-    let mut buffer = vec![0u8; size as usize];
+    buffer.clear();
+    buffer.resize(size as usize, 0);
     // SAFETY: buffer 长度为系统返回的大小。
     let result = unsafe {
         GetIpNetTable(buffer.as_mut_ptr() as *mut MIB_IPNETTABLE, &mut size, 1)
@@ -546,6 +547,12 @@ pub fn read_arp_table() -> Vec<(u32, [u8; 6])> {
         entries.push((address, mac));
     }
     entries
+}
+
+/// 读取系统 ARP 缓存中已解析的 IPv4 与 MAC 地址表。
+pub fn read_arp_table() -> Vec<(u32, [u8; 6])> {
+    let mut buffer = Vec::new();
+    read_arp_table_into(&mut buffer)
 }
 
 /// 读取系统 ARP 缓存中的已解析 IPv4 地址集合。

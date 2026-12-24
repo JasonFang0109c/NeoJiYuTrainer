@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """StudentService 的界面协调逻辑。"""
 
-from functools import partial
 from pathlib import Path
 
 import NeoJiYuTrainer.Features.Student.Service as student_service
@@ -9,7 +8,12 @@ from NeoJiYuTrainer.Features.Student.Data import (
     STUDENT_PORT,
     process_snapshot_signature,
 )
-from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import (
+    ProbeBridge,
+    ProbeJob,
+    ProbeRunner,
+    TaskWorker,
+)
 
 
 class StudentService:
@@ -19,6 +23,23 @@ class StudentService:
         self.window = window
         self._snapshot_signature = None
         self._exit_restart_path = ""
+        # 学生端服务在窗口日志初始化之前构造，常驻查询线程等到首次查询再建。
+        self._probe_runner = None
+        self._probe_bridge = None
+
+    def _ensure_probe_runner(self):
+        """懒创建常驻查询线程，把结果经桥接对象切回界面线程。"""
+        runner = self._probe_runner
+        if runner is None:
+            runner = ProbeRunner(logs=self.window.logs, category="课堂助手")
+            bridge = ProbeBridge(
+                self._student_probe_completed, self._student_probe_failed
+            )
+            runner.completed.connect(bridge.completed)
+            runner.failed.connect(bridge.failed)
+            self._probe_runner = runner
+            self._probe_bridge = bridge
+        return runner
 
     def refresh_student_processes(self, purpose="poll"):
         """刷新学生端状态。
@@ -60,25 +81,13 @@ class StudentService:
                 return
             window._student_probe_queued = purpose
             return
-        thread = ProbeWorker(
-            student_service.student_status,
-            logs=window.logs,
-            category="课堂助手",
-        )
-        thread.completed.connect(partial(window._student_processes_ready, purpose))
-        thread.failed.connect(partial(window._student_processes_failed, purpose))
-        thread.finished.connect(window._student_probe_finished)
-        thread.finished.connect(thread.deleteLater)
-        thread.purpose = purpose
-        window._student_probe_thread = thread
-        thread.start()
-        # Qt 在线程创建失败时只打印警告，不会发 finished；不清理引用会让
-        # 后续轮询全部被丢弃，退出流程也会一直等一个不会到来的信号。
-        if not (thread.isRunning() or thread.isFinished()):
+        runner = self._ensure_probe_runner()
+        job = ProbeJob(purpose, student_service.student_status)
+        window._student_probe_thread = job
+        if not runner.submit(job):
             window._student_probe_thread = None
             window._student_probe_queued = None
-            thread.deleteLater()
-            details = "QThread::start 未能创建线程"
+            details = "常驻查询线程未能启动"
             if purpose == "poll":
                 window._poll_failed(
                     "student-poll", "课堂助手", "启动学生端查询线程失败", details
@@ -89,6 +98,31 @@ class StudentService:
                 if not window._quit_requested:
                     window._notify("查询学生端状态失败", "后台线程创建失败", "错误")
             return
+
+    def _student_probe_completed(self, job, result):
+        """常驻查询线程返回结果：只在仍是当前查询时处理并释放句柄。"""
+        window = self.window
+        if job is not window._student_probe_thread:
+            return
+        window._student_processes_ready(job.purpose, result)
+        self._student_probe_finished()
+
+    def _student_probe_failed(self, job, message, details):
+        """常驻查询线程返回异常：交给原失败处理并释放句柄。"""
+        window = self.window
+        if job is not window._student_probe_thread:
+            return
+        window._student_processes_failed(job.purpose, message, details)
+        self._student_probe_finished()
+
+    def shutdown(self):
+        """停止常驻查询线程；窗口关闭前调用。"""
+        runner = self._probe_runner
+        if runner is None:
+            return
+        runner.stop()
+        if runner.isRunning():
+            runner.wait(5000)
 
     def _student_probe_finished(self):
         """查询结束后释放引用，并按排队情况继续下一次查询或任务。"""
@@ -111,11 +145,8 @@ class StudentService:
         if window._quit_requested:
             return
         page = window.pages["studentproc"]
-        processes = (
-            snapshot.get("processes", [])
-            if isinstance(snapshot, dict)
-            else list(snapshot or [])
-        )
+        snapshot = snapshot or {}
+        processes = list(snapshot.get("processes") or [])
         signature = self._signature(snapshot)
         if purpose == "poll":
             window._poll_ok("student-poll", "课堂助手", "学生端状态查询已恢复")
@@ -208,11 +239,8 @@ class StudentService:
         """最终确认后结束快照里的学生端进程；是否爆破注入端按上游确认。"""
         window = self.window
         page = window.pages["studentproc"]
-        processes = (
-            list(snapshot.get("processes") or [])
-            if isinstance(snapshot, dict)
-            else list(snapshot or [])
-        )
+        snapshot = snapshot or {}
+        processes = list(snapshot.get("processes") or [])
         if not processes:
             window.logs.warning(
                 "课堂助手", "没有可结束的学生端进程", "列表每 2 秒自动刷新"

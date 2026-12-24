@@ -7,10 +7,9 @@
 
 定位与结束的思路参考 JiYuTrainer：
 
-- 定位：手工指定或设置里记住的路径 → 运行中的真身进程（同目录带
-  ``LibTDMaster.dll``）→ 卸载信息里的 ``DisplayIcon`` → 卸载信息里的
-  ``InstallLocation`` → 极域服务（如 ``GATESRV.exe``）所在目录 → 常见
-  安装目录。
+- 定位：手工指定 → 卸载信息里的 ``DisplayIcon`` → 设置里记住的路径 →
+  运行中的真身进程（同目录带 ``LibTDMaster.dll``）→ 常见安装目录、
+  Mythware/注册表/极域服务（如 ``GATESRV.exe``）所在目录 → 运行中进程兜底。
 - 识别：映像名带 ``student``，同目录有 ``LibTDMaster.dll`` 才认定为真身，
   其余同名进程只标记、不默认处理。
 - 结束：先发 ``WM_CLOSE`` 请它自己退出，再按创建时间校验后强制结束；仍被

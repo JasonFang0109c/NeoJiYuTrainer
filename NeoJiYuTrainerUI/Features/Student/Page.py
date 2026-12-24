@@ -183,12 +183,8 @@ class StudentProcessPage(Page):
 
         Args:
             snapshot: ``student_status`` 的返回值，含 ``processes``、
-                ``exe_path``、``port`` 与 ``port_owner``；也接受旧式的
-                进程列表。
+                ``exe_path``、``port`` 与 ``port_owner``。
         """
-        if isinstance(snapshot, list):
-            self.set_processes(snapshot)
-            return
         snapshot = snapshot or {}
         self.set_processes(
             snapshot.get("processes") or [],

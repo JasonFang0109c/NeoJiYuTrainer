@@ -21,39 +21,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$work = "C:\work\net"
-$out = "C:\src\Build\Native\Net"
-
-$previousPreference = $ErrorActionPreference
-try {
-    $ErrorActionPreference = "Continue"
-    $running = (& docker inspect -f "{{.State.Running}}" $Container 2>$null)
-    $inspectExit = $LASTEXITCODE
-}
-finally {
-    $ErrorActionPreference = $previousPreference
-}
-if ($inspectExit -ne 0 -or "$running".Trim() -ne "true") {
-    throw "容器 $Container 未运行，请先 docker start $Container"
-}
-
-docker exec $Container cmd /c "if exist $work rmdir /s /q $work"
-docker exec $Container cmd /c "xcopy /E /I /Y C:\src\NeoJiYuTrainerNet $work >nul"
-if ($LASTEXITCODE -ne 0) {
-    throw "原生网络源码复制失败：$LASTEXITCODE"
-}
-
-docker exec $Container cmd /c "call C:\src\NeoJiYuTrainerNet\Build.bat x64 $work $out"
-if ($LASTEXITCODE -ne 0) {
-    throw "原生网络 x64 构建失败：$LASTEXITCODE"
-}
-docker exec $Container cmd /c "call C:\src\NeoJiYuTrainerNet\Build.bat x86 $work $out"
-if ($LASTEXITCODE -ne 0) {
-    throw "原生网络 x86 构建失败：$LASTEXITCODE"
-}
-
-$resources = Join-Path $PSScriptRoot "..\NeoJiYuTrainer\Resources\Native"
-$outHost = Join-Path $PSScriptRoot "..\Build\Native\Net"
-Copy-Item (Join-Path $outHost "NeoJiYuTrainerNetX64.dll") $resources -Force
-Copy-Item (Join-Path $outHost "NeoJiYuTrainerNetX86.dll") $resources -Force
-Write-Host "构建产物:Build\Native\Net（已同步 Resources\Native）"
+. (Join-Path $PSScriptRoot "..\Pack\Native\BuildCommon.ps1")
+Invoke-NativeBuild -Container $Container -SourceName "NeoJiYuTrainerNet" `
+    -WorkDir "C:\work\net" -OutDir "C:\src\Build\Native\Net" `
+    -Label "原生网络" -Artifacts @(
+    "NeoJiYuTrainerNetX64.dll",
+    "NeoJiYuTrainerNetX86.dll"
+)

@@ -103,7 +103,13 @@ from NeoJiYuTrainerUI.Gui.Widgets.Page import (
 from NeoJiYuTrainerUI.Gui.Window import Main as gui
 from NeoJiYuTrainerUI.Gui.Window import Tray as tray_service
 from NeoJiYuTrainerUI.Gui.Window.Data import HOME_LINKS
-from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import (
+    ProbeBridge,
+    ProbeJob,
+    ProbeRunner,
+    ProbeWorker,
+    TaskWorker,
+)
 
 TEST_ROOT = Path("Build") / "TestData" / "Gui"
 
@@ -1359,6 +1365,96 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("invalid", failures[0][0])
         self.assertIn("ValueError", failures[0][1])
+
+    def test_probe_runner_reuses_thread_and_bridges_results_to_gui(self):
+        gui_thread = threading.get_ident()
+        worker_threads = []
+        results = []
+        failures = []
+        runner = ProbeRunner(logs=self.window.logs, category="课堂助手")
+        bridge = ProbeBridge(
+            lambda job, value: results.append(
+                (job.purpose, value, threading.get_ident())
+            ),
+            lambda job, message, details: failures.append(
+                (job.purpose, message, threading.get_ident())
+            ),
+        )
+        runner.completed.connect(bridge.completed)
+        runner.failed.connect(bridge.failed)
+
+        def query(value):
+            def run():
+                worker_threads.append(threading.get_ident())
+                return value
+
+            return run
+
+        def boom():
+            worker_threads.append(threading.get_ident())
+            raise ValueError("坏了")
+
+        jobs = [
+            ProbeJob("one", query(1)),
+            ProbeJob("two", query(2)),
+            ProbeJob("bad", boom),
+        ]
+        try:
+            for job in jobs:
+                self.assertTrue(runner.submit(job))
+            self.wait_for(lambda: len(results) == 2 and len(failures) == 1)
+            for job in jobs:
+                self.assertTrue(job.wait(5000))
+        finally:
+            runner.stop()
+            self.assertTrue(runner.wait(5000))
+            runner.deleteLater()
+        self.assertEqual(len(set(worker_threads)), 1)
+        self.assertNotEqual(worker_threads[0], gui_thread)
+        self.assertEqual({item[0] for item in results}, {"one", "two"})
+        self.assertTrue(all(item[2] == gui_thread for item in results))
+        self.assertEqual(failures[0][0], "bad")
+        self.assertIn("坏了", failures[0][1])
+        self.assertEqual(failures[0][2], gui_thread)
+
+    def test_remote_poll_runs_in_background_and_returns_to_gui_thread(self):
+        service = self.window._classroom_service
+        gui_thread = threading.get_ident()
+        poll_threads = []
+        dialog_threads = []
+        requests = [
+            SimpleNamespace(index=0, process_id=123, command="cmd", generation=1)
+        ]
+
+        class _Session:
+            pid = 4321
+
+            def poll_remote(self):
+                poll_threads.append(threading.get_ident())
+                return requests
+
+        session = _Session()
+        service._guard = session
+        service._guard_sessions = [session]
+        service._remote_dialog_open = False
+        service._remote_paused = False
+        service._remote_poll_job = None
+        service._remote_allow_all = False
+        service._remote_poll_error = False
+        service._quit = False
+        with patch.object(
+            service,
+            "_show_remote_dialog",
+            side_effect=lambda request, owner=None: dialog_threads.append(
+                threading.get_ident()
+            ),
+        ):
+            service._poll_remote()
+            self.wait_for(lambda: service._remote_poll_job is None)
+            self.wait_for(lambda: len(dialog_threads) == 1)
+        self.assertEqual(len(poll_threads), 1)
+        self.assertNotEqual(poll_threads[0], gui_thread)
+        self.assertEqual(dialog_threads, [gui_thread])
 
     def png_bytes(self):
         """生成一张最小的 PNG，用来验证缩略图能真正解析成图片。"""
@@ -3448,6 +3544,26 @@ class GuiTests(unittest.TestCase):
         unregister_all.assert_not_called()
         install.assert_not_called()
 
+    def test_hotkey_host_poll_runs_only_while_hotkeys_exist(self):
+        from NeoJiYuTrainerUI.Gui import Hotkey as hotkey_module
+        from NeoJiYuTrainerUI.Gui.Hotkey import HotkeyManager
+
+        manager = HotkeyManager()
+        self.addCleanup(manager.shutdown)
+        with (
+            patch.object(hotkey_module, "host_available", return_value=True),
+            patch.object(hotkey_module, "host_decode", return_value=(1, 65)),
+            patch.object(hotkey_module, "host_register", return_value=True),
+            patch.object(hotkey_module, "host_unregister"),
+        ):
+            manager.install()
+            self.assertIsNone(manager._poll)
+            self.assertTrue(manager.register("Ctrl+A", lambda: None))
+            self.assertIsNotNone(manager._poll)
+            self.assertTrue(manager._poll.isActive())
+            manager.unregister_all()
+            self.assertFalse(manager._poll.isActive())
+
     def test_show_hide_hotkey_hides_without_tray(self):
         self.window.show()
         self.assertTrue(self.window.isVisible())
@@ -3562,7 +3678,7 @@ class GuiTests(unittest.TestCase):
             patch.object(self.window._classroom_service, "apply_guard") as apply_guard,
         ):
             self.window._auto_guard_tick()
-            # 进程枚举在 ProbeWorker 里跑，等结果回到主线程。
+            # 进程枚举在常驻查询线程里跑，等结果回到主线程。
             self.wait_for(lambda: apply_guard.called)
         apply_guard.assert_called_once_with(classroom_data.DEFAULT_GUARD_FLAGS)
         self.assertFalse(self.window._auto_guard_timer.isActive())

@@ -154,7 +154,7 @@ def tone_color(tone):
     return QColor(dark if isDarkTheme() else light)
 
 
-def apply_tone(widget, tone):
+def apply_tone(widget, tone, force=False):
     """把语气色写到控件并登记深浅两套值，供主题切换后保持颜色。
 
     组件库标签在主题变化时会重设整段样式表；只写 ``setStyleSheet`` 会被
@@ -163,8 +163,12 @@ def apply_tone(widget, tone):
     Args:
         widget: 任意 Qt 控件。
         tone: ``ok``、``warning``、``error`` 或 ``neutral``；None/空串清除样式。
+        force: 为真时即使语气未变也强制重设（主题切换时使用）。
     """
-    widget.setProperty("jiyuTone", str(tone) if tone else "")
+    key = str(tone) if tone else ""
+    if not force and widget.property("jiyuTone") == key:
+        return
+    widget.setProperty("jiyuTone", key)
     if tone:
         light, dark = TONE_COLORS[str(tone)]
         setCustomStyleSheet(
@@ -182,7 +186,7 @@ def refresh_tone(widget):
     """按控件记录的语气重新应用当前主题下的颜色。"""
     tone = widget.property("jiyuTone")
     if tone:
-        apply_tone(widget, tone)
+        apply_tone(widget, tone, force=True)
 
 
 def scroll_colors():

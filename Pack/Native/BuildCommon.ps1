@@ -1,0 +1,56 @@
+﻿#requires -Version 5.1
+# SPDX-License-Identifier: MIT
+
+function Assert-NativeContainer {
+    param(
+        [Parameter(Mandatory = $true)][string]$Container
+    )
+
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $running = (& docker inspect -f "{{.State.Running}}" $Container 2>$null)
+        $inspectExit = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($inspectExit -ne 0 -or "$running".Trim() -ne "true") {
+        throw "容器 $Container 未运行，请先 docker start $Container"
+    }
+}
+
+function Invoke-NativeBuild {
+    param(
+        [Parameter(Mandatory = $true)][string]$Container,
+        [Parameter(Mandatory = $true)][string]$SourceName,
+        [Parameter(Mandatory = $true)][string]$WorkDir,
+        [Parameter(Mandatory = $true)][string]$OutDir,
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][string[]]$Artifacts
+    )
+
+    Assert-NativeContainer -Container $Container
+
+    docker exec $Container cmd /c "if exist $WorkDir rmdir /s /q $WorkDir"
+    docker exec $Container cmd /c "xcopy /E /I /Y C:\src\$SourceName $WorkDir >nul"
+    if ($LASTEXITCODE -ne 0) {
+        throw "${Label}源码复制失败：$LASTEXITCODE"
+    }
+
+    foreach ($arch in @("x64", "x86")) {
+        docker exec $Container cmd /c "call C:\src\$SourceName\Build.bat $arch $WorkDir $OutDir"
+        if ($LASTEXITCODE -ne 0) {
+            throw "${Label} $arch 构建失败：$LASTEXITCODE"
+        }
+    }
+
+    $outputName = Split-Path $OutDir -Leaf
+    $repoRoot = Join-Path $PSScriptRoot "..\.."
+    $resources = Join-Path $repoRoot "NeoJiYuTrainer\Resources\Native"
+    $hostOut = Join-Path $repoRoot "Build\Native\$outputName"
+    foreach ($artifact in $Artifacts) {
+        Copy-Item (Join-Path $hostOut $artifact) $resources -Force
+    }
+    Write-Host "构建产物:Build\Native\$outputName（已同步 Resources\Native）"
+}

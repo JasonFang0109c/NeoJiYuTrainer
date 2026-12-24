@@ -18,8 +18,6 @@ mod msg_center;
 mod nt_hlp;
 #[path = "PathHelper.rs"]
 mod path_helper;
-#[path = "PeHelper.rs"]
-mod pe_helper;
 #[path = "RegHlp.rs"]
 mod reg_hlp;
 #[path = "SettingHlp.rs"]

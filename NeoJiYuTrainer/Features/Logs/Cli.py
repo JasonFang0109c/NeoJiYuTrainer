@@ -178,22 +178,18 @@ def _run_clear(path, arguments):
 
 def _delete_in_file(path, arguments):
     """按条件删除一个日志文件里的匹配块，返回删除数量。"""
+    kept = []
+    removed = 0
     with path.open("r", encoding="utf-8", errors="replace") as handle:
-        blocks = list(_iter_blocks(handle))
-    removed = [
-        block
-        for block in blocks
-        if _matches(block, arguments.level, arguments.category, arguments.grep)
-    ]
+        for block in _iter_blocks(handle):
+            if _matches(block, arguments.level, arguments.category, arguments.grep):
+                removed += 1
+            else:
+                kept.append(block)
     if not removed:
         return 0
-    kept = [
-        block
-        for block in blocks
-        if not _matches(block, arguments.level, arguments.category, arguments.grep)
-    ]
     _write_blocks(path, kept)
-    return len(removed)
+    return removed
 
 
 def _run_delete(path, arguments):

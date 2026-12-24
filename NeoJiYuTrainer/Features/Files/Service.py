@@ -25,6 +25,8 @@ from NeoJiYuTrainer.System.Net.Udp import send
 ERROR_GRACE_SECONDS = 3.0
 # 同时向多少个在线目标传送；每个目标使用独立的临时 HTTP 服务。
 TRANSFER_CONCURRENCY = 64
+# 原生文件服务状态轮询间隔；高并发时避免每 10ms 唤醒所有目标线程。
+WATCH_INTERVAL_SECONDS = 0.05
 
 
 def format_size(size):
@@ -367,7 +369,7 @@ class FileTransferServer(HostedHttpServer):
 
     def _watch_native(self):
         """轮询原生服务状态，更新 requested/downloaded/进度与错误。"""
-        while not self._watch_stop.wait(0.01):
+        while not self._watch_stop.wait(WATCH_INTERVAL_SECONDS):
             if not self.poll_native():
                 return
 

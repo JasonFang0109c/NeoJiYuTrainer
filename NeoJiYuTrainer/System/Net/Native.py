@@ -397,6 +397,31 @@ def missing_message():
     )
 
 
+def _start_cancel_watcher(cancel_event):
+    """后台监听取消信号并写入传给原生库的标志。"""
+    flag = ctypes.c_long(0)
+    stop = threading.Event()
+    watcher = None
+    if cancel_event is not None:
+
+        def watch():
+            while not stop.is_set():
+                if cancel_event.wait(0.05):
+                    flag.value = 1
+                    return
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+    return flag, stop, watcher
+
+
+def _stop_cancel_watcher(stop, watcher):
+    """停止取消监控线程并等待其退出。"""
+    stop.set()
+    if watcher is not None:
+        watcher.join(timeout=1.0)
+
+
 def send(payloads, hosts, port, cancel_event=None):
     """把一批报文发往多个地址，只发一轮。
 
@@ -431,21 +456,8 @@ def send(payloads, hosts, port, cancel_event=None):
     )
     encoded = [str(host).encode("ascii") for host in hosts]
     host_array = (ctypes.c_char_p * len(encoded))(*encoded)
-    flag = ctypes.c_long(0)
-    cancel_ptr = None
-    stop = threading.Event()
-    watcher = None
-    if cancel_event is not None:
-
-        def watch():
-            while not stop.is_set():
-                if cancel_event.wait(0.05):
-                    flag.value = 1
-                    return
-
-        watcher = threading.Thread(target=watch, daemon=True)
-        watcher.start()
-        cancel_ptr = ctypes.byref(flag)
+    flag, stop, watcher = _start_cancel_watcher(cancel_event)
+    cancel_ptr = ctypes.byref(flag) if cancel_event is not None else None
     try:
         sent = library.JiyuNetSendBatch(
             entries,
@@ -458,9 +470,7 @@ def send(payloads, hosts, port, cancel_event=None):
             cancel_ptr,
         )
     finally:
-        stop.set()
-        if watcher is not None:
-            watcher.join(timeout=1.0)
+        _stop_cancel_watcher(stop, watcher)
     if sent < 0:
         runtime.warning(
             "重放攻击",
@@ -524,19 +534,7 @@ def send_tracked(
 
         callback = _ROUND_PROGRESS(on_round)
 
-    flag = ctypes.c_long(0)
-    stop = threading.Event()
-    watcher = None
-    if cancel_event is not None:
-
-        def watch():
-            while not stop.is_set():
-                if cancel_event.wait(0.05):
-                    flag.value = 1
-                    return
-
-        watcher = threading.Thread(target=watch, daemon=True)
-        watcher.start()
+    flag, stop, watcher = _start_cancel_watcher(cancel_event)
     try:
         sent = library.JiyuNetSendTracked(
             entries,
@@ -553,9 +551,7 @@ def send_tracked(
             None,
         )
     finally:
-        stop.set()
-        if watcher is not None:
-            watcher.join(timeout=1.0)
+        _stop_cancel_watcher(stop, watcher)
     if sent < 0:
         runtime.warning(
             "重放攻击",
@@ -923,19 +919,7 @@ def scan(hosts, local_ip=None, progress=None, cancel=None, on_host=None):
 
         host_callback = _HOST_FOUND(on_found)
 
-    flag = ctypes.c_long(0)
-    stop = threading.Event()
-    watcher = None
-    if cancel is not None:
-
-        def watch():
-            while not stop.is_set():
-                if cancel.wait(0.05):
-                    flag.value = 1
-                    return
-
-        watcher = threading.Thread(target=watch, daemon=True)
-        watcher.start()
+    flag, stop, watcher = _start_cancel_watcher(cancel)
     use_stream = hasattr(library, "JiyuNetScanARPEx")
     try:
         if use_stream:
@@ -962,9 +946,7 @@ def scan(hosts, local_ip=None, progress=None, cancel=None, on_host=None):
                 ctypes.byref(flag),
             )
     finally:
-        stop.set()
-        if watcher is not None:
-            watcher.join(timeout=1.0)
+        _stop_cancel_watcher(stop, watcher)
     result = [
         {"ip": out[index].ip, "mac": out[index].mac} for index in range(max(0, found))
     ]

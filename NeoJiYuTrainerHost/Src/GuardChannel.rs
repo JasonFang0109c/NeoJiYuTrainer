@@ -141,7 +141,10 @@ fn current_error() -> u32 {
     unsafe { GetLastError() }
 }
 
-fn create_medium_mapping_raw(name: &str, size: usize) -> Result<HANDLE, u32> {
+fn create_with_medium_attributes(
+    name: &str,
+    create: impl FnOnce(*const SECURITY_ATTRIBUTES, *const u16) -> HANDLE,
+) -> HANDLE {
     let name_z = to_wide_nul(name);
     let sddl_z = to_wide_nul(SHARED_MAPPING_SDDL);
     let mut descriptor: *mut c_void = ptr::null_mut();
@@ -164,23 +167,30 @@ fn create_medium_mapping_raw(name: &str, size: usize) -> Result<HANDLE, u32> {
     } else {
         ptr::null()
     };
-    // SAFETY: 名称为 NUL 结尾宽字符串，安全属性按是否转换成功传入。
-    let handle = unsafe {
-        CreateFileMappingW(
-            windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE,
-            attributes_ptr,
-            PAGE_READWRITE,
-            0,
-            size as u32,
-            name_z.as_ptr(),
-        )
-    };
+    let handle = create(attributes_ptr, name_z.as_ptr());
     if converted != 0 && !descriptor.is_null() {
         // SAFETY: descriptor 由转换 API 分配，需用 LocalFree 释放。
         unsafe {
             LocalFree(descriptor);
         }
     }
+    handle
+}
+
+fn create_medium_mapping_raw(name: &str, size: usize) -> Result<HANDLE, u32> {
+    let handle = create_with_medium_attributes(name, |attributes, name_ptr| {
+        // SAFETY: 名称为 NUL 结尾宽字符串，安全属性按是否转换成功传入。
+        unsafe {
+            CreateFileMappingW(
+                windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE,
+                attributes,
+                PAGE_READWRITE,
+                0,
+                size as u32,
+                name_ptr,
+            )
+        }
+    });
     if handle.is_null() {
         return Err(current_error());
     }
@@ -199,37 +209,10 @@ pub fn create_medium_mapping_handle(name: &str, size: usize) -> HANDLE {
 /// 宿主与中完整性注入端之间跨完整性边界信号事件时，默认描述符会让
 /// 低完整性进程无权打开，因此这里显式沿用共享内存的 SDDL。
 pub fn create_medium_event(name: &str) -> HANDLE {
-    let name_z = to_wide_nul(name);
-    let sddl_z = to_wide_nul(SHARED_MAPPING_SDDL);
-    let mut descriptor: *mut c_void = ptr::null_mut();
-    // SAFETY: SDDL 与输出指针有效，调用失败时 descriptor 保持为空。
-    let converted = unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl_z.as_ptr(),
-            1,
-            &mut descriptor,
-            ptr::null_mut(),
-        )
-    };
-    let mut attributes = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor,
-        bInheritHandle: 0,
-    };
-    let attributes_ptr = if converted != 0 {
-        &mut attributes as *const SECURITY_ATTRIBUTES
-    } else {
-        ptr::null()
-    };
-    // SAFETY: 名称为 NUL 结尾宽字符串，创建初始未触发的自动复位事件。
-    let handle = unsafe { CreateEventW(attributes_ptr, 0, 0, name_z.as_ptr()) };
-    if converted != 0 && !descriptor.is_null() {
-        // SAFETY: descriptor 由转换 API 分配，需用 LocalFree 释放。
-        unsafe {
-            LocalFree(descriptor);
-        }
-    }
-    handle
+    create_with_medium_attributes(name, |attributes, name_ptr| {
+        // SAFETY: 名称为 NUL 结尾宽字符串，创建初始未触发的自动复位事件。
+        unsafe { CreateEventW(attributes, 0, 0, name_ptr) }
+    })
 }
 
 fn create_medium_mapping(name: &str, size: usize) -> Result<Mapping, u32> {

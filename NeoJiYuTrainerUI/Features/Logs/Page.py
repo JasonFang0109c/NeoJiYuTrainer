@@ -248,8 +248,9 @@ class LogPage(Page):
         dropped = self._uid_by_row[:count]
         self.table.blockSignals(True)
         try:
-            for _ in range(count):
-                self.table.removeRow(0)
+            if not self.table.model().removeRows(0, count):
+                for _ in range(count):
+                    self.table.removeRow(0)
         finally:
             self.table.blockSignals(False)
         del self._uid_by_row[:count]
@@ -332,6 +333,7 @@ class LogPage(Page):
     def _toggle_visible_rows(self, checked):
         state = Qt.Checked if checked else Qt.Unchecked
         targets = list(self._visible_uids) if checked else list(self._uid_by_row)
+        self.table.setUpdatesEnabled(False)
         self.table.blockSignals(True)
         try:
             for uid in targets:
@@ -343,6 +345,7 @@ class LogPage(Page):
                     item.setCheckState(state)
         finally:
             self.table.blockSignals(False)
+            self.table.setUpdatesEnabled(True)
         if checked:
             self._checked_uids |= self._visible_uids
         else:

@@ -34,7 +34,6 @@ _PORT_ENUM_CB = _WINFUNCTYPE(
     ctypes.c_void_p,
 )
 _MODULE_ENUM_CB = _WINFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p)
-_THREAD_ENUM_CB = _WINFUNCTYPE(None, ctypes.c_uint32, ctypes.c_void_p)
 _REMOTE_POLL_CB = _WINFUNCTYPE(
     None,
     ctypes.c_uint32,
@@ -140,12 +139,6 @@ def _declare(library) -> None:
     library.JiyuRegistryDeleteTree.argtypes = [ctypes.c_wchar_p]
     library.JiyuRegistryDeleteTree.restype = ctypes.c_uint32
 
-    library.JiyuGuardReadAuthToken.argtypes = [
-        ctypes.c_uint32,
-        ctypes.c_void_p,
-        ctypes.c_int,
-    ]
-    library.JiyuGuardReadAuthToken.restype = ctypes.c_int
     library.JiyuGuardFindWindow.argtypes = [ctypes.c_uint32]
     library.JiyuGuardFindWindow.restype = ctypes.c_ssize_t
     library.JiyuGuardSenderWindow.argtypes = []
@@ -227,12 +220,6 @@ def _declare(library) -> None:
         ctypes.c_void_p,
     ]
     library.JiyuGuardEnumerateModules.restype = ctypes.c_uint32
-    library.JiyuGuardEnumerateThreads.argtypes = [
-        ctypes.c_uint32,
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-    ]
-    library.JiyuGuardEnumerateThreads.restype = ctypes.c_uint32
     library.JiyuGuardIsWow64.argtypes = [
         ctypes.c_uint32,
         ctypes.POINTER(ctypes.c_int),
@@ -307,6 +294,8 @@ def _declare(library) -> None:
 def _load():
     """懒加载宿主 DLL；失败时抛出带路径的 OSError。"""
     global _LIBRARY, _LOAD_FAILED
+    if _LIBRARY is not None:
+        return _LIBRARY
     with _LOCK:
         if _LIBRARY is not None:
             return _LIBRARY
@@ -479,16 +468,6 @@ def delete_registry_tree(subkey: str) -> int:
     return int(library.JiyuRegistryDeleteTree(str(subkey)))
 
 
-def guard_read_auth_token(pid: int):
-    """读取目标进程认证令牌，不可用时返回 None。"""
-    library = _load()
-    buffer = (ctypes.c_ubyte * 32)()
-    ok = library.JiyuGuardReadAuthToken(
-        int(pid), ctypes.cast(buffer, ctypes.c_void_p), 32
-    )
-    return bytes(buffer) if ok else None
-
-
 def guard_find_window(timeout: float = 0.0) -> int:
     """查找注入端状态窗口，返回 HWND 数值或 0。"""
     library = _load()
@@ -643,23 +622,6 @@ def guard_enumerate_modules(pid: int) -> list[tuple[str, int]]:
     )
     if error:
         raise OSError(error, "枚举进程模块失败")
-    return rows
-
-
-def guard_enumerate_threads(pid: int) -> list[int]:
-    """枚举目标进程线程号，失败时返回空列表。"""
-    library = _load()
-    rows = []
-
-    def on_thread(tid, _context):
-        rows.append(int(tid))
-
-    callback = _THREAD_ENUM_CB(on_thread)
-    error = int(
-        library.JiyuGuardEnumerateThreads(int(pid), _callback_pointer(callback), None)
-    )
-    if error:
-        return []
     return rows
 
 

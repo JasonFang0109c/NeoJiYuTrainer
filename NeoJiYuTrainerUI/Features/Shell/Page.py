@@ -229,9 +229,9 @@ class ShellPage(Page):
     def _callback_host(self):
         """缓存目标对应的本机回连地址，避免 120ms 轮询反复探测网卡。"""
         raw = self.state.values.get("target", "").strip()
-        host = self._single_target()[0] if raw else ""
-        key = (raw, host)
+        key = (raw, self.state.resolve_target(raw) if raw else "")
         if key != self._cached_target:
+            host = self._single_target()[0] if raw else ""
             self._cached_target = key
             self._cached_callback = self.server.callback_host(host or None)
         return self._cached_callback

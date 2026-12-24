@@ -1067,9 +1067,9 @@ namespace
         {
             return false;
         }
-        const std::wstring title = ToLowerString(raw_title);
-        return ContainsText(title, L"广播") || ContainsText(title, L"演示") ||
-               ContainsText(title, L"共享") ||
+        // 广播类标题均为中文，直接比较，避免热路径复制并遍历整串转小写。
+        return ContainsText(raw_title, L"广播") || ContainsText(raw_title, L"演示") ||
+               ContainsText(raw_title, L"共享") ||
                _wcsicmp(raw_title.c_str(), L"屏幕演播室窗口") == 0;
     }
 
@@ -1097,21 +1097,24 @@ namespace
         // 与上游 VSwitchLockState 一致：先确认状态需要变化，再验证窗口
         // 确实是广播/黑屏窗口，最后才原子切换。旧顺序先改 g_locked 再查
         // 窗口，非广播窗口的移动/缩放会把锁定状态错误地置位或清除。
+        const LONG current = InterlockedCompareExchange(&g_locked, 0, 0);
+        if (locked ? current != 0 : current != 1)
+        {
+            return;
+        }
+        const std::wstring title = GetWindowTitle(window);
+        const bool broadcast = IsBroadcastTitle(title);
+        if (title.empty() || !(broadcast || IsBlackScreenTitle(title)))
+        {
+            return;
+        }
         if (locked)
         {
-            if (InterlockedCompareExchange(&g_locked, 0, 0) != 0)
-            {
-                return;
-            }
-            if (!WindowIsBroadcastOrBlack(window))
-            {
-                return;
-            }
             if (InterlockedCompareExchange(&g_locked, 1, 0) != 0)
             {
                 return;
             }
-            if (IsBroadcastTitle(GetWindowTitle(window)))
+            if (broadcast)
             {
                 InterlockedExchange(&g_is_gb_founded, 1);
             }
@@ -1119,19 +1122,11 @@ namespace
         }
         else
         {
-            if (InterlockedCompareExchange(&g_locked, 0, 0) != 1)
-            {
-                return;
-            }
-            if (!WindowIsBroadcastOrBlack(window))
-            {
-                return;
-            }
             if (InterlockedCompareExchange(&g_locked, 0, 1) != 1)
             {
                 return;
             }
-            if (IsBroadcastTitle(GetWindowTitle(window)))
+            if (broadcast)
             {
                 InterlockedExchange(&g_is_gb_founded, 0);
             }
@@ -2516,18 +2511,13 @@ namespace
         }
         std::wstring line(entry);
         line += L"\r\n";
-        const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, nullptr, 0,
-                                              nullptr, nullptr);
-        if (bytes <= 1)
+        const std::string utf8 = WideToUtf8(line);
+        if (utf8.empty())
         {
             CloseHandle(file);
             ReportGuardLogError(L"UTF-8 编码");
             return;
         }
-        std::string utf8(static_cast<size_t>(bytes), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, &utf8[0], bytes, nullptr,
-                            nullptr);
-        utf8.resize(static_cast<size_t>(bytes - 1));
         DWORD written = 0;
         if (!WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written,
                        nullptr) ||
@@ -4516,12 +4506,15 @@ namespace
 
     BOOL WINAPI HookShowWindow(HWND window, int command)
     {
-        if (g_installed && WindowIsBroadcastOrBlack(window))
+        if (g_installed && window != nullptr)
         {
             const std::wstring title = GetWindowTitle(window);
-            if (IsShowCommand(command))
+            const bool broadcast = IsBroadcastTitle(title);
+            const bool target =
+                !title.empty() && (broadcast || IsBlackScreenTitle(title));
+            if (target && IsShowCommand(command))
             {
-                if (IsBroadcastTitle(title))
+                if (broadcast)
                 {
                     InterlockedExchange(&g_is_gb_founded, 1);
                 }
@@ -4529,16 +4522,16 @@ namespace
                 // 上游 ShowWindow 钩子在显示时通知桌面立即 RunCk。
                 SendHostMessage(L"hkb:immck");
             }
-            else if (command == SW_HIDE)
+            else if (target && command == SW_HIDE)
             {
-                if (IsBroadcastTitle(title))
+                if (broadcast)
                 {
                     InterlockedExchange(&g_is_gb_founded, 0);
                 }
                 SetLockState(window, false);
                 // 与上游窗口子类的 WM_SHOWWINDOW(FALSE) 一致：隐藏过的广播
                 // 窗口下次允许改尺寸；黑屏窗口不加入，保持对其全屏缩放的拦截。
-                if (IsBroadcastTitle(title))
+                if (broadcast)
                 {
                     AddCanSizeWindow(window);
                 }

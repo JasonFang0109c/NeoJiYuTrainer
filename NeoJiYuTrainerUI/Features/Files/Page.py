@@ -430,6 +430,7 @@ class FilePage(Page):
             return
         checked = self.select_all_checkbox.checkState() != Qt.Unchecked
         self._syncing = True
+        self.tree.setUpdatesEnabled(False)
         self.tree.blockSignals(True)
         try:
             for index in range(self.tree.topLevelItemCount()):

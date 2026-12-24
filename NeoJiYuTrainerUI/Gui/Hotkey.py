@@ -160,7 +160,7 @@ class HotkeyManager(QObject):
         if self._installed:
             return
         if host_available():
-            self._installed = self._ensure_poll()
+            self._installed = True
             return
         self._installed = self._ensure_window()
 
@@ -169,7 +169,8 @@ class HotkeyManager(QObject):
             self._poll = QTimer(self)
             self._poll.setInterval(100)
             self._poll.timeout.connect(self._poll_host)
-        self._poll.start()
+        if self._host_bits:
+            self._poll.start()
         return True
 
     def _poll_host(self) -> None:
@@ -222,6 +223,8 @@ class HotkeyManager(QObject):
             elif self._hwnd is not None:
                 _USER32.UnregisterHotKey(self._hwnd, hotkey_id)
         self._callbacks.clear()
+        if self._poll is not None and not self._host_bits:
+            self._poll.stop()
 
     def shutdown(self) -> None:
         """注销热键并释放隐藏窗口。"""

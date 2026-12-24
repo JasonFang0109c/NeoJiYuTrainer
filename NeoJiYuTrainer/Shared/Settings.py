@@ -188,6 +188,7 @@ for _spec in KEY_SPECS.values():
     _CANONICAL_KEYS.setdefault(_spec.section, {})[_spec.name.casefold()] = _spec.name
 for _guard_key in (*GUARD_KEYS, "ShowTrayIcon", "DoNotShowTrayIcon"):
     _CANONICAL_KEYS.setdefault(SECTION_SETTINGS, {})[_guard_key.casefold()] = _guard_key
+_COMMENT_KEYS = {(spec.section, spec.name): key for key, spec in KEY_SPECS.items()}
 
 # 已移除的内核驱动配置键与旧结束模式值：解析时直接丢弃，下次保存不再写回。
 _REMOVED_SETTINGS_KEYS = frozenset({"disabledriver", "selfprotect"})
@@ -680,10 +681,8 @@ class SettingsStore:
             return GUARD_COMMENTS[name]
         if section_name == SECTION_SETTINGS and name == "DoNotShowTrayIcon":
             return ("高级配置：上游 ShowTrayIcon 的反义键，TRUE 时不创建系统托盘图标",)
-        for key, spec in KEY_SPECS.items():
-            if spec.section == section_name and spec.name == name:
-                return SETTINGS_COMMENTS.get(key, ())
-        return ()
+        key = _COMMENT_KEYS.get((section_name, name))
+        return SETTINGS_COMMENTS.get(key, ()) if key is not None else ()
 
     def _disk_sections(self):
         """读取此刻磁盘上的 INI 段；失败时记录状态并返回 None。

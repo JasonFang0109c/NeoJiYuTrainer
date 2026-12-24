@@ -3,6 +3,7 @@
 
 use crate::logger;
 use crate::privilege_hlp;
+use crate::string_hlp::wide_trim;
 use crate::system_hlp::{write_wide_text, write_wide_units};
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -51,8 +52,7 @@ pub struct TerminateOutcome {
     pub elevatable: i32,
 }
 
-/// 读取进程完整映像路径；失败返回 `None`。
-pub fn process_path(pid: u32) -> Option<Vec<u16>> {
+fn read_process_path(pid: u32, buffer: &mut [u16]) -> Option<usize> {
     let handle = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION);
     if handle.is_null() {
         // SAFETY: GetLastError 读取当前线程错误码。
@@ -60,7 +60,6 @@ pub fn process_path(pid: u32) -> Option<Vec<u16>> {
         logger::debug(format!("打开进程读取路径失败：PID={pid} error={error}"));
         return None;
     }
-    let mut buffer = vec![0u16; MAX_PATH_LONG];
     let mut size = buffer.len() as u32;
     // SAFETY: handle 有效，buffer 与 size 在调用期间有效。
     let ok = unsafe {
@@ -76,9 +75,17 @@ pub fn process_path(pid: u32) -> Option<Vec<u16>> {
         CloseHandle(handle);
     }
     if ok == 0 || size == 0 {
-        return None;
+        None
+    } else {
+        Some(size as usize)
     }
-    Some(buffer[..size as usize].to_vec())
+}
+
+/// 读取进程完整映像路径；失败返回 `None`。
+pub fn process_path(pid: u32) -> Option<Vec<u16>> {
+    let mut buffer = vec![0u16; MAX_PATH_LONG];
+    let length = read_process_path(pid, &mut buffer)?;
+    Some(buffer[..length].to_vec())
 }
 
 fn open_process(pid: u32, access: u32) -> HANDLE {
@@ -307,6 +314,7 @@ pub unsafe fn enumerate_processes(
     entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
     // SAFETY: snapshot 有效，entry 可写且大小已填。
     let has_entry = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+    let mut path_buf = vec![0u16; if include_path { MAX_PATH_LONG + 1 } else { 1 }];
     if !has_entry {
         // SAFETY: GetLastError 读取当前线程错误码。
         let error = unsafe { GetLastError() };
@@ -319,27 +327,25 @@ pub unsafe fn enumerate_processes(
     loop {
         let pid = entry.th32ProcessID;
         if pid > 0 {
-            let mut name = to_wide_nul_from_array(&entry.szExeFile);
-            let mut path_buf: Vec<u16> = Vec::new();
+            let mut name = wide_trim(&entry.szExeFile).to_vec();
+            name.push(0);
             if include_path {
-                if let Some(value) = process_path(pid) {
-                    path_buf = value;
-                    path_buf.push(0);
+                if let Some(length) =
+                    read_process_path(pid, &mut path_buf[..MAX_PATH_LONG])
+                {
+                    path_buf[length] = 0;
                 } else {
-                    path_buf.push(0);
+                    path_buf[0] = 0;
                 }
             } else {
-                path_buf.push(0);
+                path_buf[0] = 0;
             }
-            if callback.is_none() {
-                // 没有回调时仅完成枚举，不输出内容。
-            } else if let Some(call) = callback {
+            if let Some(call) = callback {
                 // SAFETY: 回调与上下文由调用方保证有效，宽字符串在调用期间有效。
                 unsafe {
                     call(pid, name.as_ptr(), path_buf.as_ptr(), context);
                 }
             }
-            name.clear();
         }
         // SAFETY: snapshot 与 entry 有效，返回 0 表示枚举结束。
         let next = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
@@ -352,16 +358,6 @@ pub unsafe fn enumerate_processes(
         CloseHandle(snapshot);
     }
     0
-}
-
-fn to_wide_nul_from_array(buffer: &[u16]) -> Vec<u16> {
-    let end = buffer
-        .iter()
-        .position(|&value| value == 0)
-        .unwrap_or(buffer.len());
-    let mut result = buffer[..end].to_vec();
-    result.push(0);
-    result
 }
 
 fn terminate_ordinary(

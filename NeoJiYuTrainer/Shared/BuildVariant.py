@@ -5,8 +5,7 @@
 运行时由本模块读取；源码运行没有这些文件，一律按正常版本、完整形态处理。
 """
 
-import sys
-from pathlib import Path
+from NeoJiYuTrainer.Shared.Version import bundled_text
 
 VARIANT_FILE_NAME = "variant.txt"
 EDITION_FILE_NAME = "edition.txt"
@@ -19,18 +18,7 @@ EDITIONS = (FULL, CLI)
 
 def _bundled_text(file_name):
     """读取打包目录中的标记文件；不存在时返回空字符串。"""
-    bundle_root = getattr(sys, "_MEIPASS", None)
-    if not bundle_root:
-        return ""
-    try:
-        return (
-            (Path(bundle_root) / file_name)
-            .read_text(encoding="utf-8")
-            .strip()
-            .casefold()
-        )
-    except OSError:
-        return ""
+    return (bundled_text(file_name) or "").casefold()
 
 
 def build_variant():

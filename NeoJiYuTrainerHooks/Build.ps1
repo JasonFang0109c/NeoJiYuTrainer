@@ -21,39 +21,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$work = "C:\work\hooks"
-$out = "C:\src\Build\Native\Hooks"
-
-$previousPreference = $ErrorActionPreference
-try {
-    $ErrorActionPreference = "Continue"
-    $running = (& docker inspect -f "{{.State.Running}}" $Container 2>$null)
-    $inspectExit = $LASTEXITCODE
-}
-finally {
-    $ErrorActionPreference = $previousPreference
-}
-if ($inspectExit -ne 0 -or "$running".Trim() -ne "true") {
-    throw "容器 $Container 未运行,请先 docker start $Container"
-}
-
-docker exec $Container cmd /c "if exist $work rmdir /s /q $work"
-docker exec $Container cmd /c "xcopy /E /I /Y C:\src\NeoJiYuTrainerHooks $work >nul"
-if ($LASTEXITCODE -ne 0) {
-    throw "课堂防护源码复制失败:$LASTEXITCODE"
-}
-
-docker exec $Container cmd /c "call C:\src\NeoJiYuTrainerHooks\Build.bat x64 $work $out"
-if ($LASTEXITCODE -ne 0) {
-    throw "课堂防护 x64 构建失败:$LASTEXITCODE"
-}
-docker exec $Container cmd /c "call C:\src\NeoJiYuTrainerHooks\Build.bat x86 $work $out"
-if ($LASTEXITCODE -ne 0) {
-    throw "课堂防护 x86 构建失败:$LASTEXITCODE"
-}
-
-$resources = Join-Path $PSScriptRoot "..\NeoJiYuTrainer\Resources\Native"
-$outHost = Join-Path $PSScriptRoot "..\Build\Native\Hooks"
-Copy-Item (Join-Path $outHost "GuardX64.dll") $resources -Force
-Copy-Item (Join-Path $outHost "GuardX86.dll") $resources -Force
-Write-Host "构建产物:Build\Native\Hooks（已同步 Resources\Native）"
+. (Join-Path $PSScriptRoot "..\Pack\Native\BuildCommon.ps1")
+Invoke-NativeBuild -Container $Container -SourceName "NeoJiYuTrainerHooks" `
+    -WorkDir "C:\work\hooks" -OutDir "C:\src\Build\Native\Hooks" `
+    -Label "课堂防护" -Artifacts @(
+    "GuardX64.dll",
+    "GuardX86.dll"
+)

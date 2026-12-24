@@ -59,8 +59,12 @@ pub fn wide_eq_str(slice: &[u16], text: &str) -> bool {
 /// 判断宽字符串是否以指定 UTF-8 前缀开头。
 pub fn wide_starts_with(slice: &[u16], prefix: &str) -> bool {
     let value = wide_trim(slice);
-    let expected: Vec<u16> = prefix.encode_utf16().collect();
-    value.len() >= expected.len() && value[..expected.len()] == expected[..]
+    for (index, unit) in prefix.encode_utf16().enumerate() {
+        if index >= value.len() || value[index] != unit {
+            return false;
+        }
+    }
+    true
 }
 
 /// 判断宽字符串是否包含指定 UTF-8 子串。
@@ -71,13 +75,19 @@ pub fn wide_contains(slice: &[u16], needle: &str) -> bool {
 /// 查找宽字符串中子串的起始位置。
 pub fn wide_find(slice: &[u16], needle: &str) -> Option<usize> {
     let value = wide_trim(slice);
-    let expected: Vec<u16> = needle.encode_utf16().collect();
-    if expected.is_empty() {
+    let width = needle.chars().map(char::len_utf16).sum::<usize>();
+    if width == 0 {
         return Some(0);
     }
-    value
-        .windows(expected.len())
-        .position(|window| window == expected.as_slice())
+    if value.len() < width {
+        return None;
+    }
+    (0..=value.len() - width).find(|&start| {
+        value[start..start + width]
+            .iter()
+            .copied()
+            .eq(needle.encode_utf16())
+    })
 }
 
 /// 按上游 `StringHlp::StrToBoolW` 的取值集合判断布尔文本。

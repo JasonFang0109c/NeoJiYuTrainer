@@ -116,7 +116,7 @@ from NeoJiYuTrainerUI.Gui.Window.Data import (
 from NeoJiYuTrainerUI.Gui.Window.Service import WindowService
 from NeoJiYuTrainerUI.Gui.Window.Tray import TrayService
 from NeoJiYuTrainerUI.Gui.Workers.Service import TaskService
-from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeJob, ProbeRunner
 
 # 高级配置项到设置键的映射，界面只传短名。
 _ADVANCED_KEYS = {
@@ -210,6 +210,7 @@ class MainWindow(FluentWindow):
         self._auto_guard_timer.setInterval(AUTO_GUARD_INTERVAL)
         self._auto_guard_timer.timeout.connect(self._auto_guard_tick)
         self._auto_guard_probe = None
+        self._auto_guard_runner = None
         # 自动启用防护失败时记录失效目标与冷却时间；同一 PID 冷却期内不再
         # 重复注入，切换到新学生端 PID 后立即重试。
         self._auto_guard_pending_pid = 0
@@ -426,10 +427,19 @@ class MainWindow(FluentWindow):
         self._auto_guard_timer.start()
         self._auto_guard_tick()
 
+    def _ensure_auto_guard_runner(self):
+        """懒创建常驻自动防护查询线程，避免每 2 秒新建 QThread。"""
+        if self._auto_guard_runner is None:
+            runner = ProbeRunner(logs=self.logs, category="课堂助手")
+            runner.completed.connect(self._auto_guard_job_completed)
+            runner.failed.connect(self._auto_guard_job_failed)
+            self._auto_guard_runner = runner
+        return self._auto_guard_runner
+
     def _auto_guard_tick(self):
         """学生端出现就启用课堂防护，已启用或开关关闭后停止轮询。
 
-        进程枚举放到 ProbeWorker，避免每 2 秒在主线程同步扫描一遍进程表。
+        进程枚举放到常驻查询线程，避免每 2 秒在主线程同步扫描一遍进程表。
         """
         if not self.advanced.get("auto_guard"):
             self._auto_guard_timer.stop()
@@ -441,23 +451,31 @@ class MainWindow(FluentWindow):
             return
         if self._auto_guard_probe is not None:
             return
-        worker = ProbeWorker(student_pid, logs=self.logs, category="课堂助手")
-        worker.setObjectName("auto-guard-probe")
-        worker.completed.connect(self._auto_guard_probe_done)
-        worker.failed.connect(self._auto_guard_probe_failed)
-        worker.finished.connect(self._auto_guard_probe_finished)
-        worker.finished.connect(worker.deleteLater)
-        self._auto_guard_probe = worker
-        worker.start()
-        if not (worker.isRunning() or worker.isFinished()):
+        runner = self._ensure_auto_guard_runner()
+        job = ProbeJob("auto_guard", student_pid)
+        self._auto_guard_probe = job
+        if not runner.submit(job):
             self._auto_guard_probe = None
-            worker.deleteLater()
             self._poll_failed(
                 "auto-guard",
                 "课堂助手",
                 "启动自动防护探测线程失败",
-                "QThread::start 未能创建线程",
+                "常驻查询线程未能启动",
             )
+
+    @Slot(object, object)
+    def _auto_guard_job_completed(self, job, pid):
+        if job is not self._auto_guard_probe:
+            return
+        self._auto_guard_probe_done(pid)
+        self._auto_guard_probe_finished(job)
+
+    @Slot(object, str, str)
+    def _auto_guard_job_failed(self, job, message, details):
+        if job is not self._auto_guard_probe:
+            return
+        self._auto_guard_probe_failed(message, details)
+        self._auto_guard_probe_finished(job)
 
     def _auto_guard_probe_failed(self, message, details=""):
         self._poll_failed(
@@ -525,13 +543,24 @@ class MainWindow(FluentWindow):
         self._auto_guard_retry_count = 0
 
     @Slot()
-    def _auto_guard_probe_finished(self):
-        """释放探针线程；下一次定时器拍点会重新检查。"""
-        worker = self.sender()
+    def _auto_guard_probe_finished(self, worker=None):
+        """释放探针句柄；下一次定时器拍点会重新检查。"""
+        if worker is None:
+            worker = self.sender()
         if self._auto_guard_probe is worker:
             self._auto_guard_probe = None
         if self._quit_requested:
             QTimer.singleShot(0, self, self.close)
+
+    def _stop_auto_guard_runner(self):
+        """停止常驻自动防护查询线程；窗口关闭前调用。"""
+        runner = self._auto_guard_runner
+        if runner is None:
+            return
+        runner.stop()
+        if runner.isRunning():
+            runner.wait(5000)
+        self._auto_guard_runner = None
 
     def _load_close_behavior(self):
         return self._window_service._load_close_behavior()
@@ -1442,6 +1471,7 @@ class MainWindow(FluentWindow):
             self.logs.warning("应用", "学生端状态查询线程仍在运行，延后退出")
             event.ignore()
             return
+        self._student_service.shutdown()
         if not self._scan_service.shutdown():
             # 扫描线程还在收尾，等它结束再关窗口，避免销毁运行中的 QThread。
             self.logs.warning("应用", "扫描线程仍在运行，延后退出", "")
@@ -1466,6 +1496,7 @@ class MainWindow(FluentWindow):
             self.logs.warning("应用", "自动防护状态查询线程仍在运行，延后退出")
             event.ignore()
             return
+        self._stop_auto_guard_runner()
         self._run_pending_exit_student_action()
         self._hotkeys.shutdown()
         # 课堂助手自带查询/自动看护线程；退出流程可能因任务线程提前 return，

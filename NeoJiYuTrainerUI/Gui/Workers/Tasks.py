@@ -3,8 +3,10 @@
 
 import time
 import traceback
+from queue import Queue
+from threading import Event, Thread
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 
 class _LoggingWorker(QThread):
@@ -161,3 +163,114 @@ class TaskWorker(_LoggingWorker):
                 % (getattr(self.function, "__name__", ""), time.monotonic() - started),
             )
             self.completed.emit(result)
+
+
+class ProbeJob:
+    """一次提交给常驻查询线程的后台查询句柄。"""
+
+    def __init__(self, purpose, function):
+        self.purpose = purpose
+        self.function = function
+        self._done = Event()
+
+    def wait(self, timeout_ms=None):
+        """等待查询完成；timeout_ms 为毫秒，None 表示一直等待。"""
+        timeout = None if timeout_ms is None else max(0, timeout_ms) / 1000.0
+        return self._done.wait(timeout)
+
+    def mark_done(self):
+        """标记查询已经执行完毕。"""
+        self._done.set()
+
+
+class ProbeBridge(QObject):
+    """把常驻查询线程的结果切回创建它的界面线程。"""
+
+    def __init__(self, on_completed, on_failed, parent=None):
+        super().__init__(parent)
+        self._on_completed = on_completed
+        self._on_failed = on_failed
+
+    @Slot(object, object)
+    def completed(self, job, result):
+        self._on_completed(job, result)
+
+    @Slot(object, str, str)
+    def failed(self, job, message, details):
+        self._on_failed(job, message, details)
+
+
+class ProbeRunner(QObject):
+    """常驻后台查询线程：复用同一守护线程顺序执行提交的查询。
+
+    使用守护线程而不是 QThread，窗口被强制销毁时不会因仍有 QThread
+    在运行而触发 Qt 致命退出；正常退出仍由调用方 stop() 并等待收尾。
+    """
+
+    completed = Signal(object, object)
+    failed = Signal(object, str, str)
+
+    def __init__(self, logs=None, category="应用", parent=None):
+        super().__init__(parent)
+        self.logs = logs
+        self.category = category
+        self._queue = Queue()
+        self._thread = None
+        self._stopping = False
+
+    def submit(self, job):
+        """提交一次查询；线程已停止或无法启动时返回 False。"""
+        if self._stopping:
+            return False
+        thread = self._thread
+        if thread is None or not thread.is_alive():
+            thread = Thread(target=self._run, name="ProbeRunner", daemon=True)
+            try:
+                thread.start()
+            except RuntimeError:
+                return False
+            self._thread = thread
+        self._queue.put(job)
+        return True
+
+    def stop(self):
+        """请求线程在当前查询结束后退出。"""
+        if self._stopping:
+            return
+        self._stopping = True
+        self._queue.put(None)
+
+    def isRunning(self):
+        """后台线程是否仍在运行。"""
+        thread = self._thread
+        return bool(thread is not None and thread.is_alive())
+
+    def wait(self, timeout_ms=None):
+        """等待后台线程结束；timeout_ms 为毫秒，None 表示一直等待。"""
+        thread = self._thread
+        if thread is None:
+            return True
+        timeout = None if timeout_ms is None else max(0, timeout_ms) / 1000.0
+        thread.join(timeout)
+        return not thread.is_alive()
+
+    def _run(self):
+        while True:
+            job = self._queue.get()
+            if job is None:
+                break
+            name = getattr(job.function, "__name__", "")
+            try:
+                result = job.function()
+            except Exception as error:
+                details = traceback.format_exc()
+                if self.logs is not None:
+                    self.logs.debug(
+                        self.category,
+                        "后台查询失败",
+                        "函数：%s\n%s" % (name, details),
+                    )
+                self.failed.emit(job, str(error), details)
+            else:
+                self.completed.emit(job, result)
+            job.mark_done()

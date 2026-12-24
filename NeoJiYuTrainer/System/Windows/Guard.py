@@ -9,6 +9,7 @@ import contextlib
 import struct
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -522,6 +523,8 @@ class GuardSession:
         self.status_channel = None
         self.inject_path = ""
         self.uninstall_confirmed = False
+        # 远程命令轮询在常驻后台线程执行，与界面线程的放行/关闭共享同一句柄。
+        self._remote_lock = threading.Lock()
 
     def _loaded_module(self):
         """找进程里已有的本项目防护模块，避免重复加载第二个副本。"""
@@ -829,15 +832,16 @@ class GuardSession:
                 self.channel = PolicyChannel(self.pid)
             except OSError as error:
                 raise RuntimeError("无法打开课堂防护策略区：%s" % error) from error
-        if self.remote is None:
-            try:
-                self.remote = RemoteCommandChannel(self.pid)
-            except (OSError, RuntimeError) as error:
-                runtime.debug(
-                    "课堂防护",
-                    "打开远程命令通道失败",
-                    "PID：%d；原因：%s" % (self.pid, error),
-                )
+        with self._remote_lock:
+            if self.remote is None:
+                try:
+                    self.remote = RemoteCommandChannel(self.pid)
+                except (OSError, RuntimeError) as error:
+                    runtime.debug(
+                        "课堂防护",
+                        "打开远程命令通道失败",
+                        "PID：%d；原因：%s" % (self.pid, error),
+                    )
         self.channel.update(flags, extend)
         self.process.call_export(self.module, self.dll_path, "JiyuGuardRefresh")
         runtime.debug(
@@ -893,16 +897,25 @@ class GuardSession:
         return boomed
 
     def poll_remote(self):
-        """返回待确认的远程命令列表。"""
-        if self.remote is None:
-            return []
-        return self.remote.poll()
+        """返回待确认的远程命令列表；与关闭/写回互斥，避免访问已释放句柄。"""
+        with self._remote_lock:
+            if self.remote is None:
+                return []
+            return self.remote.poll()
 
     def resolve_remote(self, index, allow, generation=None):
         """写回一条远程命令的允许/拒绝决定。"""
-        if self.remote is None:
-            return False
-        return self.remote.resolve(index, allow, generation)
+        with self._remote_lock:
+            if self.remote is None:
+                return False
+            return self.remote.resolve(index, allow, generation)
+
+    def _close_remote(self):
+        """关闭远程命令通道句柄；与后台轮询互斥。"""
+        with self._remote_lock:
+            remote, self.remote = self.remote, None
+        if remote is not None:
+            remote.close()
 
     def detach(self):
         """关闭本会话打开的句柄，但不卸载目标进程里的 DLL。"""
@@ -915,9 +928,7 @@ class GuardSession:
         if self.status_channel is not None:
             self.status_channel.close()
             self.status_channel = None
-        if self.remote is not None:
-            self.remote.close()
-            self.remote = None
+        self._close_remote()
         if self.process is not None:
             self.process.close()
             self.process = None
@@ -934,15 +945,16 @@ class GuardSession:
         if self.status_channel is not None:
             self.status_channel.close()
             self.status_channel = None
-        if self.remote is not None:
-            try:
-                self.remote.deny_all()
-            except Exception as error:
-                runtime.debug(
-                    "课堂防护",
-                    "拒绝待确认远程命令失败",
-                    "PID：%d；原因：%s" % (self.pid, error),
-                )
+        with self._remote_lock:
+            if self.remote is not None:
+                try:
+                    self.remote.deny_all()
+                except Exception as error:
+                    runtime.debug(
+                        "课堂防护",
+                        "拒绝待确认远程命令失败",
+                        "PID：%d；原因：%s" % (self.pid, error),
+                    )
         self.uninstall_confirmed = False
         uninstalled = False
         had_module = False
@@ -973,9 +985,7 @@ class GuardSession:
         if self.process is not None:
             self.process.close()
             self.process = None
-        if self.remote is not None:
-            self.remote.close()
-            self.remote = None
+        self._close_remote()
         if self.channel is not None:
             self.channel.close()
             self.channel = None

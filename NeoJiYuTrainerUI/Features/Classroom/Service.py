@@ -26,7 +26,13 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_HIDE_CONTROL_WINDOW,
 )
 from NeoJiYuTrainer.Shared.Resources import resource_path
-from NeoJiYuTrainerUI.Gui.Workers.Tasks import ProbeWorker, TaskWorker
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import (
+    ProbeBridge,
+    ProbeJob,
+    ProbeRunner,
+    ProbeWorker,
+    TaskWorker,
+)
 
 CATEGORY = "课堂助手"
 # 心跳检查节奏与判定阈值：DLL 每 6666 毫秒加一，连续三个周期没有变化即失联。
@@ -102,6 +108,19 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
     }
 
 
+def _poll_remote_sessions(sessions):
+    """在后台线程逐个轮询会话，返回 (会话, 请求, 错误, 堆栈) 列表。"""
+    results = []
+    for session in sessions:
+        try:
+            requests = session.poll_remote()
+        except Exception as error:
+            results.append((session, None, str(error), traceback.format_exc().rstrip()))
+        else:
+            results.append((session, requests, "", ""))
+    return results
+
+
 class ClassroomService:
     """组织课堂助手页的轮询、动作与设置持久化。"""
 
@@ -132,6 +151,10 @@ class ClassroomService:
         self._remote_timer = QTimer(window)
         self._remote_timer.setInterval(250)
         self._remote_timer.timeout.connect(self._poll_remote)
+        self._remote_runner = None
+        self._remote_bridge = None
+        self._remote_poll_job = None
+        self._remote_paused = False
         self._remote_dialog_open = False
         self._remote_allow_all = False
         self._remote_poll_error = False
@@ -149,6 +172,8 @@ class ClassroomService:
         self._guard_pid_timer.setInterval(2000)
         self._guard_pid_timer.timeout.connect(self._check_guard_pid)
         self._guard_pid_probe = None
+        self._guard_pid_runner = None
+        self._guard_pid_bridge = None
         self._guard_missing_logged = False
         self._host_failed_pid = 0
         self._notice_callback = None
@@ -197,7 +222,7 @@ class ClassroomService:
         self._guard_pid_timer.stop()
         # 先等查询/动作线程结束，再拆防护会话；否则 stop_guard/unload 会和
         # 正在更新同一批 GuardSession 的动作线程并发操作。
-        for name in ("_password_probe", "_action", "_guard_pid_probe"):
+        for name in ("_password_probe", "_action"):
             worker = getattr(self, name)
             if worker is None:
                 continue
@@ -206,6 +231,30 @@ class ClassroomService:
                 # 窗口关闭也由它结束后再次触发。
                 return False
             setattr(self, name, None)
+        guard_job = getattr(self, "_guard_pid_probe", None)
+        if guard_job is not None:
+            if not guard_job.wait(10000):
+                return False
+            self._guard_pid_probe = None
+        runner = getattr(self, "_guard_pid_runner", None)
+        if runner is not None:
+            runner.stop()
+            if runner.isRunning() and not runner.wait(5000):
+                return False
+            self._guard_pid_runner = None
+            self._guard_pid_bridge = None
+        remote_job = getattr(self, "_remote_poll_job", None)
+        if remote_job is not None:
+            if not remote_job.wait(10000):
+                return False
+            self._remote_poll_job = None
+        remote_runner = getattr(self, "_remote_runner", None)
+        if remote_runner is not None:
+            remote_runner.stop()
+            if remote_runner.isRunning() and not remote_runner.wait(5000):
+                return False
+            self._remote_runner = None
+            self._remote_bridge = None
         if self._notice_callback is not None:
             classroom.Native.set_notify_callback(None)
             self._notice_callback = None
@@ -751,6 +800,7 @@ class ClassroomService:
         monitor = self._guard is not None and not bool(
             self.options.get("allow_run_operations", False)
         )
+        self._remote_paused = not monitor
         if monitor:
             self._remote_timer.start()
         else:
@@ -824,6 +874,22 @@ class ClassroomService:
             % HEARTBEAT_STALE_SECONDS,
         )
 
+    def _ensure_guard_pid_runner(self):
+        """懒创建常驻 PID 查询线程，避免每 2 秒新建 QThread。"""
+        runner = getattr(self, "_guard_pid_runner", None)
+        if runner is None:
+            runner = ProbeRunner(
+                logs=getattr(self.window, "logs", None), category=CATEGORY
+            )
+            bridge = ProbeBridge(
+                self._guard_pid_job_completed, self._guard_pid_job_failed
+            )
+            runner.completed.connect(bridge.completed)
+            runner.failed.connect(bridge.failed)
+            self._guard_pid_runner = runner
+            self._guard_pid_bridge = bridge
+        return runner
+
     def _check_guard_pid(self):
         """轮询学生端 PID；变化或退出时只断开本地监控，注入仍由宿主完成。"""
         if (
@@ -833,29 +899,28 @@ class ClassroomService:
             or self._guard_pid_probe is not None
         ):
             return
-        worker = ProbeWorker(
-            classroom.student_pid, logs=self.window.logs, category=CATEGORY
-        )
-        worker.setObjectName("classroom-guard-pid")
-        worker.completed.connect(self._guard_pid_checked)
-        worker.failed.connect(self._guard_pid_probe_failed)
-        # QThread.finished 不带参数，槽函数要 worker 引用时必须在连接处
-        # 用默认参数捕获；直接连需要参数的槽会被 Qt 以 0 个参数调用，
-        # 触发 TypeError 并让整个界面崩溃。
-        worker.finished.connect(lambda w=worker: self._guard_pid_probe_finished(w))
-        if hasattr(worker, "deleteLater"):
-            worker.finished.connect(worker.deleteLater)
-        self._guard_pid_probe = worker
-        worker.start()
-        if hasattr(worker, "isRunning") and not (
-            worker.isRunning() or worker.isFinished()
-        ):
+        runner = self._ensure_guard_pid_runner()
+        job = ProbeJob("guard_pid", classroom.student_pid)
+        self._guard_pid_probe = job
+        if not runner.submit(job):
             self._guard_pid_probe = None
-            if hasattr(worker, "deleteLater"):
-                worker.deleteLater()
+
+    def _guard_pid_job_completed(self, job, pid):
+        """常驻线程返回 PID：仍是当前查询时处理并释放句柄。"""
+        if job is not self._guard_pid_probe:
+            return
+        self._guard_pid_checked(pid)
+        self._guard_pid_probe_finished(job)
+
+    def _guard_pid_job_failed(self, job, message, details):
+        """常驻线程返回异常：仍是当前查询时记录并释放句柄。"""
+        if job is not self._guard_pid_probe:
+            return
+        self._guard_pid_probe_failed(message, details)
+        self._guard_pid_probe_finished(job)
 
     def _guard_pid_probe_finished(self, worker):
-        """PID 探测线程结束：释放引用，允许下一轮。"""
+        """PID 探测结束：释放引用，允许下一轮。"""
         if self._guard_pid_probe is worker:
             self._guard_pid_probe = None
         if getattr(self.window, "_quit_requested", False):
@@ -981,43 +1046,87 @@ class ClassroomService:
         else:
             self.window.logs.debug(CATEGORY, "忽略未知宿主通知", str(text)[:200])
 
+    def _ensure_remote_runner(self):
+        """懒创建常驻远程命令轮询线程，避免 250ms 原生调用阻塞界面。"""
+        runner = getattr(self, "_remote_runner", None)
+        if runner is None:
+            runner = ProbeRunner(
+                logs=getattr(self.window, "logs", None), category=CATEGORY
+            )
+            bridge = ProbeBridge(self._remote_job_completed, self._remote_job_failed)
+            runner.completed.connect(bridge.completed)
+            runner.failed.connect(bridge.failed)
+            self._remote_runner = runner
+            self._remote_bridge = bridge
+        return runner
+
     def _poll_remote(self):
-        """轮询所有会话的待确认远程命令，一次只弹一个对话框。"""
-        if self._quit or self._guard is None or self._remote_dialog_open:
+        """在常驻后台线程轮询待确认远程命令，界面线程只处理结果与弹窗。"""
+        if (
+            self._quit
+            or self._guard is None
+            or self._remote_dialog_open
+            or self._remote_paused
+            or self._remote_poll_job is not None
+        ):
             return
-        sessions = list(self._guard_sessions) or [self._guard]
-        for session in sessions:
-            try:
-                requests = session.poll_remote()
-                self._remote_poll_error = False
-            except Exception as error:
+        sessions = [
+            item for item in (self._guard_sessions or [self._guard]) if item is not None
+        ]
+        if not sessions:
+            return
+        runner = self._ensure_remote_runner()
+        job = ProbeJob("remote", lambda: _poll_remote_sessions(sessions))
+        self._remote_poll_job = job
+        if not runner.submit(job):
+            self._remote_poll_job = None
+
+    def _remote_job_completed(self, job, results):
+        """后台轮询返回结果：在界面线程处理自动放行或弹窗。"""
+        if job is not self._remote_poll_job:
+            return
+        self._remote_poll_job = None
+        if self._quit:
+            QTimer.singleShot(0, self.window.close)
+            return
+        if self._guard is None or self._remote_paused:
+            return
+        current = [
+            item for item in (self._guard_sessions or [self._guard]) if item is not None
+        ]
+        for session, requests, error, details in results:
+            if session not in current:
+                continue
+            if error:
                 if self._remote_poll_error:
-                    self.window.logs.debug(
-                        CATEGORY, "读取远程命令请求持续失败", str(error)
-                    )
+                    self.window.logs.debug(CATEGORY, "读取远程命令请求持续失败", error)
                 else:
                     self.window.logs.warning(
                         CATEGORY,
                         "读取远程命令请求失败",
-                        "%s\n%s" % (error, traceback.format_exc().rstrip()),
+                        "%s\n%s" % (error, details),
                     )
                     self._remote_poll_error = True
                 continue
+            self._remote_poll_error = False
             for request in requests:
                 if self._remote_allow_all:
                     try:
                         session.resolve_remote(request.index, True, request.generation)
                         self._remote_resolve_error = False
-                    except Exception as error:
+                    except Exception as resolve_error:
                         if self._remote_resolve_error:
                             self.window.logs.debug(
-                                CATEGORY, "自动放行远程命令持续失败", str(error)
+                                CATEGORY,
+                                "自动放行远程命令持续失败",
+                                str(resolve_error),
                             )
                         else:
                             self.window.logs.warning(
                                 CATEGORY,
                                 "自动放行远程命令失败",
-                                "%s\n%s" % (error, traceback.format_exc().rstrip()),
+                                "%s\n%s"
+                                % (resolve_error, traceback.format_exc().rstrip()),
                             )
                             self._remote_resolve_error = True
                         continue
@@ -1033,6 +1142,26 @@ class ClassroomService:
                     continue
                 self._show_remote_dialog(request, session)
                 return
+
+    def _remote_job_failed(self, job, message, details):
+        """后台轮询线程异常：记录一次失败并允许下一轮重试。"""
+        if job is not self._remote_poll_job:
+            return
+        self._remote_poll_job = None
+        if self._quit:
+            QTimer.singleShot(0, self.window.close)
+            return
+        if self._guard is None or self._remote_paused:
+            return
+        if self._remote_poll_error:
+            self.window.logs.debug(CATEGORY, "读取远程命令请求持续失败", message)
+        else:
+            self.window.logs.warning(
+                CATEGORY,
+                "读取远程命令请求失败",
+                "%s\n%s" % (message, details),
+            )
+            self._remote_poll_error = True
 
     def _show_remote_dialog(self, request, session=None):
         """弹窗询问一条远程命令是否允许执行。"""
@@ -1167,6 +1296,7 @@ class ClassroomService:
 
     def pause_guard_monitoring(self):
         """调试命令操作会话期间暂停界面定时器，避免并发访问原生句柄。"""
+        self._remote_paused = True
         self._guard_pid_timer.stop()
         self._remote_timer.stop()
         self._heartbeat_timer.stop()

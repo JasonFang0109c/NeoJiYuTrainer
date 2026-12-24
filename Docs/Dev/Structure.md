@@ -41,7 +41,7 @@ NeoJiYuTrainer/
 |   |-- Src/{Hooks,Menu}.cpp / {Menu,NeoJiYuTrainerHooks,Policy,Remote,Status}.h
 |   `-- Mhook/、DisasmLib/             # 第三方源码保持原目录名
 |-- NeoJiYuTrainerHost/                # 无界面宿主（Rust crate，产物 NeoJiYuTrainerHostX64/X86.dll、NeoJiYuTrainerInject32.exe）
-|   |-- Src/{App,AppPublic,Inject32,JiYuApi,JiYuSystemApi,PeHelper,TrainerWorker,Logger,MsgCenter}.rs
+|   |-- Src/{App,AppPublic,Inject32,JiYuApi,JiYuSystemApi,TrainerWorker,Logger,MsgCenter}.rs
 |   |-- Src/{GuardChannel,GuardMessage,GuardPe,GuardRemote,PortsHlp,PrivilegeHlp,ProcessHlp,SystemHlp}.rs
 |   `-- Src/{NtHlp,RegHlp,SysHlp,PathHelper,SettingHlp,StringHlp,StringSplit}.rs
 |-- NeoJiYuTrainerNet/                 # 原生网络库（Rust crate，x64/x86 静态 CRT）
@@ -60,7 +60,7 @@ NeoJiYuTrainer/
 |       `-- Window/{Data,Main,Service,Tray}.py  # 主窗口装配、主题/位置、托盘与退出
 |-- Pack/                              # 入口脚本 Build.ps1、CleanBuild.ps1 留在根层
 |   |-- Packaging/{NeoJiYuTrainer.spec,GenVersionInfo.py}
-|   `-- Native/Dockerfile.native       # 原生构建镜像
+|   `-- Native/{Dockerfile.native,BuildCommon.ps1}  # 原生构建镜像与三个原生 Build.ps1 的公共流程
 |-- Scripts/{RunGui.ps1,TestLocalIp.py}   # 启动与人工冒烟脚本
 |-- NeoJiYuTrainerTests/{Fixtures,Unit,Integration,Gui,Pack}/  # 离线单元/集成/界面/打包测试
 `-- Docs/
@@ -91,7 +91,7 @@ NeoJiYuTrainer/
 | `Shared/` | 配置 `NeoJiYuTrainer.ini`（UTF-16 BOM，`[JTSettings]` 上游键名 + `[JTArgeement]`/`[Gui]`/`[DeviceAliases]` 扩展段，跨进程锁内重读合并）、路径与资源定位、版本与构建信息、HTTP 临时服务、崩溃报告与日志基础（`Logs/Runtime.py` 为无 Qt 日志出口，`Rotation.py` 做 5 MiB 轮转与五份备份）。 |
 | `Resources/` | 静态资源：`Icons/` 放 Windows 多帧 `App.ico`（16–256px，作为四个 EXE 的图标）与界面按尺寸加载的 `App-16.png`–`App-512.png`（`App-1024.png` 只供 README，不随 EXE 打包）；`Native/` 放预编译 DLL、`NeoJiYuTrainerInject32.exe`、上游许可证及说明。 |
 | `NeoJiYuTrainerHooks/` | C++ 独立项目，第一方源码在 `Src/`：注入自检、42 个钩子、策略与远程命令确认、状态窗、失联处理、广播窗口右键菜单与假全屏。`WM_COPYDATA` 用目标进程专属令牌与发送方窗口/进程/路径校验来源；策略优先读 INI、共享内存作注入参数与兜底。`GuardX86/X64.dll` 由 `Build.ps1` 在容器内构建后同步到 `Resources/Native/`；第三方 `DisasmLib/`、`Mhook/` 保留并统一排版。 |
-| `NeoJiYuTrainerHost/` | Rust crate：无界面宿主、热键线程与消息循环（`App.rs`）、课堂助手状态机与窗口修复（`TrainerWorker.rs`）、32 位注入/卸载/远程调用器（`Inject32.rs`）、导出 RVA 解析（`PeHelper.rs`）、`WM_COPYDATA` 认证通道（`MsgCenter.rs`）与旧课堂助手 C ABI（`JiYuApi.rs`）。新增系统导出（`JiYuSystemApi.rs`）承载进程、端口、管理员特权、Guard 策略/远程命令/心跳/状态共享内存、远程进程注入与导出解析、发送方隐藏窗口和注册表清理；宿主是课堂防护唯一注入方，并在设置重读时重写策略共享内存，`JiyuClassroomHostBye` 供一次性 CLI 注入解除托管。既有 x86 导出保留 `_Name@N` 修饰名，新系统导出使用无修饰符号。 |
+| `NeoJiYuTrainerHost/` | Rust crate：无界面宿主、热键线程与消息循环（`App.rs`）、课堂助手状态机与窗口修复（`TrainerWorker.rs`）、32 位注入/卸载/远程调用器（`Inject32.rs`）、导出 RVA 解析（`GuardPe.rs`）、`WM_COPYDATA` 认证通道（`MsgCenter.rs`）与旧课堂助手 C ABI（`JiYuApi.rs`）。新增系统导出（`JiYuSystemApi.rs`）承载进程、端口、管理员特权、Guard 策略/远程命令/心跳/状态共享内存、远程进程注入与导出解析、发送方隐藏窗口和注册表清理；宿主是课堂防护唯一注入方，并在设置重读时重写策略共享内存，`JiyuClassroomHostBye` 供一次性 CLI 注入解除托管。既有 x86 导出保留 `_Name@N` 修饰名，新系统导出使用无修饰符号。 |
 | `NeoJiYuTrainerNet/` | Rust crate：UDP 批量发送与逐目标送达判定、ARP 扫描（`Network/JyUdpAttack.rs`：UDP 触发 ARP 后轮询系统 ARP 缓存并流式回调发现的主机，UDP 不可用时回退 SendARP）、脚本/文件临时 HTTP 服务（`Server/HttpServer.rs`）、反弹终端 TCP 会话（`Server/ShellServer.rs`）、Winsock/IP Helper 封装（`Network/NetUtils.rs`）、目标解析/扫描范围/本机地址/ICMP 可达性（`Network/NetAux.rs`）与 C ABI（`JiYuNetApi.rs`：`JiyuNetSendBatch`、`JiyuNetSendTracked`、`JiyuNetScanARP`、`JiyuNetScanARPEx`、`JiyuNetVersion`、`JiyuNetNormalizeListenIpv4`、`JiyuNetTargetCount`、`JiyuNetTargetEnumerate`、`JiyuNetExpandRange`、`JiyuNetDetectLocalIp`、`JiyuNetPingHosts` 与脚本/文件/终端服务导出）。外部依赖 `windows-sys`、`parking_lot`、`httparse` 由 `Cargo.lock` 锁定。 |
 
 ### GUI 装配与功能适配

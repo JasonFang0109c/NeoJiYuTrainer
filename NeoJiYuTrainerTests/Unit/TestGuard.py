@@ -311,6 +311,41 @@ class GuardSessionTests(unittest.TestCase):
         self.assertTrue(process.closed)
         self.assertEqual(process.freed, [])
 
+    def test_remote_poll_waits_for_inflight_poll_before_close(self):
+        session = guard.GuardSession(17600, "C:/x/GuardX64.dll")
+        started = threading.Event()
+        release = threading.Event()
+        order = []
+
+        class _Remote:
+            def poll(self):
+                order.append("poll-start")
+                started.set()
+                release.wait(2)
+                order.append("poll-end")
+                return ["req"]
+
+            def close(self):
+                order.append("close")
+
+        session.remote = _Remote()
+        results = []
+        poller = threading.Thread(target=lambda: results.append(session.poll_remote()))
+        poller.start()
+        self.assertTrue(started.wait(2))
+        closer = threading.Thread(target=session.detach)
+        closer.start()
+        release.wait(0.05)
+        self.assertEqual(order, ["poll-start"])
+        release.set()
+        poller.join(2)
+        closer.join(2)
+        self.assertEqual(results, [["req"]])
+        self.assertEqual(order, ["poll-start", "poll-end", "close"])
+        self.assertIsNone(session.remote)
+        self.assertEqual(session.poll_remote(), [])
+        self.assertFalse(session.resolve_remote(0, True))
+
     def test_helper_force_stop_never_booms(self):
         session = guard.GuardSession(
             19000,

@@ -307,44 +307,40 @@ class GuardTaskTests(unittest.TestCase):
         self.assertIs(result, expected)
         self.assertIn("宿主注入", messages[0])
 
-    def test_pid_probe_finished_accepts_zero_argument_signal(self):
-        """QThread.finished 不带参数；槽必须通过默认参数捕获 worker。
+    def test_pid_probe_finished_releases_job_and_ignores_stale_result(self):
+        """常驻查询完成时释放句柄；已过期的结果不能覆盖当前查询。"""
 
-        旧实现直接 connect 了一个需要 worker 参数的绑定方法，Qt 发射
-        finished 时以 0 个参数调用，抛 TypeError 并让整个界面进程退出。
-        """
-
-        class _Signal:
+        class _Runner:
             def __init__(self):
-                self.slots = []
+                self.jobs = []
 
-            def connect(self, slot):
-                self.slots.append(slot)
+            def submit(self, job):
+                self.jobs.append(job)
+                return True
 
-        class _Probe:
-            def __init__(self, *args, **kwargs):
-                self.completed = _Signal()
-                self.failed = _Signal()
-                self.finished = _Signal()
-
-            def setObjectName(self, _name):
-                pass
-
-            def start(self):
-                pass
+            def isRunning(self):
+                return True
 
         service = object.__new__(classroom_ui_service.ClassroomService)
         service._quit = False
         service._guard = type("_Guard", (), {"pid": 1})()
         service._action = None
         service._guard_pid_probe = None
-        service.window = type("_Window", (), {"logs": None})()
-        with patch.object(classroom_ui_service, "ProbeWorker", _Probe):
-            service._check_guard_pid()
-        worker = service._guard_pid_probe
-        self.assertIsNotNone(worker)
-        worker.finished.slots[0]()
+        service.window = type("_Window", (), {"logs": None, "_quit_requested": False})()
+        checked = []
+        service._guard_pid_checked = checked.append
+        runner = _Runner()
+        service._ensure_guard_pid_runner = lambda: runner
+        service._check_guard_pid()
+        job = service._guard_pid_probe
+        self.assertIsNotNone(job)
+        stale = classroom_ui_service.ProbeJob("guard_pid", lambda: 0)
+        service._guard_pid_job_completed(stale, 99)
+        self.assertEqual(checked, [])
+        self.assertIs(service._guard_pid_probe, job)
+        service._guard_pid_job_completed(job, 1)
         self.assertIsNone(service._guard_pid_probe)
+        self.assertEqual(checked, [1])
 
 
 class HostGuardNoticeTests(unittest.TestCase):
@@ -520,34 +516,30 @@ class HostGuardNoticeTests(unittest.TestCase):
         self.assertEqual(service.window.logs.entries, [])
 
     def test_pid_probe_failure_is_reported_once(self):
-        class _Signal:
+        class _Runner:
             def __init__(self):
-                self.slots = []
+                self.jobs = []
 
-            def connect(self, slot):
-                self.slots.append(slot)
+            def submit(self, job):
+                self.jobs.append(job)
+                return True
 
-        class _Probe:
-            def __init__(self, *args, **kwargs):
-                self.completed = _Signal()
-                self.failed = _Signal()
-                self.finished = _Signal()
-
-            def setObjectName(self, _name):
-                pass
-
-            def start(self):
-                pass
+            def isRunning(self):
+                return True
 
         service = self._service()
         service._guard = self._Session(4321, "GuardX64.dll")
         service._action = None
         service._guard_pid_probe = None
-        with patch.object(classroom_ui_service, "ProbeWorker", _Probe):
-            service._check_guard_pid()
-        worker = service._guard_pid_probe
-        worker.failed.slots[0]("进程枚举失败", "拒绝访问")
-        worker.failed.slots[0]("进程枚举失败", "拒绝访问")
+        runner = _Runner()
+        service._ensure_guard_pid_runner = lambda: runner
+        service._check_guard_pid()
+        first = service._guard_pid_probe
+        service._guard_pid_job_failed(first, "进程枚举失败", "拒绝访问")
+        service._check_guard_pid()
+        second = service._guard_pid_probe
+        self.assertIsNot(second, first)
+        service._guard_pid_job_failed(second, "进程枚举失败", "拒绝访问")
         warnings = [
             entry for entry in service.window.logs.entries if entry[0] == "warning"
         ]
