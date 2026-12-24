@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: MIT
 """局域网扫描测试：范围校验、原生调用转发与结果整理。"""
 
+import io
+import signal
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 import NeoJiYuTrainer.System.Net.Scanner as scanner
@@ -240,29 +243,93 @@ class ScanCliTests(unittest.TestCase):
             "hosts": [{"ip": "10.0.0.1", "mac": "AA-BB-CC-DD-EE-FF"}],
             "total": 2,
         }
+        output = io.StringIO()
         with (
             mock.patch.object(scan_cli, "scan", return_value=result) as patched,
-            mock.patch("builtins.print") as printed,
+            redirect_stdout(output),
         ):
             code = scan_cli.run_scan_command(Arguments())
         self.assertEqual(code, 0)
         patched.assert_called_once()
         self.assertEqual(patched.call_args.args, ("10.0.0.1", "10.0.0.2"))
-        printed.assert_any_call("[+] %-15s %s" % ("10.0.0.1", "AA-BB-CC-DD-EE-FF"))
-        printed.assert_any_call("共扫描 2 个地址，发现 1 台在线主机")
+        text = output.getvalue()
+        self.assertIn("扫描 10.0.0.1 - 10.0.0.2", text)
+        self.assertIn("地址", text)
+        self.assertIn("物理地址", text)
+        self.assertIn("10.0.0.1", text)
+        self.assertIn("AA-BB-CC-DD-EE-FF", text)
+        self.assertIn("共扫描 2 个地址，发现 1 台在线主机", text)
+        self.assertNotIn("\x1b[", text)
 
     def test_invalid_range_returns_one(self):
         class Arguments:
             scan_start = "10.0.0.1"
             scan_end = "10.0.1.2"
 
+        output = io.StringIO()
         with (
             mock.patch.object(
                 scan_cli, "scan", side_effect=ValueError("起止地址的前三段必须相同")
             ),
-            mock.patch("builtins.print"),
+            redirect_stdout(output),
         ):
             self.assertEqual(scan_cli.run_scan_command(Arguments()), 1)
+        self.assertIn("起止地址的前三段必须相同", output.getvalue())
+
+    def test_scan_progress_and_summary_panel(self):
+        class Arguments:
+            scan_start = "10.0.0.1"
+            scan_end = "10.0.0.32"
+
+        def fake_scan(start, end, progress=None, cancel=None):
+            progress(16, 32)
+            progress(32, 32)
+            return {"hosts": [], "total": 32}
+
+        output = io.StringIO()
+        with (
+            mock.patch.object(scan_cli, "scan", side_effect=fake_scan),
+            redirect_stdout(output),
+        ):
+            code = scan_cli.run_scan_command(Arguments())
+        self.assertEqual(code, 0)
+        text = output.getvalue()
+        self.assertIn("[*] 已扫描 16/32", text)
+        self.assertIn("[*] 已扫描 32/32", text)
+        self.assertIn("共扫描 32 个地址，发现 0 台在线主机", text)
+        self.assertIn("扫描结果", text)
+        self.assertNotIn("\x1b[", text)
+
+    def test_sigint_handler_cancels_and_returns_130(self):
+        class Arguments:
+            scan_start = "10.0.0.1"
+            scan_end = "10.0.0.4"
+
+        output = io.StringIO()
+        previous = signal.getsignal(signal.SIGINT)
+        with (
+            mock.patch.object(scan_cli.signal, "signal") as sentinel,
+            redirect_stdout(output),
+        ):
+
+            def fake_scan(start, end, progress=None, cancel=None):
+                handler = sentinel.call_args_list[0].args[1]
+                handler(signal.SIGINT, None)
+                return {
+                    "hosts": [{"ip": "10.0.0.1", "mac": "AA-BB-CC-DD-EE-FF"}],
+                    "total": 4,
+                    "completed": 2,
+                }
+
+            with mock.patch.object(scan_cli, "scan", side_effect=fake_scan):
+                code = scan_cli.run_scan_command(Arguments())
+        self.assertEqual(code, 130)
+        self.assertIs(signal.getsignal(signal.SIGINT), previous)
+        text = output.getvalue()
+        self.assertIn("正在停止扫描", text)
+        self.assertIn("已扫描 2/4 个地址，发现 1 台在线主机", text)
+        self.assertIn("AA-BB-CC-DD-EE-FF", text)
+        self.assertNotIn("\x1b[", text)
 
 
 if __name__ == "__main__":

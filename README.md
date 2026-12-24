@@ -103,9 +103,10 @@ uv run python -m NeoJiYuTrainer
 
 - [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)（GPL-3.0）：界面使用的 Fluent 风格组件库，提供侧边栏、卡片、对话框与主题切换等。若用于商业分发，请核对上游授权条款。
 - [curl](https://github.com/curl/curl)：文件传送在目标端调用系统自带 `curl.exe`。
+- [Rich](https://github.com/Textualize/rich)（MIT）：命令行帮助面板、表格、进度条与彩色输出；传递依赖 [markdown-it-py](https://github.com/executablebooks/markdown-it-py)（MIT）、[mdurl](https://github.com/executablebooks/mdurl)（MIT）与 [Pygments](https://pygments.org/)（BSD-2-Clause）。
 - [mhook](https://github.com/martona/mhook)：课堂防护 DLL 使用的第三方 Hook 库，源码位于 `NeoJiYuTrainerHooks/`。
 - [DisasmLib](https://github.com/martona/mhook/tree/master/disasm-lib)：随 mhook 引入的反汇编库（Copyright 2004 Matt Conover），源码位于 `NeoJiYuTrainerHooks/DisasmLib/`。
-- Rust 原生依赖：[windows-sys](https://crates.io/crates/windows-sys)（0.101.0）、[parking_lot](https://crates.io/crates/parking_lot)（0.13.0）与 [httparse](https://crates.io/crates/httparse)（1.10.1）：编译进 `NeoJiYuTrainerHost` 与 `NeoJiYuTrainerNet` 的原生 DLL。
+- Rust 原生依赖：[windows](https://crates.io/crates/windows)（0.101.0）、[parking_lot](https://crates.io/crates/parking_lot)（0.13.0）与 [httparse](https://crates.io/crates/httparse)（1.10.1）：编译进 `NeoJiYuTrainerHost` 与 `NeoJiYuTrainerNet` 的原生 DLL。
 
 当前仓库的具体行为以本项目代码和文档为准。
 
@@ -131,6 +132,6 @@ uv run python -m NeoJiYuTrainer
 
 向本仓库提交 Pull Request 即视为同意按对应模块的许可证授权你的贡献。
 
-界面依赖的第三方组件（[PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6) 按 GPL-3.0、[PySide6](https://pypi.org/project/PySide6/) 按 LGPL-3.0/GPL/商业许可、[PySideSix-Frameless-Window](https://pypi.org/project/PySideSix-Frameless-Window/) 按 LGPLv3）与上游代码（[JiYuTrainer](https://github.com/imengyu/JiYuTrainer) 按 MIT、Mhook 按 MIT、DisasmLib 按上游 JiYuTrainer 的 MIT 声明分发）仍归各自权利人所有，并按其原始许可证分发，不因本仓库的分模块许可而改变；完整来源清单见[项目来源和第三方仓库](#项目来源和第三方仓库)。
+界面依赖的第三方组件（[PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6) 按 GPL-3.0、[PySide6](https://pypi.org/project/PySide6/) 按 LGPL-3.0/GPL/商业许可、[PySideSix-Frameless-Window](https://pypi.org/project/PySideSix-Frameless-Window/) 按 LGPLv3）、命令行依赖的 [Rich](https://github.com/Textualize/rich)（MIT）及其传递依赖与上游代码（[JiYuTrainer](https://github.com/imengyu/JiYuTrainer) 按 MIT、Mhook 按 MIT、DisasmLib 按上游 JiYuTrainer 的 MIT 声明分发）仍归各自权利人所有，并按其原始许可证分发，不因本仓库的分模块许可而改变；完整来源清单见[项目来源和第三方仓库](#项目来源和第三方仓库)。
 
 Copyright (C) 2026 JasonFang0109c

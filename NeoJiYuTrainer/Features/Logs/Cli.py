@@ -12,7 +12,10 @@ import sys
 from collections import deque
 from pathlib import Path
 
+from rich.text import Text
+
 from NeoJiYuTrainer.Features.Logs.Data import LOG_HEADER_RE
+from NeoJiYuTrainer.Shared import CliUi
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Logs.Rotation import backup_paths
 from NeoJiYuTrainer.Shared.Paths import portable_cli_log_path, portable_log_path
@@ -75,9 +78,48 @@ def _write_blocks(path, blocks):
     path.write_text(text + ("\n" if blocks else ""), encoding="utf-8")
 
 
-def _print_blocks(blocks):
+def _block_text(block):
+    """把一条日志块转成着色文本，字符与顺序保持原样。"""
+    text = Text()
+    for index, line in enumerate(block):
+        if index:
+            text.append("\n")
+        if index:
+            # 续行与异常堆栈保持完整内容，只做弱化着色。
+            text.append(line, style="cli.log.detail")
+            continue
+        match = LOG_HEADER_RE.match(line)
+        if match is None:
+            text.append(line)
+            continue
+        spans = [
+            (*match.span("level"), CliUi.log_level_style(match.group("level"))),
+            (*match.span("category"), "cli.log.category"),
+        ]
+        spans.sort()
+        cursor = 0
+        for start, end, style in spans:
+            if start > cursor:
+                text.append(line[cursor:start])
+            if end > start:
+                text.append(line[start:end], style=style)
+            cursor = max(cursor, end)
+        if cursor < len(line):
+            text.append(line[cursor:])
+    return text
+
+
+def _print_blocks(blocks, console=None):
+    """逐块输出日志；交互终端按等级与分类着色，重定向时原样写出。"""
+    console = console or CliUi.make_console()
+    if not console.is_terminal:
+        stream = console.file
+        for block in blocks:
+            stream.write("\n".join(block) + "\n")
+        stream.flush()
+        return
     for block in blocks:
-        print("\n".join(block))
+        console.print(_block_text(block), soft_wrap=True)
 
 
 def register(commands, defaults):

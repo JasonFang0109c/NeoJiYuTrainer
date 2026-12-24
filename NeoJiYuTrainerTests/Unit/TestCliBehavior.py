@@ -10,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from rich.cells import cell_len
+
 from NeoJiYuTrainer.Features.Classroom import Cli as classroom_cli
 from NeoJiYuTrainer.Features.Debug import Cli as debug_cli
 from NeoJiYuTrainer.Features.Message import Cli as message_cli
@@ -283,6 +285,40 @@ class NamesCliTests(_TempDataCase):
         code, output = self._run("resolve", target="讲台机")
         self.assertEqual(code, 0)
         self.assertEqual(output.strip(), "10.0.0.5")
+
+    def test_list_renders_table_with_chinese_alignment(self):
+        code, output = self._run("list")
+        self.assertEqual(code, 0)
+        self.assertIn("没有设备备注", output)
+        self.assertEqual(self._run("add", name="讲台机", address="10.0.0.5")[0], 0)
+        self.assertEqual(self._run("add", name="机房", address="10.0.0.1-10")[0], 0)
+        code, output = self._run("list")
+        self.assertEqual(code, 0)
+        self.assertIn("设备备注", output)
+        self.assertIn("备注名", output)
+        self.assertIn("地址", output)
+        self.assertIn("讲台机", output)
+        self.assertIn("10.0.0.5", output)
+        self.assertIn("机房", output)
+        self.assertIn("10.0.0.1-10", output)
+        self.assertNotIn("\x1b[", output)
+        panel_lines = [
+            line for line in output.splitlines() if line.startswith(("+", "|"))
+        ]
+        self.assertTrue(panel_lines)
+        widths = {cell_len(line) for line in panel_lines}
+        self.assertEqual(len(widths), 1)
+
+    def test_list_json_output_is_unchanged(self):
+        self._run("add", name="讲台机", address="10.0.0.5")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = names_cli.run_command(SimpleNamespace(command="list", json=True))
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            [{"name": "讲台机", "address": "10.0.0.5"}],
+        )
 
 
 def _student_arguments(**overrides):

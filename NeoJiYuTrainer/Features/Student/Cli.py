@@ -24,7 +24,7 @@ def register(commands, defaults):
         aliases=("endstudent",),
         help="启停学生端：按当前状态启动或结束本机极域学生端",
         description="启停本机极域学生端。不带选项时按当前状态决定方向："
-        "有学生端在运行就结束它、腾出被独占的 4705 端口；没有就启动它、"
+        "有学生端在运行就结束它、腾出被独占的4705端口；没有就启动它、"
         "恢复课堂管理。普通权限结束失败时会提示需要管理员权限。",
         epilog="示例：classroom student 按状态切换；"
         "classroom student --list 只查看；classroom student --path 查看安装位置；"
@@ -65,7 +65,7 @@ def register(commands, defaults):
         "--no-guardian",
         dest="no_guardian",
         action="store_true",
-        help="结束后不等待复查，直接返回（默认会等 2 秒确认有没有被守护服务拉起）",
+        help="结束后不等待复查，直接返回（默认会等2秒确认有没有被守护服务拉起）",
     )
     student.add_argument(
         "--set-exe",

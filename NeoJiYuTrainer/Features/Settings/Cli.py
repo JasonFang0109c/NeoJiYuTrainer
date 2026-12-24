@@ -74,7 +74,7 @@ from NeoJiYuTrainer.Features.Settings.Service import (
     portable_settings,
     save_advanced_option,
 )
-from NeoJiYuTrainer.Shared import Crash
+from NeoJiYuTrainer.Shared import CliUi, Crash
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
 from NeoJiYuTrainer.Shared.Paths import clear_data_dir, portable_data_dir
@@ -147,6 +147,39 @@ def _parse_value(text):
 
 def _print_json(data):
     print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+
+
+def _print_settings_sections(values):
+    """按设置归属分行显示文本表格，键名与 JSON 字段保持一致。"""
+    sections = (
+        (
+            "核心设置",
+            [
+                ("core/app/" + str(name), value)
+                for name, value in values["advanced"].items()
+                if name != "top_most"
+            ],
+        ),
+        (
+            "课堂助手",
+            [
+                ("core/classroom/" + str(name), value)
+                for name, value in values["classroom"].items()
+            ],
+        ),
+        ("运行日志", [(LOG_LEVEL_SETTINGS_KEY, values["log_level"])]),
+        (
+            "界面与快捷键",
+            [("gui/" + str(name), value) for name, value in values["gui"].items()],
+        ),
+    )
+    console = CliUi.make_console()
+    for index, (title, rows) in enumerate(sections):
+        if not rows:
+            continue
+        if index:
+            console.print()
+        CliUi.print_table(("设置项", "当前值"), rows, title=title, console=console)
 
 
 def register(commands, defaults):
@@ -478,15 +511,7 @@ def run_command(arguments):
         if arguments.json:
             _print_json(values)
             return 0
-        for name, value in values["advanced"].items():
-            if name == "top_most":
-                continue
-            print("%-28s %s" % ("core/app/" + name, value))
-        for name, value in values["classroom"].items():
-            print("%-28s %s" % ("core/classroom/" + name, value))
-        print("%-28s %s" % (LOG_LEVEL_SETTINGS_KEY, values["log_level"]))
-        for name, value in values["gui"].items():
-            print("%-28s %s" % ("gui/" + name, value))
+        _print_settings_sections(values)
         return 0
     if arguments.command == "clear-data":
         return _run_clear_data(arguments)

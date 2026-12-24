@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: MIT
 """装配各功能分组子命令。"""
 
-import argparse
-
 from NeoJiYuTrainer.Features.Classroom import Cli as classroom_cli
 from NeoJiYuTrainer.Features.Command import Cli as command_cli
 from NeoJiYuTrainer.Features.Debug import Cli as debug_cli
@@ -15,6 +13,7 @@ from NeoJiYuTrainer.Features.Scan import Cli as scan_cli
 from NeoJiYuTrainer.Features.Settings import Cli as settings_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
 from NeoJiYuTrainer.Features.Student import Cli as student_cli
+from NeoJiYuTrainer.Shared.CliUi import CliParser, cli_meta
 from NeoJiYuTrainer.Shared.Version import runtime_version
 
 # 与图形界面侧边栏的分组一一对应。
@@ -93,6 +92,64 @@ COMMANDS = {
 }
 
 
+# 每个分组在帮助面板中的说明与示例，按 Typer 风格声明，注册接口保持不变。
+GROUP_HELP = {
+    "classroom": {
+        "description": "课堂助手：启停本机学生端、管理课堂防护与窗口、读取极域密码。",
+        "examples": (
+            "NeoJiYuTrainer classroom student --list",
+            "NeoJiYuTrainer classroom guard --status",
+            "NeoJiYuTrainer classroom window",
+        ),
+    },
+    "remote": {
+        "description": "重放攻击：发送文本消息、远程命令、文件或设备操作，"
+        "也提供反弹终端与局域网扫描。",
+        "examples": (
+            "NeoJiYuTrainer remote message -ip 10.0.0.5 -msg 通知",
+            "NeoJiYuTrainer remote scan --start 192.168.1.1 --end 192.168.1.60",
+            "NeoJiYuTrainer remote file -ip 10.0.0.5 --file 报告.pdf",
+        ),
+    },
+    "names": {
+        "description": "设备备注：用易记的名称代替 IP 地址，支持增删改查。",
+        "examples": (
+            "NeoJiYuTrainer names list",
+            "NeoJiYuTrainer names add 讲台机 10.0.0.5",
+            "NeoJiYuTrainer names resolve 讲台机",
+        ),
+    },
+    "logs": {
+        "description": "运行日志：查看界面与命令行的运行记录，支持导出与清理。",
+        "examples": (
+            "NeoJiYuTrainer logs tail -n 50",
+            "NeoJiYuTrainer logs tail --level ERROR --source cli",
+        ),
+    },
+    "settings": {
+        "description": "设置：查看或修改与图形界面共用的配置、外观、快捷键与日志等级。",
+        "examples": (
+            "NeoJiYuTrainer settings show",
+            "NeoJiYuTrainer settings set core/app/auto_guard off",
+            "NeoJiYuTrainer settings appearance --accent orange",
+        ),
+    },
+    "debug": {
+        "description": "调试：本机维护命令，与图形界面“调试”页共用同一套实现。",
+        "examples": (
+            "NeoJiYuTrainer debug help",
+            "NeoJiYuTrainer debug kill 1234",
+        ),
+    },
+}
+
+ROOT_EXAMPLES = (
+    "NeoJiYuTrainer remote scan",
+    "NeoJiYuTrainer names list",
+    "NeoJiYuTrainer settings show",
+)
+
+
 def _base_defaults():
     """子命令共用的属性默认值。
 
@@ -135,18 +192,30 @@ def _base_defaults():
     }
 
 
+def _add_group(groups, name):
+    """创建分组解析器并套用该分组的帮助说明与示例。"""
+    parser = groups.add_parser(name, help=GROUPS[name])
+    cli_meta(parser, title=GROUPS[name], **GROUP_HELP[name])
+    return parser.add_subparsers(
+        title="子命令", dest="command", metavar="子命令", required=True
+    )
+
+
 def build_group_parser():
     """创建分类子命令解析器。
 
     Returns:
-        argparse.ArgumentParser: 形如 ``remote message -ip ...`` 的解析器。
+        CliParser: 形如 ``remote message -ip ...`` 的解析器，帮助输出为
+        Typer 风格面板。
     """
-    parser = argparse.ArgumentParser(
+    parser = CliParser(
         prog="NeoJiYuTrainer",
         description="NeoJiYuTrainer：对抗极域电子教室的课堂工具，命令按图形界面的分组组织",
-        epilog="分组：classroom 课堂助手、remote 重放攻击、names 设备备注、"
-        "logs 运行日志、settings 设置、debug 调试。每条子命令对应图形界面里的一个页面，"
-        "例如 remote message 对应“文本消息”。",
+    )
+    cli_meta(
+        parser,
+        examples=ROOT_EXAMPLES,
+        notes="每条子命令对应图形界面里的一个页面，例如 remote message 对应“文本消息”。",
     )
     parser.add_argument(
         "-V",
@@ -159,17 +228,11 @@ def build_group_parser():
         title="分组", dest="group", metavar="分组", required=True
     )
 
-    classroom = groups.add_parser("classroom", help="课堂助手")
-    classroom_commands = classroom.add_subparsers(
-        title="子命令", dest="command", metavar="子命令", required=True
-    )
+    classroom_commands = _add_group(groups, "classroom")
     student_cli.register(classroom_commands, _base_defaults())
     classroom_cli.register(classroom_commands, _base_defaults())
 
-    remote = groups.add_parser("remote", help="重放攻击")
-    remote_commands = remote.add_subparsers(
-        title="子命令", dest="command", metavar="子命令", required=True
-    )
+    remote_commands = _add_group(groups, "remote")
     message_cli.register(remote_commands, _base_defaults())
     files_cli.register(remote_commands, _base_defaults())
     device_cli.register(remote_commands, _base_defaults())
@@ -177,28 +240,16 @@ def build_group_parser():
     shell_cli.register(remote_commands, _base_defaults())
     scan_cli.register(remote_commands, _base_defaults())
 
-    names = groups.add_parser("names", help="设备备注")
-    names_commands = names.add_subparsers(
-        title="子命令", dest="command", metavar="子命令", required=True
-    )
+    names_commands = _add_group(groups, "names")
     names_cli.register(names_commands, _base_defaults())
 
-    logs = groups.add_parser("logs", help="运行日志")
-    logs_commands = logs.add_subparsers(
-        title="子命令", dest="command", metavar="子命令", required=True
-    )
+    logs_commands = _add_group(groups, "logs")
     logs_cli.register(logs_commands, _base_defaults())
 
-    settings = groups.add_parser("settings", help="设置")
-    settings_commands = settings.add_subparsers(
-        title="子命令", dest="command", metavar="子命令", required=True
-    )
+    settings_commands = _add_group(groups, "settings")
     settings_cli.register(settings_commands, _base_defaults())
 
-    debug = groups.add_parser("debug", help="调试")
-    debug_commands = debug.add_subparsers(
-        title="子命令", dest="command", metavar="子命令", required=True
-    )
+    debug_commands = _add_group(groups, "debug")
     debug_cli.register(debug_commands, _base_defaults())
 
     return parser

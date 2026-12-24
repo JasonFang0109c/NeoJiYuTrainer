@@ -11,6 +11,7 @@ import json
 import sys
 
 from NeoJiYuTrainer.Features.Names.Service import DeviceAliasService
+from NeoJiYuTrainer.Shared import CliUi
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 
 CATEGORY = "设备备注"
@@ -66,8 +67,11 @@ def run_command(arguments):
         if not items:
             print("没有设备备注")
             return 0
-        for item in items:
-            print("%s\t%s" % (item["name"], item["address"]))
+        CliUi.print_table(
+            ("备注名", "地址"),
+            [(item["name"], item["address"]) for item in items],
+            title="设备备注",
+        )
         return 0
     if command == "add":
         service.add(arguments.name, arguments.address)

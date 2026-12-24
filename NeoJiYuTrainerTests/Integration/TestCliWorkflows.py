@@ -8,6 +8,8 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from rich.cells import cell_len
+
 import NeoJiYuTrainer.Features.Classroom.Service as classroom_service
 import NeoJiYuTrainer.Features.Send.Cli as send_cli
 import NeoJiYuTrainer.Features.Settings.Service as settings_service
@@ -41,6 +43,27 @@ class CliWorkflowTests(OfflineCase):
         with redirect_stdout(output):
             code = cli.main(arguments)
         return code, output.getvalue()
+
+    def test_settings_show_sections_and_json_stay_consistent(self):
+        code, output = self._run(["settings", "show"])
+        self.assertEqual(code, 0)
+        for title in ("核心设置", "课堂助手", "运行日志", "界面与快捷键"):
+            self.assertIn(title, output)
+        for key in (
+            "core/app/auto_guard",
+            "core/classroom/interval",
+            "core/app/log_level",
+            "gui/theme/accent",
+        ):
+            self.assertIn(key, output)
+        self.assertIn("设置项", output)
+        self.assertIn("当前值", output)
+        self.assertNotIn("\x1b[", output)
+        panel_lines = [
+            line for line in output.splitlines() if line.startswith(("+", "|"))
+        ]
+        self.assertTrue(panel_lines)
+        self.assertEqual(len({cell_len(line) for line in panel_lines}), 1)
 
     def test_settings_set_and_show_round_trip(self):
         code, output = self._run(["settings", "set", "core/app/auto_guard", "off"])

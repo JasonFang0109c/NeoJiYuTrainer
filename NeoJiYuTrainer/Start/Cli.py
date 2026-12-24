@@ -14,6 +14,7 @@ from NeoJiYuTrainer.Features.Send import Cli as send_cli
 from NeoJiYuTrainer.Features.Settings import Cli as settings_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
 from NeoJiYuTrainer.Features.Student import Cli as student_cli
+from NeoJiYuTrainer.Shared import CliUi
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_cli_log_path
@@ -31,7 +32,7 @@ def start_logging():
     runtime.set_sink(log.log)
     log.debug("命令行日志已启用", "命令行", "文件：%s" % log.path)
     if log.storage_error:
-        print("[-] %s" % log.storage_error)
+        CliUi.print_error(log.storage_error, prefix="[-]")
     return log
 
 
@@ -108,7 +109,7 @@ def run_from_cmd(arguments):
         return send_cli.run_send(arguments)
     except (ValueError, OSError) as error:
         # 参数取值、文件读取等用户可修正错误只给一行提示，不输出调用栈。
-        print("[-] %s" % error)
+        CliUi.print_error(error, prefix="[-]")
         cli_log.LOG.warning(
             "命令执行失败",
             "命令行",
@@ -116,7 +117,7 @@ def run_from_cmd(arguments):
         )
         return 1
     except Exception as error:
-        print("[-] %s" % error)
+        CliUi.print_error(error, prefix="[-]")
         runtime.exception(
             "命令行",
             "命令执行失败",
@@ -169,5 +170,5 @@ def main(argv=None):
     finally:
         runtime.clear_sink(cli_log.LOG.log)
         if cli_log.LOG.storage_error:
-            print("[-] %s" % cli_log.LOG.storage_error, file=sys.stderr)
+            CliUi.print_error(cli_log.LOG.storage_error, prefix="[-]", stderr=True)
         cli_log.configure(None)

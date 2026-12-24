@@ -6,6 +6,7 @@ from math import isfinite
 from NeoJiYuTrainer.Features.Scan import Service as scan_service
 from NeoJiYuTrainer.Packets import BlueScreen as packets_blue_screen
 from NeoJiYuTrainer.Packets import Elevated as packets_elevated
+from NeoJiYuTrainer.Shared import CliUi
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.System.Net.Targets import get_ip
 from NeoJiYuTrainer.System.Net.Udp import send_tracked
@@ -84,10 +85,12 @@ def print_delivery(outcome):
     没有反馈只能说“未发现异常”，无法证明对方执行了命令。
     """
     log = cli_log.LOG
+    console = CliUi.make_console()
     for item in outcome.deliveries:
         if item.ok:
-            print(
-                "[成功] %s：%s（%d 个报文）" % (item.host, item.state.text, item.sent)
+            CliUi.print_success(
+                "%s：%s（%d 个报文）" % (item.host, item.state.text, item.sent),
+                console=console,
             )
             log.debug(
                 "目标送达未发现异常",
@@ -95,21 +98,37 @@ def print_delivery(outcome):
                 "%s：%s（%d 个报文）" % (item.host, item.state.text, item.sent),
             )
         elif item.detail:
-            print("[-] [失败] %s：%s（%s）" % (item.host, item.state.text, item.detail))
+            CliUi.print_error(
+                "%s：%s（%s）" % (item.host, item.state.text, item.detail),
+                prefix="[-] [失败]",
+                console=console,
+            )
             log.error(
                 "目标发送失败",
                 "发送",
                 "%s：%s（%s）" % (item.host, item.state.text, item.detail),
             )
         else:
-            print("[-] [失败] %s：%s" % (item.host, item.state.text))
+            CliUi.print_error(
+                "%s：%s" % (item.host, item.state.text),
+                prefix="[-] [失败]",
+                console=console,
+            )
             log.error("目标发送失败", "发送", "%s：%s" % (item.host, item.state.text))
     total = len(outcome.deliveries)
     failed = len(outcome.failed)
     if failed:
-        print("共 %d 个目标：成功 %d，失败 %d" % (total, total - failed, failed))
+        CliUi.print_line(
+            "共 %d 个目标：成功 %d，失败 %d" % (total, total - failed, failed),
+            style="cli.warning",
+            console=console,
+        )
     else:
-        print("共 %d 个目标：全部未发现异常" % total)
+        CliUi.print_line(
+            "共 %d 个目标：全部未发现异常" % total,
+            style="cli.success",
+            console=console,
+        )
 
 
 def _validate_send_arguments(arguments):
