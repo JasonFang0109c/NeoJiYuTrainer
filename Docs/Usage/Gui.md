@@ -128,7 +128,7 @@
 
 - **颜色模式**可选浅色、深色或跟随系统，重启恢复浅色。
 - **窗口材质**不支持时会置灰，纯色始终可选。Mica（云母，默认）随壁纸变化，需 Windows 11 内部版本 22000 或以上；系统不支持时自动回退纯色。Acrylic（亚克力）模糊背景，需 Windows 10 内部版本 17763 或以上。
-- **主题色**可选蓝色（默认）、橙色或跟随系统。跟随系统时，窗口重新激活后同步 Windows 强调色，读取失败则用蓝色。
+- **主题色**按顺序可选跟随系统、默认（橙色）或蓝色，默认橙色。跟随系统时，窗口重新激活后同步 Windows 强调色，读取失败则用系统默认蓝色。
 
 参阅[云母材质](https://learn.microsoft.com/en-us/windows/apps/design/style/mica)、[窗口背景材质](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type)与[兼容性说明](../Dev/Compatibility.md)。
 

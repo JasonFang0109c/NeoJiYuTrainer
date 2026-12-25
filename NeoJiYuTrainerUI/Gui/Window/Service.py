@@ -27,11 +27,11 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     MICA_SETTINGS_KEY,
     THEME_ACCENT_LABELS,
     THEME_ACCENT_SETTINGS_KEY,
-    THEME_ACCENTS,
     WINDOW_GEOMETRY_SETTINGS_KEY,
     WINDOW_MATERIAL_LABELS,
     WINDOW_MATERIAL_SETTINGS_KEY,
     WINDOW_MATERIALS,
+    is_known_theme_accent,
     normalize_close_behavior,
     normalize_switch,
     normalize_theme_accent,
@@ -133,22 +133,16 @@ class WindowService:
         return MATERIAL_SOLID
 
     def _load_theme_accent(self):
-        """读取主题色设置，配置缺失或无法识别时用默认蓝色。"""
+        """读取主题色设置，配置缺失或无法识别时用默认橙色。"""
         window = self.window
         raw = window.settings.value(THEME_ACCENT_SETTINGS_KEY, None)
         normalized = normalize_theme_accent(raw)
-        if raw is not None:
-            text = str(raw).strip().casefold()
-            recognized = any(
-                text in (accent, THEME_ACCENT_LABELS[accent].casefold())
-                for accent in THEME_ACCENTS
+        if raw is not None and not is_known_theme_accent(raw):
+            window.logs.warning(
+                "设置",
+                "主题色配置无法识别，已回退默认",
+                "原值：%r；默认：%s" % (raw, normalized),
             )
-            if not recognized:
-                window.logs.warning(
-                    "设置",
-                    "主题色配置无法识别，已回退默认",
-                    "原值：%r；默认：%s" % (raw, normalized),
-                )
         return normalized
 
     def prepare_theme_accent(self, accent):

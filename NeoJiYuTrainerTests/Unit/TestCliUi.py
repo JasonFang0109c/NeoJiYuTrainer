@@ -402,6 +402,25 @@ class OutputHelperTests(unittest.TestCase):
         self.assertNotIn("\x1b[", buffer.getvalue())
         self.assertIn("[成功] 完成", buffer.getvalue())
 
+    def test_cli_theme_uses_orange_accent(self):
+        self.assertEqual(CliUi.CLI_ACCENT, "#f98524")
+        buffer = io.StringIO()
+        console = Console(
+            file=buffer,
+            force_terminal=True,
+            color_system="truecolor",
+            width=70,
+            theme=CliUi.CLI_THEME,
+            highlight=False,
+            markup=False,
+            legacy_windows=False,
+            no_color=False,
+        )
+        CliUi.print_panel("扫描完成", title="结果", kind="info", console=console)
+        text = buffer.getvalue()
+        self.assertIn("\x1b[", text)
+        self.assertIn("38;2;249;133;36", text)
+
     def test_forced_terminal_uses_color_and_rounded_box(self):
         buffer = io.StringIO()
         console = Console(

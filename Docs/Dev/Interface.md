@@ -89,8 +89,8 @@ WinUI 3 空白模板未显式设置窗口尺寸时默认约 1024×768（[winappC
 | 语义色 error | `#C42B1C` | `#FF99A4` | 失败、越界、被占用等错误 |
 | 语义色 neutral | `#605E5C` | `#A0A0A0` | 中性说明文字 |
 | 滚动条滑块 | 黑色 27% | 白色 24% | 滚动时短暂出现的细滑块 |
-| 强调色 blue | `#0067c0` | 同左 | 默认主题色：选中条、主按钮、开关 |
-| 强调色 orange | `#f98524` | 同左 | 可选主题色 |
+| 强调色 orange | `#f98524` | 同左 | 默认主题色：选中条、主按钮、开关、CLI Rich 强调色 |
+| 强调色 blue | `#0067c0` | 同左 | 可选主题色 |
 | 强调色 system | 读系统强调色 | 同左 | “跟随系统”时使用，取不到回落 `#0078d4` |
 
 浅色卡片为 70% 白压在灰底上，描边 6% 黑负责收边；深色填充几乎透明，靠 10% 黑描边分层。语义色只用于文字与图标，不给背景上色。
@@ -103,5 +103,5 @@ WinUI 3 空白模板未显式设置窗口尺寸时默认约 1024×768（[winappC
 - 数据表格表头统一由 `table_widget()` 安装 `ResizableHeader`：列边界两侧各 6 像素都可拖动并显示左右拖动光标；表格不直接用 `QHeaderView`，数据列不设 `Stretch`（文件树首列例外），末列默认跟随剩余宽度（日志表以内容列自适应为例外）。
 - 状态文字颜色走 `tone_color()`，滚动条走 `scroll_colors()`，不写 `#c42b1c` 等字面量；状态圆点与文字使用同一 `tone`。
 - 页面标题用 `page_heading()`，卡片标题用 `card_heading()`（传入说明时标题行最右端带 ⓘ，整体加入卡片，不用 `addLayout`）；所有 ⓘ 信息按钮统一右端对齐，见[信息按钮](#信息按钮)；解释收进 `info_button()` 的悬停提示，同一处只留一句常读提示。
-- 强调色走 `accent_color(accent)`，由 `WindowService.apply_theme_accent` 调组件库 `setThemeColor`；`system_accent_color()` 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（ABGR），读不到再试 `DWM\AccentColor`，最后回落 `#0078d4`。选择存 `NeoJiYuTrainer.ini` 的 `[Gui] ThemeAccent`，默认蓝色。
+- 强调色走 `accent_color(accent)`，由 `WindowService.apply_theme_accent` 调组件库 `setThemeColor`；`system_accent_color()` 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（ABGR），读不到再试 `DWM\AccentColor`，最后回落 `#0078d4`。选择存 `NeoJiYuTrainer.ini` 的 `[Gui] ThemeAccent`，默认橙色；选项菜单顺序为跟随系统、默认（橙色）、蓝色。
 - 云母与亚克力材质开启时窗口必须全透明，只有实色材质使用窗口底色；`MainWindow._normalBackgroundColor` 按材质返回底色，`apply_window_material` 委托 `WindowService` 统一应用材质。

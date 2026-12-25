@@ -180,7 +180,7 @@ class SettingsPage(Page):
         )
         self.accent_box.setMinimumWidth(180)
         self.accent_box.setToolTip(
-            "跟随系统时使用 Windows 设置里的强调色，切换系统强调色后回到窗口即同步"
+            "默认使用橙色；跟随系统时使用 Windows 设置里的强调色，切换系统强调色后回到窗口即同步"
         )
         self.accent_box.currentIndexChanged.connect(self._select_accent)
         accent_row.addWidget(self.accent_box)

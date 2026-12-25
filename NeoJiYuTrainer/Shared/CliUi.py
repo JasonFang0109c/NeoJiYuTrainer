@@ -30,34 +30,36 @@ from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme
 
-# 统一从这里取颜色，重定向时由 Rich 自动剥离样式，不影响纯文本内容。
+# 与界面默认橙色主题色一致；重定向时由 Rich 自动剥离样式，不影响纯文本内容。
+CLI_ACCENT = "#f98524"
+
 CLI_THEME = Theme(
     {
-        "cli.title": "bold",
-        "cli.usage": "bold cyan",
-        "cli.command": "bold cyan",
-        "cli.option": "bold cyan",
-        "cli.info": "cyan",
+        "cli.title": "bold " + CLI_ACCENT,
+        "cli.usage": "bold " + CLI_ACCENT,
+        "cli.command": "bold " + CLI_ACCENT,
+        "cli.option": "bold " + CLI_ACCENT,
+        "cli.info": CLI_ACCENT,
         "cli.success": "bold green",
         "cli.warning": "bold yellow",
         "cli.error": "bold red",
         "cli.muted": "dim",
-        "cli.panel.border": "cyan",
-        "cli.panel.title": "bold",
-        "cli.table.header": "bold cyan",
-        "cli.table.border": "cyan",
+        "cli.panel.border": CLI_ACCENT,
+        "cli.panel.title": "bold " + CLI_ACCENT,
+        "cli.table.header": "bold " + CLI_ACCENT,
+        "cli.table.border": CLI_ACCENT,
         "cli.log.debug": "dim",
-        "cli.log.info": "cyan",
+        "cli.log.info": CLI_ACCENT,
         "cli.log.warning": "yellow",
         "cli.log.error": "bold red",
-        "cli.log.category": "magenta",
+        "cli.log.category": CLI_ACCENT,
         "cli.log.detail": "dim",
         "progress.description": "bold",
-        "progress.spinner": "cyan",
+        "progress.spinner": CLI_ACCENT,
         "bar.back": "grey35",
-        "bar.complete": "cyan",
+        "bar.complete": CLI_ACCENT,
         "bar.finished": "green",
-        "bar.pulse": "cyan",
+        "bar.pulse": CLI_ACCENT,
     }
 )
 

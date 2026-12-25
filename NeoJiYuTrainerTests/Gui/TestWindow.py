@@ -3144,6 +3144,9 @@ class GuiTests(unittest.TestCase):
         ]
         self.assertEqual(service._load_theme_accent(), settings_data.ACCENT_ORANGE)
         logs.warning.assert_not_called()
+        settings.value.return_value = "橙色"
+        self.assertEqual(service._load_theme_accent(), settings_data.ACCENT_ORANGE)
+        logs.warning.assert_not_called()
         settings.value.return_value = "紫色"
         self.assertEqual(
             service._load_theme_accent(), settings_data.DEFAULT_THEME_ACCENT
@@ -3157,14 +3160,48 @@ class GuiTests(unittest.TestCase):
             settings_data.THEME_ACCENT_LABELS[settings_data.ACCENT_SYSTEM],
         )
         self.assertEqual(
-            settings_page.accent_box.itemData(1), settings_data.ACCENT_BLUE
+            settings_page.accent_box.itemText(1),
+            settings_data.THEME_ACCENT_LABELS[settings_data.ACCENT_ORANGE],
+        )
+        self.assertEqual(
+            settings_page.accent_box.itemData(1), settings_data.ACCENT_ORANGE
+        )
+        self.assertEqual(
+            settings_page.accent_box.itemText(2),
+            settings_data.THEME_ACCENT_LABELS[settings_data.ACCENT_BLUE],
+        )
+        self.assertEqual(
+            settings_page.accent_box.itemData(2), settings_data.ACCENT_BLUE
         )
         self.assertEqual(self.window.theme_accent, settings_data.DEFAULT_THEME_ACCENT)
+        self.assertEqual(self.window.theme_accent, settings_data.ACCENT_ORANGE)
+        self.assertEqual(
+            qconfig.themeColor.value.name(),
+            theme.ACCENT_COLORS[settings_data.ACCENT_ORANGE],
+        )
+
+        settings_page.accent_box.setCurrentIndex(
+            settings_data.THEME_ACCENTS.index(settings_data.ACCENT_BLUE)
+        )
+        self.assertEqual(self.window.theme_accent, settings_data.ACCENT_BLUE)
         self.assertEqual(
             qconfig.themeColor.value.name(),
             theme.ACCENT_COLORS[settings_data.ACCENT_BLUE],
         )
+        reloaded = settings_service.portable_settings(self.data_dir)
+        self.assertEqual(
+            settings_data.normalize_theme_accent(
+                reloaded.value(settings_data.THEME_ACCENT_SETTINGS_KEY)
+            ),
+            settings_data.ACCENT_BLUE,
+        )
 
+        settings_page.accent_box.setCurrentIndex(0)
+        self.assertEqual(self.window.theme_accent, settings_data.ACCENT_SYSTEM)
+        self.assertEqual(
+            qconfig.themeColor.value.name(), theme.system_accent_color().name()
+        )
+        # 系统强调色随桌面变化，测试结束恢复到默认橙色，避免影响后续用例。
         settings_page.accent_box.setCurrentIndex(
             settings_data.THEME_ACCENTS.index(settings_data.ACCENT_ORANGE)
         )
@@ -3179,18 +3216,6 @@ class GuiTests(unittest.TestCase):
                 reloaded.value(settings_data.THEME_ACCENT_SETTINGS_KEY)
             ),
             settings_data.ACCENT_ORANGE,
-        )
-
-        settings_page.accent_box.setCurrentIndex(0)
-        self.assertEqual(self.window.theme_accent, settings_data.ACCENT_SYSTEM)
-        self.assertEqual(
-            qconfig.themeColor.value.name(), theme.system_accent_color().name()
-        )
-        # 系统强调色随桌面变化，测试结束恢复到默认蓝色，避免影响后续用例。
-        self.window.set_theme_accent(settings_data.ACCENT_BLUE)
-        self.assertEqual(
-            qconfig.themeColor.value.name(),
-            theme.ACCENT_COLORS[settings_data.ACCENT_BLUE],
         )
         self.assertEqual(
             settings_data.normalize_theme_accent("未知主题色"),

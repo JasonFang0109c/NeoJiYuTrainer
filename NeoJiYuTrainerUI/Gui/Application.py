@@ -33,7 +33,7 @@ from qfluentwidgets import (
 )
 
 from NeoJiYuTrainer.Features.Settings.Data import (
-    ACCENT_BLUE,
+    DEFAULT_THEME_ACCENT,
     USAGE_NOTICE_ACCEPTED_SETTINGS_KEY,
     normalize_switch,
 )
@@ -314,7 +314,7 @@ def configure_application(application):
     application.fluent_translator = FluentTranslator(locale)
     application.installTranslator(application.fluent_translator)
     setTheme(Theme.LIGHT, save=False)
-    setThemeColor(accent_color(ACCENT_BLUE), save=False)
+    setThemeColor(accent_color(DEFAULT_THEME_ACCENT), save=False)
 
 
 def startup_notice(kind):

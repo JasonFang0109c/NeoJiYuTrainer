@@ -66,15 +66,18 @@ ACCENT_BLUE = "blue"
 
 ACCENT_ORANGE = "orange"
 
-THEME_ACCENTS = (ACCENT_SYSTEM, ACCENT_BLUE, ACCENT_ORANGE)
+THEME_ACCENTS = (ACCENT_SYSTEM, ACCENT_ORANGE, ACCENT_BLUE)
 
 THEME_ACCENT_LABELS = {
     ACCENT_SYSTEM: "跟随系统",
+    ACCENT_ORANGE: "默认（橙色）",
     ACCENT_BLUE: "蓝色",
-    ACCENT_ORANGE: "橙色",
 }
 
-DEFAULT_THEME_ACCENT = ACCENT_BLUE
+# 兼容旧版本标签或手工编辑的配置值。
+THEME_ACCENT_ALIASES = {"橙色": ACCENT_ORANGE}
+
+DEFAULT_THEME_ACCENT = ACCENT_ORANGE
 
 AUTO_FORCE_KILL_SETTINGS_KEY = "core/app/auto_force_kill"
 
@@ -188,6 +191,17 @@ def normalize_kill_mode(value):
     return DEFAULT_KILL_MODE
 
 
+def is_known_theme_accent(value):
+    """判断设置值是否为受支持的主题色标识、显示名或兼容别名。"""
+    text = str(value or "").strip().casefold()
+    if text in THEME_ACCENT_ALIASES:
+        return True
+    return any(
+        text in (accent, THEME_ACCENT_LABELS[accent].casefold())
+        for accent in THEME_ACCENTS
+    )
+
+
 def normalize_theme_accent(value):
     """把设置值转换为受支持的主题色。
 
@@ -195,9 +209,12 @@ def normalize_theme_accent(value):
         value: 从 ``NeoJiYuTrainer.ini`` 读出的主题色标识或显示名。
 
     Returns:
-        str: ``THEME_ACCENTS`` 中的标识，无法识别时退回默认的蓝色。
+        str: ``THEME_ACCENTS`` 中的标识，无法识别时退回默认的橙色。
     """
     text = str(value or "").strip().casefold()
+    alias = THEME_ACCENT_ALIASES.get(text)
+    if alias is not None:
+        return alias
     for accent in THEME_ACCENTS:
         if text in (accent, THEME_ACCENT_LABELS[accent].casefold()):
             return accent

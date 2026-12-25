@@ -15,7 +15,7 @@
 - 窗口底色：``SolidBackgroundFillColorBase``，浅色 ``#F3F3F3``、
   深色 ``#202020``。
 - 状态提示：正常、提醒、错误与中性四种语气色，深浅主题各取一档。
-- 强调色：默认蓝色 ``#0067C0``、橙色 ``#F98524``，也可以跟随 Windows
+- 强调色：默认橙色 ``#F98524``、可选蓝色 ``#0067C0``，也可以跟随 Windows
   设置里的强调色；跟随系统时读注册表里的 ``AccentColorMenu``。
 """
 
@@ -27,6 +27,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     ACCENT_BLUE,
     ACCENT_ORANGE,
     ACCENT_SYSTEM,
+    DEFAULT_THEME_ACCENT,
 )
 
 # 控件：按钮、输入框、下拉框、表格与树的底衬。
@@ -58,7 +59,7 @@ SCROLL_HANDLE_DARK = (255, 255, 255, 60)
 SCROLL_GROOVE_LIGHT = (0, 0, 0, 0)
 SCROLL_GROOVE_DARK = (255, 255, 255, 0)
 
-# 强调色：蓝色沿用项目原来的默认值，橙色取 WinUI 状态橙的浅色档。
+# 强调色：橙色为默认主题色，取 WinUI 状态橙的浅色档；蓝色保留为可选项。
 ACCENT_COLORS = {
     ACCENT_BLUE: "#0067c0",
     ACCENT_ORANGE: "#f98524",
@@ -97,14 +98,14 @@ def accent_color(accent):
     """把设置页选中的主题色换算成颜色。
 
     Args:
-        accent: ``system``、``blue`` 或 ``orange``；未知值按蓝色处理。
+        accent: ``system``、``orange`` 或 ``blue``；未知值按默认橙色处理。
 
     Returns:
         QColor: 该选项对应的强调色。
     """
     if accent == ACCENT_SYSTEM:
         return system_accent_color()
-    return QColor(ACCENT_COLORS.get(accent, ACCENT_COLORS[ACCENT_BLUE]))
+    return QColor(ACCENT_COLORS.get(accent, ACCENT_COLORS[DEFAULT_THEME_ACCENT]))
 
 
 _CARD_FILL = {True: QColor(CARD_FILL_DARK), False: QColor(CARD_FILL_LIGHT)}

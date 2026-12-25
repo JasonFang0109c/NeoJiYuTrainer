@@ -149,7 +149,7 @@ SETTINGS_COMMENTS = {
     "core/classroom/hide_control_window": ("是否隐藏注入端的状态窗口",),
     "gui/hotkey/show_hide": ("快速显示/隐藏主窗口的全局热键，留空表示禁用",),
     "gui/hotkey/fake_full": ("切换假全屏的全局热键，留空表示禁用",),
-    "gui/theme/accent": ("主题色：system 跟随系统、blue 蓝色、orange 橙色",),
+    "gui/theme/accent": ("主题色：system 跟随系统、orange 默认橙色、blue 蓝色",),
     "gui/window/navigation_expanded": (
         "侧边栏是否保持展开：true 展开、false 收起为图标栏",
     ),

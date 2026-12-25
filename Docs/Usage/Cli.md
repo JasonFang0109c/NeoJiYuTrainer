@@ -14,7 +14,7 @@
 - 默认用普通权限，权限不足时会提示。
 - 完整版带参数进入 CLI，支持重定向和管道，提示符立即返回。cmd 中用 `start /wait NeoJiYuTrainer.exe ...` 等待结束。纯 CLI 版默认等待。
 - PowerShell 用 `.\` 前缀或绝对路径，cmd 可直接写文件名。EXE 初次启动可能多等几秒。
-- 帮助与参数错误使用 Rich 面板显示：`-h` 后按分组/子命令列出用法、参数、选项、子命令与示例，错误在标准错误中显示“参数错误”面板并保持退出码 2。UTF-8 交互终端带颜色与圆角边框；其他终端、输出被重定向、使用管道或设置 `NO_COLOR` 时自动降级为无颜色的 ASCII 文本，`--json` 输出不受影响。
+- 帮助与参数错误使用以橙色为强调色的 Rich 面板显示：`-h` 后按分组/子命令列出用法、参数、选项、子命令与示例，错误在标准错误中显示“参数错误”面板并保持退出码 2。UTF-8 交互终端带颜色与圆角边框；其他终端、输出被重定向、使用管道或设置 `NO_COLOR` 时自动降级为无颜色的 ASCII 文本，`--json` 输出不受影响。
 
 示例请换成实际文件名和已获授权的目标地址。
 
@@ -220,7 +220,7 @@
 | `settings set --kill-mode terminate/nt` | 不改 | 结束进程方式 |
 | `settings set --inject-mode auto/remote/nt/apc` | 不改 | 连接已有防护会话时的调用方式，学生端防护的首次加载方式保持固定 |
 | `settings set --auto-guard/--disable-watchdog/--auto-force-kill/--user-self-protect on/off` | 不改 | 对应高级配置与调试开关，`--user-self-protect` 开启用户态自保护与看门狗 |
-| `settings appearance --accent system/blue/orange` | 不改 | 主题色 |
+| `settings appearance --accent system/orange/blue` | 不改 | 主题色，默认橙色 |
 | `settings appearance --material mica/acrylic/solid` | 不改 | 窗口材质 |
 | `settings appearance --close-behavior tray/quit` | 不改 | 关闭窗口行为 |
 | `settings appearance --top-most on/off` | 不改 | 主窗口置顶 |
