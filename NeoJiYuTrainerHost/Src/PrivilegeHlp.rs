@@ -3,9 +3,7 @@
 
 use crate::logger;
 use crate::string_hlp::to_wide_nul;
-use windows::Win32::Foundation::{
-    CloseHandle, ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE, LUID, SetLastError,
-};
+use windows::Win32::Foundation::{ERROR_NOT_ALL_ASSIGNED, HANDLE, LUID, SetLastError};
 use windows::Win32::Security::{
     AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
     SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
@@ -31,7 +29,7 @@ fn enable_one(token: HANDLE, name: &str) -> bool {
         LookupPrivilegeValueW(PCWSTR::null(), PCWSTR(name_wide.as_ptr()), &mut luid)
     };
     if let Err(error) = found {
-        let error = crate::sys_hlp::error_code(&error);
+        let error = crate::error_hlp::error_code(&error);
         logger::debug(format!("查找特权 LUID 失败：特权={name} error={error}"));
         return false;
     }
@@ -51,13 +49,12 @@ fn enable_one(token: HANDLE, name: &str) -> bool {
         AdjustTokenPrivileges(token, false, Some(&privileges), 0, None, None)
     };
     if let Err(error) = adjusted {
-        let error = crate::sys_hlp::error_code(&error);
+        let error = crate::error_hlp::error_code(&error);
         logger::debug(format!("启用特权失败：特权={name} error={error}"));
         return false;
     }
     // AdjustTokenPrivileges 返回成功但可能未分配，需要再看 LastError。
-    // SAFETY: GetLastError 读取当前线程错误码。
-    let error = unsafe { GetLastError() }.0;
+    let error = crate::error_hlp::last_error();
     if error == ERROR_NOT_ALL_ASSIGNED.0 {
         logger::debug(format!("特权未分配：特权={name}"));
         return false;
@@ -77,14 +74,11 @@ pub fn enable_privilege_for_current(name: &str) -> bool {
         )
     };
     if let Err(error) = opened {
-        let error = crate::sys_hlp::error_code(&error);
+        let error = crate::error_hlp::error_code(&error);
         logger::debug(format!("打开进程令牌失败：错误码={error}"));
         return false;
     }
     let result = enable_one(token, name);
-    // SAFETY: token 由 OpenProcessToken 打开。
-    unsafe {
-        let _ = CloseHandle(token);
-    }
+    crate::win_hlp::close_handle(token);
     result
 }

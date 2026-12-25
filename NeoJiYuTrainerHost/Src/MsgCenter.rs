@@ -6,14 +6,11 @@ use parking_lot::Mutex;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::Memory::{
-    FILE_MAP_READ, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
-};
+use windows::Win32::System::Memory::{FILE_MAP_READ, MapViewOfFile, OpenFileMappingW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_NORMAL,
-    SendMessageTimeoutW, WM_COPYDATA,
+    FindWindowW, SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, WM_COPYDATA,
 };
 use windows::core::PCWSTR;
 
@@ -51,18 +48,12 @@ impl AuthChannel {
     fn close(&mut self) {
         let data = self.data.load(Ordering::Relaxed);
         if !data.is_null() {
-            // SAFETY: 视图由 MapViewOfFile 创建且尚未解除映射。
-            unsafe {
-                let _ = UnmapViewOfFile(view_address(data as *mut c_void));
-            }
+            crate::win_hlp::unmap_view_of_file(view_address(data as *mut c_void));
             self.data.store(std::ptr::null_mut(), Ordering::Relaxed);
         }
         let mapping = self.mapping.load(Ordering::Relaxed);
         if !mapping.is_null() {
-            // SAFETY: mapping 由 OpenFileMappingW/CreateFileMappingW 返回。
-            unsafe {
-                let _ = CloseHandle(HANDLE(mapping));
-            }
+            crate::win_hlp::close_handle(HANDLE(mapping));
             self.mapping.store(std::ptr::null_mut(), Ordering::Relaxed);
         }
         self.pid = 0;
@@ -164,10 +155,7 @@ pub fn ensure_guard_auth_channel(pid: u32) -> bool {
     };
     let data = view.Value as *mut GuardAuthData;
     if data.is_null() {
-        // SAFETY: mapping 有效。
-        unsafe {
-            let _ = CloseHandle(mapping);
-        }
+        crate::win_hlp::close_handle(mapping);
         return false;
     }
     // SAFETY: 视图大小足以容纳 GuardAuthData，且由 Guard 写入。
@@ -175,11 +163,8 @@ pub fn ensure_guard_auth_channel(pid: u32) -> bool {
         (*data).magic == K_GUARD_AUTH_MAGIC && (*data).version == K_GUARD_AUTH_VERSION
     };
     if !valid {
-        // SAFETY: 视图由 MapViewOfFile 创建。
-        unsafe {
-            let _ = UnmapViewOfFile(view);
-            let _ = CloseHandle(mapping);
-        }
+        crate::win_hlp::unmap_view_of_file(view);
+        crate::win_hlp::close_handle(mapping);
         return false;
     }
     auth.mapping.store(mapping.0, Ordering::Relaxed);
@@ -229,12 +214,9 @@ pub fn send_to_virus_result(text: &[u16], form: HWND) -> u8 {
             Err(_) => return VIRUS_SEND_FAILED,
         }
     };
-    let mut guard_pid = 0u32;
-    // SAFETY: receive_window 是刚找到的有效窗口句柄。
-    if unsafe { GetWindowThreadProcessId(receive_window, Some(&mut guard_pid)) } == 0
-        || guard_pid == 0
-        || !ensure_guard_auth_channel(guard_pid)
-    {
+    let (thread_id, guard_pid) =
+        crate::win_hlp::window_thread_process_id(receive_window);
+    if thread_id == 0 || guard_pid == 0 || !ensure_guard_auth_channel(guard_pid) {
         return VIRUS_SEND_FAILED;
     }
     let token = {

@@ -43,7 +43,7 @@ NeoJiYuTrainer/
 |-- NeoJiYuTrainerHost/                # 无界面宿主（Rust crate，产物 NeoJiYuTrainerHostX64/X86.dll、NeoJiYuTrainerInject32.exe）
 |   |-- Src/{App,AppPublic,Inject32,JiYuApi,JiYuSystemApi,TrainerWorker,Logger,MsgCenter}.rs
 |   |-- Src/{GuardChannel,GuardMessage,GuardPe,GuardRemote,PortsHlp,PrivilegeHlp,ProcessHlp,SystemHlp}.rs
-|   `-- Src/{NtHlp,RegHlp,SysHlp,PathHelper,SettingHlp,StringHlp,StringSplit}.rs
+|   `-- Src/{NtHlp,RegHlp,SysHlp,PathHelper,SettingHlp,StringHlp,StringSplit,ErrorHlp,WinHlp}.rs
 |-- NeoJiYuTrainerNet/                 # 原生网络库（Rust crate，x64/x86 静态 CRT）
 |   `-- Src/
 |       |-- JiYuNetApi.rs

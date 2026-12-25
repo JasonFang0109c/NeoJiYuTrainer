@@ -11,22 +11,19 @@ use windows::Wdk::System::Threading::{
     NtQueryInformationProcess, NtTerminateProcess, ProcessBreakOnTermination,
 };
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, ERROR_NOT_FOUND,
-    FILETIME, HANDLE, HWND, LPARAM, NTSTATUS, WAIT_TIMEOUT, WPARAM,
+    ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, ERROR_NOT_FOUND, FILETIME, HANDLE,
+    HWND, LPARAM, NTSTATUS, WAIT_TIMEOUT, WPARAM,
 };
 use windows::Win32::Storage::FileSystem::SYNCHRONIZE;
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-    TH32CS_SNAPPROCESS,
+    PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_FORMAT,
+    GetProcessTimes, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_FORMAT,
     PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
-    QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+    QueryFullProcessImageNameW, TerminateProcess,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
-};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, PostMessageW, WM_CLOSE};
 use windows::core::{BOOL, PWSTR};
 
 const MAX_PATH_LONG: usize = 32768;
@@ -57,7 +54,7 @@ fn read_process_path(pid: u32, buffer: &mut [u16]) -> Option<usize> {
     let handle = match open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION) {
         Ok(handle) => handle,
         Err(error) => {
-            let error = crate::sys_hlp::error_code(&error);
+            let error = crate::error_hlp::error_code(&error);
             logger::debug(format!("打开进程读取路径失败：PID={pid} error={error}"));
             return None;
         }
@@ -72,10 +69,7 @@ fn read_process_path(pid: u32, buffer: &mut [u16]) -> Option<usize> {
             &mut size,
         )
     };
-    // SAFETY: handle 由 OpenProcess 打开。
-    unsafe {
-        let _ = CloseHandle(handle);
-    }
+    crate::win_hlp::close_handle(handle);
     if ok.is_err() || size == 0 {
         None
     } else {
@@ -94,8 +88,7 @@ fn open_process(
     pid: u32,
     access: PROCESS_ACCESS_RIGHTS,
 ) -> windows::core::Result<HANDLE> {
-    // SAFETY: PID 与访问权限由调用方提供，返回句柄由调用方关闭。
-    unsafe { OpenProcess(access, false, pid) }
+    crate::win_hlp::open_process(access, false, pid)
 }
 
 fn query_break_on_termination(handle: HANDLE) -> Option<bool> {
@@ -119,14 +112,15 @@ fn query_break_on_termination(handle: HANDLE) -> Option<bool> {
 }
 
 fn process_image_name(pid: u32) -> Option<String> {
-    // SAFETY: 快照参数固定，返回句柄在下方关闭。
-    let snapshot = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
-        Ok(handle) => handle,
-        Err(_) => return None,
+    let snapshot =
+        match crate::win_hlp::create_toolhelp32_snapshot(TH32CS_SNAPPROCESS, 0) {
+            Ok(handle) => handle,
+            Err(_) => return None,
+        };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
     };
-    // SAFETY: PROCESSENTRY32W 全零是合法初始值，dwSize 随后填写。
-    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
-    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
     // SAFETY: snapshot 有效，entry 可写。
     let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
     let mut found = None;
@@ -145,10 +139,7 @@ fn process_image_name(pid: u32) -> Option<String> {
         // SAFETY: snapshot 与 entry 有效，失败表示枚举结束。
         ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
     }
-    // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
-    unsafe {
-        let _ = CloseHandle(snapshot);
-    }
+    crate::win_hlp::close_handle(snapshot);
     found
 }
 
@@ -182,10 +173,7 @@ pub fn process_is_critical(pid: u32) -> bool {
             continue;
         };
         let result = query_break_on_termination(handle);
-        // SAFETY: handle 由 OpenProcess 打开。
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
+        crate::win_hlp::close_handle(handle);
         if let Some(value) = result {
             return value;
         }
@@ -198,7 +186,7 @@ pub fn process_creation_time(pid: u32) -> Option<u64> {
     let handle = match open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION) {
         Ok(handle) => handle,
         Err(error) => {
-            let error = crate::sys_hlp::error_code(&error);
+            let error = crate::error_hlp::error_code(&error);
             logger::debug(format!("打开进程读取创建时间失败：PID={pid} error={error}"));
             return None;
         }
@@ -223,10 +211,7 @@ pub fn process_creation_time(pid: u32) -> Option<u64> {
     let ok = unsafe {
         GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
     };
-    // SAFETY: handle 由 OpenProcess 打开。
-    unsafe {
-        let _ = CloseHandle(handle);
-    }
+    crate::win_hlp::close_handle(handle);
     if ok.is_err() {
         return None;
     }
@@ -238,16 +223,12 @@ pub fn is_process_alive(pid: u32, creation: Option<u64>) -> bool {
     let handle = match open_process(pid, PROCESS_ACCESS_RIGHTS(SYNCHRONIZE.0)) {
         Ok(handle) => handle,
         Err(error) => {
-            let error = crate::sys_hlp::error_code(&error);
+            let error = crate::error_hlp::error_code(&error);
             return error != ERROR_INVALID_PARAMETER.0 && error != ERROR_NOT_FOUND.0;
         }
     };
-    // SAFETY: handle 有效且只用于等待。
-    let waited = unsafe { WaitForSingleObject(handle, 0) };
-    // SAFETY: handle 由 OpenProcess 打开。
-    unsafe {
-        let _ = CloseHandle(handle);
-    }
+    let waited = crate::win_hlp::wait_for_single_object(handle, 0);
+    crate::win_hlp::close_handle(handle);
     if waited != WAIT_TIMEOUT {
         return false;
     }
@@ -268,11 +249,7 @@ struct WindowCloseContext {
 unsafe extern "system" fn close_window_callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // SAFETY: lparam 来自本模块传入的有效上下文指针。
     let context = unsafe { &mut *(lparam.0 as *mut WindowCloseContext) };
-    let mut owner = 0u32;
-    // SAFETY: hwnd 由 EnumWindows 提供，owner 为可写输出。
-    unsafe {
-        let _ = GetWindowThreadProcessId(hwnd, Some(&mut owner));
-    }
+    let (_, owner) = crate::win_hlp::window_thread_process_id(hwnd);
     if owner == context.pid {
         // SAFETY: hwnd 有效，发送 WM_CLOSE 不需要额外缓冲区。
         unsafe {
@@ -309,23 +286,21 @@ pub unsafe fn enumerate_processes(
     callback: ProcessEnumCallback,
     context: *mut c_void,
 ) -> u32 {
-    // SAFETY: 快照参数固定，返回句柄在下方关闭。
-    let snapshot = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
-        Ok(handle) => handle,
-        Err(error) => return crate::sys_hlp::error_code(&error),
+    let snapshot =
+        match crate::win_hlp::create_toolhelp32_snapshot(TH32CS_SNAPPROCESS, 0) {
+            Ok(handle) => handle,
+            Err(error) => return crate::error_hlp::error_code(&error),
+        };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
     };
-    // SAFETY: PROCESSENTRY32W 全零是合法初始值，dwSize 随后填写。
-    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
-    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
     // SAFETY: snapshot 有效，entry 可写且大小已填。
     let first = unsafe { Process32FirstW(snapshot, &mut entry) };
     let mut path_buf = vec![0u16; if include_path { MAX_PATH_LONG + 1 } else { 1 }];
     if let Err(error) = first {
-        let error = crate::sys_hlp::error_code(&error);
-        // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
-        unsafe {
-            let _ = CloseHandle(snapshot);
-        }
+        let error = crate::error_hlp::error_code(&error);
+        crate::win_hlp::close_handle(snapshot);
         return error;
     }
     loop {
@@ -357,10 +332,7 @@ pub unsafe fn enumerate_processes(
             break;
         }
     }
-    // SAFETY: snapshot 由 CreateToolhelp32Snapshot 打开。
-    unsafe {
-        let _ = CloseHandle(snapshot);
-    }
+    crate::win_hlp::close_handle(snapshot);
     0
 }
 
@@ -396,7 +368,7 @@ fn terminate_ordinary(
     let handle = match open_process(pid, access) {
         Ok(handle) => handle,
         Err(error) => {
-            let error = crate::sys_hlp::error_code(&error);
+            let error = crate::error_hlp::error_code(&error);
             if error == ERROR_INVALID_PARAMETER.0 || error == ERROR_NOT_FOUND.0 {
                 return TerminateOutcome {
                     status: TERMINATE_ALREADY_GONE,
@@ -425,11 +397,8 @@ fn terminate_ordinary(
     // SAFETY: handle 有效且有终止权限，退出码固定为 1。
     let killed = unsafe { TerminateProcess(handle, 1) };
     if let Err(error) = killed {
-        let error = crate::sys_hlp::error_code(&error);
-        // SAFETY: handle 由 OpenProcess 打开。
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
+        let error = crate::error_hlp::error_code(&error);
+        crate::win_hlp::close_handle(handle);
         let denied = error == ERROR_ACCESS_DENIED.0;
         return TerminateOutcome {
             status: TERMINATE_CALL_FAILED,
@@ -440,11 +409,8 @@ fn terminate_ordinary(
             elevatable: i32::from(denied),
         };
     }
-    // SAFETY: handle 有效，等待进程退出或超时。
-    unsafe {
-        let _ = WaitForSingleObject(handle, timeout_ms);
-        let _ = CloseHandle(handle);
-    }
+    let _ = crate::win_hlp::wait_for_single_object(handle, timeout_ms);
+    crate::win_hlp::close_handle(handle);
     let gone = !is_process_alive(pid, creation);
     logger::debug(format!("TerminateProcess 已调用：PID={pid} 已退出={gone}"));
     TerminateOutcome {
@@ -492,7 +458,7 @@ fn terminate_nt(
         let handle = match open_process(pid, access) {
             Ok(handle) => handle,
             Err(err) => {
-                error = crate::sys_hlp::error_code(&err) as i32;
+                error = crate::error_hlp::error_code(&err) as i32;
                 continue;
             }
         };
@@ -501,11 +467,8 @@ fn terminate_nt(
             unsafe { NtTerminateProcess(Some(handle), NTSTATUS(exit_code as i32)) };
         last_status = status.0;
         error = if status.0 >= 0 { 0 } else { status.0 };
-        // SAFETY: handle 有效，等待目标退出。
-        unsafe {
-            let _ = WaitForSingleObject(handle, timeout_ms);
-            let _ = CloseHandle(handle);
-        }
+        let _ = crate::win_hlp::wait_for_single_object(handle, timeout_ms);
+        crate::win_hlp::close_handle(handle);
         if status.0 >= 0 {
             succeeded = true;
             break;
@@ -554,10 +517,7 @@ pub fn terminate_process(
 /// 读取当前进程映像路径。
 pub fn current_image_path() -> Vec<u16> {
     let mut buffer = vec![0u16; MAX_PATH_LONG];
-    // SAFETY: 空模块句柄表示当前进程，缓冲区可写。
-    let length = unsafe {
-        windows::Win32::System::LibraryLoader::GetModuleFileNameW(None, &mut buffer)
-    };
+    let length = crate::win_hlp::module_file_name(None, &mut buffer);
     if length == 0 || length as usize >= buffer.len() {
         return Vec::new();
     }

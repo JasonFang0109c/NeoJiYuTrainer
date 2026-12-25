@@ -36,9 +36,10 @@ pub fn open_process_nt(pid: u32) -> Result<HANDLE, NTSTATUS> {
     if pid == 0 || pid == 4 {
         return Err(STATUS_ACCESS_DENIED);
     }
-    // SAFETY: 进程句柄与输入参数由调用方 # Safety 契约或判空保证有效。
-    let mut attributes: OBJECT_ATTRIBUTES = unsafe { std::mem::zeroed() };
-    attributes.Length = std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32;
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+        ..Default::default()
+    };
     let client_id = CLIENT_ID {
         UniqueProcess: handle_from_id(pid),
         UniqueThread: HANDLE::default(),
@@ -62,7 +63,7 @@ pub fn open_process_nt(pid: u32) -> Result<HANDLE, NTSTATUS> {
 
 /// 结束目标进程；传入 `handle` 时直接使用，否则按 PID 新开进程。
 pub fn terminate_process_nt(pid: u32, handle: HANDLE) -> NTSTATUS {
-    if !handle.is_invalid() {
+    if !handle.0.is_null() {
         // SAFETY: 句柄由调用方提供且有效。
         let status = unsafe { NtTerminateProcess(Some(handle), NTSTATUS(0)) };
         if !nt_success(status) && status != STATUS_PROCESS_IS_TERMINATING {
@@ -82,7 +83,7 @@ pub fn terminate_process_nt(pid: u32, handle: HANDLE) -> NTSTATUS {
     };
     // SAFETY: process 是 open_process_nt 返回的有效句柄。
     let status = unsafe { NtTerminateProcess(Some(process), NTSTATUS(0)) };
-    if !process.is_invalid() {
+    if !process.0.is_null() {
         // SAFETY: 使用 NtClose 关闭刚打开的句柄。
         unsafe {
             let _ = NtClose(process);
@@ -142,7 +143,7 @@ fn query_process_variable_size(
 
 /// 读取目标进程的 Win32 完整镜像路径，语义与上游 `MGetProcessFullPathEx` 一致。
 pub fn get_process_full_path_ex(handle: HANDLE, output: &mut [u16]) -> bool {
-    if handle.is_invalid() || output.is_empty() {
+    if handle.0.is_null() || output.is_empty() {
         return false;
     }
     let buffer = match query_process_variable_size(handle, ProcessImageFileNameWin32) {

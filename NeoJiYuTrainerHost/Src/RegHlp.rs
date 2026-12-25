@@ -9,7 +9,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_READ, KEY_WOW64_64KEY, REG_SZ,
-    RegCloseKey, RegDeleteKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegQueryValueExW,
+    RegDeleteKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegQueryValueExW,
 };
 use windows::core::PCWSTR;
 
@@ -53,10 +53,7 @@ fn read_key_string(
             Some(&mut bytes),
         )
     };
-    // SAFETY: hkey 来自 RegOpenKeyExW。
-    unsafe {
-        let _ = RegCloseKey(hkey);
-    }
+    crate::win_hlp::reg_close_key(hkey);
     if queried.0 != 0 {
         return Err(queried.0);
     }
@@ -117,10 +114,7 @@ pub unsafe fn delete_registry_tree(subkey: *const u16) -> u32 {
     }
     // SAFETY: 已打开的子键句柄有效，空子键名删除整棵子树。
     let tree_result = unsafe { RegDeleteTreeW(key, PCWSTR::null()) };
-    // SAFETY: key 由 RegOpenKeyExW 打开。
-    unsafe {
-        let _ = RegCloseKey(key);
-    }
+    crate::win_hlp::reg_close_key(key);
     if tree_result != WIN32_ERROR(0)
         && tree_result != ERROR_FILE_NOT_FOUND
         && tree_result != ERROR_PATH_NOT_FOUND

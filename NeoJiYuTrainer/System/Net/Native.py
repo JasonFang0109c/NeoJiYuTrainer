@@ -2,7 +2,7 @@
 """原生网络库：UDP 批量发送与 ARP 主动扫描。
 
 对应上游 JiYuTrainer 的 ``JyUdpAttack.cpp`` 与 ``NetUtils.cpp`` 的 Rust 实现，由
-``NeoJiYuTrainerNet/`` 的 crate 通过 ``windows-sys`` 与 ``parking_lot`` 构建成
+``NeoJiYuTrainerNet/`` 的 crate 通过 ``windows`` 与 ``parking_lot`` 构建成
 ``NeoJiYuTrainerNetX64.dll`` / ``NeoJiYuTrainerNetX86.dll``，放进
 ``NeoJiYuTrainer/Resources/Native``。“地址 × 报文”的发送内层循环与 ARP
 请求的并发都在原生库里完成，Python 只负责轮次、间隔、进度回调与界面展示。

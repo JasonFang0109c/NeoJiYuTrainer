@@ -15,22 +15,18 @@ use std::mem::size_of;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT,
-    WAIT_OBJECT_0, WPARAM,
+    ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateThread, GetCurrentProcessId, SetEvent, Sleep,
-    THREAD_CREATION_FLAGS, WaitForSingleObject,
+    CreateEventW, CreateThread, THREAD_CREATION_FLAGS,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, RegisterHotKey, UnregisterHotKey,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetMessageW,
-    GetWindowTextW, GetWindowThreadProcessId, HWND_MESSAGE, IsWindow, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SMTO_ABORTIFHUNG, SMTO_NORMAL,
+    CreateWindowExW, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SMTO_ABORTIFHUNG, SMTO_NORMAL,
     SendMessageTimeoutW, SendMessageW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
     WM_APP, WM_COPYDATA, WM_DISPLAYCHANGE, WM_HOTKEY, WNDCLASSEXW, WS_OVERLAPPED,
 };
@@ -45,14 +41,14 @@ struct AppState {
     part_log: Vec<u16>,
     part_hooker: Vec<u16>,
     hooker_explicit: bool,
+    log_path_active: Vec<u16>,
     settings: SettingHlp,
 }
 
 impl AppState {
     fn new() -> Self {
         let mut module = [0u16; MAX_PATH];
-        // SAFETY: module 是栈上 MAX_PATH 长度可写缓冲区，空句柄表示当前模块。
-        let length = unsafe { GetModuleFileNameW(None, &mut module) };
+        let length = crate::win_hlp::module_file_name(None, &mut module);
         let full_path = if length == 0 {
             logger::error("读取宿主程序路径失败（GetModuleFileNameW 返回 0）");
             Vec::new()
@@ -78,6 +74,7 @@ impl AppState {
             part_log: Vec::new(),
             part_hooker: Vec::new(),
             hooker_explicit: false,
+            log_path_active: Vec::new(),
             settings: SettingHlp::new(&[]),
         };
         state.refresh_paths();
@@ -112,7 +109,7 @@ impl AppState {
             )
         };
         if let Err(error) = created {
-            let error = crate::sys_hlp::error_code(&error);
+            let error = crate::error_hlp::error_code(&error);
             if error != ERROR_ALREADY_EXISTS.0 {
                 logger::warn(format!(
                     "创建日志目录失败：目录={} error={error}",
@@ -123,8 +120,12 @@ impl AppState {
         self.settings = SettingHlp::new(&self.part_ini);
         let log_path = self.part_log.clone();
         if logger::set_output_file(&log_path) {
-            logger::info(format!("原生日志已启用：{}", wide_to_string(&log_path)));
+            if self.log_path_active != log_path {
+                logger::info(format!("原生日志已启用：{}", wide_to_string(&log_path)));
+                self.log_path_active = log_path;
+            }
         } else {
+            self.log_path_active.clear();
             logger::error(format!("原生日志打开失败：{}", wide_to_string(&log_path)));
         }
     }
@@ -299,16 +300,12 @@ pub fn host_password() -> Vec<u16> {
 
 pub fn host_ready() -> bool {
     let window = host_window();
-    // SAFETY: IsWindow 接受任意窗口句柄值并返回是否有效，不访问句柄指向的内存。
-    !window.is_invalid()
-        && unsafe { IsWindow(Some(window)).as_bool() }
-        && !worker_ptr().is_null()
+    !window.is_invalid() && crate::win_hlp::is_window(window) && !worker_ptr().is_null()
 }
 
 pub fn host_call(message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let window = host_window();
-    // SAFETY: 窗口句柄可能为空或已失效，IsWindow 只判断有效性。
-    if window.is_invalid() || !unsafe { IsWindow(Some(window)).as_bool() } {
+    if window.is_invalid() || !crate::win_hlp::is_window(window) {
         return LRESULT(0);
     }
     // SAFETY: 窗口句柄有效，消息在线程间同步投递。
@@ -385,28 +382,17 @@ fn is_known_guard_message(payload: &[u16], expected_pid: u32) -> bool {
 }
 
 fn is_guard_sender_window(expected_pid: u32, sender: HWND) -> bool {
-    // SAFETY: sender 可能为空或已失效，IsWindow 只判断有效性。
-    if sender.is_invalid() || !unsafe { IsWindow(Some(sender)).as_bool() } {
+    if sender.is_invalid() || !crate::win_hlp::is_window(sender) {
         return false;
     }
-    let mut owner = 0u32;
-    // SAFETY: sender 有效。
-    unsafe {
-        let _ = GetWindowThreadProcessId(sender, Some(&mut owner));
-    }
-    // SAFETY: GetCurrentProcessId 无参数，读取当前进程 ID。
-    if owner != expected_pid || owner == unsafe { GetCurrentProcessId() } {
+    let (_, owner) = crate::win_hlp::window_thread_process_id(sender);
+    if owner != expected_pid || owner == crate::win_hlp::current_process_id() {
         return false;
     }
     let mut class = [0u16; 128];
     let mut title = [0u16; 128];
-    // SAFETY: sender 有效，缓冲区大小正确。
-    let (class_len, title_len) = unsafe {
-        (
-            GetClassNameW(sender, &mut class),
-            GetWindowTextW(sender, &mut title),
-        )
-    };
+    let class_len = crate::win_hlp::class_name(sender, &mut class);
+    let title_len = crate::win_hlp::window_text(sender, &mut title);
     if class_len == 0 || title_len == 0 {
         return false;
     }
@@ -619,27 +605,25 @@ unsafe extern "system" fn host_wnd_proc(
             }
             LRESULT(1)
         }
-        // SAFETY: 窗口过程收到的消息参数由系统传入，转交默认窗口过程。
-        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        _ => crate::win_hlp::def_window_proc(hwnd, message, wparam, lparam),
     }
 }
 
 unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
     let class_name = to_wide_nul("NeoJiYuTrainerHostWindow");
     let title = to_wide_nul("NeoJiYuTrainer Main Window");
-    // SAFETY: 空模块名返回当前进程模块句柄，API 允许失败返回默认空句柄。
-    let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
-    // SAFETY: WNDCLASSEXW 全零是合法初始值，字段随后逐项填写。
-    let mut window_class: WNDCLASSEXW = unsafe { std::mem::zeroed() };
-    window_class.cbSize = size_of::<WNDCLASSEXW>() as u32;
-    window_class.lpfnWndProc = Some(host_wnd_proc);
-    window_class.hInstance = instance.into();
-    window_class.lpszClassName = PCWSTR(class_name.as_ptr());
+    let instance = crate::win_hlp::module_handle(None).unwrap_or_default();
+    let window_class = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(host_wnd_proc),
+        hInstance: instance.into(),
+        lpszClassName: PCWSTR(class_name.as_ptr()),
+        ..Default::default()
+    };
     // SAFETY: 类结构、类名与标题均有效。
     let registered = unsafe { RegisterClassExW(&window_class) };
     if registered == 0 {
-        // SAFETY: GetLastError 读取当前线程最后错误码。
-        let error = unsafe { GetLastError() }.0;
+        let error = crate::error_hlp::last_error();
         logger::error(format!("注册宿主窗口类失败：error={error}"));
     }
     // SAFETY: 类名与标题为有效宽字符串，窗口过程与实例句柄已注册。
@@ -661,7 +645,7 @@ unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
     } {
         Ok(window) => window,
         Err(error) => {
-            let error = crate::sys_hlp::error_code(&error);
+            let error = crate::error_hlp::error_code(&error);
             logger::error(format!("创建宿主窗口失败：error={error}"));
             HWND::default()
         }
@@ -673,20 +657,15 @@ unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
     HOST_WORKER.store(worker, Ordering::SeqCst);
     let ready_event = HANDLE(HOST_READY_EVENT.load(Ordering::SeqCst) as *mut c_void);
     if !ready_event.is_invalid() {
-        // SAFETY: 就绪事件有效。
-        unsafe {
-            let _ = SetEvent(ready_event);
-        }
+        crate::win_hlp::set_event(ready_event);
     }
-    // SAFETY: MSG 全零可初始化，由 GetMessageW 写入。
-    let mut message: MSG = unsafe { std::mem::zeroed() };
+    let mut message: MSG = MSG::default();
     loop {
         // SAFETY: 标准线程消息循环。
         let result = unsafe { GetMessageW(&mut message, None, 0, 0) };
         if result.0 <= 0 {
             if result.0 < 0 {
-                // SAFETY: GetLastError 读取当前线程最后错误码。
-                let error = unsafe { GetLastError() }.0;
+                let error = crate::error_hlp::last_error();
                 logger::error(format!("宿主消息循环 GetMessageW 失败：error={error}"));
             }
             break;
@@ -711,23 +690,17 @@ unsafe extern "system" fn host_thread(_param: *mut c_void) -> u32 {
 /// 启动隐藏宿主线程；窗口已存在且有效时直接返回。
 pub fn start_host_worker() {
     let window = host_window();
-    // SAFETY: IsWindow 接受任意句柄值并返回是否有效。
-    if !window.is_invalid() && unsafe { IsWindow(Some(window)).as_bool() } {
+    if !window.is_invalid() && crate::win_hlp::is_window(window) {
         return;
     }
     let thread = HANDLE(HOST_THREAD.load(Ordering::SeqCst) as *mut c_void);
     if !thread.is_invalid()
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        && unsafe { WaitForSingleObject(thread, 0) == WAIT_OBJECT_0 }
+        && crate::win_hlp::wait_for_single_object(thread, 0) == WAIT_OBJECT_0
     {
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        unsafe {
-            let _ = CloseHandle(thread);
-        }
+        crate::win_hlp::close_handle(thread);
         HOST_THREAD.store(0, Ordering::SeqCst);
     }
-    // SAFETY: IsWindow 接受任意句柄值并返回是否有效。
-    if !window.is_invalid() && !unsafe { IsWindow(Some(window)).as_bool() } {
+    if !window.is_invalid() && !crate::win_hlp::is_window(window) {
         HOST_WINDOW.store(std::ptr::null_mut(), Ordering::SeqCst);
         HOST_WORKER.store(std::ptr::null_mut(), Ordering::SeqCst);
     }
@@ -735,7 +708,7 @@ pub fn start_host_worker() {
     let ready = match unsafe { CreateEventW(None, true, false, PCWSTR::null()) } {
         Ok(ready) => ready,
         Err(error) => {
-            let error = crate::sys_hlp::error_code(&error);
+            let error = crate::error_hlp::error_code(&error);
             logger::error(format!("创建宿主就绪事件失败：error={error}"));
             HANDLE::default()
         }
@@ -754,13 +727,12 @@ pub fn start_host_worker() {
     };
     match thread {
         Err(error) => {
-            let error = crate::sys_hlp::error_code(&error);
+            let error = crate::error_hlp::error_code(&error);
             logger::error(format!("创建宿主线程失败：error={error}"));
         }
         Ok(thread) => {
             if !ready.is_invalid() {
-                // SAFETY: ready 为 CreateEventW 返回的事件句柄且非空。
-                let waited = unsafe { WaitForSingleObject(ready, 5000) };
+                let waited = crate::win_hlp::wait_for_single_object(ready, 5000);
                 if waited != WAIT_OBJECT_0 {
                     logger::warn("等待宿主窗口就绪超时（5000 毫秒）");
                 }
@@ -769,10 +741,7 @@ pub fn start_host_worker() {
         }
     }
     if !ready.is_invalid() {
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        unsafe {
-            let _ = CloseHandle(ready);
-        }
+        crate::win_hlp::close_handle(ready);
     }
     HOST_READY_EVENT.store(0, Ordering::SeqCst);
 }
@@ -780,8 +749,7 @@ pub fn start_host_worker() {
 /// 请求宿主卸载当前受控学生端的防护 DLL；宿主正在注入时短暂等待后重试。
 pub fn request_unload_virus() -> bool {
     let window = host_window();
-    // SAFETY: IsWindow 接受任意句柄值并返回是否有效。
-    if window.is_invalid() || !unsafe { IsWindow(Some(window)).as_bool() } {
+    if window.is_invalid() || !crate::win_hlp::is_window(window) {
         return false;
     }
     for _ in 0..650 {
@@ -800,15 +768,11 @@ pub fn request_unload_virus() -> bool {
         }
         .0;
         if sent == 0 {
-            // SAFETY: 读取窗口是否仍在；销毁说明宿主线程已退出。
-            return unsafe { !IsWindow(Some(window)).as_bool() };
+            return !crate::win_hlp::is_window(window);
         }
         if result == 2 {
             // 注入尚未结束，等消息泵空出后重试，避免先发退出消息丢掉卸载。
-            // SAFETY: Sleep 只挂起当前调用线程。
-            unsafe {
-                Sleep(100);
-            }
+            crate::win_hlp::sleep_ms(100);
             continue;
         }
         return result == 1;
@@ -824,10 +788,7 @@ pub fn request_inject_sync() -> bool {
         }
         let result = host_call_custom(21, WPARAM(0), LPARAM(0)).0;
         if result == 2 {
-            // SAFETY: Sleep 只挂起当前调用线程。
-            unsafe {
-                Sleep(100);
-            }
+            crate::win_hlp::sleep_ms(100);
             continue;
         }
         return result == 1;
@@ -838,8 +799,7 @@ pub fn request_inject_sync() -> bool {
 /// 停止宿主线程并等待退出，超时保留线程与宿主对象。
 pub fn stop_host_worker() -> bool {
     let window = host_window();
-    // SAFETY: IsWindow 接受任意句柄值并返回是否有效。
-    if !window.is_invalid() && unsafe { IsWindow(Some(window)).as_bool() } {
+    if !window.is_invalid() && crate::win_hlp::is_window(window) {
         let _ = request_unload_virus();
         let mut result = 0usize;
         // SAFETY: 窗口有效，先卸载自保护注入的助手防护，再退出消息循环。
@@ -869,15 +829,11 @@ pub fn stop_host_worker() -> bool {
     }
     let thread = HANDLE(HOST_THREAD.load(Ordering::SeqCst) as *mut c_void);
     if !thread.is_invalid() {
-        // SAFETY: thread 为宿主线程句柄且非空。
-        let waited = unsafe { WaitForSingleObject(thread, 60000) };
+        let waited = crate::win_hlp::wait_for_single_object(thread, 60000);
         if waited != WAIT_OBJECT_0 {
             return false;
         }
-        // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-        unsafe {
-            let _ = CloseHandle(thread);
-        }
+        crate::win_hlp::close_handle(thread);
         HOST_THREAD.store(0, Ordering::SeqCst);
     }
     true
@@ -917,20 +873,19 @@ unsafe extern "system" fn hotkey_wnd_proc(
             LRESULT(0)
         };
     }
-    // SAFETY: 热键窗口过程消息参数由系统传入，转交默认处理。
-    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    crate::win_hlp::def_window_proc(hwnd, message, wparam, lparam)
 }
 
 unsafe extern "system" fn hotkey_thread(_param: *mut c_void) -> u32 {
     let class_name = to_wide_nul("NeoJiYuTrainerHotkeyHost");
-    // SAFETY: 空模块名返回当前进程模块句柄，API 允许失败返回默认空句柄。
-    let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
-    // SAFETY: WNDCLASSEXW 全零是合法初始值，字段随后逐项填写。
-    let mut window_class: WNDCLASSEXW = unsafe { std::mem::zeroed() };
-    window_class.cbSize = size_of::<WNDCLASSEXW>() as u32;
-    window_class.lpfnWndProc = Some(hotkey_wnd_proc);
-    window_class.hInstance = instance.into();
-    window_class.lpszClassName = PCWSTR(class_name.as_ptr());
+    let instance = crate::win_hlp::module_handle(None).unwrap_or_default();
+    let window_class = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(hotkey_wnd_proc),
+        hInstance: instance.into(),
+        lpszClassName: PCWSTR(class_name.as_ptr()),
+        ..Default::default()
+    };
     // SAFETY: window_class 字段有效，类名字符串在调用期间存活。
     unsafe {
         let _ = RegisterClassExW(&window_class);
@@ -955,16 +910,13 @@ unsafe extern "system" fn hotkey_thread(_param: *mut c_void) -> u32 {
     } {
         Ok(window) => window,
         Err(error) => {
-            let error = crate::sys_hlp::error_code(&error);
+            let error = crate::error_hlp::error_code(&error);
             logger::error(format!("创建热键窗口失败：error={error}"));
             // 窗口创建失败时释放就绪事件，下一次注册可以重新创建线程与事件。
             let ready =
                 HANDLE(HOTKEY_READY_EVENT.swap(0, Ordering::SeqCst) as *mut c_void);
             if !ready.is_invalid() {
-                // SAFETY: 事件句柄由本线程关闭一次。
-                unsafe {
-                    let _ = CloseHandle(ready);
-                }
+                crate::win_hlp::close_handle(ready);
             }
             return 0;
         }
@@ -972,20 +924,15 @@ unsafe extern "system" fn hotkey_thread(_param: *mut c_void) -> u32 {
     HOTKEY_WINDOW.store(window.0, Ordering::SeqCst);
     let ready = HANDLE(HOTKEY_READY_EVENT.load(Ordering::SeqCst) as *mut c_void);
     if !ready.is_invalid() {
-        // SAFETY: 事件句柄有效，通知等待方窗口已创建。
-        unsafe {
-            let _ = SetEvent(ready);
-        }
+        crate::win_hlp::set_event(ready);
     }
-    // SAFETY: MSG 全零可初始化，由 GetMessageW 写入。
-    let mut message: MSG = unsafe { std::mem::zeroed() };
+    let mut message: MSG = MSG::default();
     loop {
         // SAFETY: message 可写，窗口句柄为空表示接收本线程消息。
         let result = unsafe { GetMessageW(&mut message, None, 0, 0) };
         if result.0 <= 0 {
             if result.0 < 0 {
-                // SAFETY: GetLastError 读取当前线程最后错误码。
-                let error = unsafe { GetLastError() }.0;
+                let error = crate::error_hlp::last_error();
                 logger::error(format!("热键消息循环 GetMessageW 失败：error={error}"));
             }
             break;
@@ -1009,7 +956,7 @@ fn ensure_hotkey_window() -> bool {
         let event = match unsafe { CreateEventW(None, true, false, PCWSTR::null()) } {
             Ok(event) => event,
             Err(error) => {
-                let error = crate::sys_hlp::error_code(&error);
+                let error = crate::error_hlp::error_code(&error);
                 logger::error(format!("创建热键就绪事件失败：error={error}"));
                 return false;
             }
@@ -1028,29 +975,20 @@ fn ensure_hotkey_window() -> bool {
         };
         match thread {
             Err(error) => {
-                let error = crate::sys_hlp::error_code(&error);
+                let error = crate::error_hlp::error_code(&error);
                 logger::error(format!("创建热键窗口线程失败：error={error}"));
                 HOTKEY_READY_EVENT.store(0, Ordering::SeqCst);
-                // SAFETY: 事件句柄由本函数创建，尚未交给线程。
-                unsafe {
-                    let _ = CloseHandle(event);
-                }
+                crate::win_hlp::close_handle(event);
                 return false;
             }
             Ok(thread) => {
-                // SAFETY: 句柄由对应创建/打开 API 返回且尚未关闭。
-                unsafe {
-                    let _ = CloseHandle(thread);
-                }
+                crate::win_hlp::close_handle(thread);
             }
         }
     }
     let ready = HANDLE(HOTKEY_READY_EVENT.load(Ordering::SeqCst) as *mut c_void);
     if !ready.is_invalid() {
-        // SAFETY: ready 为 CreateEventW 返回的事件句柄且非空。
-        unsafe {
-            let _ = WaitForSingleObject(ready, 3000);
-        }
+        let _ = crate::win_hlp::wait_for_single_object(ready, 3000);
     }
     !HOTKEY_WINDOW.load(Ordering::SeqCst).is_null()
 }
@@ -1104,6 +1042,7 @@ mod tests {
             part_log: Vec::new(),
             part_hooker: Vec::new(),
             hooker_explicit: false,
+            log_path_active: Vec::new(),
             settings: SettingHlp::new(&[]),
         }
     }

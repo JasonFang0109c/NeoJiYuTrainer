@@ -10,6 +10,8 @@
 mod app;
 #[path = "AppPublic.rs"]
 mod app_public;
+#[path = "ErrorHlp.rs"]
+mod error_hlp;
 #[path = "Logger.rs"]
 mod logger;
 #[path = "MsgCenter.rs"]
@@ -30,6 +32,8 @@ mod string_split;
 mod sys_hlp;
 #[path = "TrainerWorker.rs"]
 mod trainer_worker;
+#[path = "WinHlp.rs"]
+mod win_hlp;
 
 #[path = "GuardChannel.rs"]
 mod guard_channel;

@@ -16,12 +16,6 @@ use windows::core::{PCWSTR, PWSTR};
 
 static ARCHITECTURE: OnceLock<bool> = OnceLock::new();
 
-/// 把 `windows` crate 的错误还原为原始 Win32 错误码，供日志与状态码分类。
-pub fn error_code(error: &windows::core::Error) -> u32 {
-    windows::core::WIN32_ERROR::from_error(error)
-        .map_or(error.code().0 as u32, |code| code.0)
-}
-
 /// 用系统默认程序打开文件或可执行程序。
 pub fn run_application(path: &[u16], arguments: Option<&[u16]>) -> bool {
     if path.is_empty() {
@@ -86,8 +80,7 @@ pub fn convert_error_code_to_string(code: u32) -> String {
 /// 当前操作系统是否为 64 位；结果在进程内缓存一次。
 pub fn is_64_bit_os() -> bool {
     *ARCHITECTURE.get_or_init(|| {
-        // SAFETY: Win32 API 参数来自当前有效缓冲区或原始错误码契约。
-        let mut info: SYSTEM_INFO = unsafe { std::mem::zeroed() };
+        let mut info: SYSTEM_INFO = SYSTEM_INFO::default();
         // SAFETY: info 是有效的 SYSTEM_INFO 输出缓冲区；读取联合体字段也在块内。
         let architecture = unsafe {
             GetNativeSystemInfo(&mut info);

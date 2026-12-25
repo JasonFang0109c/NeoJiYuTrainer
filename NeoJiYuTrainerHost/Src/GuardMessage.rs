@@ -9,15 +9,12 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::Sleep;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW,
-    GetWindowThreadProcessId, MSG, RegisterClassExW, SMTO_ABORTIFHUNG,
-    SendMessageTimeoutW, TranslateMessage, WINDOW_EX_STYLE, WM_COPYDATA, WNDCLASSEXW,
-    WS_POPUP,
+    CreateWindowExW, DispatchMessageW, FindWindowW, GetMessageW, MSG, RegisterClassExW,
+    SMTO_ABORTIFHUNG, SendMessageTimeoutW, TranslateMessage, WINDOW_EX_STYLE,
+    WM_COPYDATA, WNDCLASSEXW, WS_POPUP,
 };
 use windows::core::PCWSTR;
 
@@ -35,26 +32,24 @@ unsafe extern "system" fn sender_window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // SAFETY: 窗口过程参数由系统传入，交给默认处理。
-    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    crate::win_hlp::def_window_proc(hwnd, message, wparam, lparam)
 }
 
 fn run_sender_window() -> Result<HWND, u32> {
     let class_name = to_wide_nul(PYTHON_SENDER_CLASS);
     let window_title = to_wide_nul(PYTHON_SENDER_TITLE);
-    // SAFETY: 空模块名返回当前进程模块句柄，失败时返回默认空句柄。
-    let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
-    // SAFETY: WNDCLASSEXW 全零是合法初始值，随后填写需要的字段。
-    let mut window_class: WNDCLASSEXW = unsafe { std::mem::zeroed() };
-    window_class.cbSize = size_of::<WNDCLASSEXW>() as u32;
-    window_class.lpfnWndProc = Some(sender_window_proc);
-    window_class.hInstance = instance.into();
-    window_class.lpszClassName = PCWSTR(class_name.as_ptr());
+    let instance = crate::win_hlp::module_handle(None).unwrap_or_default();
+    let window_class = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(sender_window_proc),
+        hInstance: instance.into(),
+        lpszClassName: PCWSTR(class_name.as_ptr()),
+        ..Default::default()
+    };
     // SAFETY: 窗口类结构有效，类名字符串在调用期间有效。
     let atom = unsafe { RegisterClassExW(&window_class) };
     if atom == 0 {
-        // SAFETY: GetLastError 读取当前线程错误码。
-        let error = unsafe { GetLastError() }.0;
+        let error = crate::error_hlp::last_error();
         if error != ERROR_CLASS_ALREADY_EXISTS {
             return Err(error);
         }
@@ -77,11 +72,10 @@ fn run_sender_window() -> Result<HWND, u32> {
         )
     } {
         Ok(hwnd) => hwnd,
-        Err(error) => return Err(crate::sys_hlp::error_code(&error)),
+        Err(error) => return Err(crate::error_hlp::error_code(&error)),
     };
     SENDER_HWND.store(hwnd.0 as usize as isize, Ordering::SeqCst);
-    // SAFETY: MSG 全零是合法初始值，GetMessageW 会填充它。
-    let mut message: MSG = unsafe { std::mem::zeroed() };
+    let mut message: MSG = MSG::default();
     // SAFETY: 消息循环只读取本线程队列，窗口句柄有效。
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         // SAFETY: message 有效。
@@ -132,10 +126,7 @@ pub fn ensure_sender_window() -> isize {
         if !SENDER_STARTED.load(Ordering::SeqCst) {
             break;
         }
-        // SAFETY: Sleep 只挂起当前线程。
-        unsafe {
-            Sleep(10);
-        }
+        crate::win_hlp::sleep_ms(10);
     }
     SENDER_HWND.load(Ordering::SeqCst)
 }
@@ -156,10 +147,7 @@ pub fn find_guard_window(timeout_ms: u32) -> isize {
         if Instant::now() >= deadline {
             return 0;
         }
-        // SAFETY: Sleep 只挂起当前线程。
-        unsafe {
-            Sleep(50);
-        }
+        crate::win_hlp::sleep_ms(50);
     }
 }
 
@@ -172,9 +160,7 @@ pub unsafe fn send_guard_message(hwnd: isize, text: *const u16) -> i32 {
         return 0;
     }
     let window = HWND(hwnd as usize as *mut c_void);
-    let mut guard_pid = 0u32;
-    // SAFETY: 窗口句柄来自调用方，输出 PID 可写。
-    let _ = unsafe { GetWindowThreadProcessId(window, Some(&mut guard_pid)) };
+    let (_, guard_pid) = crate::win_hlp::window_thread_process_id(window);
     if guard_pid == 0 {
         logger::debug("发送宿主消息失败：目标窗口没有有效 PID");
         return 0;
@@ -215,8 +201,7 @@ pub unsafe fn send_guard_message(hwnd: isize, text: *const u16) -> i32 {
     }
     .0;
     if sent == 0 || result == 0 {
-        // SAFETY: GetLastError 读取当前线程错误码。
-        let error = unsafe { GetLastError() }.0;
+        let error = crate::error_hlp::last_error();
         logger::warn(format!(
             "发送防护宿主消息失败：hwnd={hwnd} sent={sent} result={result} error={error}"
         ));
