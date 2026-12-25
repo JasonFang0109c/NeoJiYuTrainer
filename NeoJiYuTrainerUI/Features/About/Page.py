@@ -290,9 +290,9 @@ class AboutPage(Page):
         hero_body.addWidget(title)
         # 与 README 首页说明保持一致。
         for line in (
-            "专门对抗极域电子教室的课堂工具：老师全屏广播时自动改成窗口，既能自由操作，也能继续看演示；还可以阻止远程控制、自动处理“黑屏安静”",
-            "同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、局域网扫描、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE",
-            "界面使用 PySide6-Fluent-Widgets 组件库，提供统一的 Fluent 风格窗口与控件",
+            "极域电子教室辅助工具：自动将全屏广播切换为窗口，处理黑屏并支持课堂防护",
+            "提供学生端管理、消息与文件传送等功能，完整版 Windows EXE 同时支持图形界面与命令行",
+            "图形界面采用 PySide6-Fluent-Widgets",
         ):
             subtitle = BodyLabel(line, hero)
             subtitle.setAlignment(Qt.AlignCenter)

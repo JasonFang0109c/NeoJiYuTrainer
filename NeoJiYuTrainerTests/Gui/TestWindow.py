@@ -440,17 +440,12 @@ class GuiTests(unittest.TestCase):
         about = self.window.pages["about"]
         hero = about.findChild(QWidget, "aboutHero")
         texts = [label.text() for label in hero.findChildren(BodyLabel)]
-        for line in (
-            "专门对抗极域电子教室的课堂工具：老师全屏广播时自动改成窗口，既能自由操作，也能继续看演示；还可以阻止远程控制、自动处理“黑屏安静”",
-            "同时提供学生端启停、文本消息、远程命令、文件传送、设备操作、局域网扫描、反弹终端与课堂防护，图形界面和命令行合并为同一个 Windows EXE",
-            "界面使用 PySide6-Fluent-Widgets 组件库，提供统一的 Fluent 风格窗口与控件",
-        ):
-            self.assertIn(line, texts)
         readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(
             encoding="utf-8"
         )
-        for line in texts:
-            self.assertIn(line, readme)
+        header = readme.split("</div>", 1)[0]
+        self.assertEqual(len(texts), 3)
+        self.assertEqual(texts, re.findall(r"^<p>(.+)</p>$", header, re.MULTILINE))
 
     def test_about_page_matches_readme_repository_links(self):
         about = self.window.pages["about"]

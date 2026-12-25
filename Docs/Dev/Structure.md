@@ -2,7 +2,7 @@
 
 [返回首页](../../README.md) 丨 [构建说明](Build.md) 丨 [原生构建](Native.md) 丨 [版本规范](Versioning.md) 丨 [代码风格](Style.md) 丨 [界面规范](Interface.md)
 
-仓库按五个一级项目划分：Python 核心包 `NeoJiYuTrainer/`、原生宿主 `NeoJiYuTrainerHost/`、原生课堂防护 `NeoJiYuTrainerHooks/`、原生网络库 `NeoJiYuTrainerNet/`、PySide6 界面 `NeoJiYuTrainerUI/`；打包、测试与文档分别独立。核心包不导入 Qt，界面只调用核心服务；无参数启动时由 `Start/Service.py` 延迟导入 `NeoJiYuTrainerUI/Gui/Application.py`，Qt 装配集中在界面项目。`NeoJiYuTrainerUI/` 与整体图形界面 EXE 按 GPL-3.0-or-later 分发，其余代码模块目录内带各自 MIT `LICENSE`，完整说明见首页[许可证](../../README.md#许可证)。原生项目各自独立构建，详见[原生构建](Native.md)。
+仓库按五个一级项目划分：Python 核心包 `NeoJiYuTrainer/`、原生宿主 `NeoJiYuTrainerHost/`、原生课堂防护 `NeoJiYuTrainerHooks/`、原生网络库 `NeoJiYuTrainerNet/`、PySide6 界面 `NeoJiYuTrainerUI/`；打包、测试与文档分别独立。核心包不导入 Qt，界面只调用核心服务；无参数启动时由 `Start/Service.py` 延迟导入 `NeoJiYuTrainerUI/Gui/Application.py`，Qt 装配集中在界面项目。`NeoJiYuTrainerUI/` 与整体图形界面 EXE 按 GPLv3 分发，其余代码模块目录内带各自 MIT `LICENSE`，完整说明见首页[许可证](../../README.md#许可证)。原生项目各自独立构建，详见[原生构建](Native.md)。
 
 ## 目录与主要文件
 
