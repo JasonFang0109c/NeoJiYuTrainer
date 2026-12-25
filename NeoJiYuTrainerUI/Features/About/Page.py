@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""关于页：展示作者、仓库、版本与依赖组件信息。"""
+"""关于页：展示开发者、仓库、版本与依赖组件信息。"""
 
 from importlib.metadata import PackageNotFoundError, version
 
@@ -26,6 +26,83 @@ from NeoJiYuTrainer.Shared.BuildInfo import build_time_text, version_text
 from NeoJiYuTrainerUI.Gui.Resources import app_icon
 from NeoJiYuTrainerUI.Gui.Widgets.Common import SectionCard, page_heading
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
+
+# 与 README 的“项目来源和第三方仓库”保持一致；改动文档清单时同步这里。
+PROJECT_SOURCES = (
+    (
+        "jiyutrainer",
+        "JiYuTrainer",
+        "https://github.com/imengyu/JiYuTrainer",
+        FIF.GITHUB,
+        "上游与主要功能参考（MIT）",
+    ),
+    (
+        "jiyu_udp_attack",
+        "Jiyu_udp_attack",
+        "https://github.com/ht0Ruial/Jiyu_udp_attack",
+        FIF.GITHUB,
+        "UDP 报文结构参考",
+    ),
+)
+
+THIRD_PARTY_REPOSITORIES = (
+    (
+        "pyside6_fluent_widgets",
+        "PySide6-Fluent-Widgets",
+        "https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6",
+        FIF.GITHUB,
+        "界面使用的 Fluent 风格组件库（GPL-3.0）",
+    ),
+    (
+        "curl",
+        "curl",
+        "https://github.com/curl/curl",
+        FIF.GITHUB,
+        "文件传送在目标端调用系统自带 curl.exe",
+    ),
+    (
+        "rich",
+        "Rich",
+        "https://github.com/Textualize/rich",
+        FIF.GITHUB,
+        "命令行帮助面板、表格、进度条与彩色输出（MIT）",
+    ),
+    (
+        "mhook",
+        "mhook",
+        "https://github.com/martona/mhook",
+        FIF.GITHUB,
+        "课堂防护 DLL 使用的第三方 Hook 库",
+    ),
+    (
+        "disasm_lib",
+        "DisasmLib",
+        "https://github.com/martona/mhook/tree/master/disasm-lib",
+        FIF.GITHUB,
+        "随 mhook 引入的反汇编库",
+    ),
+    (
+        "windows",
+        "windows",
+        "https://crates.io/crates/windows",
+        FIF.LINK,
+        "Host 与 Net 的原生 Rust 依赖（0.101.0）",
+    ),
+    (
+        "parking_lot",
+        "parking_lot",
+        "https://crates.io/crates/parking_lot",
+        FIF.LINK,
+        "Host 与 Net 的原生 Rust 依赖（0.13.0）",
+    ),
+    (
+        "httparse",
+        "httparse",
+        "https://crates.io/crates/httparse",
+        FIF.LINK,
+        "Net 的原生 Rust 依赖（1.10.1）",
+    ),
+)
 
 
 class _ValueInsetMixin:
@@ -109,6 +186,7 @@ class AboutDetailCard(_ValueInsetMixin, SectionCard):
         self.body.addWidget(self.heading)
         self.body.addSpacing(self.HEADING_GAP)
         self.rows = {}
+        self.sections = {}
         self._row_height = None
         self._value_inset = None
 
@@ -125,6 +203,17 @@ class AboutDetailCard(_ValueInsetMixin, SectionCard):
             self._row_height = probe.sizeHint().height()
             probe.deleteLater()
         return self._row_height
+
+    def add_section(self, key, label):
+        """追加一行分组标题，后续添加的行归属于该分组。"""
+        if self.sections:
+            self.body.addSpacing(self.HEADING_GAP)
+        header = CaptionLabel(label, self)
+        header.setMinimumHeight(self.row_height())
+        header.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.body.addWidget(header)
+        self.sections[key] = header
+        return header
 
     def add_row(self, key, label, value, url=None, icon=None, tooltip=None):
         """追加一行“名称 + 值”，值可以是纯文本或超链接。"""
@@ -212,52 +301,34 @@ class AboutPage(Page):
             hero_body.addWidget(subtitle)
         content.addWidget(hero)
 
-        self.author_card = AboutInfoCard(
-            "作者",
+        self.project_card = AboutInfoCard(
+            "项目仓库",
+            "https://github.com/JasonFang0109c/NeoJiYuTrainer",
+            content_host,
+            url="https://github.com/JasonFang0109c/NeoJiYuTrainer",
+            icon=FIF.GITHUB,
+        )
+        content.addWidget(self.project_card)
+
+        self.developer_card = AboutInfoCard(
+            "开发者",
             "JasonFang0109c",
             content_host,
             url="https://github.com/JasonFang0109c",
             icon=FIF.GITHUB,
         )
-        content.addWidget(self.author_card)
+        content.addWidget(self.developer_card)
 
         self.repository_card = AboutDetailCard("项目来源和第三方仓库", content_host)
-        self.repository_card.add_row(
-            "repository",
-            "主仓库",
-            "https://github.com/JasonFang0109c/NeoJiYuTrainer",
-            url="https://github.com/JasonFang0109c/NeoJiYuTrainer",
-            icon=FIF.GITHUB,
-        )
-        self.repository_card.add_row(
-            "source",
-            "项目来源",
-            "https://github.com/imengyu/JiYuTrainer",
-            url="https://github.com/imengyu/JiYuTrainer",
-            icon=FIF.GITHUB,
-        )
-        for key, label, url, tooltip in (
-            (
-                "jiyu_udp_attack",
-                "Jiyu_udp_attack",
-                "https://github.com/ht0Ruial/Jiyu_udp_attack",
-                "由 ht0Ruial 大佬提供 UDP 攻击的原理代码",
-            ),
-            ("curl", "curl", "https://github.com/curl/curl", "用于文件传送的下载脚本"),
-            (
-                "mhook",
-                "mhook",
-                "https://github.com/martona/mhook",
-                "用于 JiYu HOOKER 模块",
-            ),
-        ):
+        self.repository_card.add_section("sources", "项目来源")
+        for key, label, url, icon, tooltip in PROJECT_SOURCES:
             self.repository_card.add_row(
-                key,
-                label,
-                url,
-                url=url,
-                icon=FIF.GITHUB,
-                tooltip=tooltip,
+                key, label, url, url=url, icon=icon, tooltip=tooltip
+            )
+        self.repository_card.add_section("third_party", "第三方仓库")
+        for key, label, url, icon, tooltip in THIRD_PARTY_REPOSITORIES:
+            self.repository_card.add_row(
+                key, label, url, url=url, icon=icon, tooltip=tooltip
             )
         content.addWidget(self.repository_card)
 

@@ -165,20 +165,20 @@ SECTIONS = (
         "本机工具",
         (
             (
-                "logs",
-                FIF.HISTORY,
-                "运行日志",
-                "按功能、级别与关键词筛选，勾选导出或删除",
+                "aliases",
+                FIF.QUICK_NOTE,
+                "设备备注",
+                "给地址起个好记的名字",
             ),
         ),
     ),
 )
 
-# 顶部的四个入口：最常用的页面加仓库、文档与反馈。
+# 顶部的四个入口：发布、文档、仓库与反馈。
 SHORTCUTS = (
-    ("aliases", FIF.QUICK_NOTE, "设备备注", "给地址起个好记的名字"),
-    ("repository", FIF.GITHUB, "项目仓库", "查看源码、版本与更新记录"),
+    ("release", FIF.DOWNLOAD, "版本发布", "下载最新版本与查看更新记录"),
     ("document", FIF.DOCUMENT, "使用文档", "图形界面的完整说明"),
+    ("repository", FIF.GITHUB, "项目仓库", "查看源码与项目说明"),
     ("feedback", FIF.FEEDBACK, "问题反馈", "提交 issue 描述异常现象"),
 )
 

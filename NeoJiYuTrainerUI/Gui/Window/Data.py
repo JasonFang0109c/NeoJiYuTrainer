@@ -7,8 +7,9 @@ from qfluentwidgets import FluentIcon as FIF
 APP_NAME = "NeoJiYuTrainer"
 
 HOME_LINKS = {
-    "repository": "https://github.com/JasonFang0109c/NeoJiYuTrainer",
+    "release": "https://github.com/JasonFang0109c/NeoJiYuTrainer/releases",
     "document": "https://github.com/JasonFang0109c/NeoJiYuTrainer/blob/main/Docs/Usage/Gui.md",
+    "repository": "https://github.com/JasonFang0109c/NeoJiYuTrainer",
     "feedback": "https://github.com/JasonFang0109c/NeoJiYuTrainer/issues",
 }
 

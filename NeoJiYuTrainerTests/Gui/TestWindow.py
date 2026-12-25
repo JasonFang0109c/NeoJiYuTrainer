@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -307,13 +308,30 @@ class GuiTests(unittest.TestCase):
             "JasonFang0109c",
             [button.text() for button in about.findChildren(HyperlinkButton)],
         )
-        self.assertEqual(about.author_card.objectName(), "aboutInfoCard")
-        self.assertEqual(about.author_card.borderRadius, theme.SURFACE_CORNER_RADIUS)
-        self.assertEqual(about.author_card.detail.text(), "JasonFang0109c")
+        self.assertEqual(about.project_card.objectName(), "aboutInfoCard")
+        self.assertEqual(about.project_card.borderRadius, theme.SURFACE_CORNER_RADIUS)
+        self.assertEqual(
+            about.project_card.detail.text(),
+            "https://github.com/JasonFang0109c/NeoJiYuTrainer",
+        )
+        self.assertEqual(about.developer_card.objectName(), "aboutInfoCard")
+        self.assertEqual(about.developer_card.borderRadius, theme.SURFACE_CORNER_RADIUS)
+        self.assertEqual(about.developer_card.detail.text(), "JasonFang0109c")
+        labels = [label.text() for label in about.findChildren(BodyLabel)]
+        self.assertIn("项目仓库", labels)
+        self.assertIn("开发者", labels)
+        self.assertNotIn("作者", labels)
         hero = about.findChild(QWidget, "aboutHero")
         self.assertIsNotNone(hero)
         self.assertNotIsInstance(hero, components.SectionCard)
         self.assertFalse(hero.findChildren(components.SectionCard))
+
+    def test_about_project_card_sits_above_developer_card(self):
+        about = self.show_about_page()
+        self.assertLess(
+            about.project_card.geometry().top(),
+            about.developer_card.geometry().top(),
+        )
 
     def test_about_page_groups_version_and_repository_info(self):
         from NeoJiYuTrainer.Shared import BuildInfo as build_info
@@ -434,39 +452,90 @@ class GuiTests(unittest.TestCase):
         for line in texts:
             self.assertIn(line, readme)
 
-    def test_about_page_merges_repository_links_into_one_card(self):
+    def test_about_page_matches_readme_repository_links(self):
         about = self.window.pages["about"]
         self.assertEqual(about.repository_card.heading.text(), "项目来源和第三方仓库")
         self.assertEqual(about.repository_card.objectName(), "aboutDetailCard")
         self.assertEqual(
-            sorted(about.repository_card.rows),
-            [
-                "curl",
-                "jiyu_udp_attack",
-                "mhook",
-                "repository",
-                "source",
-            ],
+            list(about.repository_card.sections), ["sources", "third_party"]
         )
         self.assertEqual(
-            about.repository_card.rows["repository"].getUrl().toString(),
+            [header.text() for header in about.repository_card.sections.values()],
+            ["项目来源", "第三方仓库"],
+        )
+        self.assertTrue(
+            all(
+                isinstance(header, CaptionLabel)
+                for header in about.repository_card.sections.values()
+            )
+        )
+        section_header = about.repository_card.sections["sources"]
+        row_label = next(
+            label
+            for label in about.repository_card.findChildren(CaptionLabel)
+            if label.text() == "JiYuTrainer"
+        )
+        self.assertEqual(
+            section_header.font().pixelSize(), row_label.font().pixelSize()
+        )
+        self.assertEqual(section_header.font().weight(), row_label.font().weight())
+        self.assertEqual(
+            list(about.repository_card.rows),
+            [
+                "jiyutrainer",
+                "jiyu_udp_attack",
+                "pyside6_fluent_widgets",
+                "curl",
+                "rich",
+                "mhook",
+                "disasm_lib",
+                "windows",
+                "parking_lot",
+                "httparse",
+            ],
+        )
+        readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(
+            encoding="utf-8"
+        )
+        section = readme.split("## 项目来源和第三方仓库", 1)[1].split("\n## ", 1)[0]
+        transitive_urls = {
+            "https://github.com/executablebooks/markdown-it-py",
+            "https://github.com/executablebooks/mdurl",
+            "https://pygments.org/",
+        }
+        readme_urls = [
+            url
+            for url in re.findall(r"https?://[^\s)]+", section)
+            if url not in transitive_urls
+        ]
+        ui_urls = [
+            row.getUrl().toString() for row in about.repository_card.rows.values()
+        ]
+        self.assertEqual(ui_urls, readme_urls)
+        self.assertNotIn("repository", about.repository_card.rows)
+        self.assertEqual(
+            about.project_card.detail.getUrl().toString(),
             "https://github.com/JasonFang0109c/NeoJiYuTrainer",
         )
         self.assertEqual(
-            about.repository_card.rows["source"].getUrl().toString(),
-            "https://github.com/imengyu/JiYuTrainer",
-        )
-        self.assertEqual(
-            about.repository_card.rows["jiyu_udp_attack"].getUrl().toString(),
-            "https://github.com/ht0Ruial/Jiyu_udp_attack",
-        )
-        self.assertEqual(
-            about.repository_card.rows["curl"].getUrl().toString(),
-            "https://github.com/curl/curl",
-        )
-        self.assertEqual(
-            about.repository_card.rows["mhook"].getUrl().toString(),
-            "https://github.com/martona/mhook",
+            [
+                label.text()
+                for label in about.repository_card.findChildren(CaptionLabel)
+            ],
+            [
+                "项目来源",
+                "JiYuTrainer",
+                "Jiyu_udp_attack",
+                "第三方仓库",
+                "PySide6-Fluent-Widgets",
+                "curl",
+                "Rich",
+                "mhook",
+                "DisasmLib",
+                "windows",
+                "parking_lot",
+                "httparse",
+            ],
         )
         self.assertNotIn(
             "GitHub 仓库", [label.text() for label in about.findChildren(BodyLabel)]
@@ -1469,9 +1538,14 @@ class GuiTests(unittest.TestCase):
         home = self.window.pages["home"]
         self.assertEqual(home.objectName(), "home")
         self.assertEqual(
-            list(home.shortcuts), ["aliases", "repository", "document", "feedback"]
+            list(home.shortcuts),
+            ["release", "document", "repository", "feedback"],
         )
-        # 功能卡片覆盖除首页、设置、关于与快捷入口以外的全部页面，点击即跳转。
+        self.assertEqual(
+            [card.title_label.text() for card in home.shortcuts.values()],
+            ["版本发布", "使用文档", "项目仓库", "问题反馈"],
+        )
+        # 功能卡片覆盖除首页、设置、关于、快捷入口与运行日志以外的全部页面。
         self.assertEqual(
             set(home.cards),
             set(self.window.pages)
@@ -1480,17 +1554,19 @@ class GuiTests(unittest.TestCase):
                 "settings",
                 "debug",
                 "about",
-                "aliases",
                 "remote",
                 "classroomhub",
+                "logs",
             },
         )
+        self.assertNotIn("logs", home.cards)
+        self.assertEqual(home.cards["aliases"].objectName(), "homeCard_aliases")
         self.assertEqual(home.cards["message"].objectName(), "homeCard_message")
         for card in home.shortcuts.values():
             self.assertTrue(card.description_label.alignment() & Qt.AlignTop)
             self.assertTrue(card.description_label.alignment() & Qt.AlignLeft)
-        home.cards["logs"].clicked.emit()
-        self.assertEqual(self.window.current_page(), "logs")
+        home.cards["aliases"].clicked.emit()
+        self.assertEqual(self.window.current_page(), "aliases")
 
     def test_debug_page_has_console_and_moved_actions(self):
         page = self.window.pages["debug"]
@@ -1525,9 +1601,14 @@ class GuiTests(unittest.TestCase):
         opened = []
         with patch.object(navigation_service, "QDesktopServices") as desktop:
             desktop.openUrl.side_effect = lambda url: opened.append(url.toString())
+            home.pageRequested.emit("release")
             home.pageRequested.emit("repository")
             home.pageRequested.emit("file")
-        self.assertEqual(opened, [HOME_LINKS["repository"]])
+        self.assertEqual(opened, [HOME_LINKS["release"], HOME_LINKS["repository"]])
+        self.assertEqual(
+            HOME_LINKS["release"],
+            "https://github.com/JasonFang0109c/NeoJiYuTrainer/releases",
+        )
         self.assertEqual(self.window.current_page(), "file")
 
     def test_dialog_centers_on_parent_and_falls_back_to_screen(self):
