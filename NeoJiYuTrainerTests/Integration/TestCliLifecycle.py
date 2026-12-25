@@ -66,6 +66,36 @@ class CliLifecycleTests(unittest.TestCase):
         self.dispatch.assert_not_called()
         self.assertFalse(self.log_path.parent.exists())
 
+    def test_licenses_prints_embedded_files_without_starting_cli_services(self):
+        directory = self.root / "Licenses"
+        qt_directory = directory / "PythonPackages" / "Qt"
+        qt_directory.mkdir(parents=True)
+        (directory / "Runtime.md").write_text("完整版组件说明", encoding="utf-8")
+        (qt_directory / "LICENSE").write_text("Qt 全文 ©", encoding="utf-8")
+        with (
+            patch.object(cli.sys, "_MEIPASS", self.root, create=True),
+            self.assertRaises(SystemExit) as caught,
+        ):
+            cli.main(["--licenses"])
+        self.assertEqual(caught.exception.code, 0)
+        output = self.output.getvalue()
+        self.assertIn("--- PythonPackages/Qt/LICENSE ---\nQt 全文 ©", output)
+        self.assertLess(
+            output.index("--- Runtime.md ---"),
+            output.index("--- PythonPackages/Qt/LICENSE ---"),
+        )
+        self.path_lookup.assert_not_called()
+        self.dispatch.assert_not_called()
+
+    def test_source_licenses_include_repository_license(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main(["--licenses"])
+        self.assertEqual(caught.exception.code, 0)
+        output = self.output.getvalue()
+        self.assertIn("--- LICENSE ---", output)
+        self.assertIn("--- NeoJiYuTrainer/LICENSE ---", output)
+        self.assertIn("GNU GENERAL PUBLIC LICENSE", output)
+
     def test_help_text_used_as_value_still_dispatches_and_logs(self):
         self.assertEqual(
             cli.main(["remote", "message", "-ip", "127.0.0.1", "-msg=--help"]), 0

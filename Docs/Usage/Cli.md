@@ -51,12 +51,28 @@
 | --- | --- |
 | `-h` / `--help` | 放在程序、分组或子命令后，显示用法并退出，不创建数据目录或日志 |
 | `-V` / `--version` | 查看版本后退出，仅根级可用 |
+| `--licenses` | 输出当前发行版随附的完整许可证和版权声明，仅根级可用 |
 | `-ip ADDRESS` | 单个 IPv4、末段范围、`/24` 网段或设备备注名 |
 | `-p PORT` | 目标 UDP 端口，默认 `4705`，仅支持连接参数的子命令可用 |
 
 地址可写为 `-ip 10.49.151.29`（单台）、`-ip 10.49.151.1-10`（末段 1 至 10）或 `-ip 10.49.151.0/24`（末段 1 至 254）。仅支持 `/24` 网段，范围右端只写末段数字。
 
 `remote message`、`remote command`、`remote device` 和 `remote file` 使用范围或 `/24` 目标时，会先筛出范围内在线设备再执行，全部离线会直接报错。单个地址跳过预扫描。
+
+### 查看许可证
+
+在 EXE 所在目录打开 PowerShell，运行与下载版本对应的命令。请将示例文件名换成实际下载的文件名。
+
+```powershell
+.\NeoJiYuTrainer.exe --licenses
+.\NeoJiYuTrainer_Cli.exe --licenses
+```
+
+如需保存全文，可让命令提示符把输出保存为 UTF-8 文本。源码运行时，`uv run python -m NeoJiYuTrainer --licenses` 显示仓库中的许可文件。
+
+```powershell
+cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
+```
 
 ## 分组参数参考
 

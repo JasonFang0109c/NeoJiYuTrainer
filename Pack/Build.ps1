@@ -115,6 +115,12 @@ try {
     & $cleanupScript -ProjectRoot $projectRoot
 
     New-Item -ItemType Directory -Path (Join-Path $buildRoot "Assets") -Force | Out-Null
+    $licenseDirectory = Join-Path $buildRoot "Assets\Licenses"
+    $licenseEditions = @($targets.Edition | Select-Object -Unique)
+    & $pythonExe -X utf8 (Join-Path $PSScriptRoot "Packaging\PrepareLicenses.py") $licenseDirectory @licenseEditions
+    if ($LASTEXITCODE -ne 0) {
+        throw "发布许可文件整理失败，退出码：$LASTEXITCODE"
+    }
     $buildTimeScript ="from NeoJiYuTrainer.Shared.BuildInfo import write_build_time; write_build_time('Build/Assets/build_time.txt')"
     & $pythonExe -X utf8 -c $buildTimeScript
     if ($LASTEXITCODE -ne 0) {

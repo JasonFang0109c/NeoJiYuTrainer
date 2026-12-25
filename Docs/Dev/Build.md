@@ -42,8 +42,10 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Version 0.1.1 -Commit
   - 完整版：`NeoJiYuTrainer-v<显示版本>.exe`、`NeoJiYuTrainer-v<显示版本>_debug.exe`，同时包含 CLI 与 GUI；无参数启动 GUI，带参数进入 CLI；窗口化子系统。
   - 纯 CLI 版：`NeoJiYuTrainer_Cli-v<显示版本>.exe`、`NeoJiYuTrainer_Cli-v<显示版本>_debug.exe`，只包含命令行与核心模块，不打包 Qt/界面，使用控制台子系统；无参数运行显示帮助。
   - 每种形态的 debug 版本代码与正常版相同，只把默认日志等级固定为 `DEBUG`；文件名在显示版本后追加 `_debug`。四个目标使用独立 PyInstaller `--workpath`（`Build/{Full,Cli}{Release,Debug}`）；显示版本为“基础版本号-7 位提交哈希”。
-- 构建前自动运行 `CleanBuild.ps1` 清理旧产物（包括旧的四个 EXE）；`Output/` 只保留最近一轮所选形态与版本的 EXE。脚本按自身路径定位项目根目录，可从任意目录用绝对路径调用。
+- 构建前自动运行 `CleanBuild.ps1` 清理旧产物。`Output/` 保留最近一轮所选形态和版本的 EXE。脚本按自身路径定位项目根目录，可从任意目录用绝对路径调用。
 - 构建读取 `Pack/Packaging/NeoJiYuTrainer.spec`，根据 `JY_BUILD_VARIANT`、`JY_BUILD_EDITION` 与 `JY_BUILD_NAME` 选择入口、依赖与 `console` 子系统；版本号写入 `Build/Assets/version.txt`（不带 `v` 前缀的显示版本），形态与日志变体写入 `edition.txt`、`variant.txt`；“关于”页显示构建时间，源码运行时显示“源码运行”。
+
+每个 EXE 内嵌对应形态的 `Licenses/`。更新依赖后，同步核对 [Qt 与 Python 许可快照、Rust 版权声明及对应源码链接](../../Pack/Packaging/Licenses)，以实际打包的组件版本为准。
 
 ## 输出、清理与数据
 
@@ -64,7 +66,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -WhatIf
 powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 ```
 
-清理固定目标：`Output/NeoJiYuTrainer*.exe`（覆盖四种产物；不带 `-KeepExecutables` 时，运行中会报错中止）、整个 `Build/`、`Data/Log/` 与 `Output/Data/Log/`、`.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/`，以及 `NeoJiYuTrainer/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`NeoJiYuTrainerTests/` 下的 `__pycache__/`。脚本不递归清理 `Output/` 其他内容，保留 `NeoJiYuTrainer.ini` 与备注；若需保留 `Data/Log` 用户日志，应在运行清理前自行备份。
+清理固定目标：`Output/NeoJiYuTrainer*.exe`（运行中会报错中止，使用 `-KeepExecutables` 时保留）、整个 `Build/`、`Data/Log/` 与 `Output/Data/Log/`、`.ruff_cache/`、`.pytest_cache/`、`.mypy_cache/`、`.coverage`、`htmlcov/`，以及 `NeoJiYuTrainer/`、`NeoJiYuTrainerUI/`、`Pack/`、`Scripts/`、`NeoJiYuTrainerTests/` 下的 `__pycache__/`。脚本不递归清理 `Output/` 其他内容，保留 `NeoJiYuTrainer.ini` 与备注；若需保留 `Data/Log` 用户日志，应在运行清理前自行备份。
 
 ### 体积控制
 

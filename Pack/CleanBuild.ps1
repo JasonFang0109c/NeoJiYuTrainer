@@ -2,7 +2,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [string]$ProjectRoot = "",
-    # 收尾清理时保留 Output 下最近一轮的 EXE，只清中间目录与缓存。
+    # 收尾清理时保留 Output 下最近一轮的 EXE。
     [switch]$KeepExecutables
 )
 

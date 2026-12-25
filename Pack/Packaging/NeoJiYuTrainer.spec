@@ -40,6 +40,7 @@ edition = os.environ.get("JY_BUILD_EDITION", "full").strip().lower()
 if edition not in ("full", "cli"):
     edition = "full"
 is_cli = edition == "cli"
+license_directory = root / "Build" / "Assets" / "Licenses" / edition
 base_names = {
     "full": "NeoJiYuTrainer",
     "cli": "NeoJiYuTrainer_Cli",
@@ -82,11 +83,14 @@ if variant_file.read_text(encoding="utf-8").strip().casefold() != variant:
     raise SystemExit(f"variant.txt 与 JY_BUILD_VARIANT 不一致：{variant_file}")
 if edition_file.read_text(encoding="utf-8").strip().casefold() != edition:
     raise SystemExit(f"edition.txt 与 JY_BUILD_EDITION 不一致：{edition_file}")
+if not (license_directory / "Project-MIT.txt").is_file():
+    raise SystemExit(f"缺少 {edition} 发布许可文件（请通过 Pack/Build.ps1 构建）")
 datas += [
     (str(build_time), "."),
     (str(version_file), "."),
     (str(variant_file), "."),
     (str(edition_file), "."),
+    (str(license_directory), "Licenses"),
 ]
 if not is_cli:
     datas += copy_metadata("PySide6")

@@ -15,6 +15,7 @@ from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
 from NeoJiYuTrainer.Features.Student import Cli as student_cli
 from NeoJiYuTrainer.Shared.CliUi import CliParser, cli_meta
 from NeoJiYuTrainer.Shared.Version import runtime_version
+from NeoJiYuTrainer.Start.Licenses import LicensesAction
 
 # 与图形界面侧边栏的分组一一对应。
 GROUPS = {
@@ -223,6 +224,9 @@ def build_group_parser():
         action="version",
         version=runtime_version(),
         help="显示版本号并退出",
+    )
+    parser.add_argument(
+        "--licenses", action=LicensesAction, nargs=0, help="显示许可证和版权声明并退出"
     )
     groups = parser.add_subparsers(
         title="分组", dest="group", metavar="分组", required=True

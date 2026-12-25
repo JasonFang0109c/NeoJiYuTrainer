@@ -24,7 +24,7 @@ from NeoJiYuTrainer.System.Windows.Process import Privileges
 
 def start_logging():
     """启用命令行日志；写入阈值跟构建变体一致，文件与界面日志分开。"""
-    # 只有真正要执行命令时才碰数据目录；-h/--version 保持无副作用。
+    # 帮助、版本和许可证由解析器输出，执行命令时才碰数据目录。
     migrate_legacy_logs()
     cli_log.configure(portable_cli_log_path())
     log = cli_log.LOG
@@ -132,7 +132,7 @@ def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
     parse_error = None
     try:
-        # 由解析器识别所有层级的帮助与版本参数，避免把参数值误当成帮助。
+        # 由解析器识别帮助、版本和许可证选项，避免把参数值误当成选项。
         options = build_group_parser().parse_args(arguments)
     except SystemExit as error:
         if error.code in (0, None):

@@ -97,6 +97,14 @@ jobs:
           - \`NeoJiYuTrainer_Cli-v${DISPLAY}.exe\`（纯 CLI 版）
           - \`NeoJiYuTrainer_Cli-v${DISPLAY}_debug.exe\`（纯 CLI 版调试版）
 
+          ## 许可证与源码
+
+          在终端中运行 \`NeoJiYuTrainer-v${DISPLAY}.exe --licenses\` 或 \`NeoJiYuTrainer_Cli-v${DISPLAY}.exe --licenses\`，查看对应版本的完整许可证和版权声明。
+          完整版使用提供 LGPLv3 许可选项的 Qt、PySide6、Shiboken，以及按 LGPLv3 授权的 PySideSix-Frameless-Window。
+
+          - [本次构建的项目源码](https://github.com/${GITHUB_REPOSITORY}/archive/${BUILD_COMMIT}.zip)
+          - [第三方组件源码与重建说明](https://github.com/${GITHUB_REPOSITORY}/blob/${BUILD_COMMIT}/Pack/Packaging/Licenses/Sources.md)
+
           ## SHA256
 
           - EXE: \`${exe_sha256}\`

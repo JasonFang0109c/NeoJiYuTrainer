@@ -131,6 +131,6 @@ uv run python -m NeoJiYuTrainer
 
 文档、工作流和根目录配置默认沿用根目录的 [GPLv3](LICENSE)。完整版按 GPLv3 分发，纯 CLI 版的项目代码采用 MIT。源码文件的许可见 SPDX 标识。
 
-第三方代码按原许可分发，详见[项目来源和第三方仓库](#项目来源和第三方仓库)。
+在完整版或纯 CLI 版 EXE 后加 `--licenses` 可查看随附的许可证和版权声明。发布页链接本次构建的项目源码和[完整版第三方源码说明](Pack/Packaging/Licenses/Sources.md)。
 
 Copyright (C) 2026 JasonFang0109c

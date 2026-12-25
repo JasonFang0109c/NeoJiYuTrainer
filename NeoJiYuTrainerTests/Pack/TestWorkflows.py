@@ -70,6 +70,7 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertNotIn("_Debug", self.build)
         self.assertIn("name: NeoJiYuTrainer-build", self.build)
         self.assertIn("path: dist/*.exe", self.build)
+        self.assertNotIn("NeoJiYuTrainer-Licenses", self.build)
         self.assertNotIn("cli\\main.py", self.build)
         self.assertNotIn("NeoJiYuTrainer-cli", self.build)
 
@@ -248,6 +249,16 @@ class NightlyWorkflowTests(unittest.TestCase):
                 self.assertIn(label, self.workflow)
         self.assertNotIn("GUI:", self.workflow)
 
+    def test_workflow_links_corresponding_source(self):
+        self.assertNotIn("NeoJiYuTrainer-Licenses", self.workflow)
+        for name in ("NeoJiYuTrainer", "NeoJiYuTrainer_Cli"):
+            self.assertIn(f"{name}-v${{DISPLAY}}.exe --licenses", self.workflow)
+        self.assertIn("PySideSix-Frameless-Window", self.workflow)
+        self.assertIn("/archive/${BUILD_COMMIT}.zip", self.workflow)
+        self.assertIn(
+            "/blob/${BUILD_COMMIT}/Pack/Packaging/Licenses/Sources.md", self.workflow
+        )
+
     def test_workflow_reuses_same_day_release_and_deletes_on_new_day(self):
         # 同一天只在原预发布上更新资产与说明，跨天才删除重建：
         # 每次删除重建都会推一条 release 事件，关注者的动态会被刷屏。
@@ -272,7 +283,7 @@ class NightlyWorkflowTests(unittest.TestCase):
 
     def test_workflow_clears_stale_assets_before_reusing(self):
         # 资产名带提交哈希，复用当天预发布时旧名字的资产不会被覆盖，
-        # 发布后统一清理，只保留本次构建的正常与调试两个文件。
+        # 发布后统一清理，只保留本次构建的 EXE。
         self.assertIn("name: Prune unexpected nightly assets", self.workflow)
         self.assertIn("expected_names=(", self.workflow)
         for name in ("NeoJiYuTrainer", "NeoJiYuTrainer_Cli"):
@@ -413,6 +424,16 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("从 DEBUG 起记录日志", self.workflow)
         self.assertNotIn("正常版本", self.workflow)
         self.assertNotIn("CLI 与 GUI 二合一", self.workflow)
+
+    def test_stable_release_links_corresponding_source(self):
+        self.assertNotIn("NeoJiYuTrainer-Licenses", self.workflow)
+        for name in ("NeoJiYuTrainer", "NeoJiYuTrainer_Cli"):
+            self.assertIn(f"{name}.exe --licenses", self.workflow)
+        self.assertIn("PySideSix-Frameless-Window", self.workflow)
+        self.assertIn("/archive/${GITHUB_SHA}.zip", self.workflow)
+        self.assertIn(
+            "/blob/${GITHUB_SHA}/Pack/Packaging/Licenses/Sources.md", self.workflow
+        )
 
 
 class WorkflowVersionSourceTests(unittest.TestCase):
