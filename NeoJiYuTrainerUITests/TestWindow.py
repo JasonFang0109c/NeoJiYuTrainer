@@ -440,7 +440,7 @@ class GuiTests(unittest.TestCase):
         about = self.window.pages["about"]
         hero = about.findChild(QWidget, "aboutHero")
         texts = [label.text() for label in hero.findChildren(BodyLabel)]
-        readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(
             encoding="utf-8"
         )
         header = readme.split("</div>", 1)[0]
@@ -489,7 +489,7 @@ class GuiTests(unittest.TestCase):
                 "httparse",
             ],
         )
-        readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(
             encoding="utf-8"
         )
         section = readme.split("## 项目来源和第三方仓库", 1)[1].split("\n## ", 1)[0]

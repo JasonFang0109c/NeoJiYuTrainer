@@ -2,17 +2,19 @@
 
 [返回首页](../../README.md) 丨 [构建说明](Build.md) 丨 [兼容性](Compatibility.md) 丨 [项目结构](Structure.md) 丨 [代码风格](Style.md#cc-原生代码)
 
-三个原生项目（`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`）只在 Windows 容器 `jiyu-native` 内编译；宿主机不装 Rust、MSVC 或 Windows SDK。仓库已提交编译好的 DLL 与注入器，只改 Python 与界面时无需执行本页命令；改动原生源码后按对应 `Build.ps1` 重建并同步到 `NeoJiYuTrainer/Resources/Native/`。
+仓库已包含三个原生项目的预编译文件。修改原生源码后，才需要在 Windows 容器 `jiyu-native` 内重建对应项目。产物清单见[内置原生 DLL](../../NeoJiYuTrainer/Resources/Native/README.md)。
 
 ## 原生构建容器
 
 | 文件 | 作用 |
 | --- | --- |
-| `Pack/Native/Dockerfile.native` | 编译器镜像 `jiyu/native-build:ltsc2022`（基于 `servercore:ltsc2022`）：VS Build Tools（MSVC 工具集跟随安装器版本，不固定小版本；Windows 11 SDK 10.0.26100）、固定版本 `clang-format` 18.1.8、Rust 1.100.1（`C:\Rust`，含 x64/x86 MSVC 目标、rustfmt、clippy） |
+| `Pack/Native/Dockerfile.native` | 基于 `servercore:ltsc2022` 的编译器镜像 `jiyu/native-build:ltsc2022` |
 | `compose.yaml` | 固定容器名 `jiyu-native`、Hyper-V 隔离、6 GB 内存、4 核，仓库根挂到 `C:\src` |
 | `.dockerignore` | 只放行 `Pack/Native/Dockerfile.native`，不把 `.venv/`、`Output/`、`Build/` 传给 Docker |
 
-前置条件：Docker Desktop 已安装并切到 Windows 容器模式（托盘右键可见 “Switch to Windows containers”），`docker info` 的 `OSType` 为 `windows`；Linux 容器跑不了该镜像。
+用 `docker info` 确认 `OSType` 为 `windows`。若当前为 Linux 模式，在 Docker Desktop 托盘菜单选择 “Switch to Windows containers”。
+
+镜像包含 VS Build Tools（MSVC 小版本随安装器）、Windows 11 SDK 10.0.26100、clang-format 18.1.8 和 Rust 1.100.1。Rust 安装在 `C:\Rust`，包含 x64、x86 MSVC 目标及 rustfmt、clippy。
 
 首次使用或改动 Dockerfile 后重建镜像（约 15–20 分钟，主要是下载 VS Build Tools）：
 
@@ -22,7 +24,10 @@ docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Native/Doc
 docker compose up -d
 ```
 
-访问 Rust 官方分发源较慢时可加 `--build-arg RUSTUP_DIST_SERVER=https://rsproxy.cn`。两个 Rust 工程由 `Cargo.lock` 锁定 [windows](https://crates.io/crates/windows)（0.101.0）与 [parking_lot](https://crates.io/crates/parking_lot)（0.13.0），网络库另用 [httparse](https://crates.io/crates/httparse)（1.10.1）解析 HTTP 请求；各自 `.cargo/config.toml` 配置静态 CRT 与 rsproxy 稀疏镜像；如需官方 crates.io，删除其中的 `[source.crates-io]` 替换段即可，`--locked` 构建不变。`windows` crate 生成的绑定代码较多，首次完整编译耗时较长；三个原生 `Build.ps1` 通过 `Pack/Native/BuildCommon.ps1` 只把源码复制到容器 `C:\work` 的本地目录（不复制宿主机 `target` 缓存），避免绑定目录写入不完整产物。
+- Rust 官方分发源较慢时，可在镜像构建参数中加 `--build-arg RUSTUP_DIST_SERVER=https://rsproxy.cn`。
+- 两个 Rust 工程的 `Cargo.lock` 都锁定 [windows](https://crates.io/crates/windows) 0.101.0 和 [parking_lot](https://crates.io/crates/parking_lot) 0.13.0。网络库还使用 [httparse](https://crates.io/crates/httparse) 1.10.1 解析 HTTP 请求。
+- 各项目的 `.cargo/config.toml` 配置静态 CRT 和 rsproxy 稀疏镜像。改回 crates.io 时，移除 `[source.crates-io]` 替换段，构建仍用 `--locked`。
+- 首次编译 `windows` 绑定耗时较长。`Pack/Native/BuildCommon.ps1` 把源码复制到容器本地的 `C:\work`，排除宿主机 `target/` 缓存，避免在挂载目录中留下不完整的编译产物。
 
 检查容器工具（应输出 `True` 或版本号）：
 
@@ -34,9 +39,10 @@ docker exec jiyu-native powershell -NoProfile -Command "& 'C:\Rust\cargo\bin\rus
 docker exec jiyu-native powershell -NoProfile -Command "& 'C:\Rust\cargo\bin\cargo.exe' clippy --version"
 ```
 
-镜像里没有 Python，Python 代码始终在宿主机运行。修改 Dockerfile 的两条注意事项：PowerShell 一律用单引号（Docker 拼接 `RUN` 会吃掉双引号，需要拼字符串写 `'…' + $var`）；不要给 VS 安装器加 `--log`（`setup.exe` 不认该参数，会以退出码 87 结束，引导日志在容器 `%TEMP%\dd_bootstrapper_*.log`）。
+Python 和入口脚本在宿主机运行。修改 Dockerfile 时注意两点。
 
-重建原生构建镜像后，只清理本项目产生的旧版镜像与 `<none>` 悬空中间镜像；删除前核对镜像来源与容器引用，不清理其他项目镜像或运行中容器占用的镜像。
+- `RUN` 拼接命令时可能丢失双引号。PowerShell 字符串用单引号，拼接时写成 `'…' + $var`。
+- VS 安装器 `setup.exe` 不接受 `--log`，传入会返回退出码 87。引导日志位于容器内的 `%TEMP%\dd_bootstrapper_*.log`。
 
 ## 原生项目构建
 
@@ -46,7 +52,7 @@ docker exec jiyu-native powershell -NoProfile -Command "& 'C:\Rust\cargo\bin\car
 | `NeoJiYuTrainerNet/` | `powershell -ExecutionPolicy Bypass -File .\NeoJiYuTrainerNet\Build.ps1` | `Build/Native/Net/NeoJiYuTrainerNetX64.dll`、`X86.dll` → `Resources/Native/` |
 | `NeoJiYuTrainerHost/` | `powershell -ExecutionPolicy Bypass -File .\NeoJiYuTrainerHost\Build.ps1` | `Build/Native/NeoJiYuTrainerHost/` 下 `NeoJiYuTrainerHostX64.dll`、`X86.dll`、`NeoJiYuTrainerInject32.exe` → `Resources/Native/` |
 
-批量重建可依次执行三个 `Build.ps1`；容器检查、源码复制、按 x64/x86 调用各自 `Build.bat` 与同步到 `Resources/Native/` 的公共流程集中在 `Pack/Native/BuildCommon.ps1`，各项目脚本只保留源码目录、工作目录与产物清单，需要容器处于运行状态。模块职责与接口细节见[项目结构](Structure.md)与 `NeoJiYuTrainerHooks/README.md`。
+容器运行后，可依次执行三个项目的 `Build.ps1`。`Pack/Native/BuildCommon.ps1` 统一检查容器、复制源码、执行双架构构建并同步产物。表中的 `Resources/Native/` 位于 `NeoJiYuTrainer/` 下。
 
 ### 各项目要点
 

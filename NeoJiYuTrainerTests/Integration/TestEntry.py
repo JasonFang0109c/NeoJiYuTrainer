@@ -230,23 +230,6 @@ runpy.run_path('NeoJiYuTrainer/__main__.py', run_name='__main__')
             self.assertEqual(CliEntry.main(["-r3", "remote", "scan"]), 4)
             run_cli.assert_called_once_with(["remote", "scan"])
 
-    def test_gui_entry_parses_startup_notice_and_ignores_cli_args(self):
-        from unittest.mock import Mock
-
-        from NeoJiYuTrainerUI.Gui import __main__ as gui_entry
-
-        run_gui = Mock(return_value=7)
-        application = ModuleType("NeoJiYuTrainerUI.Gui.Application")
-        application.main = run_gui
-        with patch.dict(
-            sys.modules,
-            {"NeoJiYuTrainerUI.Gui.Application": application},
-        ):
-            self.assertEqual(gui_entry.main(["-r1", "remote", "message"]), 7)
-            run_gui.assert_called_with(notice="crash", skip_single_instance=True)
-            self.assertEqual(gui_entry.main(["--version"]), 7)
-            run_gui.assert_called_with(notice=None, skip_single_instance=False)
-
     def test_unified_entry_runs_cli_without_importing_qt(self):
         program = (
             "import sys\n"

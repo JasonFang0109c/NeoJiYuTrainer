@@ -2,17 +2,17 @@
 
 [返回首页](../../README.md) 丨 [代码风格](Style.md) 丨 [项目结构](Structure.md) 丨 [GUI 使用说明](../Usage/Gui.md)
 
-组件库资料与 WinUI 3 对齐的视觉常量。界面数值以 `NeoJiYuTrainerUI/Gui/Theme.py`、`Gui/Window/Data.py` 与 `Gui/Widgets/Page.py` 的常量为准；新增控件或调整样式时先复用常量，不在页面里写字面量。
+界面样式沿用 WinUI 3。颜色和圆角取自 `NeoJiYuTrainerUI/Gui/Theme.py`，窗口布局见 `Gui/Window/Data.py`，页面间距见 `Gui/Widgets/Page.py`。新增控件时复用这些常量。
 
 ## 组件库资料
 
-界面组件来自 `qfluentwidgets`（PySide6 分支）。只在新增或改动组件用法时查证；调整布局参数、文案或已有控件不必重新翻文档：
+界面组件来自 `qfluentwidgets`（PySide6 分支）。新增或改动组件用法时可查阅：
 
-- [QFluidWidgets 文档](https://qfluentwidgets.com/)
+- [QFluentWidgets 文档](https://qfluentwidgets.com/)
 - [PySide6 分支源码](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)
 - [PySide6 示例](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6/examples)
 
-以 PySide6 分支与本项目安装的 `PySide6-Fluent-Widgets` 为准，不套用 PyQt5/PyQt6 示例。文档、示例与本地版本冲突时，先导入、读源码或写最小测试验证。窗口材质统一走 `Gui/WindowEffect.py`（基于组件库 `windowEffect`，通过 ctypes 调用 DWM 接口），不在页面里自行调用 Win32 材质 API。
+用法以 PySide6 分支及项目锁定版本为准。窗口材质由 `Gui/WindowEffect.py` 统一处理，页面不直接调用 Win32 材质 API。
 
 ## 界面视觉规范
 
@@ -24,7 +24,9 @@
 | `SurfaceCornerRadius` | 8 | 大容器：页面卡片、快捷入口与功能入口卡片 |
 | `OverlayCornerRadius` | 8 | 浮出层：对话框、弹出菜单（含下拉框菜单、托盘菜单） |
 
-依据 Windows 11 WinUI 3 几何资源与 Fluent 2 形状：WinUI 只有 4 与 8 两档（`Control` 给页内控件，`Overlay` 给顶层容器，`ToolTip` 保留 4 像素是明确例外）；卡片使用 8 像素，内部表格与树仍用 4 像素，使用方把 `SectionCard` 边距设为 0 时（如铺满卡片的表格），表格圆角传 `SURFACE_CORNER_RADIUS`，避免两层弧线叠加。常量在 `Theme.py` 的 `CONTROL_CORNER_RADIUS`、`SURFACE_CORNER_RADIUS`、`OVERLAY_CORNER_RADIUS`。
+`Theme.py` 按用途定义 `CONTROL_CORNER_RADIUS`、`SURFACE_CORNER_RADIUS`、`OVERLAY_CORNER_RADIUS`。工具提示保留 4 像素圆角。
+
+表格和树默认使用 4 像素圆角。若 `SectionCard` 的边距为 0，表格铺满卡片，改传 `SURFACE_CORNER_RADIUS`，让两层边缘重合。
 
 ### 页面骨架
 
@@ -36,7 +38,7 @@
 | 组标题到导航项文字 | 16 | WinUI 控件与标头间距 |
 | 选中指示条到卡片 | 24 | WinUI 内容区域间距 |
 
-标题与导航同属页头、导航与内容分属两级，按 8:12 排成 2:3；导航项自带上下 10 像素内边距，布局只补 6 像素。参见[内容布局和间距](https://learn.microsoft.com/windows/apps/design/style/spacing)。
+标题、导航和内容的间距采用 16 和 24 像素，对应 8 和 12 像素的两倍。导航项自带上下各 10 像素内边距，布局顶部只需再补 6 像素。参见[内容布局和间距](https://learn.microsoft.com/windows/apps/design/style/spacing)。
 
 顶部导航栏使用 `Pivot`：
 
@@ -50,20 +52,24 @@
 
 | 项 | 值 | 依据 |
 | --- | --- | --- |
-| 默认窗口 | 1024×768（`WINDOW_DEFAULT_WIDTH`、`WINDOW_DEFAULT_HEIGHT`） | WinUI 3 空白模板的默认主窗口尺寸（4:3），比 16:9 更窄 |
+| 默认窗口 | 1024×768（`WINDOW_DEFAULT_WIDTH`、`WINDOW_DEFAULT_HEIGHT`） | 4:3，适合侧边导航与内容卡片并排显示 |
 | 最小窗口 | 960×640（`WINDOW_MIN_WIDTH`、`WINDOW_MIN_HEIGHT`） | 现有页面布局能完整容纳的最小尺寸，离线布局测试按此校验 |
 
-WinUI 3 空白模板未显式设置窗口尺寸时默认约 1024×768（[winappCli WinUI 3 design guidance](https://github.com/microsoft/winappCli/blob/main/plugins/winui/agent-plugin/skills/winui-design/SKILL.md)）；窗口大小可由 `AppWindow.Resize` 显式设置（[Manage app windows](https://learn.microsoft.com/en-us/windows/apps/develop/ui/manage-app-windows)）。本项目直接采用空白模板的默认尺寸 1024×768，不再使用偏宽的 16:9；该尺寸比 16:9 更窄，适合侧边导航加内容卡片的桌面工具。WinUI Gallery 也建议启动窗口不要过大（[WinUI-Gallery #1606](https://github.com/microsoft/WinUI-Gallery/issues/1606)）。默认与最小尺寸常量都在 `Gui/Window/Data.py`，首次显示与“清除数据”重置都从这里取值；有窗口位置记录时优先恢复记录，没有记录或记录损坏时才使用默认尺寸，并按当前屏幕可用区域收窄、居中。
+尺寸常量在 `Gui/Window/Data.py`。启动时优先恢复上次的位置和大小，并把越界部分移回当前屏幕。首次启动、记录损坏或清除数据后，按可用区域调整默认大小并居中。
+
+设计参考：[winappCli WinUI 3 design guidance](https://github.com/microsoft/winappCli/blob/main/plugins/winui/agent-plugin/skills/winui-design/SKILL.md) 丨 [Manage app windows](https://learn.microsoft.com/en-us/windows/apps/develop/ui/manage-app-windows) 丨 [WinUI-Gallery #1606](https://github.com/microsoft/WinUI-Gallery/issues/1606)
 
 ### 信息按钮
 
-- 所有说明入口统一用 `info_button()` 的 ⓘ 图标，放在所在标题行或卡片头部的最右端（`addStretch()` 之后），不紧跟标题靠左；同一行还有状态文字或工具按钮时，ⓘ 位于最右侧。
-- 页面标题行用 `page_heading()` 的右侧操作区放 ⓘ；卡片标题行用 `card_heading()`（传入说明时自动把 ⓘ 放到卡片头部右端，整体加入卡片，不用 `addLayout`）；列表控件行（如文件传送的“待传送文件”）把 ⓘ 放在该行工具按钮之后。
-- 解释收进 `info_button()` 的悬停提示，同一处只留一句常读提示。依据 Windows 11 设置卡片（`SettingsCard`）把动作与帮助控件对齐到卡片右侧的布局惯例，以及 WinUI 3 卡片头部“标题在左、操作在右”的布局：[Guidelines for app settings](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings)、[SettingsCard](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/windows/settingscontrols/settingscard)。
+- 用 `info_button()` 创建 ⓘ，放在标题行最右端。状态文字或其他工具按钮排在它前面。说明写在悬停提示中，页面只保留一句常用提示。
+- 页面标题用 `page_heading()` 的右侧操作区。卡片标题用 `card_heading()`，传入说明后会自动添加 ⓘ，把整个标题控件加入卡片即可。
+- 列表工具栏在 `addStretch()` 和其他按钮之后放 ⓘ，例如文件传送页的“待传送文件”。
+
+布局参考：[Guidelines for app settings](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings) 丨 [SettingsCard](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/windows/settingscontrols/settingscard)
 
 ### 侧边导航
 
-左侧 `SidebarPanel` 与右侧内容区共用顶部基线，返回与菜单按钮叠在面板左上角，图标与标题排在按钮右侧；侧边栏收展不改变按钮与标题栏位置，页面路由变化时按返回按钮显隐切换菜单与标题栏横向位置：
+左侧 `SidebarPanel` 与右侧内容区顶部对齐。返回和菜单按钮位于面板左上角，图标和标题排在右边。侧边栏收展时位置固定，切换页面时按返回按钮是否可见调整。
 
 | 项 | 值 | 依据 |
 | --- | --- | --- |
@@ -75,7 +81,10 @@ WinUI 3 空白模板未显式设置窗口尺寸时默认约 1024×768（[winappC
 | 标题栏左缘 | 46（`TITLE_BAR_OFFSET`） | 组件库固定值，项目不改 |
 | 图标与标题左缘 | 首页 52、子页面 92 | 标题栏留出按钮右侧 6 像素；子页面显示返回后，菜单与标题栏内容一起右移一个按钮宽 |
 
-两个按钮由 `SidebarPanel._install_tools` 建成窗口顶层浮层，不参与面板与标题栏布局，因此不会被面板宽度排队或覆盖；浮层需在 `showEvent`/`hideEvent` 同步显隐，并保持抬到最上层。窗口宽度低于 `minimumExpandWidth` 时展开的侧边栏浮在窗口上（`MENU`，接口宽度收到 48），超过时贴边展开（`EXPAND`）。组件库只在 `EXPAND`/`COMPACT` 间自动往返，`SidebarPanel.eventFilter` 在变宽到阈值以上时调用 `expand(useAni=False)` 把浮出切换为贴边展开，排在本轮尺寸事件之后执行。导航首项下沉量加在 `topLayout` 上边距；改数值时同步 `Gui/Window/Data.py` 常量，不在 `Sidebar.py` 另写一份。
+- `SidebarPanel._install_tools` 把两个按钮放在窗口顶层。`showEvent` 和 `hideEvent` 同步显隐，窗口布局变化后要保证按钮仍在最上层。
+- 窗口宽度低于 `minimumExpandWidth` 时，侧边栏以 `MENU` 模式浮出，布局只占 48 像素。达到阈值后可贴边展开（`EXPAND`）。
+- 组件库只在 `EXPAND` 和 `COMPACT` 间自动切换。窗口变宽时，`SidebarPanel.eventFilter` 在本轮尺寸事件后调用 `expand(useAni=False)`，让浮层转为贴边显示。
+- 首项偏移由 `topLayout` 上边距控制，数值统一改 `Gui/Window/Data.py`。
 
 ### 颜色
 
@@ -97,11 +106,11 @@ WinUI 3 空白模板未显式设置窗口尺寸时默认约 1024×768（[winappC
 
 ### 落点
 
-- 常量与取值函数集中在 `NeoJiYuTrainerUI/Gui/Theme.py`：`card_fill()`、`card_stroke()`、`window_background(dark=None)`、`tone_color(tone)`（`ok`/`warning`/`error`/`neutral`）、`scroll_colors()`。
-- 卡片统一继承 `FluentCard`（在 `Gui/Widgets/Common.py` 用 `paintEvent` 画填充与描边），不直接用 `SimpleCardWidget`；对话框统一用 `FluentDialog`（组件库 `Dialog` 的轻封装），不直接用 `Dialog`。卡片圆角由 `FluentCard.__init__` 统一设为 `SURFACE_CORNER_RADIUS`，`SectionCard`、`ShortcutCard`、`ActionCard` 继承即可。
+- `Gui/Theme.py` 提供 `card_fill()`、`card_stroke()`、`window_background(dark=None)`、`tone_color(tone)` 和 `scroll_colors()`。
+- `Gui/Widgets/Common.py` 的 `FluentCard` 统一设置 `SURFACE_CORNER_RADIUS`，在 `paintEvent` 绘制填充与描边。`SectionCard`、`ShortcutCard`、`ActionCard` 继承它。对话框用 `FluentDialog`。
 - 浮出层圆角覆盖到 `OVERLAY_CORNER_RADIUS`：菜单用 `round_menu()` 把 9 像素改成 8（`FluentComboBox`、托盘菜单创建后调用）；对话框沿用组件库默认样式。`ToolTip` 保留组件库 4 像素；描边与阴影仍由组件库绘制。
-- 数据表格表头统一由 `table_widget()` 安装 `ResizableHeader`：列边界两侧各 6 像素都可拖动并显示左右拖动光标；表格不直接用 `QHeaderView`，数据列不设 `Stretch`（文件树首列例外），末列默认跟随剩余宽度（日志表以内容列自适应为例外）。
+- `table_widget()` 安装 `ResizableHeader`，列边界两侧各 6 像素均可拖动。数据列避免使用 `Stretch`，文件树首列除外。默认让末列填满剩余宽度，日志表改由内容列填满。
 - 状态文字颜色走 `tone_color()`，滚动条走 `scroll_colors()`，不写 `#c42b1c` 等字面量；状态圆点与文字使用同一 `tone`。
-- 页面标题用 `page_heading()`，卡片标题用 `card_heading()`（传入说明时标题行最右端带 ⓘ，整体加入卡片，不用 `addLayout`）；所有 ⓘ 信息按钮统一右端对齐，见[信息按钮](#信息按钮)；解释收进 `info_button()` 的悬停提示，同一处只留一句常读提示。
-- 强调色走 `accent_color(accent)`，由 `WindowService.apply_theme_accent` 调组件库 `setThemeColor`；`system_accent_color()` 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（ABGR），读不到再试 `DWM\AccentColor`，最后回落 `#0078d4`。选择存 `NeoJiYuTrainer.ini` 的 `[Gui] ThemeAccent`，默认橙色；选项菜单顺序为跟随系统、默认（橙色）、蓝色。
+- `WindowService.apply_theme_accent` 把 `accent_color(accent)` 的结果交给 `setThemeColor`。选项顺序为跟随系统、默认（橙色）、蓝色，保存在 `NeoJiYuTrainer.ini` 的 `[Gui] ThemeAccent`。
+- `system_accent_color()` 先读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（ABGR），再试 `DWM\AccentColor`。两者都不可用时回退到 `#0078d4`。
 - 云母与亚克力材质开启时窗口必须全透明，只有实色材质使用窗口底色；`MainWindow._normalBackgroundColor` 按材质返回底色，`apply_window_material` 委托 `WindowService` 统一应用材质。

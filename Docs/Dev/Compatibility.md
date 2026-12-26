@@ -2,18 +2,20 @@
 
 [返回首页](../../README.md) 丨 [构建说明](Build.md) 丨 [原生构建](Native.md) 丨 [GUI 使用说明](../Usage/Gui.md)
 
-26H2（内部版本 26300）收紧了应用控制与提权相关策略。构建、分发与冒烟时按以下条目核对；程序不会自动修改系统策略，失败原因会写入日志与界面提示。
+在 Windows 11 26H2（内部版本 26300）上验证时，先记录系统版本和已启用的安全功能。若程序在启动前就被系统拦截，应用日志可能为空。
 
 ## Smart App Control 与 Administrator Protection
 
-- Smart App Control 会拦截未签名应用及 PyInstaller 释放的 DLL/PYD；开启 SAC 时双击 EXE 可能无反应，事件查看器有应用控制拦截记录。解决方式是给 EXE 与随包 PE 全量签名，或在测试机确认 SAC 状态后再决定是否关闭（关闭后通常需重置系统才能重新开启）。
-- Administrator Protection 用独立管理员账户（SMAA）执行提权，标准用户与提权进程不共享 `%TEMP%` 与用户目录。产品流程不包含隐藏提权助手，需要管理员权限的操作应直接以管理员身份运行；首次提权可能需要 Windows Hello/PIN。
-- 单实例键按登录会话 ID（`ProcessIdToSessionId`）生成，同一交互会话中的 SMAA 提权实例与标准用户实例共用同一键；本地套接字使用 `OtherAccessOption` 让另一账户也能唤醒已有窗口，跨会话仍按会话 ID 隔离。
+- **智能应用控制（SAC）** 可能拦截 EXE 或 PyInstaller 解包的 DLL、PYD。双击无响应时，先查 Windows 安全中心和事件查看器中的应用控制记录。分发前核对主程序及随包二进制文件的签名。
+- **SAC 恢复条件** 已安装近期 Windows 更新且设备支持时，可在 Windows 安全中心重新启用 SAC。具体以设备可用选项和[微软常见问题](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)为准。
+- **管理员保护** 启用后，系统通过独立的系统管理管理员账户（SMAA）执行提权操作，可能要求 Windows Hello 或 PIN。两个账户的用户目录和 `%TEMP%` 可能不同。
+- **单实例** `Gui/Application.py` 用 `ProcessIdToSessionId` 生成会话键，通过 `OtherAccessOption` 允许跨账户唤醒。同一登录会话共用窗口，切换运行权限前先退出原实例。不同会话彼此独立。
 
 ## Qt 与界面
 
-- 界面使用 PySide6 6.x 与 PySide6-Fluent-Widgets 1.11.3；26H2 尚未进入 Qt 官方 CI 矩阵。发布前在 26H2 实机冒烟：启动、切换全部页面、三种窗口材质、深浅主题、最大化/还原、多显示器与 150% 缩放。
-- 亚克力由 `WindowEffect.py` 调用 qframelesswindow 的 `setAcrylicEffect`（`SetWindowCompositionAttribute` / `ACCENT_ENABLE_ACRYLICBLURBEHIND`）并配合玻璃区域实现；系统版本不满足时按设置回退纯色。运行期应用材质失败时函数返回 `False`，`WindowService` 记录 `WARNING` 并保持纯色背景。
+- PySide6 和 Fluent Widgets 的版本见 [`uv.lock`](../../uv.lock)。发布前在 26H2 实机检查启动、各页面、深浅主题、最大化与还原、多显示器及 150% 缩放。
+- 分别检查云母、亚克力和纯色。`Gui/WindowEffect.py` 通过 qframelesswindow 的 `setMicaEffect` 和 `setAcrylicEffect` 应用材质。
+- 系统不支持的选项会置灰。运行时应用失败返回 `False` 时，`WindowService` 记录 `WARNING`，清除材质并恢复不透明底色。
 
 ## 验证命令
 

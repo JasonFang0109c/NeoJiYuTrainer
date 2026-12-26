@@ -21,7 +21,7 @@
 > - 禁止恶意使用或干扰他人正常使用；作者不对恶意使用负责。
 > - 使用后果由使用者承担。
 >
-> 首次启动图形界面时，输入确认语句并点击“同意并继续”；确认后不再提示。
+> 首次启动图形界面时，按[快速开始](Docs/Usage/Gui.md#快速开始)确认使用须知。
 
 ## 功能
 
@@ -30,27 +30,29 @@
 - **重放攻击**：文本消息、远程命令、文件传送、设备操作与局域网扫描。
 - **反弹终端**：交互式命令行会话。
 - **设备备注、运行日志、设置与调试**：为 IPv4 地址命名，筛选、导出或删除日志，设置外观与快捷键，并提供调试与维护工具。
-- **四种构建产物**：完整版和纯 CLI 版，各有正常版与调试版；相关页面共用目标地址与端口。
+- **四种构建产物**：完整版和纯 CLI 版各有正常版与调试版。
 
 ## 操作模式
 
 | 模式 | 启动方式 | 说明 |
 | --- | --- | --- |
-| GUI | 双击完整版 EXE；源码 `python -m NeoJiYuTrainer` | 首次启动须确认使用须知 |
-| CLI | 完整版 `NeoJiYuTrainer-v<显示版本>.exe <分组> <子命令> ...`，或纯 CLI 版 `NeoJiYuTrainer_Cli-v<显示版本>.exe ...`；源码 `python -m NeoJiYuTrainer ...` | 分组：`remote`、`classroom`、`names`、`logs`、`settings`、`debug`；纯 CLI 版无参数显示帮助 |
+| GUI | 双击完整版 EXE | 首次启动须确认使用须知 |
+| CLI | 在终端运行任一版 EXE，后接 `-h` 或 `<分组> <子命令> ...` | 纯 CLI 版无参数时显示帮助 |
 
-完整版带参数时输出到原终端，不另开窗口；提示符立即返回，在 cmd 中可用 `start /wait` 等待。纯 CLI 版运行至结束才返回。PowerShell 用 `.\` 前缀，cmd 可直接写文件名。详见 [CLI 使用说明](Docs/Usage/Cli.md)。
+- PowerShell 在当前目录运行程序时，文件名前加 `.\`，例如 `.\NeoJiYuTrainer.exe --help`。cmd 可直接写文件名。
+- 完整版把输出写回原终端，提示符可能提前返回。需要等待时，在 cmd 中用 `start /wait NeoJiYuTrainer.exe --help`，或使用纯 CLI 版。
+- 源码启动见[开发快速开始](#开发快速开始)。命令分组、参数和示例见 [CLI 使用说明](Docs/Usage/Cli.md)。
 
 ## 下载
 
-发布通道：
+需要图形界面时下载完整版。只用命令行时可选文件名带 `_Cli` 的版本。排查问题时可用带 `_debug` 的调试版记录详细日志。
 
 | 通道 | 触发 | 资产与版本 | 下载 |
 | --- | --- | --- | --- |
-| nightly | 推送到 `main` 且命中构建路径；纯文档不触发 | 四种 EXE，命名 `<名称>-v<显示版本>[_debug].exe`；标题 `Nightly Build vX.Y.Z`，说明中的 `Version` 为 `vX.Y.Z-<7位提交哈希>` | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
-| 正式版 | 在 Actions 手动运行 `Release` | 四种固定文件名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_debug.exe`、`NeoJiYuTrainer_Cli.exe`、`NeoJiYuTrainer_Cli_debug.exe`，均附带 `vX.Y.Z` 的副本；标签 `vX.Y.Z` | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest)（发布后可下载） |
+| nightly | 推送到 `main` 且命中构建路径，或手动运行 | 4 个带版本号的 EXE，显示版本为 `X.Y.Z-<7位提交哈希>` | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
+| 正式版 | 在 Actions 手动运行 `Release` | 4 个固定文件名的 EXE，各附一份带 `vX.Y.Z` 的副本 | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest)（发布后可下载） |
 
-版本与发布见[版本规范](Docs/Dev/Versioning.md)，构建触发条件见[工作流说明](Docs/Dev/Workflows.md)。
+正式版固定文件名和 nightly 命名规则见[版本规范](Docs/Dev/Versioning.md#发布通道)。构建路径和发布条件见[工作流说明](Docs/Dev/Workflows.md)。
 
 ## 文档
 
@@ -81,9 +83,9 @@
 | 依赖 | 版本 / 形态 | 用途 | 何时需要 |
 | --- | --- | --- | --- |
 | Python + uv | Python 3.14.10（`.python-version`）；uv 按 `pyproject.toml` 与 `uv.lock` 同步 `.venv` | 源码运行、测试、EXE 构建 | 开发与构建时 |
-| Docker Desktop | Windows 容器模式，使用 `jiyu-native` 容器 | 编译 `NeoJiYuTrainerHost`、`NeoJiYuTrainerHooks`、`NeoJiYuTrainerNet` | 仅重建原生组件时 |
+| Docker Desktop | Windows 容器模式，使用 `jiyu-native` 容器 | 编译 `NeoJiYuTrainerHost`、`NeoJiYuTrainerHooks`、`NeoJiYuTrainerNet` | 仅[重建原生组件](Docs/Dev/Native.md)时 |
 
-`uv sync` 按 `uv.lock` 同步 `.venv`。各原生项目的 `Build.ps1` 将产物同步到 `NeoJiYuTrainer/Resources/Native/`；容器工具链与搭建步骤见[原生构建](Docs/Dev/Native.md)。
+在仓库根目录运行以下命令。`uv sync` 会创建或更新 `.venv`。启动命令后加 `-h` 可查看命令行帮助。
 
 ```powershell
 uv sync
@@ -108,8 +110,6 @@ uv run python -m NeoJiYuTrainer
 - [DisasmLib](https://github.com/martona/mhook/tree/master/disasm-lib)：随 mhook 引入的反汇编库（Copyright 2004 Matt Conover），源码在 `NeoJiYuTrainerHooks/DisasmLib/`。
 - Rust 原生依赖：[windows](https://crates.io/crates/windows)（0.101.0）、[parking_lot](https://crates.io/crates/parking_lot)（0.13.0）、[httparse](https://crates.io/crates/httparse)（1.10.1），用于宿主与网络库。
 
-功能以本项目源码和文档为准。
-
 ## 贡献者
 
 - [JasonFang0109c](https://github.com/JasonFang0109c)
@@ -124,13 +124,14 @@ uv run python -m NeoJiYuTrainer
 | `NeoJiYuTrainerHooks` | [MIT](NeoJiYuTrainerHooks/LICENSE) | 原生课堂防护与广播窗口菜单 |
 | `NeoJiYuTrainerHost` | [MIT](NeoJiYuTrainerHost/LICENSE) | 无界面原生宿主 |
 | `NeoJiYuTrainerNet` | [MIT](NeoJiYuTrainerNet/LICENSE) | 原生网络库 |
-| `NeoJiYuTrainerTests` | `Gui/` 为 [GPLv3](LICENSE)，其余为 [MIT](NeoJiYuTrainer/LICENSE) | 单元、集成、GUI 与打包测试 |
+| `NeoJiYuTrainerTests` | [MIT](NeoJiYuTrainer/LICENSE) | 单元、集成与打包测试 |
 | `NeoJiYuTrainerUI` | [GPLv3](LICENSE) | PySide6 图形界面与 GUI 启动入口 |
+| `NeoJiYuTrainerUITests` | [GPLv3](LICENSE) | 界面回归测试与截图工具 |
 | `Pack` | [MIT](Pack/LICENSE) | 打包与构建脚本 |
 | `Scripts` | [MIT](Scripts/LICENSE) | 启动与人工冒烟脚本 |
 
 文档、工作流和根目录配置默认沿用根目录的 [GPLv3](LICENSE)。完整版按 GPLv3 分发，纯 CLI 版的项目代码采用 MIT。源码文件的许可见 SPDX 标识。
 
-在完整版或纯 CLI 版 EXE 后加 `--licenses` 可查看随附的许可证和版权声明。发布页链接本次构建的项目源码和[完整版第三方源码说明](Pack/Packaging/Licenses/Sources.md)。
+在 EXE 后加 `--licenses` 查看随附声明，保存方法见[查看许可证](Docs/Usage/Cli.md#查看许可证)。发布页提供对应提交的项目源码和[第三方组件源码与重建说明](Pack/Packaging/Licenses/Sources.md)。
 
 Copyright (C) 2026 JasonFang0109c

@@ -1,8 +1,8 @@
 ﻿# 课堂防护原生组件(NeoJiYuTrainerHooks)
 
-本目录对应 JiYuTrainer 上游的 `JiYuTrainerHooks` 工程，是独立的原生项目边界：只放课堂防护 DLL、广播窗口菜单的 C++ 源码，不依赖 Python 代码即可编译。第一方源码位于 `Src/`，第三方 `Mhook/` 与 `DisasmLib/` 保留根目录原位。
+本目录对应上游 JiYuTrainer 的 `JiYuTrainerHooks` 工程，包含课堂防护 DLL 和广播窗口菜单的 C++ 源码，可独立编译。第一方源码在 `Src/`，第三方源码保留在 `Mhook/` 和 `DisasmLib/`。
 
-`GuardX64.dll` / `GuardX86.dll`（构建时先产出 `Hooks.dll` 再按位数改名）是课堂助手的可选进程内防护模块，提供五类窄接口拦截与一个广播窗口菜单（完整模式共 42 个钩子）：
+`GuardX64.dll` / `GuardX86.dll`（构建时先产出 `Hooks.dll` 再按位数改名）是课堂助手的可选进程内防护模块，提供以下功能（完整模式共 42 个钩子）：
 
 - 阻止屏幕监视：伪造桌面窗口、桌面 DC 与显示 DC，拒绝 JPEG 编码、桌面切换与关闭桌面合成。
 - 阻止远程控制：拦截低级鼠标、键盘、CBT 钩子与 `SendInput`/`mouse_event`，拒绝极域键鼠与网络过滤驱动句柄。CBT 只拒绝全局与跨线程钩子，保留调用线程自己的线程级钩子（MFC 创建窗口需要）。
@@ -30,31 +30,18 @@
 
 ## 构建
 
-需要 Windows x64 环境中的 MSVC 与 Windows SDK。仓库开发环境把这些编译器放在容器里，宿主机不安装，容器名固定为 `jiyu-native`：
+构建环境为 Windows x64、MSVC 和 Windows SDK。工具链安装在 `jiyu-native` 容器内，PowerShell 入口脚本在宿主机运行。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\NeoJiYuTrainerHooks\Build.ps1
 ```
 
-容器怎么来：镜像由 `Pack/Native/Dockerfile.native` 定义，容器参数写在根目录 `compose.yaml`。第一次要先构建镜像，15–20 分钟；之后每次只需 `docker compose up -d`，再跑上面的构建命令：
+容器的镜像、启动命令和工具检查见[原生构建容器](../Docs/Dev/Native.md#原生构建容器)。镜像定义在 `Pack/Native/Dockerfile.native`，容器参数见仓库根目录的 `compose.yaml`。
 
-```powershell
-$env:DOCKER_BUILDKIT='0'
-docker build --isolation hyperv -t jiyu/native-build:ltsc2022 -f Pack/Native/Dockerfile.native .
-docker compose up -d
-```
-
-镜像里没有 Python，构建脚本仍由宿主机的 PowerShell 执行，进容器只为调用 `Build.bat`。
-
-脚本在容器 `jiyu-native` 内分别执行 `Build.bat x64` 与 `Build.bat x86`，产物
-写入 `Build/Native/Hooks/`，并由 `Build.ps1` 自动同步到
-`NeoJiYuTrainer/Resources/Native/`；随后重新打包 EXE。
-
-构建脚本只产出两个 DLL，不再编译自测程序。
+脚本只生成 x64 和 x86 两个 DLL，输出和同步位置见[原生项目构建](../Docs/Dev/Native.md#原生项目构建)。
 
 ## 第三方代码
 
 - `Mhook/`：Copyright 2007-2008 Marton Anka，MIT 许可证。
 - `DisasmLib/`：Copyright 2004 Matt Conover，随 JiYuTrainer 以 MIT 许可证分发。
-- 上游项目：JiYuTrainer，Copyright 2019 Mengyu，MIT 许可证，见
-  `NeoJiYuTrainer/Resources/Native/LICENSE-JiYuTrainer.txt`。
+- 上游项目：JiYuTrainer，Copyright 2019 Mengyu，MIT 许可证，见[许可证原文](../NeoJiYuTrainer/Resources/Native/LICENSE-JiYuTrainer.txt)。

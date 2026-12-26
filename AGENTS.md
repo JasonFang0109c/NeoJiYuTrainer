@@ -21,26 +21,32 @@
 
 ## 快速开始
 
-- 开发环境与依赖由本机已安装的 uv 管理：在仓库根目录执行 `uv sync`，按 `.python-version` 使用 Python 3.14.10 并创建/更新 `.venv`；依赖与锁文件为 `pyproject.toml`、`uv.lock`（CI 使用 `uv sync --locked --no-dev`）。
-- 运行源码：`uv run python -m NeoJiYuTrainer`；测试：`uv run python -B -m unittest discover -s NeoJiYuTrainerTests -t .`；构建 EXE：`powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1`。完整说明见[构建说明](Docs/Dev/Build.md)与[开发与验证](Docs/Dev/Contributing.md)。
+在仓库根目录使用本机已安装的 uv。`.python-version` 固定 Python 3.14.10，`uv sync` 按 `pyproject.toml` 和 `uv.lock` 创建或更新 `.venv`。CI 使用 `uv sync --locked --no-dev`。
+
+- 同步环境用 `uv sync`，运行源码用 `uv run python -m NeoJiYuTrainer`。
+- 核心测试用 `uv run python -B -m unittest discover -s NeoJiYuTrainerTests -t .`。
+- 界面测试用 `uv run python -B -m unittest discover -s NeoJiYuTrainerUITests -t .`。
+- 构建 EXE 用 `powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1`。
+
+详细命令见[构建说明](Docs/Dev/Build.md)和[开发与验证](Docs/Dev/Contributing.md)。
 
 ## 阅读范围
 
-按改动范围决定读什么，不必通读全部文档：
+按改动范围阅读相关文档、代码和测试。下表的 `Start/`、`Features/`、`Packets/`、`System/` 和 `Shared/` 均相对于 `NeoJiYuTrainer/`。
 
 | 改动范围 | 需要阅读 |
 | --- | --- |
 | 改文档 | 被改文档，以及引用同一行为的其他文档 |
-| 改命令行启动或 `NeoJiYuTrainer/Features/*/Cli.py` | `NeoJiYuTrainer/Start/Cli.py`、`NeoJiYuTrainer/Start/Parser.py`、对应功能的 `Cli.py` 与 `Service.py`（如有）、[CLI 文档](Docs/Usage/Cli.md)、涉及的测试 |
-| 改 `NeoJiYuTrainerUI/Gui/`（含 `Application.py` 启动入口）或 `NeoJiYuTrainerUI/Features/*/` | [GUI 文档](Docs/Usage/Gui.md)、[界面规范](Docs/Dev/Interface.md)、[项目结构](Docs/Dev/Structure.md)、对应页面与服务、涉及的测试 |
-| 改功能业务、报文、系统适配或公共基础 | [项目结构](Docs/Dev/Structure.md)、对应 `NeoJiYuTrainer/Features/`、`NeoJiYuTrainer/Packets/`、`NeoJiYuTrainer/System/`、`NeoJiYuTrainer/Shared/` 模块与调用方 |
+| 改命令行启动或 `Features/*/Cli.py` | `Start/Cli.py`、`Start/Parser.py`、对应功能的 `Cli.py` 与 `Service.py`（如有）、[CLI 文档](Docs/Usage/Cli.md)和相关测试 |
+| 改 `NeoJiYuTrainerUI/Gui/`（含 `Application.py`）或 `NeoJiYuTrainerUI/Features/` | [GUI 文档](Docs/Usage/Gui.md)、[界面规范](Docs/Dev/Interface.md)、[项目结构](Docs/Dev/Structure.md)、对应页面、服务和测试 |
+| 改业务、报文、系统适配或公共基础 | [项目结构](Docs/Dev/Structure.md)、`Features/`、`Packets/`、`System/`、`Shared/` 中的对应模块与调用方 |
 | 改构建、打包或工作流 | [构建说明](Docs/Dev/Build.md)、[原生构建](Docs/Dev/Native.md)、[工作流说明](Docs/Dev/Workflows.md)、[项目结构](Docs/Dev/Structure.md) |
 | 改 `NeoJiYuTrainerHooks/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerNet/` 或 `NeoJiYuTrainer/Resources/Native/` 产物 | [原生构建](Docs/Dev/Native.md)、对应原生项目 README 与源码、涉及的测试 |
 | 改代码风格、注释或 Docstring | [代码风格规范](Docs/Dev/Style.md)、涉及的模块 |
 | 改版本或发布流程 | [版本规范](Docs/Dev/Versioning.md)、[工作流说明](Docs/Dev/Workflows.md) |
 | 改提交或协作规范 | 本文件、[提交规范](Docs/Dev/Commits.md) |
 
-只改文档时不需要读源码；只改某一模块时不需要读其他模块。确有必要时再扩大范围，例如改动涉及跨模块行为、或文档与代码不一致。
+一般只读涉及的模块。纯文档改动按需核对源码，涉及跨模块行为、发现说明与实现不一致或用户要求核实时再扩大阅读范围。
 
 ## 硬性约束
 
@@ -48,14 +54,15 @@
 | --- | --- |
 | 改动范围 | 只动工作区内的文件；确有必要越界时先说明原因并取得确认，临时脚本与验证产物放 `Build/`（由 `.gitignore` 排除）并用完删除 |
 | 系统配置 | 不改网卡 IP、路由、DNS、防火墙全局策略、系统代理、环境变量与电源计划；验证网络行为优先在进程内构造数据或走回环地址，确需调整时先说明恢复办法 |
-| 依赖安装 | 依赖只装进 uv 管理的 `.venv`；Python 版本固定在 `.python-version`，依赖写入 `pyproject.toml` 并锁定在 `uv.lock`，用 `uv sync` 同步（CI 使用 `uv sync --locked --no-dev`） |
+| 依赖安装 | 依赖只装进 uv 管理的 `.venv`，版本、清单和同步命令见[快速开始](#快速开始)，升级流程见[第三方依赖](#第三方依赖) |
 | 第三方依赖 | 编写或重构模块前按[第三方依赖](#第三方依赖)评估选型；变更依赖或锁文件后运行受影响测试、构建 EXE 并冒烟 |
 | 忽略文件 | `.gitignore` 排除的内容不进 Git、不写进提交信息；`git add` 不用 `-f`、`-A` |
 | 用户数据 | `Output/Data/` 保存 EXE 用户的备注、设置与日志；人工操作不删，清理只按[清理脚本](Docs/Dev/Build.md#清理脚本)删除其中的 `Log/`，保留 `NeoJiYuTrainer.ini`、备注和其他数据 |
 | 验证 | 按[改动范围](Docs/Dev/Contributing.md#验证)选择检查；构建与冒烟要求见[构建与冒烟](#构建与冒烟) |
-| 格式化 | 改完 Python 立即跑 Ruff 格式化与检查；改完 C/C++ 或 Rust 立即在 `jiyu-native` 容器内跑 `clang-format` 或 `cargo fmt` 与 `cargo clippy`。提交前按[格式化命令](Docs/Dev/Style.md#格式化命令)复核，未通过不得提交；纯排版改动单独用 `style` 提交，纯 Markdown 改动不跑代码格式检查 |
-| 收尾清理 | 汇报前按[清理脚本](Docs/Dev/Build.md#清理脚本)执行 `Pack/CleanBuild.ps1 -KeepExecutables`，删除 `Build/`、源码运行产生的 `Data/Log/` 及清理后为空的 `Data/`，保留最近一轮 EXE |
-| Docker 镜像清理 | 重建原生构建镜像后，删除本项目产生的无用旧镜像（旧版镜像与 `docker image ls` 中 `<none>` 的悬空中间镜像）；删除前核对镜像来源与容器引用，只清理确认属于本项目的镜像，不清理其他项目镜像或运行中容器正在使用的镜像，见[原生构建容器](Docs/Dev/Native.md#原生构建容器) |
+| 格式化 | 改完 Python 立即用 Ruff 格式化并检查。改完 C/C++ 或 Rust 立即在 `jiyu-native` 内跑 `clang-format` 或 `cargo fmt` 与 `cargo clippy` |
+| 格式复核 | 提交前按[格式化命令](Docs/Dev/Style.md#格式化命令)复核，未通过不得提交。纯排版单独用 `style` 提交，纯 Markdown 跳过代码格式检查 |
+| 收尾清理 | 汇报前执行[清理脚本](Docs/Dev/Build.md#清理脚本) `Pack/CleanBuild.ps1 -KeepExecutables`，清理 `Build/`、两处 `Data/Log/` 和清理后为空的数据目录，保留最近一轮 EXE |
+| Docker 镜像清理 | 重建[原生构建镜像](Docs/Dev/Native.md#原生构建容器)后，核对来源和容器引用。仅删除本项目无用的旧镜像和 `<none>` 悬空镜像，保留其他项目及运行中容器使用的镜像 |
 | 界面视觉 | 颜色、圆角与语义色从 `NeoJiYuTrainerUI/Gui/Theme.py` 取，侧边栏/标题栏布局常量从 `Gui/Window/Data.py` 取，不写字面量，见[界面视觉规范](Docs/Dev/Interface.md#界面视觉规范) |
 | 组件库 | 以 PySide6 分支与本项目安装的 `PySide6-Fluent-Widgets` 为准，不套用 PyQt5/PyQt6 示例，见[组件库资料](Docs/Dev/Interface.md#组件库资料) |
 
@@ -65,24 +72,31 @@
 
 - 改动行为时同步更新相关文档、测试与源码注释。
 - 遇到不稳定的测试，先确认是否与本次改动相关；如实报告既有失败，不靠反复重跑掩盖问题。
+- 仅在测试无法运行（如入口脚本或打包钩子）时用 `compileall`。
 
 ### 分支与提交位置
 
-默认在当前分支工作，验证通过后直接做本地提交。当前在 `main` 时直接提交到 `main`，不为提交另建分支，也不擅自切换分支。未经用户明确要求，不推送到远程仓库。提交格式见[提交规范](Docs/Dev/Commits.md)。
+验证通过后在当前分支本地提交。在 `main` 时直接提交到 `main`，不另建或擅自切换分支。仅在用户明确要求时推送。格式见[提交规范](Docs/Dev/Commits.md)。
 
 ### 提交粒度
 
-**每个可独立验证的任务对应一次提交。** 各任务验证通过后，可以集中在收尾阶段提交，但不同任务仍分开提交。提交前检查 `git status` 与 `git diff`，只暂存该任务已完成的相关文件，不纳入无关改动或忽略文件。
+**每个可独立验证的任务对应一次提交。** 可在收尾阶段集中提交，仍须按任务分开。提交前检查 `git status` 和 `git diff`，只暂存本任务已完成的相关文件，排除无关改动和忽略文件。
 
 ### 构建与冒烟
 
 改动原生逻辑、`Pack/`、`Scripts/`、依赖清单或锁文件时，必须按[原生构建](Docs/Dev/Native.md)与[EXE 构建](Docs/Dev/Build.md#构建-exe)执行适用的构建和冒烟检查。
 
-按“改动 → 测试 → 提交 → 构建 → 冒烟”执行，让 EXE 文件名使用本次提交的短哈希。构建或冒烟发现本次改动的问题时，修复并重新验证。确认最新提交属于本任务且未推送到任何远程仓库后，用 `git commit --amend` 更新该提交，不另补提交，再重新构建和冒烟。若已推送或无法确认，保留提交历史，不擅自改写或强推。
+按“改动 → 测试 → 提交 → 构建 → 冒烟”执行，确保 EXE 文件名带本次提交的短哈希。
+
+- 构建或冒烟发现本次改动的问题时，先修复并重新验证。
+- 确认最新提交属于本任务且未推送到任何远程仓库后，用 `git commit --amend` 更新该提交，再重新构建和冒烟。
+- 若已推送或无法确认，保留提交历史，不擅自改写或强推。
 
 ### 遗留处理
 
-汇报前完成并验证所有能在当前权限、工作区与安全边界内自行处理的事项，包括可安全运行的离线测试和冒烟检查。只把需要项目负责人决定或提供条件的事项列为遗留，例如破坏性或对外操作、系统修改、真机或特定网络、账号与产品取舍。说清受限原因、需要用户做什么、风险与恢复方式。
+汇报前，完成并验证权限、工作区和安全边界内能自行处理的事项，包括可安全运行的离线测试和冒烟检查。
+
+仅把需要项目负责人决定或提供条件的事项列为遗留，如破坏性操作、对外操作、系统修改、真机、特定网络、账号和产品取舍。写明受限原因、用户需做的事、风险与恢复方式。
 
 ### 待办清单（TODO.md）
 
@@ -106,12 +120,16 @@
 
 ## 第三方依赖
 
-编写或重构模块前先判断能否用成熟第三方库替代自写代码（协议解析、重试与超时、进程/端口枚举、文件锁、编码解码、并发与数据结构等）；能明显减少代码量、提高稳定性或性能就引入，不为“零依赖”而重复造轮子，也不为少量代码引入重依赖。
+编写或重构模块前，先评估成熟库能否简化协议解析、重试与超时、进程和端口枚举、文件锁、编码解码、并发及数据结构等工作。优先复用标准库和已有依赖，如 `pywin32`、`windows`、`parking_lot`。
 
-- **选型与查证**：按[联网查证](#联网查证)搜索并核对候选库的官方文档、上游仓库活跃度、最近发布与安全公告、许可证（与 GPL-3.0 分发兼容，MIT/Apache/BSD/PSF 等优先）、Python 3.14/Rust 1.100/Windows 11 26H2 支持、是否可离线运行、是否需要额外系统配置或服务。
-- **采纳标准**：明显减少代码量或提高稳定性/性能；不显著增大 EXE/DLL 体积、不引入数百 MB 的传递依赖；已有依赖或标准库能解决时优先复用（如 `pywin32`、`windows`、`parking_lot`）；引入后同步依赖清单、锁文件、许可证说明与相关文档，并在最终汇报说明选型理由与取舍。
-- **清理与升级**：移除未使用或过时的依赖与 feature；升级前核对 changelog/破坏性变更与最低工具链版本；Python 依赖写入 `pyproject.toml` 并由 `uv.lock` 锁定，装入由 uv 管理的 `.venv`（开发工具放入 `[dependency-groups]` 的 `dev` 组），升级依赖后运行 `uv lock` 与 `uv sync`；Rust 依赖写入 `Cargo.toml` 并在 `jiyu-native` 容器内更新 `Cargo.lock`；依赖或打包配置变化后按[验证](Docs/Dev/Contributing.md#验证)运行测试并构建 EXE 冒烟。
-- **不采纳的情形**：只为节省少量代码引入大体积原生依赖、已停止维护、存在未修复安全公告、需要修改系统网络/安全配置或联网运行时服务的库，改用现有能力或保留手写实现，并在汇报中说明原因。
+- **查证** 按[联网查证](#联网查证)核对官方文档、上游活跃度、最近发布和安全公告。检查离线能力、额外配置或服务，以及对 Python 3.14、Rust 1.100、Windows 11 26H2 的支持。
+- **许可** 须兼容 GPL-3.0 分发，优先 MIT、Apache、BSD、PSF 等许可。
+- **采用** 能明显减少代码量或提高稳定性、性能，且不显著增大 EXE/DLL、不引入数百 MB 的传递依赖时采用。同步清单、锁文件、许可说明和文档，汇报选型理由与取舍。
+- **不采用** 仅节省少量代码的大型原生库、已停止维护、存在未修复安全公告、要求修改系统网络或安全配置、运行时依赖联网服务的库。改用现有能力或保留手写实现，汇报原因。
+- **升级** 先核对变更日志、破坏性变更和最低工具链版本，移除未使用或过时的依赖与 feature。
+  - Python 依赖写入 `pyproject.toml`，开发工具放 `[dependency-groups]` 的 `dev` 组。运行 `uv lock` 更新 `uv.lock`，再用 `uv sync` 同步 `.venv`。
+  - Rust 依赖写入 `Cargo.toml`，在 `jiyu-native` 容器内更新 `Cargo.lock`。
+  - 变更依赖或打包配置后按[验证](Docs/Dev/Contributing.md#验证)运行受影响测试，构建 EXE 并冒烟。
 
 ## 子智能体数量限制
 

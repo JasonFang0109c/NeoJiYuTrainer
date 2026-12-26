@@ -2,34 +2,38 @@
 
 [返回首页](../../README.md) 丨 [开发与验证](Contributing.md) 丨 [提交规范](Commits.md) 丨 [项目结构](Structure.md) 丨 [界面规范](Interface.md)
 
-Python 使用 Ruff 排版与静态检查，C/C++ 使用 clang-format，Rust 使用 rustfmt 与 clippy。三种语言统一 4 空格缩进、行宽 88 列，注释和接口文档使用中文手写。每处代码改完立即格式化，提交前再统一校验（见[格式化命令](#格式化命令)）。
+Python 使用 Ruff，C/C++ 使用 clang-format，Rust 使用 rustfmt 和 clippy。统一使用 4 空格缩进、88 列行宽及中文注释和接口文档。命令见[格式化命令](#格式化命令)。
 
 ## 工具与配置
 
-Python 配置在根目录 [pyproject.toml](../../pyproject.toml)：项目依赖、`dev` 依赖组（当前 ruff）、uv 配置以及 ruff 格式化与 lint、行宽 88、目标版本 `py314`。先同步 uv 管理的虚拟环境；开发工具不进打包产物：
+[pyproject.toml](../../pyproject.toml) 配置 Ruff，目标版本为 `py314`。在仓库根目录同步[开发环境](Build.md#环境准备)即可安装，开发工具不打进 EXE。
 
 ```powershell
 uv sync
 ```
 
-`NeoJiYuTrainer/Packets/Constants.py` 保存逐字节对齐的十六进制报文数组，整体被 ruff 排除。该文件只手工维护：新增报文沿用现有每行字节数与缩进，不重排已有行。
+`NeoJiYuTrainer/Packets/Constants.py` 保存逐字节对齐的十六进制报文数组，由 Ruff 排除。该文件只手工维护：新增报文沿用现有每行字节数与缩进，不重排已有行。
 
 ## 文件与目录命名
 
-目录名与文件名使用大驼峰（PascalCase，每个词首字母大写、不用下划线或连字符），例如 `NeoJiYuTrainer/Features/Student/Service.py`、`NeoJiYuTrainerUI/Gui/Window/Main.py`、`Docs/Usage/Gui.md`。Python 模块按文件名导入完整路径，例如 `from NeoJiYuTrainer.Features.Student import Service`。
+目录名与文件名用大驼峰（PascalCase），例如 `NeoJiYuTrainer/Features/Student/Service.py` 和 `NeoJiYuTrainerUI/Gui/Window/Main.py`。除下表所列情形外，不用下划线或连字符。
 
-缩写按一个单词处理，只大写首字母：`Cli.py`、`Gui/`、`Dll`、`Sys`、`Ip`、`Udp`、`X64`、`X86`、`Api`、`Svg`、`Ico`。
+Python 按完整模块路径导入，例如 `from NeoJiYuTrainer.Features.Student import Service`。
 
-以下位置按外部工具约定固定，不参与大驼峰：
+缩写只大写首字母：`Cli.py`、`Gui/`、`Dll`、`Sys`、`Ip`、`Udp`、`X64`、`X86`、`Api`、`Svg`、`Ico`。
+
+以下名称按工具、平台或上游约定保留。
 
 | 位置 | 命名 | 原因 |
 | --- | --- | --- |
 | `.github/workflows/` 目录 | 全小写 | GitHub Actions 固定目录名；其中工作流文件名仍用大驼峰 |
 | `__init__.py`、`__main__.py` | 固定 | Python 包与入口固定名字 |
 | `Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`、`rustfmt.toml` | 固定 | Cargo 与 rustfmt 识别 |
-| `pyproject.toml`、`.python-version`、`uv.lock`、`.gitignore`、`.gitattributes`、`.gitmessage`、`.clang-format`、`.dockerignore`、`compose.yaml`、`AGENTS.md`、`README.md`、`LICENSE`、`LICENSE-JiYuTrainer.txt` | 固定 | 工具配置、uv 依赖锁定、容器编排与平台/上游许可证识别 |
-| `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` | 原样 | 第三方裸源码，保持与本家一致便于升级对比 |
-| 构建产物 | 打包脚本决定 | `NeoJiYuTrainer-v<显示版本>.exe`、`NeoJiYuTrainer-v<显示版本>_debug.exe`、`NeoJiYuTrainer_Cli-v<显示版本>.exe`、`NeoJiYuTrainer_Cli-v<显示版本>_debug.exe` |
+| `pyproject.toml`、`.python-version`、`uv.lock` | 固定 | Python 环境与依赖锁定 |
+| `.gitignore`、`.gitattributes`、`.gitmessage`、`.clang-format`、`.dockerignore`、`compose.yaml` | 固定 | Git、排版和容器配置 |
+| `AGENTS.md`、`README.md`、`TODO.md`、`LICENSE`、`LICENSE-JiYuTrainer.txt`、`COPYING-Mhook.txt` | 原样 | 仓库约定、许可与版权声明 |
+| `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` | 原样 | 便于与上游对照和升级 |
+| 构建产物 | 由打包脚本决定 | 见[文件名与输出目录](Build.md#输出清理与数据) |
 | 运行数据文件 | 大驼峰 | `Log/Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、`Fatal.log`、`CrashInfo-<时间>.txt`、`Log/Pending.txt`、`NeoJiYuTrainer.ini` |
 | INI 键名 | 上游 PascalCase | `[JTSettings]` 的 `AutoIncludeFullWindow`、`KillProcess` 等；代码内仍用 `core/...`、`gui/...` 路径键，映射在 `Shared/Settings.py` |
 
@@ -41,7 +45,10 @@ uv sync
 - 4 空格缩进，双引号优先，两个顶层定义之间空两行，方法之间空一行。
 - 导入顺序为“标准库 / 第三方 / 本项目”，组间空一行；不使用通配符导入。
 - 不在一行写多条语句，不用行尾分号，不留行尾空白；不手工对齐 `=`、`:` 或续行括号。
-- 第一方源码文件首行写 `SPDX-License-Identifier` 标识：`NeoJiYuTrainer/`、原生项目、`Pack/`、`Scripts/` 与非界面测试用 `MIT`，`NeoJiYuTrainerUI/` 与 `NeoJiYuTrainerTests/Gui/` 用 `GPL-3.0-or-later`；带 shebang、`#requires` 或编码声明的脚本允许把 SPDX 写在第二行；第三方 `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` 保留原许可声明。模块许可说明见[许可证](../../README.md#许可证)。
+- 第一方源码首行写 `SPDX-License-Identifier`。带 shebang、`#requires` 或编码声明的脚本可写在第二行。各模块对应的[许可证](../../README.md#许可证)如下。
+  - `NeoJiYuTrainer/`、三个原生项目、`Pack/`、`Scripts/` 和 `NeoJiYuTrainerTests/` 用 `MIT`。
+  - `NeoJiYuTrainerUI/` 和 `NeoJiYuTrainerUITests/` 用 `GPL-3.0-or-later`。
+  - 第三方 `Mhook/`、`DisasmLib/` 保留原许可声明。
 
 ## Docstring
 
@@ -91,12 +98,12 @@ self.table.blockSignals(True)
 
 - 4 空格缩进、行宽 88、不用 Tab；大括号按 Allman 风格另起一行；指针与引用符号靠类型（`const char* data`）。
 - 不手工竖排对齐赋值、声明或宏；不自动排序 `#include`（`winsock2.h` 必须先于 `windows.h`）。
-- 仓库内全部 C/C++ 源码（含第三方 `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/`）统一按此配置格式化，不保留 `DisableFormat` 例外；`NeoJiYuTrainerHost/` 与 `NeoJiYuTrainerNet/` 已迁为 Rust。
+- 全部 C/C++ 源码共用此配置，包括 `NeoJiYuTrainerHooks/Mhook/` 和 `DisasmLib/`，不设 `DisableFormat` 例外。
 - 第三方裸源码升级时用同一配置重新格式化，或用忽略空白的 diff 与上游对照；格式化改动按 `style` 单独提交，只格式化改动的文件。
 
 ### C/C++ 文档注释
 
-对外导出或跨进程协议的 C 接口、公共结构体使用整行中文 `//` 注释写在声明上方，说明调用方需要知道的契约：单位、所有权、线程约束、失败返回值；内部实现沿用整行中文 `//` 注释。当前仓库不使用 `/** */` Doxygen 块，新代码保持一致。
+在导出的 C 接口、跨进程协议和公共结构体声明上方，用整行中文 `//` 注释说明单位、所有权、线程约束与失败返回值。内部实现也用 `//`，不用 Doxygen 块。
 
 ```c
 // 按报文容量把长文本拆成多条消息；content 不能包含 NUL 字符。
@@ -106,15 +113,18 @@ std::vector<std::string> SplitMessage(const std::string& content);
 
 ## Rust 原生代码
 
-`NeoJiYuTrainerHost/` 与 `NeoJiYuTrainerNet/` 使用容器内的 `rustfmt`（`cargo fmt`）与 `clippy`；依赖、文件清单和当前模块划分见[项目结构](Structure.md)与[原生构建](Native.md)，不在此重复维护文件列表。
+`NeoJiYuTrainerHost/` 和 `NeoJiYuTrainerNet/` 在容器内使用 `cargo fmt` 和 `cargo clippy`。模块与依赖见[项目结构](Structure.md)和[原生构建](Native.md)。
 
-- 排版固定 4 空格、88 列、UTF-8 无 BOM、LF，使用块缩进与尾随逗号；`rustfmt.toml` 只写稳定选项（`edition`、`style_edition`、`max_width`、`tab_spaces`、`hard_tabs`、`newline_style`），不写 nightly 专用项；不手工竖排对齐。
+- 使用 4 空格、88 列、UTF-8 无 BOM、LF、块缩进和尾随逗号。不要手工竖排对齐。
+- `rustfmt.toml` 只用稳定选项，包括 `edition`、`style_edition`、`max_width`、`tab_spaces`、`hard_tabs` 和 `newline_style`。
 - 源文件与目录用大驼峰，并用 `#[path = "..."]` 映射到 Rust 小写模块标识符；函数、变量、字段用 `snake_case`，类型用 `UpperCamelCase`，常量用 `SCREAMING_SNAKE_CASE`。
-- 对外导出的 `JiyuNet*`、`JiyuScriptServer*`、`JiyuTrainer*`、`JiyuClassroom*`、`JiyuHotkey*` 等保留旧 C ABI 符号名（x86 用 `export_name` 保留 `_Name@N`）；`#[repr(C)]` 字段顺序即 ABI，不得重排。
+- 对外导出保留既有 C ABI 符号名和 `#[repr(C)]` 字段顺序。宿主旧接口在 x86 下用 `export_name` 保留 `_Name@N`。宿主系统接口和网络库使用无修饰名。
 - 导入分两组：`std::...` 在前、`crate::...` 在后，组间空一行，不用通配符导入；`Cargo.toml` 的 `wildcard_imports = "deny"` 负责拦截。
 - 注释用整行中文 `//` 写在被解释代码上方，不复述代码；不写行尾注释，不保留注释掉的旧代码。`// TODO(负责人): 具体动作`；术语首次出现写中文并附英文原词；魔法数字说明来源或风险。
-- 模块顶部用 `//!` 写一句中文摘要。公开 FFI 函数、公共结构体与复杂内部函数用 `///` 文档注释：首行中文摘要，之后按需用 `# Safety`、`# Arguments`、`# Returns`、`# Errors`，正文中文。所有公开 `unsafe fn` 必须有 `# Safety` 小节，写明指针有效性、缓冲区容量、生命周期与线程安全契约。
-- 每个 `unsafe` 块紧邻上一行必须有 `// SAFETY:`（英文标签、中文正文），说明依赖的不变量；`unsafe fn` 内的不安全操作同样单独包进 `unsafe` 块。Cargo lints 的 `unsafe_op_in_unsafe_fn`、`missing_safety_doc`、`undocumented_unsafe_blocks` 均为拒绝级别；局部例外用 `#[expect(clippy::..., reason = "...")]` 并写明原因。
+- 模块顶部用 `//!` 写一句中文摘要。公开 FFI 函数、公共结构体和复杂内部函数用 `///`，首行写中文摘要，按需补 `# Arguments`、`# Returns` 和 `# Errors`。
+- 公开 `unsafe fn` 必须有 `# Safety` 小节，写明指针有效性、缓冲区容量、生命周期和线程安全要求。
+- 每个 `unsafe` 块正上方用 `// SAFETY:` 加中文说明所依赖的不变量。`unsafe fn` 内的不安全操作也要单独放入 `unsafe` 块。
+- `unsafe_op_in_unsafe_fn`、`missing_safety_doc` 和 `undocumented_unsafe_blocks` 均为 `deny`。局部例外用 `#[expect(clippy::..., reason = "...")]` 写明原因。
 
 ```rust
 //! 反弹终端 TCP 会话：监听目标回连、收发字节并缓冲输出。

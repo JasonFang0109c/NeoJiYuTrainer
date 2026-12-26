@@ -2,7 +2,7 @@
 
 [返回首页](../../README.md) 丨 [构建说明](Build.md) 丨 [工作流说明](Workflows.md) 丨 [提交规范](Commits.md) 丨 [项目结构](Structure.md)
 
-项目采用 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)（SemVer），当前处于 `0.y.z` 阶段：版本可快速演进，公共接口不承诺稳定。首个正式版为 `0.1.0`，此前只发布过 nightly。
+项目采用[语义化版本 2.0.0](https://semver.org/lang/zh-CN/)（SemVer），目前处于 `0.y.z` 阶段，公共接口尚未承诺稳定。首个正式版为 `0.1.0`。
 
 ## 版本号格式
 
@@ -11,9 +11,9 @@
 主版本号.次版本号.修订号-<7位提交哈希>    nightly 显示版本，例如 0.1.0-1a8ede3
 ```
 
-- 正式版只有纯版本号；nightly 的显示版本在基础版本号后追加 7 位提交哈希。EXE 内的版本资源与 GUI/CLI `--version` 输出版本号本身（不带 `v`）；产物文件名统一为 `<名称>-v<显示版本>[_debug].exe`，调试版在显示版本后追加 `_debug` 后缀。
-- nightly 的发布标题为 `Nightly Build v<基础版本号>`（如 `Nightly Build v0.1.0`），发布说明的 `**Version:**` 为 `v<显示版本>`（如 `v0.1.0-a81124b`）；正式版发布标题和 `**Version:**` 使用 `v<版本号>`。`v` 是文件名、标签与发布标题的显示前缀，不属于 SemVer 版本号。
-- 带提交哈希的显示版本按 SemVer 先行版本处理，不改变同版本线内的排序。
+- 正式版使用基础版本号。nightly 追加实际构建提交哈希的前 7 位，示例中的 `1a8ede3` 用来定位对应源码。
+- EXE 版本资源和 `--version` 显示版本本身。文件名、正式版标签和发布标题另加 `v` 前缀。
+
 ### 递增规则
 
 当前 `0.y.z` 阶段：
@@ -27,7 +27,7 @@
 
 - `0.y.z` 升次版本号时修订号归零；升 `1.0.0` 时次版本号与修订号一并归零；`1.0.0` 之后按 SemVer 递增。
 - 已发布版本号不得复用：修复只能发布新的修订号，不能覆盖同一标签的产物。
-- 提交类型与 SemVer 的对应（`feat`→MINOR、`fix`→PATCH、破坏性变更→MAJOR）只用于判断发布影响，不自动修改版本号；详见[提交规范](Commits.md#发布语义)。
+- 提交类型用于判断发布影响，版本号由维护者手动更新。详见[发布语义](Commits.md#发布语义)。
 
 ## 版本号唯一来源
 
@@ -37,29 +37,30 @@
 | `NeoJiYuTrainer/__init__.py` | 重新导出 `__version__` |
 | `Build/Assets/version.txt` | 构建时写入并打包进 EXE，供界面与命令行显示 |
 
-`Shared/Version.py` 提供 `display_version` 拼接函数（测试与工具使用）和 `runtime_version`（读取打包内显示版本，`Shared/BuildInfo.py` 转调）；`Pack/Build.ps1` 与 `.github/workflows/Build.yml` 在构建时各自按同一规则拼接产物显示版本。`NeoJiYuTrainerTests/Pack/TestVersioning.py` 校验版本格式、包导出与 `--version`；`Pack/Build.ps1` 拒绝非法 SemVer，`Release.yml` 拒绝与源码不一致或标签已存在的版本。
+`pyproject.toml` 的 `0.0.0` 仅供 uv 读取。修改项目版本时只改 `Shared/Version.py`。
+
+- `display_version()` 只追加一次非空提交后缀。`Pack/Build.ps1` 与 `Build.yml` 也按基础版本和提交后缀生成显示版本。
+- `Shared/BuildInfo.py` 的 `version_text()` 调用 `runtime_version()`。优先读包内 `version.txt`，源码运行或文件缺失、为空、读取失败时回退到 `__version__`。
+- [TestVersioning.py](../../NeoJiYuTrainerTests/Pack/TestVersioning.py) 检查版本格式、包导出、`--version`、后缀去重和资源回退。
 
 ## 发布通道
 
 | 通道 | 触发方式 | 标签 | Release 属性 | 资产文件名 |
 | --- | --- | --- | --- | --- |
-| 正式版 | Actions 页面手动运行 `Release` | `vX.Y.Z`（与版本号一致，不复用） | 正式版，`make_latest: true` | 四种固定名（`NeoJiYuTrainer.exe`、`NeoJiYuTrainer_debug.exe`、`NeoJiYuTrainer_Cli.exe`、`NeoJiYuTrainer_Cli_debug.exe`）及各自 `-vX.Y.Z.exe` / `-vX.Y.Z_debug.exe` 副本 |
-| nightly | 推送到 `main` 且改动影响产物，或手动运行 | `nightly`（同日原地更新，跨日删除重建） | 预发布，`make_latest: false` | 四种 `<名称>-v<显示版本>.exe`（正常版）与 `<名称>-v<显示版本>_debug.exe`（调试版），覆盖完整版与纯 CLI 版 |
+| 正式版 | Actions 手动运行 `Release` | `vX.Y.Z` | 正式版，`make_latest: true` | 4 个固定名 EXE 及对应的 4 个带版本号的副本 |
+| nightly | 推送到 `main` 且命中[构建路径](Workflows.md#nightlybuild)，或手动运行 | `nightly` | 预发布，`make_latest: false` | 4 个带版本号的 EXE |
 
-- 标签 `v` 前缀是 Git 惯例，不属于 SemVer 版本号。
-- 两个通道都提供完整版、纯 CLI 版两种形态，每种形态各有正常版与调试版，共四个 EXE。同一形态的正常版与调试版代码相同，差别只在默认日志等级：正常版默认 `WARNING`（GUI 可在设置里切到 `INFO`/`ERROR`），调试版固定从 `DEBUG` 起全量记录。完整版同时提供 GUI 与 CLI，纯 CLI 版不含 Qt/界面。
-- 正式版发布四个固定名文件及各自带 `v` 版本号的副本；nightly 只有四个带 `v<显示版本>`（含 7 位提交哈希）的资产，同日更新原地覆盖，跨日重建后 `nightly` 标签与下载页地址不变。
-- nightly 的发布说明构建时间与同日复用判断均使用 UTC。
+- 完整版固定名为 `NeoJiYuTrainer.exe` 和 `NeoJiYuTrainer_debug.exe`，包含 GUI 和 CLI。
+- 纯 CLI 版固定名为 `NeoJiYuTrainer_Cli.exe` 和 `NeoJiYuTrainer_Cli_debug.exe`，不含 Qt。
+- 带版本号的文件用 `<名称>-v<显示版本>[_debug].exe`。同一形态的正常版与调试版共用代码，区别见[日志等级](Contributing.md#运行日志)。
+- nightly 按 UTC 日期同日更新、跨日重建。[预发布入口](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly)固定，具体文件名随构建提交变化。
 
 ## 发布正式版
 
 1. 修改 `NeoJiYuTrainer/Shared/Version.py` 的 `__version__` 为目标版本并提交到 `main`。
 2. 在仓库 `Actions` 页面选择 `Release`，点击 `Run workflow`，分支选 `main`；版本号只取源码值，无单独覆盖输入。
 3. 可勾选 `draft` 先创建草稿，确认后到 Releases 页面发布。
-4. 发布前工作流校验版本号与源码一致、正式版无预发布后缀、标签 `vX.Y.Z` 尚不存在；任一项失败即中止，不覆盖已发布内容。
-5. 运行结束后生成 `NeoJiYuTrainer vX.Y.Z` 发布并成为最新正式版；发布说明列出上一个 `v*` 标签以来的提交标题。
-
-详细工作流步骤与资产机制见[工作流说明](Workflows.md#release)。
+4. 确认[版本和标签检查](Workflows.md#release)通过，核对 `NeoJiYuTrainer vX.Y.Z` 的文件、校验值与更新说明。草稿需手动发布后才会成为最新正式版。
 
 ## 参考规范
 

@@ -43,6 +43,7 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertNotIn('"packaging/**"', self.workflow)
         self.assertNotIn('"docs/**"', self.workflow)
         self.assertNotIn('"NeoJiYuTrainerTests/**"', self.workflow)
+        self.assertNotIn('"NeoJiYuTrainerUITests/**"', self.workflow)
         self.assertNotIn('"**/*.md"', self.workflow)
 
     def test_workflow_reuses_shared_build_with_nightly_channel(self):
@@ -211,6 +212,7 @@ class NightlyWorkflowTests(unittest.TestCase):
         for path in (
             "Docs/Dev/Build.md",
             "NeoJiYuTrainerTests/Integration/TestEntry.py",
+            "NeoJiYuTrainerUITests/TestWindow.py",
         ):
             with self.subTest(path=path):
                 self.assertIsNone(pattern.match(path))

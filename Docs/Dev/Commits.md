@@ -2,7 +2,7 @@
 
 [返回首页](../../README.md) 丨 [开发与验证](Contributing.md) 丨 [版本规范](Versioning.md) 丨 [项目结构](Structure.md)
 
-采用 [Conventional Commits 1.0.0](https://www.conventionalcommits.org/zh-hans/v1.0.0/)。`type` 与 `scope` 用小写英文；`description`、正文与 footer 说明用中文；机器识别关键字、代码标识符、文件名、命令参数、issue 编号与提交哈希保留原样。
+采用 [Conventional Commits 1.0.0](https://www.conventionalcommits.org/zh-hans/v1.0.0/)。`type` 和 `scope` 用小写英文，描述、正文和 footer 中的说明用中文；关键字、代码标识符、文件名、参数、issue 编号及提交哈希保留原样。
 
 ## 格式
 
@@ -16,10 +16,9 @@
 
 - Header 使用半角圆括号与冒号，冒号后留一个空格；不添加任务编号或其他前缀。
 - 描述不以句号结尾，使用“新增”“修复”“补充”等明确动作。
-- Header 整行不超过 50 个字符（按字符数而非字节或显示宽度），包含类型、可选 scope 与冒号后的空格；50/72 采用通用 Git 约定，见 [git-commit 文档](https://git-scm.com/docs/git-commit)。
-- 正文可省略；与 Header 间留一个空行，每行不超过 72 个字符，可分段。
-- 一个 `scope`；确无合适范围时可省略写成 `type: 中文描述`，但不使用逗号、斜杠或空格并列多个 scope。
-- 一次提交围绕一个明确目的，不虚构 issue、任务编号、测试结果或未完成的验证；只描述源码、文档、测试与构建配置的改动，不描述被 `.gitignore` 排除的产物或缓存。
+- Header 最多 50 个字符，包含类型、scope、括号、冒号和空格。正文可省略，与 Header 之间空一行，每行最多 72 个字符。参见 [git-commit 文档](https://git-scm.com/docs/git-commit)。
+- 每次最多写一个 `scope`，多词用 `-` 连接。没有合适范围时写 `type: 中文描述`，不要用逗号、斜杠或空格并列多个范围。
+- 一次提交只处理一个目的。仅引用真实的任务、issue 和已完成的验证。由 `.gitignore` 排除的产物和缓存不写入提交信息。
 
 ### 类型
 
@@ -63,23 +62,25 @@
 | `ci` | 工作流 |
 | `deps` | 依赖 |
 
-按主功能选择最具体的作用域；跨模块时选择共同职责，没有合适范围时用 `repo`。文件传送测试用 `test(files)`，命令行文档用 `docs(cli)`，GUI 通用组件/菜单/任务队列用 `gui`。新增 scope 必须职责独立并同步更新此表，不为临时文件或实现细节增设。
+按主功能选择最具体的作用域；跨模块时选共同职责，没有合适范围时用 `repo`。例如，文件传送测试用 `test(files)`，命令行文档用 `docs(cli)`，GUI 通用组件、菜单和任务队列用 `gui`。新增作用域需职责独立并同步更新此表。
 
 ## 破坏性变更与 footer
 
-- 破坏性变更不在 Header 加 `!`，照常写 `type(scope): 中文描述`，在 footer 写 `BREAKING CHANGE: 中文说明`（说明具体影响与迁移方式）；任意类型均可包含破坏性变更。
-- footer 位于正文末尾，与 body 间留一个空行；没有 body 时与 Header 间留一个空行。每项写成 `Token: 值` 或 `Token #值`；多词 token 用 `-` 连接（如 `Reviewed-by`）；只有 `BREAKING CHANGE` 允许空格。
+- 任何类型都可以包含破坏性变更。Header 仍写 `type(scope): 中文描述`，不加 `!`。在 footer 用 `BREAKING CHANGE: 中文说明` 写清影响和迁移方式。
+- footer 与上一段空一行。每项写 `Token: 值` 或 `Token #值`。多词 token 用 `-` 连接（如 `Reviewed-by`），只有 `BREAKING CHANGE` 允许空格。
 - 关联 issue 放 footer：关闭用 `Closes #编号` / `Fixes #编号`，仅引用用 `Refs: #编号`；没有关联就省略，不编造编号。
 - `revert` 提交正文说明撤销原因，并用 `Refs: <真实提交哈希>` 标明被撤销的提交；新增撤销提交，不改写历史。
 
 ## 发布语义
 
-`feat`、`fix`、破坏性变更分别对应 SemVer 的 MINOR、PATCH、MAJOR；破坏性变更优先，其他类型（含 `refactor`、`perf`）本身不隐含递增级别，按实际兼容性判断。当前 `0.y.z` 阶段的不兼容改动按[版本规范](Versioning.md#递增规则)递增次版本号。这些对应关系只用于判断发布影响，不代表提交后自动修改版本号。
+当前处于 `0.y.z` 阶段，新增功能和不兼容改动升次版本号，兼容修复升修订号。进入 `1.0.0` 后，破坏性变更升主版本号，优先于 `feat`（MINOR）和 `fix`（PATCH）。
+
+`refactor`、`perf` 等按兼容性判断。提交类型不会自动修改版本号。详见[递增规则](Versioning.md#递增规则)。
 
 ## 示例
 
 ```text
-fix(Packets): 修复长消息打包越界
+fix(packets): 修复长消息打包越界
 
 原实现直接写入固定大小的报文缓冲区，超长文本会导致越界。
 按编码后的字节数拆分消息，并为每条消息保留字符串结束符。

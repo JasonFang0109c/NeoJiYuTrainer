@@ -112,7 +112,8 @@ jobs:
         shell: pwsh
         run: |
           .\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerTests -t . -v
-          .\.venv\Scripts\python.exe -X utf8 -m compileall -q NeoJiYuTrainer NeoJiYuTrainerUI NeoJiYuTrainerTests
+          .\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerUITests -t . -v
+          .\.venv\Scripts\python.exe -X utf8 -m compileall -q NeoJiYuTrainer NeoJiYuTrainerUI NeoJiYuTrainerTests NeoJiYuTrainerUITests
 
       - name: Build EXE
         shell: pwsh

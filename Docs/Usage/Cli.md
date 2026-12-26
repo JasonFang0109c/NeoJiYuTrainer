@@ -2,21 +2,24 @@
 
 [返回首页](../../README.md) 丨 [GUI 使用说明](Gui.md) 丨 [使用示例](#使用示例)
 
-完整版 `NeoJiYuTrainer-v<显示版本>.exe` 和纯 CLI 版 `NeoJiYuTrainer_Cli-v<显示版本>.exe` 均支持本文命令。无参数时，前者打开 GUI，后者显示帮助。纯 CLI 版无需界面组件。
+完整版和纯 CLI 版都支持本文命令。无参数时，完整版打开图形界面，纯 CLI 版显示帮助。
 
-正式版另有固定文件名 `NeoJiYuTrainer.exe`、`NeoJiYuTrainer_Cli.exe`。调试版带 `_debug`，默认记录 `DEBUG` 日志。
+- 完整版文件名为 `NeoJiYuTrainer-v<显示版本>.exe`，纯 CLI 版为 `NeoJiYuTrainer_Cli-v<显示版本>.exe`。
+- 正式版另提供 `NeoJiYuTrainer.exe` 和 `NeoJiYuTrainer_Cli.exe`。调试版在 `.exe` 前加 `_debug`，固定从 `DEBUG` 级别开始记录日志。
 
 > 仅用于已获授权的教学环境测试与安全研究。CLI 不显示须知，GUI 首次启动需确认[使用须知](Gui.md#快速开始)。
 
 ## 运行环境与终端
 
-- 支持 Windows 10/11。EXE 自带运行环境，源码命令 `python -m NeoJiYuTrainer ...` 需 [Python 3.14](../Dev/Contributing.md#开发环境)。
-- 默认用普通权限，权限不足时会提示。
-- 完整版带参数进入 CLI，支持重定向和管道，提示符立即返回。cmd 中用 `start /wait NeoJiYuTrainer.exe ...` 等待结束。纯 CLI 版默认等待。
-- PowerShell 用 `.\` 前缀或绝对路径，cmd 可直接写文件名。EXE 初次启动可能多等几秒。
-- 帮助与参数错误使用以橙色为强调色的 Rich 面板显示：`-h` 后按分组/子命令列出用法、参数、选项、子命令与示例，错误在标准错误中显示“参数错误”面板并保持退出码 2。UTF-8 交互终端带颜色与圆角边框；其他终端、输出被重定向、使用管道或设置 `NO_COLOR` 时自动降级为无颜色的 ASCII 文本，`--json` 输出不受影响。
+- 在 Windows 10/11 上直接运行 EXE。运行源码时，先[准备环境](../Dev/Build.md#环境准备)，再用 `uv run python -m NeoJiYuTrainer ...`。
+- 在 EXE 所在目录打开终端。PowerShell 在文件名前加 `.\`，cmd 可直接写文件名。首次启动可能需要几秒。
+- 程序默认以普通权限运行。权限不足时按提示处理。
+- 完整版带参数时把输出写回原终端、管道或文件。提示符可能提前返回。要等程序结束，可在 cmd 中用 `start /wait NeoJiYuTrainer.exe --help`，或直接使用纯 CLI 版。
+- 在程序名、分组或子命令后加 `-h` 查看用法。参数有误时，标准错误会显示“参数错误”，退出码为 `2`。
+- 支持彩色输出的交互终端会显示彩色帮助。重定向或接入管道时，表格改用 ASCII 边框，中文仍会输出。`--json` 格式不受影响。
+- `NO_COLOR` 非空或 `TERM` 为 `dumb`、`unknown` 时，程序关闭颜色和动画。旧版 Windows 控制台和非 UTF 终端也会停用动态进度条。
 
-示例请换成实际文件名和已获授权的目标地址。
+运行示例时，将文件名和目标地址换成实际值，并确保目标已获授权。
 
 ```powershell
 .\NeoJiYuTrainer.exe -h
@@ -61,18 +64,20 @@
 
 ### 查看许可证
 
-在 EXE 所在目录打开 PowerShell，运行与下载版本对应的命令。请将示例文件名换成实际下载的文件名。
+在 EXE 所在目录打开 PowerShell，按下载的版本任选一条命令。请将示例中的文件名换成实际文件名。
 
 ```powershell
 .\NeoJiYuTrainer.exe --licenses
 .\NeoJiYuTrainer_Cli.exe --licenses
 ```
 
-如需保存全文，可让命令提示符把输出保存为 UTF-8 文本。源码运行时，`uv run python -m NeoJiYuTrainer --licenses` 显示仓库中的许可文件。
+要保存为 UTF-8 文本，在 PowerShell 中通过 cmd 重定向输出。生成的 `licenses.txt` 位于当前目录。
 
 ```powershell
 cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 ```
+
+运行源码时，`uv run python -m NeoJiYuTrainer --licenses` 列出仓库中的许可文件。查看某个发行版随附的完整声明，请运行该版 EXE。
 
 ## 分组参数参考
 
@@ -95,7 +100,7 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `-l N` | `1` | 发送轮数 |
 | `-t N` | `22` | 轮次间隔秒数（可小数） |
 
-命令以系统权限（SYSTEM）执行，长度不受单条消息容量限制。目标需允许远程命令，学生端需以管理员或 SYSTEM 身份运行，并能访问发送端 IP 和临时端口。多个目标可同时获取命令，输出不回传，需要交互时使用 `remote shell`。
+命令以系统权限（SYSTEM）执行，不受单条消息容量限制。目标需允许远程命令，学生端以管理员或 SYSTEM 身份运行，并能访问发送端 IP 和临时端口。多个目标可同时获取命令。输出不回传；需交互时使用 `remote shell`。
 
 ### remote file（文件传送）
 
@@ -105,7 +110,7 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `--file-ip ADDRESS` | 自动检测 | 写入下载命令的本机 IPv4，多网卡或检测异常时手动指定 |
 | `--file-timeout SECONDS` | `120` | 目标开始下载后等待其完成的秒数，须大于 0 |
 
-目标通过系统自带的 `curl.exe` 下载到当前用户桌面，目标端无需开放入站端口，但需允许远程命令，并能访问发送端 IP 和临时 TCP 端口；发送端防火墙需允许本程序入站。默认最多同时向 64 个目标传送，单台失败后继续处理其他目标，目标无响应时约 5 秒快速失败，取消或超时后关闭临时服务。路径不存在或文件夹为空时直接报错。
+目标使用系统自带的 `curl.exe` 将文件下载到当前用户桌面。目标无需开放入站端口，但需允许远程命令并能访问发送端 IP 和临时 TCP 端口；发送端防火墙需允许本程序入站。最多同时向 64 个目标传送；单台失败后继续处理。目标无响应时约 5 秒快速失败；取消或超时会关闭临时服务。路径不存在或文件夹为空时直接报错。
 
 ### remote device（设备操作）
 
@@ -115,7 +120,7 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `-l N` | `1` | 发送轮数 |
 | `-t N` | `22` | 轮次间隔秒数（可小数） |
 
-重启和关机没有倒计时或额外提示。`--logoff` 会注销当前登录用户，注销与蓝屏需要远程命令可用。蓝屏命令支持多个目标同时获取，发送后等待 15–90 秒，超过 15 个目标时，每增加一个目标多等 1 秒，最多 90 秒。执行前保存目标数据，蓝屏验证请使用可弃用测试设备。
+重启和关机不提供倒计时或额外提示。`--logoff` 注销当前登录用户。注销和蓝屏要求远程命令可用。蓝屏发送后等待 15–90 秒，目标超过 15 台时，每多一台增加 1 秒，最多等待 90 秒。操作前保存目标数据；蓝屏仅在可弃用的测试设备上验证。
 
 ### remote shell（反弹终端）
 
@@ -125,9 +130,9 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `--retry-command N` | `1` | 连接命令最多下发次数，UDP 丢包时可重试 |
 | `--retry-interval SECONDS` | `2` | 两次重发连接命令的间隔秒数 |
 
-程序在本机随机空闲端口等待连接，自动按目标地址选择网卡，并向目标发送连接命令。目标需允许远程命令，且能访问本机 IP 和临时端口。连接后逐条输入命令，`exit` 或 `quit` 结束会话。
+程序在本机随机空闲端口监听，按目标地址选择网卡并发送连接命令。目标需允许远程命令，且能访问本机 IP 和临时端口。连接后逐条输入命令；输入 `exit` 或 `quit` 结束会话。
 
-通过管道或重定向提供输入时，输入结束（EOF）后仍会显示目标输出，直到目标断开或按 Ctrl+C 结束。**一次只能连接一个目标**，多目标会报错。完整版 EXE 无法取得标准输入时只显示目标输出，目标重复连接时会替换旧连接。
+从管道或重定向读入时，输入结束（EOF）后仍会显示目标输出，直到目标断开或按 Ctrl+C。**一次只能连接一个目标**，多目标会报错。完整版 EXE 无法读取标准输入时只显示目标输出。目标重复连接会替换旧连接。
 
 ### remote scan（局域网扫描）
 
@@ -153,11 +158,11 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `--pid PID` | 无 | 只结束指定进程，可重复 |
 | `--no-guardian` | 关 | 结束后不等待 2 秒复查，直接返回 |
 
-课堂防护已接管学生端时，交互终端会先询问是否爆破注入端。通过管道或脚本执行时会直接允许该操作。权限不足时以管理员身份重试，常规结束失败后会尝试让目标自行退出，关键系统进程会被拒绝。结束后默认等待 2 秒，复查学生端是否被守护服务重新启动。
+课堂防护已接管学生端时，交互终端会询问是否爆破注入端；通过管道或脚本运行时自动允许。权限不足时会以管理员身份重试。常规结束失败后会尝试让目标自行退出，关键系统进程不会结束。默认等待 2 秒，复查学生端是否被守护服务重启。
 
 ### classroom guard（课堂防护）
 
-使用前确认学生端正在运行，且与本程序权限一致。每次只能选择一个动作参数，无动作参数时直接输出 JSON 状态，可供脚本读取。`--start` 命令结束后防护继续运行，使用 `--stop` 停止。
+使用前确认学生端正在运行，且与本程序权限一致。每次只能指定一个动作。无动作参数时直接输出 JSON 状态。`--start` 返回后防护继续运行；使用 `--stop` 停止。
 
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
@@ -189,9 +194,9 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `--fake-full` | 关 | 切换假全屏，不可同时修改窗口设置 |
 | `--json` | 关 | 以 JSON 输出当前配置或假全屏结果 |
 
-窗口设置保存到 `Data/NeoJiYuTrainer.ini`，新启动的课堂助手会立即读取；如果 GUI 的常驻课堂助手已在运行，命令行进程写入的设置不会立刻通知它，重启程序或由界面修改后生效。持续修复需保持 GUI 的课堂助手运行。
+窗口设置保存到 `Data/NeoJiYuTrainer.ini`，新启动的课堂助手会立即读取。GUI 的课堂助手已运行时，CLI 修改不会即时通知它，需重启程序或在界面修改。持续修复期间需保持 GUI 课堂助手运行。
 
-`--fake-full` 需要负责该学生端的课堂助手正在运行，且极域已锁屏或锁键；一次性命令行进程通常取不到锁屏状态，条件不满足时返回非零退出码。
+`--fake-full` 要求负责该学生端的课堂助手正在运行，且极域已锁屏或锁键。一次性 CLI 进程通常无法获取锁屏状态；条件不满足时返回非零退出码。
 
 ### classroom password（破解密码）
 
@@ -205,33 +210,35 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 
 | 子命令 | 参数 | 说明 |
 | --- | --- | --- |
-| `names list` | `--json` | 列出备注（默认显示为“备注名 / 地址”表格，重定向时也是 ASCII 表格，`--json` 保持原格式） |
+| `names list` | `--json` | 默认按“备注名 / 地址”列出，指定 `--json` 后输出 JSON |
 | `names add` | `备注名 地址` | 新增备注，地址为单个 IPv4、末段范围或 `/24` |
 | `names update` | `原名 新名 新地址` | 修改备注 |
 | `names remove` | `备注名` | 删除备注 |
 | `names resolve` | `备注名或地址` | 显示实际地址 |
 
-备注名不区分大小写，须唯一、非空且不能是 IP。
+备注名最多 64 个字符，忽略大小写，须唯一。完整限制见[设备备注](Gui.md#设备备注)。
 
 ### logs（运行日志）
 
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
-| `-n N` | `50` | `logs tail` 显示末尾 N 行 |
+| `-n N` / `--lines N` | `50` | `logs tail` 显示筛选后最后 N 条记录，最少 1 条。多行堆栈随所属记录显示 |
 | `--source runtime/cli` | `runtime` | `Runtime.log`（界面）或 `Cli.log`（命令行） |
 | `--level LEVEL` | 全部 | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 | `--category NAME` | 全部 | 功能分类，如 `重放攻击`、`课堂防护` |
 | `--grep TEXT` | 无 | 关键词过滤 |
-| `--file PATH` | 必填 | `logs export` 路径 |
+| `--file PATH` | 必填 | `logs export` 的输出路径，不能指向源日志或其备份 |
 | `--yes` | 关 | `logs clear` 和 `logs delete` 的必填确认项 |
 
-清空或删除后只能从备份恢复。`logs delete` 至少指定一项 `--level`、`--category` 或 `--grep`。交互终端下 `logs tail` 会按等级与分类着色，重定向时保持原始日志文本。文件位置与保留规则见[运行日志](Gui.md#运行日志)。
+- `logs tail` 和 `logs export` 只读取当前文件。交互终端按等级和分类着色，重定向时保留原始文本。
+- `logs delete` 同时筛选当前文件和轮转备份。至少指定 `--level`、`--category`、`--grep` 中的一项。省略 `--yes` 可先查看匹配数量。
+- `logs clear --yes` 会清空所选来源的当前日志并删除轮转备份。删除前请另存一份，事后只能从自行保存的副本恢复。文件位置见[运行日志](Gui.md#运行日志)。
 
 ### settings（设置）
 
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
-| `--json` | 关 | `settings show` 以 JSON 输出；不加时按核心设置、课堂助手、运行日志、界面与快捷键分面板表格展示 |
+| `--json` | 关 | `settings show` 默认分组显示核心设置、课堂助手、日志、界面与快捷键。加此项输出 JSON |
 | `settings set KEY VALUE` | — | 从 `settings show` 的 `core` 配置选键名。`gui/*` 用专用子命令 |
 | `settings set --kill-mode terminate/nt` | 不改 | 结束进程方式 |
 | `settings set --inject-mode auto/remote/nt/apc` | 不改 | 连接已有防护会话时的调用方式，学生端防护的首次加载方式保持固定 |
@@ -241,10 +248,10 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `settings appearance --close-behavior tray/quit` | 不改 | 关闭窗口行为 |
 | `settings appearance --top-most on/off` | 不改 | 主窗口置顶 |
 | `settings hotkey --show-hide TEXT` / `--fake-full TEXT` | 不改 | 设置全局热键，传空字符串禁用 |
-| `settings log-level LEVEL` | 不改 | GUI 日志等级 |
+| `settings log-level LEVEL` | 不改 | 设置 GUI 日志等级。调试版固定为 `DEBUG`，无法修改 |
 | `settings clear-data --yes` / `settings uninstall --yes` | 关 | 删除本地数据或卸载软件的确认开关 |
 
-主题色、窗口材质、快捷键和日志等级在 GUI 下次启动时生效。
+通过 CLI 修改主题色、窗口材质、快捷键或日志等级后，下次启动 GUI 时生效。
 
 | 命令 | 前提条件 | 可能影响 | 怎么恢复 |
 | --- | --- | --- | --- |
@@ -255,7 +262,7 @@ GUI 与 CLI 共用配置，见[运行数据](Gui.md#运行数据)。
 
 ### debug（调试）
 
-调试命令在本机执行，运行前请核对操作。标有“需要图形界面”的命令在 CLI 中会提示改用 GUI。
+调试命令在本机执行，运行前核对操作。标注“需要图形界面”的命令会提示改用 GUI。
 
 | 子命令 | 作用 |
 | --- | --- |
@@ -276,7 +283,7 @@ GUI 与 CLI 共用配置，见[运行数据](Gui.md#运行数据)。
 
 ## 行为与限制
 
-- 等当前命令结束再执行下一条。
+- 当前命令结束后再执行下一条。
 - 仅文本消息、远程命令和设备操作可用 `-l` 设轮数、`-t` 设轮间等待秒数（可用小数）。每轮覆盖全部目标，最后一轮无需等待。
 - “已送达/成功”表示网络未拒绝发送且目标在线，执行结果以目标端为准。
 - 使用设备备注时，显示并使用备注对应的地址。

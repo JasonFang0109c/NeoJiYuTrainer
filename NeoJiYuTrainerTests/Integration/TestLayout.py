@@ -102,6 +102,17 @@ class ModuleLayoutTests(unittest.TestCase):
                 offenders[path.relative_to(ROOT).as_posix()] = imports
         self.assertEqual(offenders, {})
 
+    def test_mit_test_package_has_no_gui_or_qt_imports(self):
+        # 测试许可与模块许可对应：MIT 测试包只测试 MIT 模块，不导入界面或 Qt。
+        test_root = ROOT / "NeoJiYuTrainerTests"
+        prefixes = ("NeoJiYuTrainerUI", *QT_PREFIXES)
+        offenders = {}
+        for path in test_root.rglob("*.py"):
+            imports = [name for name in imported_names(path) if matches(name, prefixes)]
+            if imports:
+                offenders[path.relative_to(ROOT).as_posix()] = imports
+        self.assertEqual(offenders, {})
+
     def test_core_only_reaches_ui_through_gui_launcher(self):
         # 无参数启动时由 Start/Service.py 延迟导入 GPL 界面入口，其余核心模块
         # 不得反向依赖界面项目，保证核心包可独立按 MIT 许可复用。
