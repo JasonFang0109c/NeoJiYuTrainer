@@ -8,7 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from NeoJiYuTrainer import __version__
 from NeoJiYuTrainer.__main__ import main
@@ -151,6 +151,24 @@ class EntryTests(unittest.TestCase):
             patch.object(console.sys, "stderr", None),
         ):
             console._rebind_console_streams()
+
+    def test_windowed_child_connects_to_bootloaders_caller(self):
+        kernel = Mock()
+        kernel.GetConsoleCP.return_value = 0
+        kernel.AttachConsole.side_effect = [False, True]
+        with (
+            patch.object(console.sys, "frozen", True, create=True),
+            patch.object(console, "_bootloader_parent_pid", return_value=123) as caller,
+        ):
+            self.assertTrue(console._attach_caller_console(kernel))
+        caller.assert_called_once_with(kernel)
+        self.assertEqual(kernel.AttachConsole.call_args_list, [call(-1), call(123)])
+
+    def test_console_already_attached_skips_attach(self):
+        kernel = Mock()
+        kernel.GetConsoleCP.return_value = 65001
+        self.assertTrue(console._attach_caller_console(kernel))
+        kernel.AttachConsole.assert_not_called()
 
     def test_silence_streams_falls_back_when_devnull_is_unavailable(self):
         with (

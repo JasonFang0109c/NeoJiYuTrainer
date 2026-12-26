@@ -2,6 +2,7 @@
 """窗口化启动时恢复调用方的标准输入输出。"""
 
 import locale
+import os
 import sys
 from contextlib import suppress
 
@@ -26,13 +27,16 @@ def _stream_from_handle(handle, mode="w"):
     """把标准句柄包装成文本流，句柄不可用时返回 None。"""
     import ctypes
     import msvcrt
-    import os
 
+    get_file_type = ctypes.windll.kernel32.GetFileType
+    get_file_type.argtypes = [ctypes.c_void_p]
+    file_type = get_file_type(handle)
+    if not file_type:
+        return None
     flags = os.O_RDONLY if mode == "r" else os.O_WRONLY
     try:
         descriptor = msvcrt.open_osfhandle(handle, flags)
         # 控制台句柄按当前代码页输出，重定向到文件或管道时与系统命令提示符一致。
-        file_type = ctypes.windll.kernel32.GetFileType(handle)
         encoding = (
             _console_encoding(mode == "r")
             if file_type == 2
@@ -112,8 +116,6 @@ def _rebind_console_streams():
 
 def _silence_streams():
     """没有可用的控制台时丢弃输出，保证命令行不会因为空流而崩溃。"""
-    import os
-
     for name in ("stdout", "stderr"):
         if getattr(sys, name) is None:
             # 空流要一直保留到进程结束，交给解释器关闭；devnull 不可用时
@@ -127,6 +129,65 @@ def _silence_streams():
 
                 stream = io.StringIO()
             setattr(sys, name, stream)
+
+
+def _bootloader_parent_pid(kernel32):
+    """找到 PyInstaller 一文件启动器的调用进程。"""
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessEntry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    snapshot = kernel32.CreateToolhelp32Snapshot
+    snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    snapshot.restype = wintypes.HANDLE
+    first = kernel32.Process32FirstW
+    next_process = kernel32.Process32NextW
+    first.argtypes = next_process.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(ProcessEntry),
+    ]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    parent_pid = os.getppid()
+    executable = os.path.basename(sys.executable).casefold()
+    processes = snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if not processes or processes == ctypes.c_void_p(-1).value:
+        return None
+    try:
+        entry = ProcessEntry(dwSize=ctypes.sizeof(ProcessEntry))
+        found = first(processes, ctypes.byref(entry))
+        while found:
+            if entry.th32ProcessID == parent_pid:
+                if entry.szExeFile.casefold() == executable:
+                    return entry.th32ParentProcessID or None
+                break
+            found = next_process(processes, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(processes)
+    return None
+
+
+def _attach_caller_console(kernel32):
+    """连接已有控制台，兼顾一文件启动器与运行进程之间的父子关系。"""
+    if kernel32.GetConsoleCP() or kernel32.AttachConsole(-1):
+        return True
+    if not getattr(sys, "frozen", False):
+        return False
+    caller_pid = _bootloader_parent_pid(kernel32)
+    return bool(caller_pid and kernel32.AttachConsole(caller_pid))
 
 
 def _show_cli_console():
@@ -144,14 +205,10 @@ def _show_cli_console():
         import ctypes
 
         kernel32 = ctypes.windll.kernel32
-        kernel32.GetConsoleWindow.restype = ctypes.c_void_p
-        # 优先沿用调用方传入的句柄，保证 cmd 的重定向与管道输出仍写到目标；
-        # 只有确实没有继承句柄时才挂到父控制台。
+        # 先绑定重定向句柄，再连接控制台恢复缺少的流。
         _rebind_inherited_streams()
-        if (
-            (sys.stdout is None or sys.stderr is None or sys.stdin is None)
-            and not kernel32.GetConsoleWindow()
-            and kernel32.AttachConsole(-1)
+        if (sys.stdout is None or sys.stderr is None or sys.stdin is None) and (
+            _attach_caller_console(kernel32)
         ):
             _rebind_console_streams()
     except Exception:
