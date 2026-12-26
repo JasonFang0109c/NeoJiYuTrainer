@@ -2,7 +2,7 @@
 
 [返回首页](../../README.md) 丨 [代码风格](Style.md) 丨 [项目结构](Structure.md) 丨 [GUI 使用说明](../Usage/Gui.md)
 
-界面样式沿用 WinUI 3。颜色和圆角取自 `NeoJiYuTrainerUI/Gui/Theme.py`，窗口布局见 `Gui/Window/Data.py`，页面间距见 `Gui/Widgets/Page.py`。新增控件时复用这些常量。
+界面样式沿用 WinUI 3。颜色和圆角取自 `NeoJiYuTrainerUI/Gui/Theme.py`，字体栈见 `Gui/Application.py` 的 `font_families()`，窗口布局见 `Gui/Window/Data.py`，页面间距见 `Gui/Widgets/Page.py`。新增控件时复用这些常量。
 
 ## 组件库资料
 
@@ -15,6 +15,55 @@
 用法以 PySide6 分支及项目锁定版本为准。窗口材质由 `Gui/WindowEffect.py` 统一处理，页面不直接调用 Win32 材质 API。
 
 ## 界面视觉规范
+
+### 字体与排版
+
+依据 [Typography in Windows](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/typography)、[XAML 主题资源中的字号表](https://learn.microsoft.com/en-us/windows/apps/develop/platform/xaml/xaml-theme-resources#the-xaml-type-ramp) 与 [应用设置指南](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings)：
+
+- Windows 11 的界面字体为 **Segoe UI Variable**（字重 100–700，光学尺寸 8–36pt 自动适配），中文由 **Microsoft YaHei UI** 补足；Windows 10 没有可变字体时回退 **Segoe UI**。整个界面只使用一种 UI 字体，命令、终端与调试输出等宽文本除外。
+- 大多数文字用 Regular，标题与需要强调的短标题用 Semibold；不使用 Bold（700）或 Italic 代替 Semibold。Windows 11 建议的最小字号为 14px Semibold、12px Regular。
+- 默认左对齐，只有图标下方文字等极少数场景居中；IPv4 分段输入的短数字段与启动遮罩文字属于例外。单行建议保持 50–60 个字符。字号以有效像素计，不随窗口大小改写。
+
+| WinUI 样式 | 字重 | 字号 / 行高 | `qfluentwidgets` 类 | 本项目用途 |
+| --- | --- | --- | --- | --- |
+| Caption | Regular | 12 / 16 | `CaptionLabel` | 说明、辅助信息、设置项说明 |
+| Body | Regular | 14 / 20 | `BodyLabel` | 正文、卡片标题、设置项名称 |
+| Body Strong | Semibold | 14 / 20 | `StrongBodyLabel` | 需要强调的短标题（不用于设置项名称） |
+| Body Large | Regular | 18 / 24 | 无对应标签 | 需要时用 `getFont(18)` 或改用 20px `SubtitleLabel` |
+| Body Large Strong | Semibold | 18 / 24 | 无对应标签 | 同上 |
+| Subtitle | Semibold | 20 / 28 | `SubtitleLabel` | 页面标题、组标题 |
+| Title | Semibold | 28 / 36 | `TitleLabel` | 关于页大标题 |
+| Title Large | Semibold | 40 / 52 | `LargeTitleLabel` | 首页大标题 |
+| Display | Semibold | 68 / 92 | `DisplayLabel` | 预留 |
+
+实现约定：
+
+- `Gui/Application.py` 的 `font_families()` 按 `Segoe UI Variable → Segoe UI → Microsoft YaHei UI → Microsoft YaHei → PingFang SC` 组装字体栈；`configure_application()` 同时写入 `QApplication`（默认 14px Body）与 `qconfig.fontFamilies`。Qt 必须首选基础族 `Segoe UI Variable`；专用的 `Segoe UI Variable Text` 会把 DemiBold（600）解析成 Bold（700）。
+- `qfluentwidgets` 的标签已按上表提供字号与 DemiBold（600）；它的表格、树委托与表头默认使用 13px 且表头居中，项目通过 `BodyTableItemDelegate`（`table_widget()`）、`CompactTreeItemDelegate` 与 `ResizableHeader` 统一为 14px Body、主文字色和左对齐表头。
+- 组件内部与 WinUI 不一致的固定样式在项目封装层修正：`FluentDialog` 把标题设为 20px Semibold、正文使用 14px Regular 与主文字色并允许换行、取消按钮使用主文字色，并隐藏组件库额外的 12px 窗口标题条，对应 WinUI `ContentDialog`；`GuiService._notify` 把 `InfoBar` 标题设为 14px Semibold、正文设为 14px Regular 与主文字色，对应 WinUI `InfoBar`；`WindowService.refresh_title_bar` 把标题栏标题从组件库 QSS 覆盖的 13px 改回 12px Caption 主文字色，并在主题切换后重新应用；`configure_application` 把未安装 `ToolTipFilter` 的控件所使用的 Qt 原生提示气泡字体设为 12px Caption。组件库内部与 WinUI 一致的样式继续沿用：`ToolTip` 12px、菜单主项 14px 与快捷键提示 12px（Caption）、对话框正文 14px。
+- 启动遮罩使用 `TitleLabel`（28px Semibold）显示应用名，版本号与状态提示使用 `CaptionLabel`（12px Regular）并分别应用主文字色与次要文字色。
+- 命令输入（远程命令与调试命令输入）、反弹终端与调试输出使用 `Theme.monospace_font()`（Cascadia Mono → Consolas → Courier New，14px）。
+- `Theme.py` 的 `CAPTION_FONT_PIXELS`、`BODY_FONT_PIXELS` 供直接设置字体的代码引用；其余优先使用 Fluent 标签类，不写零散字号。
+- 设置页按 [SettingsCard 模板](https://github.com/CommunityToolkit/Windows/blob/main/components/SettingsControls/src/SettingsCard/SettingsCard.xaml) 排版：Header 使用 `BodyLabel`（Body 14 Regular），Description 使用可换行的 `CaptionLabel`（Caption 12 Regular），并以次要文本色显示；不要用 `StrongBodyLabel` 或 Bold 加粗设置项名称。
+
+### 文本颜色
+
+依据 [XAML 主题资源](https://learn.microsoft.com/en-us/windows/apps/develop/platform/xaml/xaml-theme-resources)、[WinUI Gallery 颜色资源](https://github.com/microsoft/WinUI-Gallery/blob/main/WinUIGallery/Samples/Color/brushes.json) 与 [颜色规范](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/color)：
+
+| WinUI 令牌 | 浅色 | 深色 | 用在哪 |
+| --- | --- | --- | --- |
+| `TextFillColorPrimary` | `#E4000000` | `#FFFFFFFF` | 正文、标题与大多数控件的默认前景 |
+| `TextFillColorSecondary` | `#9E000000` | `#C5FFFFFF` | 说明、元数据、标题下的说明和辅助文字 |
+| `TextFillColorTertiary` | `#72000000` | `#87FFFFFF` | 仅按压状态，不用于普通文本 |
+| `TextFillColorDisabled` | `#5C000000` | `#5DFFFFFF` | 仅禁用状态 |
+| `AccentTextFillColorPrimary/Secondary` | 跟随主题强调色 | 同左 | 链接和强调操作文字 |
+| `TextOnAccentFillColorPrimary/Secondary` | 由组件库强调色控件提供 | 同左 | 强调色背景上的文字 |
+
+- 正文与标题默认用 Primary；Secondary 只表达层级较低的说明、元数据和辅助文字，不能反过来用低对比度 Tertiary 显示正文。高对比度主题下 Primary/Secondary/Tertiary 跟随 `SystemColorWindowTextColor`，Disabled 跟随 `SystemColorGrayTextColor`；前景文字与背景的对比度应满足 4.5:1。
+- 项目在 `Gui/Theme.py` 定义 `TEXT_FILL_COLORS`、`text_color(role, dark=None)`、`qss_text_color(role, dark=None)`、`qss_color(color)` 与 `apply_text_color(widget, role)`。Fluent 标签调用自身的 `setTextColor` 同时登记深浅两套颜色，主题切换时自动跟随；其他控件退回 QSS 样式表。
+- 项目自建的所有 Fluent 标签都显式调用 `apply_text_color` 或 `apply_tone`：页面标题、卡片标题、正文与入口标题使用 `primary`；说明、元数据、计数、统计、进度与提示类 `CaptionLabel` 使用 `secondary`；状态文字使用 `TONE_COLORS` 的语义色（错误用 `error`，需要留意的输入或等待用 `warning`，正常用 `ok`，空闲用 `neutral`），任务底栏 `TaskFooter.status` 与目标计数 `TargetControls.target_count` 同样按语气色切换并在主题变化后刷新。组件库自带控件（按钮、输入框、下拉框、复选框、菜单等）的浅色默认文字由组件库固定为纯黑，项目不逐实例覆写；项目封装层（标题栏、对话框、InfoBar、表格与树、调试输出）按上述令牌对齐。
+- 表格与树的表头和条目使用 14px Body 和 `primary` 文字色；组件库内部固定样式按 WinUI 核对后在项目封装层统一修正，不在页面里逐个覆盖。
+- 链接和强调按钮沿用项目强调色或组件库的强调色控件，不使用固定蓝色；禁用态由 Qt 与组件库按系统调色板绘制。
 
 ### 三档圆角
 
@@ -70,7 +119,7 @@
 ### 设置行与首页入口
 
 - 设置页按用途分成互不切换的卡片。高级配置和调试各有自己的卡片，两个区域同时可见，不用在卡片内部翻页寻找选项。
-- 设置行沿用 Windows 设置卡片的信息层级：左侧放名称和可选说明，右侧放开关或选项框。名称使用 `StrongBodyLabel`，说明用支持换行的 `CaptionLabel`。开关保留组件库本身的外观；不用统一的自定义控件替代已有输入控件。
+- 设置行沿用 Windows 设置卡片的信息层级：左侧放名称和可选说明，右侧放开关或选项框。名称使用 `BodyLabel`（Body 14 Regular），说明用支持换行的 `CaptionLabel`（Caption 12 Regular）并以 `TextFillColorSecondary` 显示；设置项名称不使用 `StrongBodyLabel` 或 Bold。开关保留组件库本身的外观；不用统一的自定义控件替代已有输入控件。
 - 当前 PySide6 组件库的 `SettingCard` 把自身固定为 50 或 70 像素高，适合短标题和单行内容。选项说明有中文换行需求时，复用项目的 `SectionCard` 与 Fluent 子控件承载可展开的行高，避免正文被固定卡片高度截断。
 - 说明提供理解当前选项所需的信息。详细条件和安全限制继续留在悬停提示中，避免把连续几行设置撑成密集段落。
 - 只有上层用途不同的设置才分成多个卡片。卡片间距用页面级 20 像素，卡片内的设置行组间距用 16 像素，文字与操作控件之间保留 20 像素缓冲。窄窗口下由整页滚动区承载，不缩小开关与输入控件。
@@ -108,7 +157,7 @@
 | 语义色 ok | `#107C10` | `#6CCB5F` | 状态行、成功提示 |
 | 语义色 warning | `#9D5D00` | `#FCE100` | 需留意但可恢复的状态 |
 | 语义色 error | `#C42B1C` | `#FF99A4` | 失败、越界、被占用等错误 |
-| 语义色 neutral | `#605E5C` | `#A0A0A0` | 中性说明文字 |
+| 语义色 neutral | `#9E000000` | `#C5FFFFFF` | 中性状态与次要文字（与 `TextFillColorSecondary` 一致） |
 | 滚动条滑块 | 黑色 27% | 白色 24% | 滚动时短暂出现的细滑块 |
 | 强调色 orange | `#f98524` | 同左 | 默认主题色：选中条、主按钮、开关、CLI Rich 强调色 |
 | 强调色 blue | `#0067c0` | 同左 | 可选主题色 |
@@ -118,10 +167,11 @@
 
 ### 落点
 
-- `Gui/Theme.py` 提供 `card_fill()`、`card_stroke()`、`window_background(dark=None)`、`tone_color(tone)` 和 `scroll_colors()`。
-- `Gui/Widgets/Common.py` 的 `FluentCard` 统一设置 `SURFACE_CORNER_RADIUS`，在 `paintEvent` 绘制填充与描边。`SectionCard`、`ShortcutCard`、`ActionCard` 继承它。对话框用 `FluentDialog`。
+- `Gui/Theme.py` 提供 `card_fill()`、`card_stroke()`、`window_background(dark=None)`、`text_color(role)`、`qss_text_color(role, dark=None)`、`qss_color(color)`、`apply_text_color(widget, role)`、`tone_color(tone)` 和 `scroll_colors()`。
+- `Gui/Widgets/Common.py` 的 `FluentCard` 统一设置 `SURFACE_CORNER_RADIUS`，在 `paintEvent` 绘制填充与描边。`SectionCard`、`ShortcutCard`、`ActionCard` 继承它。对话框用 `FluentDialog`，统一按 WinUI `ContentDialog` 设置标题字重、正文换行、取消按钮文字色与隐藏重复的窗口标题条；组件库构造时按父窗口宽度预插的正文换行会先清回原文，再交给 `wordWrap` 按对话框正文区宽度排布。
 - 浮出层圆角覆盖到 `OVERLAY_CORNER_RADIUS`：菜单用 `round_menu()` 把 9 像素改成 8（`FluentComboBox`、托盘菜单创建后调用）；对话框沿用组件库默认样式。`ToolTip` 保留组件库 4 像素；描边与阴影仍由组件库绘制。
-- `table_widget()` 安装 `ResizableHeader`，列边界两侧各 6 像素均可拖动。数据列避免使用 `Stretch`，文件树首列除外。默认让末列填满剩余宽度，日志表改由内容列填满。
+- `table_widget()` 安装 `ResizableHeader`，列边界两侧各 6 像素均可拖动，表头字号、文字色与左对齐由 `ResizableHeader` 统一为 14px Body 主文字色，左内边距 16px 与单元格对齐；`FileTreeHeader` 另行按树缩进为首列左侧全选框预留文字内边距。数据列避免使用 `Stretch`，文件树首列除外。默认让末列填满剩余宽度，日志表改由内容列填满。
+- 标题栏标题由 `WindowService.refresh_title_bar()` 统一为 12px Caption 主文字色，主窗口主题切换完成后重新应用；原生 Qt 提示气泡字体由 `configure_application()` 统一设为 12px。调试输出在主题切换后按已记录内容重绘语义色，清空按钮同步清空记录。
 - 状态文字颜色走 `tone_color()`，滚动条走 `scroll_colors()`，不写 `#c42b1c` 等字面量；状态圆点与文字使用同一 `tone`。
 - `WindowService.apply_theme_accent` 把 `accent_color(accent)` 的结果交给 `setThemeColor`。选项顺序为跟随系统、默认（橙色）、蓝色，保存在 `NeoJiYuTrainer.ini` 的 `[Gui] ThemeAccent`。
 - `system_accent_color()` 先读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（ABGR），再试 `DWM\AccentColor`。两者都不可用时回退到 `#0078d4`。

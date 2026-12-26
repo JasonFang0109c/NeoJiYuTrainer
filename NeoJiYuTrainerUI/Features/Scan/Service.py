@@ -188,7 +188,8 @@ class ScanService(QObject):
             )
         else:
             page.footer.set_result(
-                "扫描完成：已扫描 %d 个地址，发现 %d 台在线" % (completed, len(hosts))
+                "扫描完成：已扫描 %d 个地址，发现 %d 台在线" % (completed, len(hosts)),
+                "ok" if hosts else "neutral",
             )
         self.window.logs.info(
             CATEGORY,
@@ -208,8 +209,8 @@ class ScanService(QObject):
             return
         if page is not None:
             page.set_busy(False)
-            page.count_label.setText("扫描失败")
-            page.footer.set_result("扫描失败：%s" % message)
+            page.set_scan_failed()
+            page.footer.set_result("扫描失败：%s" % message, "error")
         self.window.logs.error(CATEGORY, "局域网扫描失败", details or message)
         self.window._notify("局域网扫描失败", message, "错误")
 

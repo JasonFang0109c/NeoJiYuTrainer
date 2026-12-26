@@ -15,9 +15,9 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     SmoothScrollArea,
+    StrongBodyLabel,
     SwitchButton,
     qconfig,
-    setFont,
 )
 from qfluentwidgets import FluentIcon as FIF
 
@@ -37,7 +37,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_INCLUDE_FULLSCREEN,
     SETTINGS_INTERVAL,
 )
-from NeoJiYuTrainerUI.Gui.Theme import apply_tone, refresh_tone
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color, apply_tone, refresh_tone
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     ReadableSpinBox,
     SectionCard,
@@ -113,7 +113,7 @@ class ClassroomPane(Page):
         """在卡片里加一行“说明 + 控件”。"""
         row = QHBoxLayout()
         row.setSpacing(12)
-        label = BodyLabel(text, card)
+        label = apply_text_color(BodyLabel(text, card), "primary")
         label.setWordWrap(True)
         row.addWidget(label, 1)
         control.setParent(card)
@@ -149,8 +149,7 @@ class ClassroomGuardPage(ClassroomPane):
         card = SectionCard(parent)
         header = QHBoxLayout()
         header.setSpacing(8)
-        title = BodyLabel("课堂防护", card)
-        setFont(title, 16)
+        title = apply_text_color(BodyLabel("课堂防护", card), "primary")
         header.addWidget(title)
         header.addStretch()
         self.guard_status = CaptionLabel("未启用", card)
@@ -205,7 +204,9 @@ class ClassroomGuardPage(ClassroomPane):
         )
         self._option_row(card, "禁止极域运行进程", self.band_all_run_switch)
 
-        card.body.addWidget(CaptionLabel("启停防护", card))
+        card.body.addWidget(
+            apply_text_color(CaptionLabel("启停防护", card), "secondary")
+        )
         primary = QHBoxLayout()
         primary.setSpacing(8)
         self.guard_start_button = PrimaryPushButton(FIF.PLAY, "启用防护", card)
@@ -336,8 +337,7 @@ class ClassroomWindowConfigPage(ClassroomPane):
     def _fill(self, parent):
         card = SectionCard(parent)
         header = QHBoxLayout()
-        title = BodyLabel("课堂窗口", card)
-        setFont(title, 16)
+        title = apply_text_color(BodyLabel("课堂窗口", card), "primary")
         header.addWidget(title)
         header.addStretch()
         card.body.addLayout(header)
@@ -420,12 +420,11 @@ class ClassroomPasswordPage(ClassroomPane):
         card = SectionCard(parent)
         row = QHBoxLayout()
         row.setSpacing(12)
-        row.addWidget(BodyLabel("破解密码", card))
-        self.password_label = BodyLabel("未读取", card)
+        row.addWidget(apply_text_color(BodyLabel("破解密码", card), "primary"))
+        self.password_label = StrongBodyLabel("未读取", card)
         self._password_tone = "neutral"
         apply_tone(self.password_label, self._password_tone)
         qconfig.themeChanged.connect(self._refresh_theme_tones)
-        setFont(self.password_label, 16)
         row.addWidget(self.password_label)
         row.addStretch()
         self.read_password_button = PushButton(FIF.FINGERPRINT, "读取", card)
@@ -445,9 +444,11 @@ class ClassroomPasswordPage(ClassroomPane):
         self.password_detail = CaptionLabel(
             "密码来自本机注册表，只读不改；读不到时会尝试解 Knock1。", card
         )
+        apply_text_color(self.password_detail, "secondary")
         self.password_detail.setWordWrap(True)
         card.body.addWidget(self.password_detail)
         self.force_knock_switch = CheckBox("强制按 Knock1 解密", card)
+        apply_text_color(self.force_knock_switch, "primary")
         self.force_knock_switch.setToolTip(
             "跳过注册表明文，直接按 Knock1 规则解密；旧版或明文异常时使用。"
         )

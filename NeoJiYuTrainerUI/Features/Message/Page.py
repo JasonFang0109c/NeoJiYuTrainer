@@ -3,10 +3,11 @@
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy
-from qfluentwidgets import BodyLabel, CaptionLabel, PlainTextEdit
+from qfluentwidgets import BodyLabel, CaptionLabel, PlainTextEdit, qconfig
 from qfluentwidgets import FluentIcon as FIF
 
 import NeoJiYuTrainer.Packets.Codec as packets_codec
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color, apply_tone, refresh_tone
 from NeoJiYuTrainerUI.Gui.Widgets.Common import tool_button
 from NeoJiYuTrainerUI.Gui.Widgets.Page import NetworkPage
 
@@ -18,8 +19,12 @@ class MessagePage(NetworkPage):
         super().__init__("message", "文本消息", state, "发送消息", parent)
         row = QHBoxLayout()
         row.setSpacing(10)
-        row.addWidget(BodyLabel("消息正文", self.content_card))
+        row.addWidget(
+            apply_text_color(BodyLabel("消息正文", self.content_card), "primary")
+        )
         self.statistics = CaptionLabel("0 字符 | 0 条报文", self.content_card)
+        apply_tone(self.statistics, "neutral")
+        qconfig.themeChanged.connect(self._refresh_theme_tones)
         row.addWidget(self.statistics)
         row.addStretch()
         self.import_button = tool_button(
@@ -45,7 +50,9 @@ class MessagePage(NetworkPage):
         self._stats_timer.timeout.connect(self.update_statistics)
         self.body.addWidget(self.editor, 1)
         # 文件名只在导入或保存后出现，单独一行贴在右下角，平时不占地方。
-        self.filename = CaptionLabel("", self.content_card)
+        self.filename = apply_text_color(
+            CaptionLabel("", self.content_card), "secondary"
+        )
         self.filename.setMaximumWidth(320)
         self.filename.setMinimumWidth(0)
         self.filename.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -88,9 +95,14 @@ class MessagePage(NetworkPage):
             count = sum(1 for _ in packets_codec.split_message(text))
             self.statistics.setText("%d 字符 | %d 条报文" % (len(text), count))
             self.statistics.setToolTip("")
+            apply_tone(self.statistics, "neutral")
         except (ValueError, UnicodeError) as error:
             self.statistics.setText("文本包含不可发送字符")
             self.statistics.setToolTip(str(error))
+            apply_tone(self.statistics, "error")
+
+    def _refresh_theme_tones(self):
+        refresh_tone(self.statistics)
 
     def set_busy(self, busy, cancellable=False, queueable=False):
         """在基类忙碌状态之外锁定编辑框与改动正文的按钮。"""

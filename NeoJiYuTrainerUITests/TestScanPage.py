@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication
 
 from NeoJiYuTrainerUI.Features.Scan.Page import ScanPage
 from NeoJiYuTrainerUI.Features.Scan.Service import ScanService
+from NeoJiYuTrainerUI.Gui import Theme as theme
 
 
 class _FakeWindow(QObject):
@@ -51,6 +52,12 @@ class ScanPageTests(unittest.TestCase):
     def test_range_round_trip(self):
         self.page.set_range("10.0.0.1", "10.0.0.9")
         self.assertEqual(self.page.range_values(), ("10.0.0.1", "10.0.0.9"))
+
+    def test_initial_count_uses_neutral_text_color(self):
+        self.assertIn(
+            theme.qss_color(theme.tone_color("neutral")),
+            self.page.count_label.styleSheet().lower(),
+        )
 
     def test_results_fill_table_and_count(self):
         self.page.set_hosts(
@@ -155,6 +162,16 @@ class ScanServiceTests(unittest.TestCase):
         self.service.start_scan("10.0.0.1", "10.0.1.9")
         self.assertIsNone(self.service._worker)
         self.window._notify.assert_called_once()
+
+    def test_scan_failed_marks_count_with_error_tone(self):
+        self.service.page = self.page
+        self.service._scan_failed("网络异常")
+        self.assertEqual(self.page.count_label.text(), "扫描失败")
+        self.assertIn(
+            theme.tone_color("error").name().lower(),
+            self.page.count_label.styleSheet().lower(),
+        )
+        self.assertEqual(self.page.footer.status.text(), "扫描失败：网络异常")
 
     def test_stream_signal_updates_page_immediately(self):
         with patch(

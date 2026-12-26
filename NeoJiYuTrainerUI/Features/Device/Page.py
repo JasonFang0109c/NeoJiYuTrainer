@@ -7,6 +7,7 @@ from qfluentwidgets import BodyLabel, CaptionLabel
 from qfluentwidgets import FluentIcon as FIF
 
 import NeoJiYuTrainer.System.Net.Targets as system_net_targets
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentComboBox
 from NeoJiYuTrainerUI.Gui.Widgets.Page import NetworkPage, table_widget
 
@@ -28,7 +29,7 @@ class DevicePage(NetworkPage):
         super().__init__("device", "设备操作", state, "执行重启", parent)
         row = QHBoxLayout()
         row.setSpacing(14)
-        row.addWidget(BodyLabel("操作", self.content_card))
+        row.addWidget(apply_text_color(BodyLabel("操作", self.content_card), "primary"))
         # 四种操作是互斥的单选，下拉框与设置页的选择器同款，占位也比
         # 分段选择器小，页面留出的高度都让给下面的预览表。
         self.action_box = FluentComboBox(self.content_card)
@@ -41,9 +42,13 @@ class DevicePage(NetworkPage):
 
         preview_row = QHBoxLayout()
         preview_row.setSpacing(8)
-        self.preview_title = BodyLabel("目标预览", self.content_card)
+        self.preview_title = apply_text_color(
+            BodyLabel("目标预览", self.content_card), "primary"
+        )
         preview_row.addWidget(self.preview_title)
-        self.preview_count = CaptionLabel("", self.content_card)
+        self.preview_count = apply_text_color(
+            CaptionLabel("", self.content_card), "secondary"
+        )
         preview_row.addWidget(self.preview_count)
         preview_row.addStretch()
         self.body.addLayout(preview_row)

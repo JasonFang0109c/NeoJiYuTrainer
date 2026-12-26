@@ -2,7 +2,7 @@
 """按功能组织的 Fluent 工作页面。"""
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QMouseEvent, QPainter
+from PySide6.QtGui import QMouseEvent, QPainter, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -18,16 +18,25 @@ from qfluentwidgets import (
     Pivot,
     SmoothScrollArea,
     SubtitleLabel,
+    TableItemDelegate,
     TableWidget,
     TreeItemDelegate,
     TreeWidget,
+    fontStyleSheet,
+    getFont,
     qconfig,
     setCustomStyleSheet,
     setFont,
 )
 from qfluentwidgets.components.widgets.check_box import CheckBoxIcon
 
-from NeoJiYuTrainerUI.Gui.Theme import CONTROL_CORNER_RADIUS
+from NeoJiYuTrainerUI.Gui.Theme import (
+    BODY_FONT_PIXELS,
+    CONTROL_CORNER_RADIUS,
+    apply_text_color,
+    qss_text_color,
+    text_color,
+)
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     SectionCard,
     TargetControls,
@@ -51,9 +60,20 @@ class ResizableHeader(QHeaderView):
         super().__init__(orientation, parent)
         self.setSectionsClickable(True)
         self.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
         self.setMouseTracking(True)
         # 表头内容画在 viewport 上，光标要两处都设，悬停提示才跟着指针走
         self.viewport().setMouseTracking(True)
+        self._apply_typography()
+        qconfig.themeChanged.connect(self._apply_typography)
+
+    def _apply_typography(self, *_theme):
+        """把表头统一为 WinUI Body 14px 与主文字色，覆盖组件库的 13px。"""
+        rule = "QHeaderView::section { %s; color: %s; padding-left: 16px; }"
+        font = fontStyleSheet(getFont(BODY_FONT_PIXELS))
+        self.setStyleSheet(rule % (font, qss_text_color("primary")))
 
     def _grip_at(self, x):
         """返回 ``x`` 附近列边界的横坐标，不在热区内返回 None。"""
@@ -197,11 +217,27 @@ class FileTreeHeader(SelectAllHeaderView):
     """文件树表头：全选复选框与首列行复选框对齐。"""
 
     CHECKBOX_SIZE = 16
+    CHECKBOX_GAP = 8
 
     def _create_select_all_checkbox(self, parent):
         checkbox = CompactHeaderCheckBox(parent)
         checkbox.setObjectName("fileTreeSelectAllCheckbox")
         return checkbox
+
+    def _apply_typography(self, *_theme):
+        """首列文字避开左侧全选框，其余列沿用通用表头左内边距。"""
+        super()._apply_typography(*_theme)
+        tree = self.parent()
+        indent = tree.indentation() if hasattr(tree, "indentation") else 18
+        padding = indent + 24 + self.CHECKBOX_SIZE + self.CHECKBOX_GAP - 1
+        self.setStyleSheet(
+            self.styleSheet()
+            + "\nQHeaderView::section:first { padding-left: %dpx; }" % padding
+        )
+
+    def showEvent(self, event):
+        self._apply_typography()
+        super().showEvent(event)
 
     def position_checkbox(self):
         """把全选框居中放到表头首列。"""
@@ -311,10 +347,19 @@ class CompactHeaderCheckBox(StickySizeCheckBox):
 
 
 class CompactTreeItemDelegate(TreeItemDelegate):
-    """复用 Fluent 树委托的状态样式，只将选择框略微缩小。"""
+    """复用 Fluent 树委托的状态样式，使用 WinUI Body 14px 并缩小选择框。"""
 
     CHECKBOX_SIZE = 16
     DEFAULT_CHECKBOX_SIZE = 19
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if index.data(Qt.ItemDataRole.FontRole) is None:
+            option.font = getFont(BODY_FONT_PIXELS)
+        if index.data(Qt.ItemDataRole.ForegroundRole) is None:
+            color = text_color("primary")
+            option.palette.setColor(QPalette.ColorRole.Text, color)
+            option.palette.setColor(QPalette.ColorRole.HighlightedText, color)
 
     def _drawCheckBox(self, painter, option, index):
         scale = self.CHECKBOX_SIZE / self.DEFAULT_CHECKBOX_SIZE
@@ -369,6 +414,19 @@ class LogTableWidget(TableWidget):
             self.setColumnWidth(4, width)
 
 
+class BodyTableItemDelegate(TableItemDelegate):
+    """把表格条目字体与文字色对齐 WinUI Body 14px 主文字色。"""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if index.data(Qt.ItemDataRole.FontRole) is None:
+            option.font = getFont(BODY_FONT_PIXELS)
+        if index.data(Qt.ItemDataRole.ForegroundRole) is None:
+            color = text_color("primary")
+            option.palette.setColor(QPalette.ColorRole.Text, color)
+            option.palette.setColor(QPalette.ColorRole.HighlightedText, color)
+
+
 def table_widget(
     headers,
     parent,
@@ -397,6 +455,9 @@ def table_widget(
     table.setBorderRadius(radius)
     table.setHorizontalHeader(ResizableHeader(Qt.Orientation.Horizontal, table))
     table.horizontalHeader().setStretchLastSection(stretch_last)
+    delegate = BodyTableItemDelegate(table)
+    table.delegate = delegate
+    table.setItemDelegate(delegate)
     return table
 
 
@@ -411,7 +472,7 @@ class Page(QWidget):
         self.vbox.setSpacing(20)
 
 
-NAV_ITEM_PIXELS = 14
+NAV_ITEM_PIXELS = BODY_FONT_PIXELS
 """导航项字体的像素大小，与卡片里的 ``BodyLabel`` 一致，比组标题的 20 小一档。"""
 
 
@@ -440,7 +501,9 @@ class TabbedPage(Page):
         title_layout = QHBoxLayout(title_row)
         # 顶部留白与普通页的 24 像素一致，组标签页的标题才和“启停学生端”对齐。
         title_layout.setContentsMargins(28, 24, 28, 0)
-        title_layout.addWidget(SubtitleLabel(title, title_row))
+        title_layout.addWidget(
+            apply_text_color(SubtitleLabel(title, title_row), "primary")
+        )
         title_layout.addStretch()
         self.vbox.addWidget(title_row)
         self.pivot = Pivot(self)

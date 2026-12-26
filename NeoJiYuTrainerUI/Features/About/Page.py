@@ -24,6 +24,7 @@ from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Shared.BuildInfo import build_time_text, version_text
 from NeoJiYuTrainerUI.Gui.Resources import app_icon
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import SectionCard, page_heading
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
@@ -140,10 +141,10 @@ class AboutInfoCard(_ValueInsetMixin, SectionCard):
         self.setObjectName("aboutInfoCard")
         row = QHBoxLayout()
         row.setSpacing(16)
-        row.addWidget(BodyLabel(label, self))
+        row.addWidget(apply_text_color(BodyLabel(label, self), "primary"))
         row.addStretch()
         if url is None:
-            detail = BodyLabel(value, self)
+            detail = apply_text_color(BodyLabel(value, self), "primary")
             detail.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             row.addWidget(detail)
         else:
@@ -182,7 +183,7 @@ class AboutDetailCard(_ValueInsetMixin, SectionCard):
     def __init__(self, heading, parent=None):
         super().__init__(parent, spacing=8, margins=(18, 12, 18, 12))
         self.setObjectName("aboutDetailCard")
-        self.heading = BodyLabel(heading, self)
+        self.heading = apply_text_color(BodyLabel(heading, self), "primary")
         self.body.addWidget(self.heading)
         self.body.addSpacing(self.HEADING_GAP)
         self.rows = {}
@@ -208,7 +209,7 @@ class AboutDetailCard(_ValueInsetMixin, SectionCard):
         """追加一行分组标题，后续添加的行归属于该分组。"""
         if self.sections:
             self.body.addSpacing(self.HEADING_GAP)
-        header = CaptionLabel(label, self)
+        header = apply_text_color(CaptionLabel(label, self), "secondary")
         header.setMinimumHeight(self.row_height())
         header.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.body.addWidget(header)
@@ -219,13 +220,13 @@ class AboutDetailCard(_ValueInsetMixin, SectionCard):
         """追加一行“名称 + 值”，值可以是纯文本或超链接。"""
         row = QHBoxLayout()
         row.setSpacing(16)
-        name = CaptionLabel(label, self)
+        name = apply_text_color(CaptionLabel(label, self), "secondary")
         name.setMinimumHeight(self.row_height())
         name.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         row.addWidget(name)
         row.addStretch()
         if url is None:
-            detail = CaptionLabel(value, self)
+            detail = apply_text_color(CaptionLabel(value, self), "secondary")
             detail.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             detail.setMinimumHeight(self.row_height())
         else:
@@ -283,7 +284,7 @@ class AboutPage(Page):
         hero_body.addWidget(icon_label, 0, Qt.AlignVCenter)
         hero_text = QVBoxLayout()
         hero_text.setSpacing(6)
-        title = TitleLabel("NeoJiYuTrainer", hero)
+        title = apply_text_color(TitleLabel("NeoJiYuTrainer", hero), "primary")
         title.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         hero_text.addWidget(title)
         # 与 README 首页说明保持一致。
@@ -292,7 +293,7 @@ class AboutPage(Page):
             "完整版支持学生端管理、消息发送、文件传送以及图形界面和命令行操作",
             "图形界面采用 PySide6-Fluent-Widgets",
         ):
-            subtitle = BodyLabel(line, hero)
+            subtitle = apply_text_color(BodyLabel(line, hero), "primary")
             subtitle.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             # 窗口变窄时按可用宽度换行，否则整句会被裁在右边界外。
             subtitle.setWordWrap(True)

@@ -824,6 +824,7 @@ class MainWindow(FluentWindow):
     def _onThemeChangedFinished(self):
         """主题切换后重新应用模糊，深浅色决定染色与标题栏明暗。"""
         super()._onThemeChangedFinished()
+        self._window_service.refresh_title_bar()
         self._refresh_background_effect()
 
     def _restore_window_geometry(self):
@@ -943,9 +944,8 @@ class MainWindow(FluentWindow):
             "你可以选择强制分离极域，但会导致极域脱离控制(不推荐)；"
             "也可以选择退出本软件，并重启极域。",
         )
-        # 上游是窗口内提示，只有一行标题；这里隐藏重复的窗口标题，
-        # 让正文与上游的标题/说明保持一致。
-        dialog.setTitleBarVisible(False)
+        # 上游是窗口内提示，只有一行标题；对话框封装已隐藏重复的窗口标题，
+        # 这里让正文与上游的标题/说明保持一致。
         # 组件库自带的确认/取消按钮顺序与主次样式和上游相反，隐藏后按
         # 上游的“首项、分离、取消”顺序重新排一行。
         dialog.buttonLayout.removeWidget(dialog.yesButton)

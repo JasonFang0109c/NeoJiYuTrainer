@@ -14,6 +14,7 @@ from qfluentwidgets import (
 from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Shared.BuildInfo import version_text
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentCard
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
@@ -40,12 +41,14 @@ class ShortcutCard(FluentCard):
         self.icon_widget = IconWidget(icon, self)
         self.icon_widget.setFixedSize(self.ICON_SIZE, self.ICON_SIZE)
         layout.addWidget(self.icon_widget)
-        self.title_label = StrongBodyLabel(title, self)
+        self.title_label = apply_text_color(StrongBodyLabel(title, self), "primary")
         # 说明最多两行，标题与说明各按两行的位置固定下来；
         # 否则换行的卡片会把标题挤矮，四张卡的文字基线就对不齐了。
         self.title_label.setFixedHeight(self.title_label.sizeHint().height())
         layout.addWidget(self.title_label)
-        self.description_label = CaptionLabel(description, self)
+        self.description_label = apply_text_color(
+            CaptionLabel(description, self), "secondary"
+        )
         self.description_label.setWordWrap(True)
         self.description_label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         line = self.description_label.fontMetrics().lineSpacing()
@@ -89,8 +92,10 @@ class ActionCard(FluentCard):
         layout.addWidget(self.icon_widget, 0, Qt.AlignVCenter)
         text = QVBoxLayout()
         text.setSpacing(2)
-        self.title_label = StrongBodyLabel(title, self)
-        self.description_label = CaptionLabel(description, self)
+        self.title_label = apply_text_color(StrongBodyLabel(title, self), "primary")
+        self.description_label = apply_text_color(
+            CaptionLabel(description, self), "secondary"
+        )
         self.description_label.setWordWrap(True)
         text.addWidget(self.title_label)
         text.addWidget(self.description_label)
@@ -203,10 +208,13 @@ class HomePage(Page):
         content.setContentsMargins(28, 24, 28 + bar_width, 24)
         content.setSpacing(16)
 
-        self.title_label = LargeTitleLabel("NeoJiYuTrainer", host)
+        self.title_label = apply_text_color(
+            LargeTitleLabel("NeoJiYuTrainer", host), "primary"
+        )
         content.addWidget(self.title_label)
-        self.subtitle_label = CaptionLabel(
-            "对抗极域电子教室的课堂工具 · 版本 %s" % version_text(), host
+        self.subtitle_label = apply_text_color(
+            CaptionLabel("对抗极域电子教室的课堂工具 · 版本 %s" % version_text(), host),
+            "secondary",
         )
         content.addWidget(self.subtitle_label)
         content.addSpacing(8)
@@ -227,7 +235,7 @@ class HomePage(Page):
         for section, entries in SECTIONS:
             # 分组标题与各页顶部的页标题同样使用 SubtitleLabel，
             # 免得首页看起来比功能页的标题层级更高。
-            content.addWidget(SubtitleLabel(section, host))
+            content.addWidget(apply_text_color(SubtitleLabel(section, host), "primary"))
             # 两列排布与官方 Gallery 一致，单卡宽度足够放下说明文字。
             grid = QGridLayout()
             grid.setSpacing(12)

@@ -286,7 +286,7 @@ class FileService:
                 label,
                 files_service.format_size(size),
             )
-        page.footer.set_result(message)
+        page.footer.set_result(message, "ok")
         window.logs.info(
             CATEGORIES["file"],
             message,
@@ -299,7 +299,8 @@ class FileService:
         window = self.window
         page = window.pages["file"]
         page.reset_progress()
-        page.footer.set_result(message)
+        cancelled = message == "操作已取消" or message.startswith("管理员授权已取消")
+        page.footer.set_result(message, "neutral" if cancelled else "error")
         window._report_failure(
             CATEGORIES["file"], message, details, ("传送已取消", "文件传送失败")
         )

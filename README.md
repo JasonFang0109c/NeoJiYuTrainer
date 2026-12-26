@@ -8,7 +8,7 @@
    <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/JasonFang0109c/NeoJiYuTrainer?style=flat&color=red"></a>
 </p>
 <p>极域电子教室辅助工具：自动将全屏广播切换为窗口，处理黑屏并支持课堂防护</p>
-<p>提供学生端管理、消息与文件传送等功能，完整版 Windows EXE 同时支持图形界面与命令行</p>
+<p>完整版支持学生端管理、消息发送、文件传送以及图形界面和命令行操作</p>
 <p>图形界面采用 PySide6-Fluent-Widgets</p>
 </div>
 

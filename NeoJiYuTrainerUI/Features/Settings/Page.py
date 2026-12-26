@@ -14,10 +14,8 @@ from qfluentwidgets import (
     LineEdit,
     PushButton,
     SmoothScrollArea,
-    StrongBodyLabel,
     SwitchButton,
     Theme,
-    getFont,
     qconfig,
 )
 from qfluentwidgets import FluentIcon as FIF
@@ -41,6 +39,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     window_material_available,
 )
 from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentComboBox,
     SectionCard,
@@ -50,17 +49,12 @@ from NeoJiYuTrainerUI.Gui.Widgets.Common import (
 )
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
-# 设置项标签用 13 像素：比卡片标题（BodyLabel 默认 14）小一档，
-# 又比关于页的 CaptionLabel（12）大一点，保证中文小字仍清晰。
-SETTING_LABEL_PIXELS = 13
 HOTKEY_EDIT_WIDTH = 180
 
 
 def setting_label(text, parent):
-    """返回设置行左侧的标签，字号小于卡片标题。"""
-    label = BodyLabel(text, parent)
-    label.setFont(getFont(SETTING_LABEL_PIXELS))
-    return label
+    """返回设置行左侧的 Body 14px Regular 标签。"""
+    return apply_text_color(BodyLabel(text, parent), "primary")
 
 
 class ThemeCard(SectionCard):
@@ -75,7 +69,7 @@ class ThemeCard(SectionCard):
         # 行间距比普通卡片大一些，把三项设置分成清晰的行。
         super().__init__(parent, spacing=16, margins=(18, 12, 18, 12))
         self.setObjectName("settingsThemeCard")
-        self.heading = BodyLabel("界面主题", self)
+        self.heading = apply_text_color(BodyLabel("界面主题", self), "primary")
         self.body.addWidget(self.heading)
         self.body.addSpacing(self.HEADING_GAP)
 
@@ -362,13 +356,16 @@ class SettingsPage(Page):
             description = QVBoxLayout()
             description.setContentsMargins(0, 0, 0, 0)
             description.setSpacing(3)
-            title_label = StrongBodyLabel(title, parent)
+            # WinUI SettingsCard：Header 为 Body 14 Regular，Description 为
+            # Caption 12 Regular 且可换行；不要用 StrongBodyLabel 加粗设置项。
+            title_label = setting_label(title, parent)
             title_label.setObjectName("settingLabel_" + key)
             title_label.setToolTip(tip)
             title_label.setAccessibleDescription(tip)
             detail_label = CaptionLabel(tip, parent)
             detail_label.setObjectName("settingDescription_" + key)
             detail_label.setWordWrap(True)
+            apply_text_color(detail_label, "secondary")
             description.addWidget(title_label)
             description.addWidget(detail_label)
             row.addLayout(description, 1)
@@ -392,7 +389,7 @@ class SettingsPage(Page):
         description = QVBoxLayout()
         description.setContentsMargins(0, 0, 0, 0)
         description.setSpacing(3)
-        title_label = StrongBodyLabel(title, parent)
+        title_label = setting_label(title, parent)
         title_label.setObjectName("settingLabel_" + signal_name)
         description.addWidget(title_label)
         hint = {
@@ -402,6 +399,7 @@ class SettingsPage(Page):
         detail_label = CaptionLabel(hint, parent)
         detail_label.setObjectName("settingDescription_" + signal_name)
         detail_label.setWordWrap(True)
+        apply_text_color(detail_label, "secondary")
         description.addWidget(detail_label)
         row.addLayout(description, 1)
         box = FluentComboBox(parent)

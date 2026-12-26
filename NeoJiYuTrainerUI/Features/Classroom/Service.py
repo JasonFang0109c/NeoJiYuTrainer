@@ -14,7 +14,7 @@ from functools import partial
 
 from PySide6.QtCore import Q_ARG, QMetaObject, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QCheckBox
+from qfluentwidgets import CheckBox
 
 import NeoJiYuTrainer.Features.Classroom.Service as classroom
 import NeoJiYuTrainer.System.Windows.Guard as guard
@@ -26,6 +26,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_HIDE_CONTROL_WINDOW,
 )
 from NeoJiYuTrainer.Shared.Resources import resource_path
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import (
     ProbeBridge,
     ProbeJob,
@@ -1174,7 +1175,8 @@ class ClassroomService:
                 % (request.process_id, request.command),
                 "允许执行",
             )
-            allow_all = QCheckBox("本次运行期间全部允许", dialog)
+            allow_all = CheckBox("本次运行期间全部允许", dialog)
+            apply_text_color(allow_all, "primary")
             dialog.textLayout.addWidget(allow_all)
             allowed = bool(dialog.exec())
             if session is None:

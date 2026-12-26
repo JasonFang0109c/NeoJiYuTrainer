@@ -23,6 +23,7 @@ from qfluentwidgets import (
 )
 from qfluentwidgets.components.navigation.navigation_widget import NavigationWidget
 
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Window.Data import (
     SIDEBAR_BUTTON_HEIGHT,
     SIDEBAR_BUTTON_INSET,
@@ -248,6 +249,7 @@ class SidebarPanel(NavigationPanel):
         if routeKey in self.items:
             return None
         widget = SidebarTreeWidget(icon, text, selectable, self)
+        apply_text_color(widget, "primary")
         self.insertWidget(
             index, routeKey, widget, onClick, position, tooltip, parentRouteKey
         )

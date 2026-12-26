@@ -14,13 +14,17 @@
   深色 ``#19000000``。
 - 窗口底色：``SolidBackgroundFillColorBase``，浅色 ``#F3F3F3``、
   深色 ``#202020``。
-- 状态提示：正常、提醒、错误与中性四种语气色，深浅主题各取一档。
+- 文本填充：``TextFillColorPrimary`` 用于正文与标题，``TextFillColorSecondary``
+  用于说明、元数据和辅助文字，``TextFillColorTertiary``/``TextFillColorDisabled``
+  仅用于按压与禁用状态。
+- 状态提示：正常、提醒、错误与中性四种语气色，深浅主题各取一档；中性语气沿用
+  次要文字色。
 - 强调色：默认橙色 ``#F98524``、可选蓝色 ``#0067C0``，也可以跟随 Windows
   设置里的强调色；跟随系统时读注册表里的 ``AccentColorMenu``。
 """
 
 from PySide6.QtCore import QSettings
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont, QFontDatabase
 from qfluentwidgets import isDarkTheme, setCustomStyleSheet
 
 from NeoJiYuTrainer.Features.Settings.Data import (
@@ -37,6 +41,24 @@ SURFACE_CORNER_RADIUS = 8
 # 浮出层：对话框、菜单。
 OVERLAY_CORNER_RADIUS = 8
 
+# WinUI 3 字号（有效像素）：Caption 12、Body 14、Body Large 18、Subtitle 20、
+# Title 28、Title Large 40、Display 68。组件库标签已内置对应字号；直接设置
+# 字体时从这里的常用字号取值。
+CAPTION_FONT_PIXELS = 12
+BODY_FONT_PIXELS = 14
+MONOSPACE_FONT_FAMILIES = ("Cascadia Mono", "Consolas", "Courier New")
+
+
+def monospace_font(pixel_size=BODY_FONT_PIXELS):
+    """返回命令、终端与调试输出使用的等宽字体。"""
+    installed = set(QFontDatabase.families())
+    families = [name for name in MONOSPACE_FONT_FAMILIES if name in installed]
+    font = QFont()
+    font.setFamilies(families or ["Consolas"])
+    font.setPixelSize(pixel_size)
+    return font
+
+
 CARD_FILL_LIGHT = "#B3FFFFFF"
 CARD_FILL_DARK = "#0DFFFFFF"
 CARD_STROKE_LIGHT = "#0F000000"
@@ -45,12 +67,22 @@ CARD_STROKE_DARK = "#19000000"
 WINDOW_BACKGROUND_LIGHT = "#f3f3f3"
 WINDOW_BACKGROUND_DARK = "#202020"
 
+# WinUI 3 文本填充色，顺序为浅色、深色；高对比度下跟随系统窗口文字色。
+# primary 用于正文与标题，secondary 用于说明、元数据和辅助文字；
+# tertiary 仅按压态，disabled 仅禁用态，不用于普通文本。
+TEXT_FILL_COLORS = {
+    "primary": ("#E4000000", "#FFFFFFFF"),
+    "secondary": ("#9E000000", "#C5FFFFFF"),
+    "tertiary": ("#72000000", "#87FFFFFF"),
+    "disabled": ("#5C000000", "#5DFFFFFF"),
+}
+
 # 状态提示的语义色取自 WinUI 的系统色板，深色主题各换一档更亮的同色系。
 TONE_COLORS = {
     "ok": ("#107C10", "#6CCB5F"),
     "warning": ("#9D5D00", "#FCE100"),
     "error": ("#C42B1C", "#FF99A4"),
-    "neutral": ("#605E5C", "#A0A0A0"),
+    "neutral": TEXT_FILL_COLORS["secondary"],
 }
 
 # 滚动条滑块用低透明度的黑白覆盖色，浅色主题压黑、深色主题提白。
@@ -142,6 +174,73 @@ def window_background(dark=None):
     return QColor(_WINDOW_BACKGROUND[dark])
 
 
+def text_color(role="primary", dark=None):
+    """返回 WinUI 文本填充色。
+
+    Args:
+        role: ``primary``、``secondary``、``tertiary`` 或 ``disabled``。
+        dark: 指定深色或浅色，省略时按当前主题判断。
+
+    Returns:
+        QColor: 对应角色的文本颜色。
+    """
+    light, dark_color = TEXT_FILL_COLORS.get(role, TEXT_FILL_COLORS["primary"])
+    if dark is None:
+        dark = isDarkTheme()
+    return QColor(dark_color if dark else light)
+
+
+def qss_text_color(role="primary", dark=None):
+    """返回可直接写入 QSS 的 WinUI 文本填充色。
+
+    Args:
+        role: ``primary``、``secondary``、``tertiary`` 或 ``disabled``。
+        dark: 指定深色或浅色，省略时按当前主题判断。
+
+    Returns:
+        str: 带透明度的 ``#AARRGGBB`` 颜色文本或 ``#RRGGBB``。
+    """
+    return text_color(role, dark).name(QColor.NameFormat.HexArgb)
+
+
+def _color_text(color):
+    """输出 CSS 颜色文本；带透明度时使用 Qt 的 #AARRGGBB 格式。"""
+    if color.alpha() != 255:
+        return color.name(QColor.NameFormat.HexArgb)
+    return color.name()
+
+
+def qss_color(color):
+    """把颜色转为 QSS 或富文本可用的文本，半透明色保留 alpha。"""
+    return _color_text(QColor(color))
+
+
+def apply_text_color(widget, role="primary"):
+    """把 WinUI 文本填充色写到标签，返回该控件。
+
+    Fluent 标签通过 ``setTextColor`` 同时登记深浅两套颜色，主题切换时自动
+    跟随；其他控件退回普通样式表。说明和元数据使用 ``secondary``。
+
+    Args:
+        widget: 标签控件。
+        role: ``primary``、``secondary``、``tertiary`` 或 ``disabled``。
+
+    Returns:
+        传入的控件，方便在构造表达式里链式调用。
+    """
+    light, dark = TEXT_FILL_COLORS.get(role, TEXT_FILL_COLORS["primary"])
+    if hasattr(widget, "setTextColor"):
+        widget.setTextColor(QColor(light), QColor(dark))
+        return widget
+    setCustomStyleSheet(
+        widget,
+        "QLabel { color: %s; }" % light,
+        "QLabel { color: %s; }" % dark,
+    )
+    widget.setStyleSheet("QLabel { color: %s; }" % _color_text(text_color(role)))
+    return widget
+
+
 def tone_color(tone):
     """返回状态提示文字的颜色。
 
@@ -177,7 +276,9 @@ def apply_tone(widget, tone, force=False):
             "QLabel { color: %s; }" % light,
             "QLabel { color: %s; }" % dark,
         )
-        widget.setStyleSheet("QLabel { color: %s; }" % tone_color(str(tone)).name())
+        widget.setStyleSheet(
+            "QLabel { color: %s; }" % _color_text(tone_color(str(tone)))
+        )
     else:
         setCustomStyleSheet(widget, "", "")
         widget.setStyleSheet("")

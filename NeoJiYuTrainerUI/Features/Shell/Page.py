@@ -4,13 +4,26 @@
 from contextlib import suppress
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont, QTextCursor
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QSizePolicy
-from qfluentwidgets import BodyLabel, CaptionLabel, PlainTextEdit, PushButton
+from PySide6.QtGui import QTextCursor
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy
+from qfluentwidgets import (
+    BodyLabel,
+    CaptionLabel,
+    LineEdit,
+    PlainTextEdit,
+    PushButton,
+    qconfig,
+)
 from qfluentwidgets import FluentIcon as FIF
 
 import NeoJiYuTrainer.Features.Shell.Service as shell_service
 from NeoJiYuTrainer.System.Net.Targets import get_ip
+from NeoJiYuTrainerUI.Gui.Theme import (
+    apply_text_color,
+    apply_tone,
+    monospace_font,
+    refresh_tone,
+)
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     SectionCard,
     TargetControls,
@@ -54,7 +67,9 @@ class ShellPage(Page):
         self.terminal_card = SectionCard(self, spacing=10)
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
-        toolbar.addWidget(BodyLabel("终端会话", self.terminal_card))
+        toolbar.addWidget(
+            apply_text_color(BodyLabel("终端会话", self.terminal_card), "primary")
+        )
         toolbar.addStretch()
         self.listen_button = PushButton(FIF.CONNECT, "开始监听", self.terminal_card)
         self.listen_button.setMinimumHeight(34)
@@ -67,13 +82,16 @@ class ShellPage(Page):
         self.terminal_card.body.addLayout(toolbar)
 
         self.status = CaptionLabel("未监听", self.terminal_card)
+        self._status_tone = "neutral"
+        apply_tone(self.status, self._status_tone)
+        qconfig.themeChanged.connect(self._refresh_theme_tones)
         self.status.setWordWrap(True)
         self.terminal_card.body.addWidget(self.status)
 
         self.console = PlainTextEdit(self.terminal_card)
         self.console.setReadOnly(True)
         self.console.setMinimumHeight(CONSOLE_MIN_HEIGHT)
-        self.console.setFont(QFont("Consolas", 10))
+        self.console.setFont(monospace_font())
         # 长时间会话/递归列目录时限制回滚行数，避免内存与重绘无限增长。
         if hasattr(self.console, "setMaximumBlockCount"):
             self.console.setMaximumBlockCount(5000)
@@ -81,7 +99,8 @@ class ShellPage(Page):
 
         command_row = QHBoxLayout()
         command_row.setSpacing(8)
-        self.command_input = QLineEdit(self.terminal_card)
+        self.command_input = LineEdit(self.terminal_card)
+        self.command_input.setFont(monospace_font())
         self.command_input.setPlaceholderText("连接建立后在这里输入命令，回车发送")
         self.command_input.returnPressed.connect(self.send_line)
         command_row.addWidget(self.command_input, 1)
@@ -126,7 +145,7 @@ class ShellPage(Page):
         host, error = self._single_target()
         if error:
             self.logs.warning("反弹终端", "无法开始监听", error)
-            self.status.setText(error)
+            self._set_status(error, "warning")
             return
         server = shell_service.ShellServer(port=0, local_ip=None, target=host or None)
         try:
@@ -135,7 +154,7 @@ class ShellPage(Page):
             with suppress(Exception):
                 server.close()
             self.logs.error("反弹终端", "监听失败", "异常：%s" % error)
-            self.status.setText("监听失败：%s" % error)
+            self._set_status("监听失败：%s" % error, "error")
             return
         self.server = server
         self._cached_target = None
@@ -165,7 +184,7 @@ class ShellPage(Page):
         self._address = ""
         self.timer.stop()
         self.listen_button.setText("开始监听")
-        self.status.setText("未监听")
+        self._set_status("未监听")
         self._set_command_enabled(False)
         self.logs.info("反弹终端", "停止监听", "TCP 端口：%d" % port)
 
@@ -173,14 +192,14 @@ class ShellPage(Page):
         """把下载并执行反弹脚本的命令发给目标。"""
         if self.server is None:
             self.logs.warning("反弹终端", "发送连接命令失败", "尚未开始监听")
-            self.status.setText("请先开始监听")
+            self._set_status("请先开始监听", "warning")
             return
         host, error = self._single_target()
         if error:
             self.logs.warning("反弹终端", "发送连接命令失败", error)
             self.targets.target_input.setError(True)
             self.targets.target_input.segments[-1].setFocus()
-            self.status.setText(error)
+            self._set_status(error, "warning")
             return
         # 目标可能刚被改过，让回调地址按新目标重新挑选出口网卡。
         self.server.target = host
@@ -188,7 +207,7 @@ class ShellPage(Page):
             command = self.server.command()
         except (OSError, ValueError) as error:
             self.logs.warning("反弹终端", "生成连接命令失败", str(error))
-            self.status.setText(str(error))
+            self._set_status(str(error), "error")
             return
         try:
             sent = shell_service.send_command(host, command, port=self.udp_port())
@@ -196,9 +215,9 @@ class ShellPage(Page):
             self.logs.error(
                 "反弹终端", "连接命令发送失败", "目标：%s；异常：%s" % (host, error)
             )
-            self.status.setText("发送失败：%s" % error)
+            self._set_status("发送失败：%s" % error, "error")
             return
-        self.status.setText("已向 %s 发送连接命令，等待回连" % host)
+        self._set_status("已向 %s 发送连接命令，等待回连" % host)
         self._append("→ %s 已发送连接命令（%d 字节）\n" % (host, sent))
         self.logs.info(
             "反弹终端",
@@ -216,7 +235,7 @@ class ShellPage(Page):
             return
         if not self.server.send(text):
             self.logs.warning("反弹终端", "命令未发送", "目标尚未连回或发送失败")
-            self.status.setText("目标尚未连回，命令没有发出")
+            self._set_status("目标尚未连回，命令没有发出", "warning")
             return
         self._append("PS> %s\n" % text)
         self.command_input.clear()
@@ -239,16 +258,27 @@ class ShellPage(Page):
     def _refresh_status(self):
         """按监听与连接状态写一行摘要；文本没变时不触发重绘。"""
         if self.server is None:
-            text = "未监听"
+            text, tone = "未监听", "neutral"
         elif self.server.connected:
-            text = "已连接 %s" % self.server.address
+            text, tone = "已连接 %s" % self.server.address, "ok"
         else:
             text = "监听 0.0.0.0:%d，本机地址 %s，等待目标连回" % (
                 self.server.port,
                 self._callback_host(),
             )
-        if text != self.status.text():
-            self.status.setText(text)
+            tone = "neutral"
+        self._set_status(text, tone)
+
+    def _set_status(self, text, tone="neutral"):
+        """更新状态文字与语义色；文本和语气都没变时跳过重绘。"""
+        if text == self.status.text() and tone == self._status_tone:
+            return
+        self._status_tone = tone
+        self.status.setText(text)
+        apply_tone(self.status, tone)
+
+    def _refresh_theme_tones(self):
+        refresh_tone(self.status)
 
     def _poll(self):
         """取出后台积攒的输出并刷新状态。"""

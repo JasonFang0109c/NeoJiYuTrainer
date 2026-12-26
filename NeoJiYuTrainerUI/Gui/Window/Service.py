@@ -11,6 +11,8 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import (
+    fontStyleSheet,
+    getFont,
     isDarkTheme,
     qconfig,
     setTheme,
@@ -40,7 +42,9 @@ from NeoJiYuTrainer.Features.Settings.Data import (
 )
 from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
 from NeoJiYuTrainerUI.Gui.Theme import (
+    CAPTION_FONT_PIXELS,
     accent_color,
+    qss_text_color,
     window_background,
 )
 from NeoJiYuTrainerUI.Gui.Window.Data import CAPTION_BUTTON_MARGIN
@@ -55,9 +59,22 @@ class WindowService:
         self._watched_screen = None
 
     def configure_title_bar(self):
-        """垂直居中标题栏的最小化、最大化和关闭按钮。"""
+        """垂直居中标题栏的最小化、最大化和关闭按钮，并修正标题文字样式。"""
         layout = self.window.titleBar.buttonLayout
         layout.setContentsMargins(0, CAPTION_BUTTON_MARGIN, 0, CAPTION_BUTTON_MARGIN)
+        # 组件库标题栏的 QSS 把 CaptionLabel 覆盖成 13px，需要用自己的样式
+        # 拉回 WinUI Caption 12px 与主文字色；主题切换后由主窗口重新应用。
+        self.refresh_title_bar()
+
+    def refresh_title_bar(self):
+        """按当前主题写入标题栏标题的 12px Caption 字体与主文字色。"""
+        label = getattr(getattr(self.window, "titleBar", None), "titleLabel", None)
+        if label is None:
+            return
+        font = fontStyleSheet(getFont(CAPTION_FONT_PIXELS))
+        label.setStyleSheet(
+            "QLabel#titleLabel { %s; color: %s; }" % (font, qss_text_color("primary"))
+        )
 
     def watch_screen_geometry(self):
         """跟随当前屏幕的可用区域变化，任务栏移动后重新夹取窗口。

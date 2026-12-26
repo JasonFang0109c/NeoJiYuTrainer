@@ -6,7 +6,8 @@ import socket
 import sys
 import threading
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault(
     "QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen"
@@ -14,6 +15,7 @@ os.environ.setdefault(
 
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
+from qfluentwidgets import CheckBox
 
 from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_ALLOW_RUN,
@@ -28,6 +30,7 @@ from NeoJiYuTrainerUI.Features.Classroom.Page import (
     ClassroomViews,
     ClassroomWindowConfigPage,
 )
+from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentDialog
 
 
 class ClassroomPageTests(unittest.TestCase):
@@ -210,6 +213,25 @@ class ClassroomPageTests(unittest.TestCase):
         text = self.guard_page.guard_status.text()
         self.assertIn("17600", text)
         self.assertIn("钩子 2/42", text)
+
+    def test_remote_command_dialog_uses_fluent_checkbox(self):
+        dialog = FluentDialog("远程命令请求", "内容")
+        self.addCleanup(dialog.deleteLater)
+        fake = SimpleNamespace(
+            window=SimpleNamespace(_dialog=lambda *args: dialog, logs=MagicMock()),
+            _remote_dialog_open=False,
+            _remote_allow_all=False,
+        )
+        request = SimpleNamespace(process_id=1, command="whoami", index=2, generation=3)
+        session = MagicMock()
+        with patch.object(dialog, "exec", return_value=0):
+            classroom_ui_service.ClassroomService._show_remote_dialog(
+                fake, request, session
+            )
+        checkboxes = dialog.findChildren(CheckBox)
+        self.assertEqual(len(checkboxes), 1)
+        self.assertEqual(checkboxes[0].text(), "本次运行期间全部允许")
+        session.resolve_remote.assert_called_once_with(2, False, 3)
 
 
 class GuardTaskTests(unittest.TestCase):

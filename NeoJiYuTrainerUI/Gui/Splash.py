@@ -3,9 +3,15 @@
 
 from PySide6.QtCore import QSize, QTimer
 from PySide6.QtWidgets import QWidget
-from qfluentwidgets import BodyLabel, IndeterminateProgressBar, SplashScreen, TitleLabel
+from qfluentwidgets import (
+    CaptionLabel,
+    IndeterminateProgressBar,
+    SplashScreen,
+    TitleLabel,
+)
 
 from NeoJiYuTrainer.Shared.BuildInfo import version_text
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 
 
 class AppSplashScreen(SplashScreen):
@@ -58,9 +64,15 @@ class AppSplashScreen(SplashScreen):
         # 遮罩是主窗口的一部分，不需要库自带的标题栏与窗口按钮。
         self.titleBar.hide()
 
-        self.title_label = TitleLabel(title or APP_NAME, self)
-        self.version_label = BodyLabel(version or version_text(), self)
-        self.status_label = BodyLabel("正在准备界面…", self)
+        self.title_label = apply_text_color(
+            TitleLabel(title or APP_NAME, self), "primary"
+        )
+        self.version_label = apply_text_color(
+            CaptionLabel(version or version_text(), self), "secondary"
+        )
+        self.status_label = apply_text_color(
+            CaptionLabel("正在准备界面…", self), "secondary"
+        )
         self.progress = IndeterminateProgressBar(self, start=False)
         self.progress.setFixedWidth(self.PROGRESS_WIDTH)
 

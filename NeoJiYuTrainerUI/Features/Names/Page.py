@@ -18,7 +18,12 @@ from qfluentwidgets import (
 )
 from qfluentwidgets import FluentIcon as FIF
 
-from NeoJiYuTrainerUI.Gui.Theme import SURFACE_CORNER_RADIUS, apply_tone, refresh_tone
+from NeoJiYuTrainerUI.Gui.Theme import (
+    SURFACE_CORNER_RADIUS,
+    apply_text_color,
+    apply_tone,
+    refresh_tone,
+)
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentDialog,
     Ipv4TargetInput,
@@ -40,7 +45,7 @@ class AliasPage(Page):
         # 页面可能先于日志存储被单独创建（例如测试），没有存储时日志调用自动跳过。
         self.logs = logs
         self._editing_name = None
-        self.count_label = CaptionLabel("0 条备注", self)
+        self.count_label = apply_text_color(CaptionLabel("0 条备注", self), "secondary")
         heading_actions = QWidget(self)
         heading_actions_layout = QHBoxLayout(heading_actions)
         heading_actions_layout.setContentsMargins(0, 0, 0, 0)
@@ -57,14 +62,18 @@ class AliasPage(Page):
         form.setSpacing(12)
         name_column = QVBoxLayout()
         name_column.setSpacing(6)
-        name_column.addWidget(CaptionLabel("备注名", self))
+        name_column.addWidget(
+            apply_text_color(CaptionLabel("备注名", self), "secondary")
+        )
         self.name_input = LineEdit(self)
         self.name_input.setPlaceholderText("例如：教室 A 讲台")
         self.name_input.setClearButtonEnabled(True)
         name_column.addWidget(self.name_input)
         address_column = QVBoxLayout()
         address_column.setSpacing(6)
-        address_column.addWidget(CaptionLabel("IP 地址", self))
+        address_column.addWidget(
+            apply_text_color(CaptionLabel("IP 地址", self), "secondary")
+        )
         self.address_input = Ipv4TargetInput(
             self, object_name="aliasAddressInput", field_label="备注 IP 地址"
         )
@@ -173,7 +182,7 @@ class AliasPage(Page):
 
     def _set_status(self, text, error=False):
         self.status.setText(text)
-        apply_tone(self.status, "error" if error else None)
+        apply_tone(self.status, "error" if error else "neutral")
         self.status.setVisible(bool(text))
 
     def _refresh_theme_tones(self):

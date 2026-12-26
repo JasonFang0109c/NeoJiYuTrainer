@@ -15,8 +15,18 @@ os.environ.setdefault(
 )
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
-from PySide6.QtWidgets import QApplication, QLabel
-from qfluentwidgets import Theme, setTheme
+from PySide6.QtGui import QFont, QPalette
+from PySide6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QStyleOptionViewItem,
+    QTableWidget,
+    QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QWidget,
+)
+from qfluentwidgets import CaptionLabel, InfoBar, Theme, setTheme
 
 import NeoJiYuTrainer.Shared.Logs.Rotation as rotation
 import NeoJiYuTrainerUI.Features.Debug.Service as debug_ui_service
@@ -28,11 +38,19 @@ from NeoJiYuTrainerUI.Features.Classroom.Page import (
     ClassroomPasswordPage,
 )
 from NeoJiYuTrainerUI.Features.Classroom.Service import _guard_stop_task
+from NeoJiYuTrainerUI.Features.Debug.Page import DebugPage
 from NeoJiYuTrainerUI.Features.Logs.Data import LogStore
 from NeoJiYuTrainerUI.Features.Logs.Page import LogPage
 from NeoJiYuTrainerUI.Features.Names.Page import AliasPage
 from NeoJiYuTrainerUI.Features.Scan.Page import ScanPage
-from NeoJiYuTrainerUI.Gui.Widgets.Common import TaskFooter
+from NeoJiYuTrainerUI.Gui.Service import GuiService
+from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentDialog, TaskFooter
+from NeoJiYuTrainerUI.Gui.Widgets.Page import (
+    BodyTableItemDelegate,
+    CompactTreeItemDelegate,
+    ResizableHeader,
+    table_widget,
+)
 
 
 class _QtCase(unittest.TestCase):
@@ -60,6 +78,41 @@ class _QtCase(unittest.TestCase):
 
 
 class ThemeToneTests(_QtCase):
+    def test_secondary_text_color_matches_winui_and_follows_theme(self):
+        label = CaptionLabel("说明")
+        self.addCleanup(self.dispose, label)
+        theme.apply_text_color(label, "secondary")
+        self.assertIn("color:#9e000000", label.styleSheet().lower().replace(" ", ""))
+        self.assertEqual(theme.qss_color(theme.text_color("primary")), "#e4000000")
+        setTheme(Theme.DARK)
+        self.assertIn("color:#c5ffffff", label.styleSheet().lower().replace(" ", ""))
+        self.assertEqual(
+            theme.TONE_COLORS["neutral"], theme.TEXT_FILL_COLORS["secondary"]
+        )
+
+    def test_table_and_tree_delegates_use_body_font_and_primary_color(self):
+        table = QTableWidget(1, 1)
+        self.addCleanup(self.dispose, table)
+        table.setItem(0, 0, QTableWidgetItem("x"))
+        option = QStyleOptionViewItem()
+        BodyTableItemDelegate(table).initStyleOption(option, table.model().index(0, 0))
+        self.assertEqual(option.font.pixelSize(), theme.BODY_FONT_PIXELS)
+        self.assertEqual(
+            option.palette.color(QPalette.ColorRole.Text),
+            theme.text_color("primary"),
+        )
+
+        tree = QTreeWidget()
+        self.addCleanup(self.dispose, tree)
+        tree.addTopLevelItem(QTreeWidgetItem(["x"]))
+        option = QStyleOptionViewItem()
+        CompactTreeItemDelegate(tree).initStyleOption(option, tree.model().index(0, 0))
+        self.assertEqual(option.font.pixelSize(), theme.BODY_FONT_PIXELS)
+        self.assertEqual(
+            option.palette.color(QPalette.ColorRole.Text),
+            theme.text_color("primary"),
+        )
+
     def test_tone_helper_refreshes_when_theme_changes(self):
         label = QLabel()
         self.addCleanup(self.dispose, label)
@@ -106,6 +159,128 @@ class ThemeToneTests(_QtCase):
                 widget.styleSheet().lower(),
                 widget.objectName(),
             )
+
+
+class ComponentTypographyTests(_QtCase):
+    def test_fluent_dialog_matches_content_dialog_typography(self):
+        dialog = FluentDialog("标题", "正文")
+        self.addCleanup(self.dispose, dialog)
+        dialog.show()
+        self.application.processEvents()
+        self.assertTrue(dialog.windowTitleLabel.isHidden())
+        self.assertTrue(dialog.contentLabel.wordWrap())
+        self.assertEqual(dialog.titleLabel.font().pixelSize(), 20)
+        self.assertEqual(dialog.titleLabel.font().weight(), QFont.Weight.DemiBold)
+        self.assertEqual(dialog.contentLabel.font().pixelSize(), theme.BODY_FONT_PIXELS)
+        self.assertEqual(dialog.contentLabel.font().weight(), QFont.Weight.Normal)
+        self.assertIn(
+            "#e4000000", dialog.titleLabel.styleSheet().lower().replace(" ", "")
+        )
+        self.assertIn(
+            "#e4000000", dialog.contentLabel.styleSheet().lower().replace(" ", "")
+        )
+        self.assertIn("#e4000000", dialog.cancelButton.styleSheet().lower())
+        setTheme(Theme.DARK)
+        self.application.processEvents()
+        self.assertIn(
+            "#ffffffff", dialog.titleLabel.styleSheet().lower().replace(" ", "")
+        )
+        self.assertIn(
+            "#ffffffff", dialog.contentLabel.styleSheet().lower().replace(" ", "")
+        )
+        self.assertIn("#ffffffff", dialog.cancelButton.styleSheet().lower())
+
+    def test_info_bar_title_and_content_match_winui_typography(self):
+        window = QWidget()
+        self.addCleanup(self.dispose, window)
+        window.close_after_task = False
+        window.resize(900, 600)
+        window.show()
+        GuiService(window)._notify("标题", "内容", "信息")
+        self.application.processEvents()
+        bars = window.findChildren(InfoBar)
+        self.assertTrue(bars)
+        bar = bars[-1]
+        self.addCleanup(self.dispose, bar)
+        self.assertEqual(bar.titleLabel.font().pixelSize(), theme.BODY_FONT_PIXELS)
+        self.assertEqual(bar.titleLabel.font().weight(), QFont.Weight.DemiBold)
+        self.assertEqual(bar.contentLabel.font().pixelSize(), theme.BODY_FONT_PIXELS)
+        self.assertEqual(bar.contentLabel.font().weight(), QFont.Weight.Normal)
+        self.assertIn("#e4000000", bar.titleLabel.styleSheet().lower().replace(" ", ""))
+        self.assertIn(
+            "#e4000000", bar.contentLabel.styleSheet().lower().replace(" ", "")
+        )
+        setTheme(Theme.DARK)
+        self.application.processEvents()
+        self.assertIn("#ffffffff", bar.titleLabel.styleSheet().lower().replace(" ", ""))
+        self.assertIn(
+            "#ffffffff", bar.contentLabel.styleSheet().lower().replace(" ", "")
+        )
+
+    def test_table_and_tree_headers_use_body_font_and_primary_color(self):
+        table = table_widget(["目标", "备注名"], None)
+        self.addCleanup(self.dispose, table)
+        header = table.horizontalHeader()
+        self.assertIsInstance(header, ResizableHeader)
+        self.assertTrue(
+            header.defaultAlignment() & Qt.AlignmentFlag.AlignLeft,
+            "表头默认左对齐",
+        )
+        style = header.styleSheet().lower().replace(" ", "")
+        self.assertIn("font:14px", style)
+        self.assertIn("color:#e4000000", style)
+        self.assertIn("padding-left:16px", style)
+        setTheme(Theme.DARK)
+        self.application.processEvents()
+        style = header.styleSheet().lower().replace(" ", "")
+        self.assertIn("font:14px", style)
+        self.assertIn("color:#ffffffff", style)
+
+    def test_debug_console_uses_monospace_input_and_theme_aware_output(self):
+        page = DebugPage()
+        self.addCleanup(self.dispose, page)
+        page.show()
+        self.application.processEvents()
+        self.assertEqual(page.input.font().pixelSize(), theme.BODY_FONT_PIXELS)
+        self.assertIn(page.input.font().families()[0], theme.MONOSPACE_FONT_FAMILIES)
+        page._clear_output()
+        page.append_output("info", "普通输出")
+        page.append_output("warning", "警告输出")
+        page.append_output("error", "错误输出")
+
+        def output_colors():
+            doc = page.output.document()
+            colors = []
+            for index in range(doc.blockCount()):
+                block = doc.findBlockByNumber(index)
+                iterator = block.begin()
+                while iterator != block.end():
+                    fragment = iterator.fragment()
+                    if fragment.isValid() and fragment.text().strip():
+                        colors.append(
+                            fragment.charFormat().foreground().color().getRgb()
+                        )
+                        break
+                    iterator += 1
+            return colors
+
+        expected_light = [
+            theme.text_color("primary").getRgb(),
+            theme.tone_color("warning").getRgb(),
+            theme.tone_color("error").getRgb(),
+        ]
+        self.assertEqual(output_colors(), expected_light)
+        setTheme(Theme.DARK)
+        self.application.processEvents()
+        expected_dark = [
+            theme.text_color("primary").getRgb(),
+            theme.tone_color("warning").getRgb(),
+            theme.tone_color("error").getRgb(),
+        ]
+        self.assertEqual(output_colors(), expected_dark)
+        self.assertNotEqual(expected_light[0], expected_dark[0])
+        page.clear_button.click()
+        self.assertEqual(page.output.toPlainText(), "")
 
 
 class UsageNoticeDataDirTests(_QtCase):
@@ -516,6 +691,26 @@ class TaskFooterStatusTests(_QtCase):
         footer.set_temporary_status("")
         self.assertEqual(footer.status.text(), "上一次完成")
         self.assertFalse(footer.log_button.isHidden())
+
+    def test_status_tones_follow_theme(self):
+        footer = TaskFooter("发送")
+        self.addCleanup(self.dispose, footer)
+        footer.set_result("失败", "error")
+        self.assertIn(
+            theme.qss_color(theme.tone_color("error")),
+            footer.status.styleSheet().lower(),
+        )
+        footer.set_status("等待", "warning")
+        self.assertIn(
+            theme.qss_color(theme.tone_color("warning")),
+            footer.status.styleSheet().lower(),
+        )
+        setTheme(Theme.DARK)
+        self.application.processEvents()
+        self.assertIn(
+            theme.qss_color(theme.tone_color("warning")),
+            footer.status.styleSheet().lower(),
+        )
 
 
 class ClassroomOptionTests(_QtCase):

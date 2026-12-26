@@ -14,7 +14,7 @@ from qfluentwidgets import BodyLabel, CaptionLabel, ProgressBar
 from qfluentwidgets import FluentIcon as FIF
 
 import NeoJiYuTrainer.Features.Files.Service as files_service
-from NeoJiYuTrainerUI.Gui.Theme import CONTROL_CORNER_RADIUS
+from NeoJiYuTrainerUI.Gui.Theme import CONTROL_CORNER_RADIUS, apply_text_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     SectionCard,
     TargetControls,
@@ -55,8 +55,12 @@ class FilePage(Page):
         self.content_card = SectionCard(self, spacing=10)
         row = QHBoxLayout()
         row.setSpacing(8)
-        row.addWidget(BodyLabel("待传送文件", self.content_card))
-        self.count_label = CaptionLabel("0 个文件", self.content_card)
+        row.addWidget(
+            apply_text_color(BodyLabel("待传送文件", self.content_card), "primary")
+        )
+        self.count_label = apply_text_color(
+            CaptionLabel("0 个文件", self.content_card), "secondary"
+        )
         row.addWidget(self.count_label)
         # 说明挂在控件行最右端：放进页标题行会被顶部导航容器整行隐藏。
         self.info_button = info_button(
@@ -127,7 +131,9 @@ class FilePage(Page):
         self.progress.setValue(0)
         self.progress.hide()
         self.content_card.body.addWidget(self.progress)
-        self.progress_text = CaptionLabel("", self.content_card)
+        self.progress_text = apply_text_color(
+            CaptionLabel("", self.content_card), "secondary"
+        )
         self.progress_text.hide()
         self.content_card.body.addWidget(self.progress_text)
 

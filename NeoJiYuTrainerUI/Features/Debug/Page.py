@@ -5,18 +5,24 @@ import html
 import time
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout
 from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import (
     LineEdit,
     PushButton,
     TextEdit,
+    qconfig,
 )
 
 from NeoJiYuTrainer.Features.Debug.Data import HELP_WARNING
 from NeoJiYuTrainer.Features.Debug.Service import help_text
-from NeoJiYuTrainerUI.Gui.Theme import tone_color
+from NeoJiYuTrainerUI.Gui.Theme import (
+    MONOSPACE_FONT_FAMILIES,
+    monospace_font,
+    qss_color,
+    text_color,
+    tone_color,
+)
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentDialog,
     SectionCard,
@@ -53,9 +59,11 @@ class DebugPage(Page):
         page_heading(self.vbox, "调试")
         self._history = []
         self._history_index = None
+        self._output_entries = []
         self._build_console()
         self._build_quick_actions()
         self.vbox.addStretch(1)
+        qconfig.themeChanged.connect(self._refresh_output_colors)
         self.append_output("info", "调试控制台已就绪；输入 help 查看全部命令。")
 
     def _build_console(self):
@@ -72,11 +80,12 @@ class DebugPage(Page):
         self.output.setObjectName("debugOutput")
         self.output.setReadOnly(True)
         self.output.setMinimumHeight(OUTPUT_MIN_HEIGHT)
-        self.output.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        self.output.setFont(monospace_font())
         card.body.addWidget(self.output)
         row = QHBoxLayout()
         row.setSpacing(8)
         self.input = LineEdit(card)
+        self.input.setFont(monospace_font())
         self.input.setPlaceholderText(
             "输入调试命令，例如 killst、ss、findps StudentMain.exe"
         )
@@ -90,7 +99,7 @@ class DebugPage(Page):
         self.help_button.clicked.connect(self.show_help)
         row.addWidget(self.help_button)
         self.clear_button = PushButton(FIF.BROOM, "清空输出", card)
-        self.clear_button.clicked.connect(self.output.clear)
+        self.clear_button.clicked.connect(self._clear_output)
         row.addWidget(self.clear_button)
         card.body.addLayout(row)
         self.vbox.addWidget(card)
@@ -152,25 +161,55 @@ class DebugPage(Page):
     def append_output(self, level, message):
         """按时间戳、级别与语义色追加一行命令输出。"""
         stamp = time.strftime("%H:%M:%S")
+        message = str(message)
+        self._output_entries.append((level, message, stamp))
+        self.output.append(self._format_output(level, message, stamp))
+
+    @staticmethod
+    def _format_output(level, message, stamp):
+        """把一条输出渲染成带主题语义色的富文本片段。"""
         tag = {"error": "E", "warning": "W"}.get(level, "I")
-        color = tone_color(level if level in ("warning", "error") else "neutral")
-        text = html.escape(str(message)).replace("\n", "<br>")
-        self.output.append(
-            '<span style="color:%s">[%s] [%s] %s</span>'
-            % (color.name(), stamp, tag, text)
+        color = (
+            tone_color(level)
+            if level in ("warning", "error")
+            else text_color("primary")
         )
+        text = html.escape(message).replace("\n", "<br>")
+        return '<span style="color:%s">[%s] [%s] %s</span>' % (
+            qss_color(color),
+            stamp,
+            tag,
+            text,
+        )
+
+    def _refresh_output_colors(self, *_theme):
+        """主题切换后按当前语义色重绘已有输出。"""
+        if not self._output_entries:
+            return
+        scroll = self.output.verticalScrollBar().value()
+        self.output.clear()
+        for level, message, stamp in self._output_entries:
+            self.output.append(self._format_output(level, message, stamp))
+        self.output.verticalScrollBar().setValue(scroll)
+
+    def _clear_output(self):
+        """清空控制台和用于主题刷新的输出记录。"""
+        self._output_entries.clear()
+        self.output.clear()
 
     def show_help(self):
         """弹出与上游相同排版的调试命令帮助。"""
         dialog = FluentDialog("调试命令", "", self)
         dialog.setFixedSize(HELP_DIALOG_WIDTH, HELP_DIALOG_HEIGHT)
-        dialog.windowTitleLabel.hide()
         warning = html.escape(HELP_WARNING)
         body = html.escape(help_text().split("\n", 2)[2])
         dialog.contentLabel.setTextFormat(Qt.TextFormat.RichText)
+        mono = ", ".join(
+            ["'%s'" % name for name in MONOSPACE_FONT_FAMILIES] + ["monospace"]
+        )
         dialog.contentLabel.setText(
-            '<p style="color:%s">%s</p><pre style="font-family:Consolas,monospace">%s</pre>'
-            % (tone_color("error").name(), warning, body)
+            '<p style="color:%s">%s</p><pre style="font-family:%s">%s</pre>'
+            % (qss_color(tone_color("error")), warning, mono, body)
         )
         dialog.yesButton.setText("知道了")
         dialog.cancelButton.hide()

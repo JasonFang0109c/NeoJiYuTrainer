@@ -124,7 +124,6 @@ class TrayService:
             "最小化后后台任务继续运行，可从托盘恢复窗口。",
             "最小化到托盘",
         )
-        dialog.windowTitleLabel.hide()
         dialog.cancelButton.setText("直接退出")
         try:
             minimize_to_tray = bool(dialog.exec())

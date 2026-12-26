@@ -40,6 +40,7 @@ from qfluentwidgets import (
     ToolButton,
     ToolTipFilter,
     ToolTipPosition,
+    qconfig,
     setCustomStyleSheet,
 )
 
@@ -47,8 +48,12 @@ import NeoJiYuTrainer.System.Net.Targets as system_net_targets
 from NeoJiYuTrainerUI.Gui.Theme import (
     OVERLAY_CORNER_RADIUS,
     SURFACE_CORNER_RADIUS,
+    apply_text_color,
+    apply_tone,
     card_fill,
     card_stroke,
+    qss_text_color,
+    refresh_tone,
     scroll_colors,
 )
 
@@ -242,7 +247,7 @@ def page_heading(layout, title, action=None):
     row = QHBoxLayout(row_widget)
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(12)
-    label = SubtitleLabel(title, row_widget)
+    label = apply_text_color(SubtitleLabel(title, row_widget), "primary")
     label.setObjectName("pageTitle")
     row.addWidget(label)
     row.addStretch()
@@ -265,7 +270,7 @@ def card_heading(card, title, hint=None, parent=None):
     row = QHBoxLayout(holder)
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(8)
-    label = BodyLabel(title, holder)
+    label = apply_text_color(BodyLabel(title, holder), "primary")
     row.addWidget(label)
     row.addStretch()
     if hint:
@@ -299,10 +304,35 @@ class FluentCard(SimpleCardWidget):
 
 
 class FluentDialog(Dialog):
-    """统一的对话框入口；外观沿用组件库 ``Dialog`` 的默认样式。"""
+    """统一的对话框入口，按 WinUI ContentDialog 排版。
+
+    组件库默认把标题画成 20px Regular，并在上方多留一条 12px 的窗口标题。
+    这里给标题补上 Semibold 与主文字色，正文也使用主文字色，并隐藏重复的
+    窗口标题条；对话框尺寸和各页面添加的控件保持不变。
+    """
 
     def __init__(self, title, content, parent=None):
         super().__init__(title, content, parent)
+        self.windowTitleLabel.hide()
+        # 组件库构造时按父窗口宽度手工插入换行；清回原文，交给 wordWrap 按
+        # 对话框正文区的实际宽度排布。
+        self.contentLabel.setText(content)
+        self.contentLabel.setWordWrap(True)
+        self._refresh_typography()
+        qconfig.themeChanged.connect(self._refresh_typography)
+
+    def _refresh_typography(self, *_theme):
+        """按当前主题同步标题、正文与取消按钮的文字样式。"""
+        color = qss_text_color("primary")
+        title_rule = "QLabel { font-weight: 600; color: %s; }"
+        self.titleLabel.setStyleSheet(title_rule % color)
+        apply_text_color(self.contentLabel, "primary")
+        self.cancelButton.setStyleSheet(
+            "QPushButton { color: %s; }"
+            "QPushButton:pressed { color: %s; }"
+            "QPushButton:disabled { color: %s; }"
+            % (color, qss_text_color("secondary"), qss_text_color("disabled"))
+        )
 
 
 class SectionCard(FluentCard):
@@ -376,7 +406,7 @@ class Ipv4TargetInput(QWidget):
         )
         for index, width in enumerate(self.SEGMENT_WIDTHS):
             if index:
-                dot = BodyLabel(".", self)
+                dot = apply_text_color(BodyLabel(".", self), "primary")
                 dot.setAlignment(Qt.AlignCenter)
                 dot.setFixedWidth(4)
                 layout.addWidget(dot)
@@ -487,9 +517,12 @@ class TargetControls(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         heading = QHBoxLayout()
-        heading.addWidget(BodyLabel("目标设备", self))
+        heading.addWidget(apply_text_color(BodyLabel("目标设备", self), "primary"))
         heading.addStretch()
         self.target_count = CaptionLabel("0 个目标", self)
+        self._target_count_tone = "neutral"
+        apply_tone(self.target_count, self._target_count_tone)
+        qconfig.themeChanged.connect(self._refresh_theme_tones)
         heading.addWidget(self.target_count)
         layout.addLayout(heading)
 
@@ -525,7 +558,9 @@ class TargetControls(QWidget):
 
         target_column = QVBoxLayout()
         target_column.setSpacing(6)
-        target_column.addWidget(CaptionLabel("目标地址", self))
+        target_column.addWidget(
+            apply_text_color(CaptionLabel("目标地址", self), "secondary")
+        )
         target_row = QHBoxLayout()
         target_row.setSpacing(8)
         target_row.addWidget(self.target_input)
@@ -544,13 +579,16 @@ class TargetControls(QWidget):
             field = self.fields[name]
             column = QVBoxLayout()
             column.setSpacing(6)
-            column.addWidget(CaptionLabel(labels[name], self))
+            column.addWidget(
+                apply_text_color(CaptionLabel(labels[name], self), "secondary")
+            )
             column.addWidget(field)
             options_row.addLayout(column)
         options_row.addStretch()
         layout.addLayout(options_row)
 
-        self.alias_hint = CaptionLabel("", self)
+        self.alias_hint = apply_text_color(CaptionLabel("", self), "secondary")
+        self.alias_hint.setWordWrap(True)
         self.alias_hint.hide()
         layout.addWidget(self.alias_hint)
 
@@ -663,22 +701,34 @@ class TargetControls(QWidget):
         else:
             self.alias_hint.hide()
 
+    def _set_target_count(self, text, tone="neutral"):
+        """更新目标计数文字与语义色；文本和语气都没变时跳过重绘。"""
+        if text == self.target_count.text() and tone == self._target_count_tone:
+            return
+        self._target_count_tone = tone
+        self.target_count.setText(text)
+        apply_tone(self.target_count, tone)
+
+    def _refresh_theme_tones(self):
+        refresh_tone(self.target_count)
+
     def _update_count(self):
         """按当前地址重新计算目标数量并提示地址是否可用。"""
         text = self.state.values["target"].strip()
         self._update_alias_hint(text)
         if not text:
-            self.target_count.setText("0 个目标")
+            self._set_target_count("0 个目标")
             self.target_input.setError(False)
             return
         try:
             # 输入过程中只关心数量，不需要把 /24 展开成 254 个地址对象。
             count = system_net_targets.count_targets(self.state.resolve_target(text))
         except OSError, ValueError:
-            self.target_count.setText("地址未完成")
-            self.target_input.setError(self.target_input.is_complete())
+            incomplete = not self.target_input.is_complete()
+            self._set_target_count("地址未完成", "warning" if incomplete else "error")
+            self.target_input.setError(not incomplete)
         else:
-            self.target_count.setText("%d 个目标" % count)
+            self._set_target_count("%d 个目标" % count)
             self.target_input.setError(False)
 
 
@@ -705,7 +755,10 @@ class TaskFooter(QWidget):
         self.ring.hide()
         self._busy = False
         self._keep_status = False
+        self._status_tone = "neutral"
         self.status = CaptionLabel("", self)
+        apply_tone(self.status, self._status_tone)
+        qconfig.themeChanged.connect(self._refresh_theme_tones)
         self.status.hide()
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.status.setMinimumWidth(0)
@@ -755,30 +808,35 @@ class TaskFooter(QWidget):
         self.ring.stop()
         super().hideEvent(event)
 
-    def set_status(self, text=""):
+    def set_status(self, text="", tone="neutral"):
         """显示状态文字，空文本时隐藏该行。"""
         self._keep_status = False
         self.log_button.setVisible(False)
+        self._status_tone = tone
+        apply_tone(self.status, tone)
         self.status.setText(text)
         self.status.setVisible(bool(text))
 
-    def set_result(self, text):
+    def set_result(self, text, tone="neutral"):
         """显示任务最终结果，并在忙碌状态解除后继续保留。"""
-        self.set_status(text)
+        self.set_status(text, tone)
         self._keep_status = bool(text)
         self.log_button.setVisible(bool(text))
 
-    def set_temporary_status(self, text=""):
+    def set_temporary_status(self, text="", tone="neutral"):
         """显示临时状态；已有保留的任务结果时不要把它和日志按钮抹掉。"""
         if self._keep_status:
             return
-        self.set_status(text)
+        self.set_status(text, tone)
 
     def finish_status(self):
         """任务结束后清空进度文字；最终结果由 ``set_result`` 保留。"""
         if self._keep_status:
             return
         self.status.hide()
+
+    def _refresh_theme_tones(self):
+        refresh_tone(self.status)
 
 
 def task_footer_card(parent, button_text, icon=FluentIcon.SEND, hide_cancel=False):

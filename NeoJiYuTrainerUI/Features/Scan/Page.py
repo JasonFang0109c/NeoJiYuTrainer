@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import BodyLabel, CaptionLabel, LineEdit, PushButton, qconfig
 from qfluentwidgets import FluentIcon as FIF
 
-from NeoJiYuTrainerUI.Gui.Theme import apply_tone, refresh_tone
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color, apply_tone, refresh_tone
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     SectionCard,
     card_heading,
@@ -48,13 +48,17 @@ class ScanPage(Page):
         )
         row = QHBoxLayout()
         row.setSpacing(10)
-        row.addWidget(BodyLabel("起始地址", self.range_card))
+        row.addWidget(
+            apply_text_color(BodyLabel("起始地址", self.range_card), "primary")
+        )
         self.start_edit = LineEdit(self.range_card)
         self.start_edit.setPlaceholderText("192.168.1.1")
         self.start_edit.setClearButtonEnabled(True)
         self.start_edit.setMinimumWidth(160)
         row.addWidget(self.start_edit)
-        row.addWidget(BodyLabel("结束地址", self.range_card))
+        row.addWidget(
+            apply_text_color(BodyLabel("结束地址", self.range_card), "primary")
+        )
         self.end_edit = LineEdit(self.range_card)
         self.end_edit.setPlaceholderText("192.168.1.254")
         self.end_edit.setClearButtonEnabled(True)
@@ -73,9 +77,12 @@ class ScanPage(Page):
         self.vbox.addWidget(self.content_card, 1)
         title_row = QHBoxLayout()
         title_row.setSpacing(8)
-        title_row.addWidget(BodyLabel("在线主机", self.content_card))
+        title_row.addWidget(
+            apply_text_color(BodyLabel("在线主机", self.content_card), "primary")
+        )
         self.count_label = CaptionLabel("尚未扫描", self.content_card)
-        self._count_tone = None
+        self._count_tone = "neutral"
+        apply_tone(self.count_label, self._count_tone)
         qconfig.themeChanged.connect(self._refresh_theme_tones)
         title_row.addWidget(self.count_label)
         title_row.addStretch()
@@ -224,8 +231,8 @@ class ScanPage(Page):
         """开始新一轮扫描前清掉上一轮的状态文字与结果。"""
         self.footer.set_status("")
         self.count_label.setText("正在扫描…")
-        self._count_tone = None
-        apply_tone(self.count_label, None)
+        self._count_tone = "neutral"
+        apply_tone(self.count_label, self._count_tone)
         self._host_keys.clear()
         self.table.setRowCount(0)
         self.use_button.setEnabled(False)
@@ -233,6 +240,12 @@ class ScanPage(Page):
     def set_status(self, text):
         """把进度文字写到任务底栏。"""
         self.footer.set_status(text)
+
+    def set_scan_failed(self):
+        """扫描失败时把结果计数切换为错误语义色。"""
+        self.count_label.setText("扫描失败")
+        self._count_tone = "error"
+        apply_tone(self.count_label, self._count_tone)
 
     @Slot()
     def _emit_scan(self):

@@ -4,14 +4,19 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QTableWidgetItem
-from qfluentwidgets import BodyLabel, CaptionLabel, PushButton, qconfig, setFont
+from qfluentwidgets import BodyLabel, CaptionLabel, PushButton, qconfig
 from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Features.Student.Data import (
     STUDENT_PORT,
     process_snapshot_signature,
 )
-from NeoJiYuTrainerUI.Gui.Theme import apply_tone, refresh_tone, tone_color
+from NeoJiYuTrainerUI.Gui.Theme import (
+    apply_text_color,
+    apply_tone,
+    refresh_tone,
+    tone_color,
+)
 from NeoJiYuTrainerUI.Gui.Widgets.Common import SectionCard, page_heading, tool_button
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page, table_widget
 
@@ -66,7 +71,6 @@ class StudentProcessPage(Page):
         status_row = QHBoxLayout()
         status_row.setSpacing(10)
         self.status_icon = BodyLabel("", status_card)
-        setFont(self.status_icon, 14)
         status_row.addWidget(self.status_icon)
         self.status = BodyLabel("正在读取学生端状态…", status_card)
         self._status_tone = "neutral"
@@ -76,7 +80,7 @@ class StudentProcessPage(Page):
         self.status.setWordWrap(True)
         status_row.addWidget(self.status, 1)
         status_card.body.addLayout(status_row)
-        self.detail = CaptionLabel("", status_card)
+        self.detail = apply_text_color(CaptionLabel("", status_card), "secondary")
         self.detail.setWordWrap(True)
         self.detail.hide()
         status_card.body.addWidget(self.detail)
@@ -85,7 +89,9 @@ class StudentProcessPage(Page):
         self.content_card = SectionCard(self)
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
-        self.port_label = BodyLabel("目标端口 %d" % STUDENT_PORT, self.content_card)
+        self.port_label = apply_text_color(
+            BodyLabel("目标端口 %d" % STUDENT_PORT, self.content_card), "primary"
+        )
         self.port_label.setToolTip("学生端运行时独占该端口")
         action_row.addWidget(self.port_label)
         action_row.addWidget(

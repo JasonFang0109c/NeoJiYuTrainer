@@ -7,6 +7,7 @@ from qfluentwidgets import CaptionLabel, SearchLineEdit
 from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Features.Logs.Data import LOG_CATEGORY_NAMES, LOG_LEVELS
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentComboBox,
     SectionCard,
@@ -109,7 +110,9 @@ class LogPage(Page):
             self._position_header_checkbox
         )
         self.content_card.body.addWidget(self.table, 1)
-        self.count_label = CaptionLabel("0 条记录", self.content_card)
+        self.count_label = apply_text_color(
+            CaptionLabel("0 条记录", self.content_card), "secondary"
+        )
         self.count_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.content_card.body.addWidget(self.count_label)
         self.vbox.addWidget(self.content_card, 1)

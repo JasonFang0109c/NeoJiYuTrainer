@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """远程命令页：编辑命令正文并实时统计字符数。"""
 
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QHBoxLayout
 from qfluentwidgets import BodyLabel, CaptionLabel, PlainTextEdit
 from qfluentwidgets import FluentIcon as FIF
 
+from NeoJiYuTrainerUI.Gui.Theme import apply_text_color, monospace_font
 from NeoJiYuTrainerUI.Gui.Widgets.Common import tool_button
 from NeoJiYuTrainerUI.Gui.Widgets.Page import NetworkPage
 
@@ -17,8 +17,12 @@ class CommandPage(NetworkPage):
         super().__init__("command", "远程命令", state, "发送命令", parent)
         row = QHBoxLayout()
         row.setSpacing(10)
-        row.addWidget(BodyLabel("命令正文", self.content_card))
-        self.statistics = CaptionLabel("", self.content_card)
+        row.addWidget(
+            apply_text_color(BodyLabel("命令正文", self.content_card), "primary")
+        )
+        self.statistics = apply_text_color(
+            CaptionLabel("", self.content_card), "secondary"
+        )
         self.statistics.setToolTip(
             "命令正文不进报文：由本机临时 HTTP 托管的脚本注册以 SYSTEM 运行的"
             "一次性计划任务并立即触发，执行输出写到公共目录的 out.txt"
@@ -32,7 +36,7 @@ class CommandPage(NetworkPage):
         self.body.addLayout(row)
         self.editor = PlainTextEdit(self)
         self.editor.setPlaceholderText("cmd.exe /c ...")
-        self.editor.setFont(QFont("Consolas", 11))
+        self.editor.setFont(monospace_font())
         self.editor.textChanged.connect(self.update_statistics)
         self.body.addWidget(self.editor, 1)
         self.update_statistics()

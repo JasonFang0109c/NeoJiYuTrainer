@@ -21,12 +21,13 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QToolTip
 from qfluentwidgets import (
     CaptionLabel,
     FluentTranslator,
     LineEdit,
     Theme,
+    getFont,
     setFontFamilies,
     setTheme,
     setThemeColor,
@@ -47,7 +48,11 @@ from NeoJiYuTrainer.Shared.Paths import (
 from NeoJiYuTrainer.System.Windows.Process import Privileges
 from NeoJiYuTrainerUI.Gui.Resources import app_icon
 from NeoJiYuTrainerUI.Gui.Splash import create_splash
-from NeoJiYuTrainerUI.Gui.Theme import accent_color
+from NeoJiYuTrainerUI.Gui.Theme import (
+    CAPTION_FONT_PIXELS,
+    accent_color,
+    apply_text_color,
+)
 from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentDialog, center_dialog
 from NeoJiYuTrainerUI.Gui.Window.Data import (
     APP_NAME,
@@ -282,7 +287,7 @@ class SingleInstance(QObject):
         self.primary = False
 
 
-LATIN_FONT_CANDIDATES = ("Segoe UI Variable Text", "Segoe UI")
+LATIN_FONT_CANDIDATES = ("Segoe UI Variable", "Segoe UI")
 
 CHINESE_FONT = "Microsoft YaHei UI"
 
@@ -290,7 +295,12 @@ CJK_FONT_CANDIDATES = ("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC")
 
 
 def font_families():
-    """按系统已装字体给出界面字体栈，缺失的候选会被跳过。"""
+    """按系统已装字体给出界面字体栈，缺失的候选会被跳过。
+
+    WinUI 3 使用 Segoe UI Variable；Qt 选择基础族名才能把 DemiBold 解析为
+    Semibold，专用的 ``Segoe UI Variable Text`` 族会被解析成 Bold。Windows 10
+    没有可变字体时回退到 Segoe UI，中文由 Microsoft YaHei UI 补足。
+    """
     installed = set(QFontDatabase.families())
     families = [name for name in LATIN_FONT_CANDIDATES if name in installed]
     families.extend(name for name in CJK_FONT_CANDIDATES if name in installed)
@@ -305,8 +315,10 @@ def configure_application(application):
     setFontFamilies(families)
     default_font = QFont()
     default_font.setFamilies(families)
-    default_font.setPointSize(10)
+    default_font.setPixelSize(14)
     application.setFont(default_font)
+    # 未安装 Fluent 提示过滤器的控件使用 Qt 原生气泡，同样按 Caption 12px 显示。
+    QToolTip.setFont(getFont(CAPTION_FONT_PIXELS))
     # 应用级图标会让使用须知等在主窗口之前出现的对话框也用同一个任务栏图标。
     application.setWindowIcon(app_icon())
     locale = QLocale(QLocale.Chinese, QLocale.China)
@@ -366,7 +378,6 @@ def build_usage_notice_dialog(parent=None):
     """
     dialog = FluentDialog(USAGE_NOTICE_TITLE, USAGE_NOTICE_TEXT, parent)
     dialog.setFixedSize(600, 340)
-    dialog.windowTitleLabel.hide()
     dialog.yesButton.setText("同意并继续")
     dialog.cancelButton.setText("不同意，退出")
     # 声明是用户需要逐字比对的文本，允许选中复制，不必手动重抄。
@@ -376,8 +387,11 @@ def build_usage_notice_dialog(parent=None):
         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
     )
 
-    prompt = CaptionLabel(
-        "为确认已阅读，请在下方输入：%s" % USAGE_NOTICE_CONFIRM_PHRASE, dialog
+    prompt = apply_text_color(
+        CaptionLabel(
+            "为确认已阅读，请在下方输入：%s" % USAGE_NOTICE_CONFIRM_PHRASE, dialog
+        ),
+        "secondary",
     )
     prompt.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     field = LineEdit(dialog)

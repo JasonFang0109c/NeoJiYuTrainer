@@ -6,12 +6,14 @@ from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import (
+    QObject,
     Qt,
 )
 from PySide6.QtWidgets import QSystemTrayIcon
 from qfluentwidgets import (
     InfoBar,
     InfoBarPosition,
+    qconfig,
 )
 
 import NeoJiYuTrainer.Features.Send.Service as send_service
@@ -19,9 +21,37 @@ import NeoJiYuTrainer.Packets.BlueScreen as packets_blue_screen
 import NeoJiYuTrainer.Packets.Constants as packets_constants
 import NeoJiYuTrainer.System.Net.Targets as system_net_targets
 from NeoJiYuTrainer.Packets import Elevated as packets_elevated
+from NeoJiYuTrainerUI.Gui.Theme import qss_text_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentDialog, center_dialog
 from NeoJiYuTrainerUI.Gui.Window.Data import CATEGORIES, TRAY_MESSAGE_ICONS
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import SendWorker
+
+
+class _NoticeThemeKeeper(QObject):
+    """主题切换时同步通知条文字样式；随通知条一起销毁。"""
+
+    def __init__(self, bar):
+        super().__init__(bar)
+        self._bar = bar
+        qconfig.themeChanged.connect(self.refresh)
+
+    def refresh(self, *_theme):
+        """按当前主题重新写入通知条标题与正文样式。"""
+        _apply_info_bar_style(self._bar)
+
+
+def _apply_info_bar_style(bar):
+    """写入通知条标题 Semibold、正文 Regular 与主文字色。"""
+    title_rule = "QLabel { font-weight: 600; color: %s; }"
+    content_rule = "QLabel { font-weight: 400; color: %s; }"
+    bar.titleLabel.setStyleSheet(title_rule % qss_text_color("primary"))
+    bar.contentLabel.setStyleSheet(content_rule % qss_text_color("primary"))
+
+
+def _style_info_bar(bar):
+    """把通知条标题与正文对齐 WinUI InfoBar 的字号、字重与主文字色。"""
+    _apply_info_bar_style(bar)
+    bar._theme_keeper = _NoticeThemeKeeper(bar)
 
 
 class GuiService:
@@ -49,7 +79,7 @@ class GuiService:
             "成功": InfoBar.success,
             "警告": InfoBar.warning,
         }.get(level, InfoBar.info)
-        function(
+        bar = function(
             title=title,
             content=message,
             orient=Qt.Horizontal,
@@ -58,6 +88,8 @@ class GuiService:
             duration=4000,
             parent=window,
         )
+        if bar is not None:
+            _style_info_bar(bar)
 
     def _dialog(self, title, content, confirm_text=None):
         """创建统一尺寸、居中显示的确认对话框。
@@ -235,7 +267,7 @@ class GuiService:
     def _validation_error(self, kind, message, details=""):
         """参数不合法时统一写日志、更新页脚并弹出提示。"""
         window = self.window
-        window.pages[kind].footer.set_status(message)
+        window.pages[kind].footer.set_status(message, "warning")
         window.logs.warning(
             CATEGORIES[kind],
             message,
@@ -280,7 +312,9 @@ class GuiService:
         else:
             message = "已发送 %d 个报文：%d 台均未发现异常" % (outcome.sent, total)
             details = "成功率按网络反馈判定：没有收到 ICMP 不可达即视为送达。"
-        window.pages[window.active_kind].footer.set_result(message)
+        window.pages[window.active_kind].footer.set_result(
+            message, "warning" if failed else "ok"
+        )
         details = "%s；耗时：%.3f 秒" % (
             details,
             time.monotonic() - window.active_started_at,
@@ -297,7 +331,10 @@ class GuiService:
 
     def _send_failed(self, message, details=""):
         window = self.window
-        window.pages[window.active_kind].footer.set_result(message)
+        cancelled = message == "操作已取消" or message.startswith("管理员授权已取消")
+        window.pages[window.active_kind].footer.set_result(
+            message, "neutral" if cancelled else "error"
+        )
         window._report_failure(
             CATEGORIES[window.active_kind],
             message,
@@ -309,8 +346,9 @@ class GuiService:
     def _local_failed(self, message, details=""):
         window = self.window
         active = window.pages[window.active_kind]
+        cancelled = message == "操作已取消" or message.startswith("管理员授权已取消")
         if getattr(active, "footer", None) is not None:
-            active.footer.set_status(message)
+            active.footer.set_status(message, "neutral" if cancelled else "error")
         window._report_failure(
             CATEGORIES[window.active_kind],
             message,

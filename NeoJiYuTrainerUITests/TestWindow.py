@@ -35,7 +35,7 @@ from PySide6.QtCore import (
     QThread,
     QTimer,
 )
-from PySide6.QtGui import QColor, QImage, QMouseEvent
+from PySide6.QtGui import QColor, QFontDatabase, QFontInfo, QImage, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyleOptionButton,
     QSystemTrayIcon,
+    QToolTip,
     QWidget,
 )
 from qfluentwidgets import (
@@ -284,9 +285,35 @@ class GuiTests(unittest.TestCase):
         # 两处必须给同一个字体栈，否则中文与西文会混用不同字族。
         families = startup.font_families()
         self.assertTrue(families)
+        if "Segoe UI Variable" in set(QFontDatabase.families()):
+            self.assertEqual(families[0], "Segoe UI Variable")
         self.assertEqual(qconfig.get(qconfig.fontFamilies), families)
         self.assertEqual(self.application.font().families(), families)
         self.assertEqual(StrongBodyLabel().font().families(), families)
+        self.assertEqual(self.application.font().pixelSize(), 14)
+        self.assertEqual(CaptionLabel().font().pixelSize(), 12)
+        self.assertEqual(BodyLabel().font().pixelSize(), 14)
+        self.assertEqual(StrongBodyLabel().font().pixelSize(), 14)
+        self.assertEqual(int(QFontInfo(StrongBodyLabel().font()).weight()), 600)
+        self.assertEqual(theme.monospace_font().pixelSize(), 14)
+        self.assertEqual(QToolTip.font().pixelSize(), 12)
+        self.assertEqual(QToolTip.font().families(), families)
+
+    def test_window_title_uses_caption_primary_and_follows_theme(self):
+        title = self.window.titleBar.titleLabel
+        style = title.styleSheet().lower().replace(" ", "")
+        self.assertIn("font:12px", style)
+        self.assertIn("color:#e4000000", style)
+        setTheme(Theme.DARK)
+        self.application.processEvents()
+        style = title.styleSheet().lower().replace(" ", "")
+        self.assertIn("font:12px", style)
+        self.assertIn("color:#ffffffff", style)
+        setTheme(Theme.LIGHT)
+        self.application.processEvents()
+        style = title.styleSheet().lower().replace(" ", "")
+        self.assertIn("font:12px", style)
+        self.assertIn("color:#e4000000", style)
 
     def test_idle_status_is_hidden_and_about_page_has_project_info(self):
         self.assertFalse(self.message.footer.status.isVisible())
@@ -445,6 +472,11 @@ class GuiTests(unittest.TestCase):
         header = readme.split("</div>", 1)[0]
         self.assertEqual(len(texts), 3)
         self.assertEqual(texts, re.findall(r"^<p>(.+)</p>$", header, re.MULTILINE))
+        for label in hero.findChildren(BodyLabel):
+            self.assertIn(
+                theme.TEXT_FILL_COLORS["primary"][0].lower(),
+                label.styleSheet().lower(),
+            )
 
     def test_about_page_matches_readme_repository_links(self):
         about = self.window.pages["about"]
@@ -883,12 +915,25 @@ class GuiTests(unittest.TestCase):
         ]
         for table in tables:
             header = table.horizontalHeader()
+            self.assertTrue(
+                header.defaultAlignment() & Qt.AlignmentFlag.AlignLeft,
+                ("表头默认左对齐", table.objectName()),
+            )
+            self.assertIn(
+                "padding-left:16px",
+                header.styleSheet().lower().replace(" ", ""),
+            )
             for column in range(table.columnCount()):
                 self.assertEqual(
                     header.sectionResizeMode(column),
                     QHeaderView.Interactive,
                     (table.objectName(), column),
                 )
+        tree_header = self.window.pages["file"].tree.header()
+        self.assertTrue(tree_header.defaultAlignment() & Qt.AlignmentFlag.AlignLeft)
+        tree_style = tree_header.styleSheet().lower().replace(" ", "")
+        self.assertIn("padding-left:16px", tree_style)
+        self.assertIn("qheaderview::section:first{padding-left:", tree_style)
 
     def test_sidebar_routes_preserve_drafts(self):
         self.message.editor.setPlainText("测试通知")
@@ -1853,6 +1898,16 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(targets.target_input.text(), "192.168.1.20")
         self.assertEqual(self.state.values["target"], "192.168.1.20")
         self.assertEqual(targets.target_count.text(), "1 个目标")
+        self.assertIn(
+            theme.qss_color(theme.tone_color("neutral")),
+            targets.target_count.styleSheet().lower(),
+        )
+        targets.target_input.segments[3].setText("")
+        self.assertEqual(targets.target_count.text(), "地址未完成")
+        self.assertIn(
+            theme.qss_color(theme.tone_color("warning")),
+            targets.target_count.styleSheet().lower(),
+        )
 
     def test_ipv4_segments_advance_on_enter_and_accept_last_segment_forms(self):
         targets = self.message.targets
@@ -1978,6 +2033,10 @@ class GuiTests(unittest.TestCase):
 
     def test_shell_connect_command_requires_shared_target(self):
         shell = self.window.pages["shell"]
+        self.assertIsInstance(shell.command_input, LineEdit)
+        self.assertIn(
+            shell.command_input.font().families()[0], theme.MONOSPACE_FONT_FAMILIES
+        )
         self.state.set_value("target", "")
         shell.server = MagicMock()
         try:
@@ -1985,6 +2044,10 @@ class GuiTests(unittest.TestCase):
         finally:
             shell.server = None
         self.assertIn("请先填写目标设备", shell.status.text())
+        self.assertIn(
+            theme.tone_color("warning").name().lower(),
+            shell.status.styleSheet().lower(),
+        )
 
     def test_connection_fields_are_shared_between_pages(self):
         self.command.targets.target_input.setText("10.0.0.8")
@@ -2014,6 +2077,23 @@ class GuiTests(unittest.TestCase):
         self.assertIn("2 条报文", self.message.statistics.text())
         self.command.editor.setPlainText("中文")
         self.assertIn("2 个字符", self.command.statistics.text())
+
+    def test_message_statistics_uses_error_tone_for_invalid_text(self):
+        with patch(
+            "NeoJiYuTrainerUI.Features.Message.Page.packets_codec.split_message",
+            side_effect=ValueError("不支持的内容"),
+        ):
+            self.message.update_statistics()
+        self.assertEqual(self.message.statistics.text(), "文本包含不可发送字符")
+        self.assertIn(
+            theme.tone_color("error").name().lower(),
+            self.message.statistics.styleSheet().lower(),
+        )
+        self.message.editor.setPlainText("正常文本")
+        self.assertIn(
+            theme.qss_color(theme.tone_color("neutral")),
+            self.message.statistics.styleSheet().lower(),
+        )
 
     def test_command_statistics_accepts_long_text(self):
         # 命令经托管脚本下发，页面只统计字符数，不再提示报文容量。
@@ -3164,19 +3244,38 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(settings_page.debug_card.objectName(), "settingsDebugCard")
         self.assertIsNot(settings_page.advanced_card, settings_page.debug_card)
         self.assertIsNone(settings_page.findChild(QWidget, "settingsOptionsPivot"))
-        self.assertEqual(
-            [
-                settings_page.advanced_card.findChild(
-                    StrongBodyLabel, "settingLabel_" + key
-                ).text()
-                for key, _, _ in settings_page.ADVANCED_SWITCHES
-            ],
-            [title for _, title, _ in settings_page.ADVANCED_SWITCHES],
+        for key, title, _ in settings_page.ADVANCED_SWITCHES:
+            label = settings_page.advanced_card.findChild(
+                BodyLabel, "settingLabel_" + key
+            )
+            self.assertIsNotNone(label)
+            self.assertEqual(label.text(), title)
+            self.assertEqual(label.font().pixelSize(), 14)
+            self.assertEqual(int(label.font().weight()), 400)
+            self.assertIn(
+                theme.TEXT_FILL_COLORS["primary"][0].lower(),
+                label.styleSheet().lower(),
+            )
+        theme_label = next(
+            label
+            for label in settings_page.theme_card.findChildren(BodyLabel)
+            if label.text() == "颜色模式"
         )
+        self.assertIn(
+            theme.TEXT_FILL_COLORS["primary"][0].lower(),
+            theme_label.styleSheet().lower(),
+        )
+        description = settings_page.debug_card.findChild(
+            CaptionLabel, "settingDescription_kill_mode"
+        )
+        self.assertTrue(description.text())
+        self.assertTrue(description.wordWrap())
+        self.assertEqual(description.font().pixelSize(), 12)
         self.assertTrue(
-            settings_page.debug_card.findChild(
-                CaptionLabel, "settingDescription_kill_mode"
-            ).text()
+            any(
+                color.lower() in description.styleSheet().lower()
+                for color in theme.TEXT_FILL_COLORS["secondary"]
+            )
         )
         self.assertFalse(hasattr(self.window.pages["about"], "clear_data_button"))
 
@@ -4545,6 +4644,22 @@ class SplashScreenTests(unittest.TestCase):
         self.assertEqual(screen.title_label.text(), gui.APP_NAME)
         self.assertEqual(screen.version_label.text(), version_text())
         self.assertTrue(screen.isVisible())
+
+    def test_splash_typography_matches_winui_ramp(self):
+        screen = self.create()
+        screen.start()
+        self.application.processEvents()
+        self.assertEqual(screen.title_label.font().pixelSize(), 28)
+        self.assertIn(
+            theme.TEXT_FILL_COLORS["primary"][0].lower(),
+            screen.title_label.styleSheet().lower(),
+        )
+        for label in (screen.version_label, screen.status_label):
+            self.assertEqual(label.font().pixelSize(), 12)
+            self.assertIn(
+                theme.TEXT_FILL_COLORS["secondary"][0].lower(),
+                label.styleSheet().lower(),
+            )
 
     def test_splash_follows_parent_size(self):
         screen = self.create()
