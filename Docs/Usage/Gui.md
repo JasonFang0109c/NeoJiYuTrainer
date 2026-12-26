@@ -226,6 +226,7 @@
 | EXE 同目录的 `Data/` | 便携数据 |
 | `Data/NeoJiYuTrainer.ini` | 须知确认、主题色、窗口材质、窗口位置、其他设置和设备备注 |
 | `Data/Log/` | 运行日志、课堂防护日志与崩溃报告 |
+| `Data/NativeCache-v<显示版本>/` | 原生组件缓存，按版本保存并自动清理旧目录 |
 
 备份或迁移时复制整个 `Data/`。GUI 和 CLI 共用 `NeoJiYuTrainer.ini`，保存时会合并修改。用文本编辑器查看时请选择 UTF-16 编码。
 

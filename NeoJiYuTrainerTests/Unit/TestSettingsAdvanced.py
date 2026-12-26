@@ -2,6 +2,7 @@
 """高级配置读写的回归测试。"""
 
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -145,6 +146,21 @@ class AdvancedOptionsTests(unittest.TestCase):
         self.assertIn("TopMost=FALSE", text)
         self.assertNotIn("TopMost=TRUE", text)
         self.assertIn("AutoGuard=FALSE", text)
+
+    def test_lock_file_is_hidden_after_sync(self):
+        lock_path = self.data_dir / (settings_data.SETTINGS_FILE_NAME + ".lock")
+        lock_path.write_bytes(b"\0")
+        self.assertFalse(
+            os.stat(lock_path).st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN
+        )
+        store = settings_service.portable_settings(self.data_dir)
+        store.set_value(settings_data.TOP_MOST_SETTINGS_KEY, True)
+        store.sync()
+        self.assertEqual(store.status(), 0)
+        self.assertTrue(lock_path.is_file())
+        self.assertTrue(
+            os.stat(lock_path).st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN
+        )
 
     def test_lowercase_section_and_keys_are_normalized(self):
         path = self.data_dir / settings_data.SETTINGS_FILE_NAME

@@ -3,6 +3,7 @@
 
 import sys
 
+from NeoJiYuTrainer.Shared.Resources import cleanup_native_cache
 from NeoJiYuTrainer.Start.Console import _show_cli_console
 from NeoJiYuTrainer.Start.StartupNotice import split_startup_notice
 
@@ -21,6 +22,7 @@ def main(argv=None):
         from NeoJiYuTrainer.Start.Watchdog import run_watchdog_cli
 
         return run_watchdog_cli(arguments[1:])
+    cleanup_native_cache()
     notice, arguments = split_startup_notice(arguments)
     if notice is not None and not arguments:
         # 界面入口位于 GPL-3.0 的 NeoJiYuTrainerUI 包内，只在打开 GUI 时延迟导入。

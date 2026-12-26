@@ -4,6 +4,7 @@
 import sys
 from multiprocessing import freeze_support
 
+from NeoJiYuTrainer.Shared.Resources import cleanup_native_cache
 from NeoJiYuTrainer.Start.Cli import main as run_cli
 from NeoJiYuTrainer.Start.Console import _show_cli_console
 from NeoJiYuTrainer.Start.Parser import build_group_parser
@@ -20,6 +21,7 @@ def main(argv=None):
         int: 进程退出码。
     """
     arguments = list(sys.argv[1:] if argv is None else argv)
+    cleanup_native_cache()
     notice, arguments = split_startup_notice(arguments)
     _show_cli_console()
     if not arguments:

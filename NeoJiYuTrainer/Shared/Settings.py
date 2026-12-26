@@ -226,13 +226,40 @@ def _shared_state(path):
     )
 
 
+_FILE_ATTRIBUTE_HIDDEN = 0x2
+_INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
+
+
+def _hide_lock_file(path):
+    """把设置锁文件标记为隐藏；设置属性失败时不影响加锁。"""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_attributes = kernel32.GetFileAttributesW
+        get_attributes.argtypes = [wintypes.LPCWSTR]
+        get_attributes.restype = wintypes.DWORD
+        set_attributes = kernel32.SetFileAttributesW
+        set_attributes.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+        set_attributes.restype = wintypes.BOOL
+        attributes = get_attributes(str(path))
+        if attributes == _INVALID_FILE_ATTRIBUTES:
+            return
+        if attributes & _FILE_ATTRIBUTE_HIDDEN:
+            return
+        set_attributes(str(path), attributes | _FILE_ATTRIBUTE_HIDDEN)
+    except AttributeError, OSError:
+        return
+
+
 @contextlib.contextmanager
 def _process_lock(path):
     """跨进程串行化同一份 INI 的“读-改-写”。
 
     同一进程内的多个 SettingsStore 已经用共享 RLock 串行；GUI 与 CLI 是
     两个进程，需要再加一把文件锁，否则后保存的一方会整体覆盖前一方刚写入
-    的键。锁文件放在配置旁边，不参与 INI 内容。
+    的键。锁文件放在配置旁边，默认带 Windows 隐藏属性，不参与 INI 内容。
     """
     if sys.platform != "win32":
         yield
@@ -245,6 +272,7 @@ def _process_lock(path):
         if handle.tell() == 0:
             handle.write(b"\0")
             handle.flush()
+        _hide_lock_file(lock_path)
         handle.seek(0)
         msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
         try:
