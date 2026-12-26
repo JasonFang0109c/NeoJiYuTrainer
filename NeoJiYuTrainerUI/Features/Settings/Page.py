@@ -5,16 +5,16 @@ from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
-    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
     BodyLabel,
+    CaptionLabel,
     LineEdit,
-    Pivot,
     PushButton,
     SmoothScrollArea,
+    StrongBodyLabel,
     SwitchButton,
     Theme,
     getFont,
@@ -274,7 +274,9 @@ class SettingsPage(Page):
         hotkey_card.body.addLayout(show_hide_row)
         content.addWidget(hotkey_card)
 
-        content.addWidget(self._build_options_card())
+        self.advanced_card, self.debug_card = self._build_options_cards()
+        content.addWidget(self.advanced_card)
+        content.addWidget(self.debug_card)
 
         self.data_card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
         data_card = self.data_card
@@ -356,9 +358,20 @@ class SettingsPage(Page):
         """按 (键, 标题, 提示) 三元组在一个布局里追加若干开关行。"""
         for key, title, tip in entries:
             row = QHBoxLayout()
-            label = setting_label(title, parent)
-            label.setToolTip(tip)
-            row.addWidget(label, 1)
+            row.setSpacing(20)
+            description = QVBoxLayout()
+            description.setContentsMargins(0, 0, 0, 0)
+            description.setSpacing(3)
+            title_label = StrongBodyLabel(title, parent)
+            title_label.setObjectName("settingLabel_" + key)
+            title_label.setToolTip(tip)
+            title_label.setAccessibleDescription(tip)
+            detail_label = CaptionLabel(tip, parent)
+            detail_label.setObjectName("settingDescription_" + key)
+            detail_label.setWordWrap(True)
+            description.addWidget(title_label)
+            description.addWidget(detail_label)
+            row.addLayout(description, 1)
             switch = SwitchButton(parent)
             switch.setChecked(bool(self.advanced.get(key, False)))
             switch.setOnText("")
@@ -375,7 +388,22 @@ class SettingsPage(Page):
     def _combo_row(self, layout, parent, title, labels, index, signal_name, values):
         """加一行“标题 + 下拉框”，选中变化时发出 ``advancedRequested``。"""
         row = QHBoxLayout()
-        row.addWidget(setting_label(title, parent), 1)
+        row.setSpacing(20)
+        description = QVBoxLayout()
+        description.setContentsMargins(0, 0, 0, 0)
+        description.setSpacing(3)
+        title_label = StrongBodyLabel(title, parent)
+        title_label.setObjectName("settingLabel_" + signal_name)
+        description.addWidget(title_label)
+        hint = {
+            "kill_mode": "默认尝试多种方式结束进程；温和模式会先使用常规方式。",
+            "inject_mode": "选择连接已有防护会话时的调用方式。首次加载方式保持固定。",
+        }[signal_name]
+        detail_label = CaptionLabel(hint, parent)
+        detail_label.setObjectName("settingDescription_" + signal_name)
+        detail_label.setWordWrap(True)
+        description.addWidget(detail_label)
+        row.addLayout(description, 1)
         box = FluentComboBox(parent)
         box.addItems(labels)
         box.setCurrentIndex(index)
@@ -387,33 +415,30 @@ class SettingsPage(Page):
         layout.addLayout(row)
         return box
 
-    def _build_options_card(self):
-        """构造“高级配置/调试”两个标签页，分组与上游配置窗口一致。"""
-        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
-        card.setObjectName("settingsOptionsCard")
+    def _build_options_cards(self):
+        """把常用高级配置和排障选项分置在两个独立卡片中。"""
+        advanced_card = SectionCard(self, spacing=16, margins=(18, 16, 18, 16))
+        advanced_card.setObjectName("settingsAdvancedCard")
+        card_heading(advanced_card, "高级配置", parent=advanced_card)
+        advanced_layout = QVBoxLayout()
+        advanced_layout.setSpacing(16)
+        self._add_switch_rows(advanced_layout, self.ADVANCED_SWITCHES, advanced_card)
+        advanced_card.body.addLayout(advanced_layout)
+
+        debug_card = SectionCard(self, spacing=16, margins=(18, 16, 18, 16))
+        debug_card.setObjectName("settingsDebugCard")
         card_heading(
-            card,
-            "软件高级配置",
-            "调整软件行为的选项分为高级配置和调试两类。",
-            card,
+            debug_card,
+            "调试",
+            "用于调整已有会话与进程操作的高级选项。",
+            debug_card,
         )
-        pivot = Pivot(card)
-        pivot.setObjectName("settingsOptionsPivot")
-        pivot.setIndicatorLength(16)
-        stack = QStackedWidget(card)
-        advanced_page = QWidget(card)
-        advanced_layout = QVBoxLayout(advanced_page)
-        advanced_layout.setContentsMargins(0, 8, 0, 0)
-        advanced_layout.setSpacing(12)
-        self._add_switch_rows(advanced_layout, self.ADVANCED_SWITCHES, advanced_page)
-        debug_page = QWidget(card)
-        debug_layout = QVBoxLayout(debug_page)
-        debug_layout.setContentsMargins(0, 8, 0, 0)
-        debug_layout.setSpacing(12)
+        debug_layout = QVBoxLayout()
+        debug_layout.setSpacing(16)
         current_kill = normalize_kill_mode(self.advanced.get("kill_mode"))
         self.kill_mode_box = self._combo_row(
             debug_layout,
-            debug_page,
+            debug_card,
             "结束进程模式",
             [KILL_MODE_LABELS[mode] for mode in KILL_MODES],
             KILL_MODES.index(current_kill),
@@ -423,25 +448,16 @@ class SettingsPage(Page):
         current_inject = normalize_inject_mode(self.advanced.get("inject_mode"))
         self.inject_mode_box = self._combo_row(
             debug_layout,
-            debug_page,
+            debug_card,
             "病毒注入模式",
             [INJECT_MODE_LABELS[mode] for mode in INJECT_MODES],
             INJECT_MODES.index(current_inject),
             "inject_mode",
             INJECT_MODES,
         )
-        self._add_switch_rows(debug_layout, self.DEBUG_SWITCHES, debug_page)
-        stack.addWidget(advanced_page)
-        stack.addWidget(debug_page)
-        pivot.addItem(routeKey="advanced", text="高级配置")
-        pivot.addItem(routeKey="debug", text="调试")
-        pivot.setCurrentItem("advanced")
-        pivot.currentItemChanged.connect(
-            lambda key: stack.setCurrentIndex(0 if key == "advanced" else 1)
-        )
-        card.body.addWidget(pivot)
-        card.body.addWidget(stack)
-        return card
+        self._add_switch_rows(debug_layout, self.DEBUG_SWITCHES, debug_card)
+        debug_card.body.addLayout(debug_layout)
+        return advanced_card, debug_card
 
     def set_advanced(self, options):
         """同步高级配置控件，供设置被外部改动后刷新界面。

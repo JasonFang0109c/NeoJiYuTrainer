@@ -67,6 +67,18 @@
 
 布局参考：[Guidelines for app settings](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings) 丨 [SettingsCard](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/windows/settingscontrols/settingscard)
 
+### 设置行与首页入口
+
+- 设置页按用途分成互不切换的卡片。高级配置和调试各有自己的卡片，两个区域同时可见，不用在卡片内部翻页寻找选项。
+- 设置行沿用 Windows 设置卡片的信息层级：左侧放名称和可选说明，右侧放开关或选项框。名称使用 `StrongBodyLabel`，说明用支持换行的 `CaptionLabel`。开关保留组件库本身的外观；不用统一的自定义控件替代已有输入控件。
+- 当前 PySide6 组件库的 `SettingCard` 把自身固定为 50 或 70 像素高，适合短标题和单行内容。选项说明有中文换行需求时，复用项目的 `SectionCard` 与 Fluent 子控件承载可展开的行高，避免正文被固定卡片高度截断。
+- 说明提供理解当前选项所需的信息。详细条件和安全限制继续留在悬停提示中，避免把连续几行设置撑成密集段落。
+- 只有上层用途不同的设置才分成多个卡片。卡片间距用页面级 20 像素，卡片内的设置行组间距用 16 像素，文字与操作控件之间保留 20 像素缓冲。窄窗口下由整页滚动区承载，不缩小开关与输入控件。
+- 首页的发布、文档、仓库和反馈快捷入口使用纵向卡片。上方放 40 像素图标，下方依次放标题和最多两行的说明，外链箭头位于右下角。卡片内边距统一为 26 像素。功能入口按用途分组并两列排列，说明支持换行。
+- 关于页的品牌标识与文字放进普通页面卡片，不以超大居中标识挤占信息卡片的首屏空间。项目名先读后续介绍，链接继续使用标准超链接控件。
+
+设置行层级依据 [Microsoft app settings guidelines](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings) 和 Windows Community Toolkit 的 [SettingsCard](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/windows/settingscontrols/settingscard)。入口卡片与分组借鉴组件库 [CardWidget](https://qfluentwidgets.com/pages/components/cardwidget) 的承载方式；实际控件以项目锁定的 PySide6 组件实现为准。
+
 ### 侧边导航
 
 左侧 `SidebarPanel` 与右侧内容区顶部对齐。返回和菜单按钮位于面板左上角，图标和标题排在右边。侧边栏收展时位置固定，切换页面时按返回按钮是否可见调整。

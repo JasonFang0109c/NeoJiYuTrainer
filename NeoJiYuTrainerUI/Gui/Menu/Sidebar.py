@@ -6,6 +6,7 @@ import contextlib
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
+    QObject,
     QPoint,
     QRect,
     QSize,
@@ -114,26 +115,102 @@ class SidebarTreeWidget(NavigationTreeWidget):
             self.clicked.emit(triggerByUser)
 
 
+class _SidebarChrome(QObject):
+    """同步侧边栏按钮与标题栏内容的位置和层级。"""
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        self.panel = panel
+        self.window = panel.window()
+        self.tools = QWidget(self.window)
+        self.return_visible = False
+        self._raise_pending = False
+        self._settle_pending = False
+
+        panel.topLayout.removeWidget(panel.returnButton)
+        panel.topLayout.removeWidget(panel.menuButton)
+        for button in (panel.returnButton, panel.menuButton):
+            button.setParent(self.tools)
+            button.setFixedSize(SIDEBAR_BUTTON_WIDTH, SIDEBAR_BUTTON_HEIGHT)
+        panel.topLayout.setContentsMargins(4, SIDEBAR_HEADER_INSET, 4, 0)
+        panel.topLayout.setSpacing(4)
+        self.set_return_visible(False)
+
+    def set_return_visible(self, visible):
+        """把返回键、菜单键与标题文字切换到对应的横向槽位。"""
+        self.return_visible = bool(visible)
+        panel = self.panel
+        panel.returnButton.move(0, 0)
+        menu_x = SIDEBAR_BUTTON_WIDTH if self.return_visible else 0
+        panel.menuButton.move(menu_x, 0)
+
+        # 首页只占一个按钮槽，保留标题栏其余区域用于拖动和双击最大化。
+        slot_count = 2 if self.return_visible else 1
+        self.tools.setGeometry(
+            SIDEBAR_BUTTON_INSET,
+            SIDEBAR_BUTTON_TOP,
+            SIDEBAR_BUTTON_WIDTH * slot_count,
+            SIDEBAR_BUTTON_HEIGHT,
+        )
+        # 子页面显示返回键时，菜单按钮与标题栏内容一起右移一个按钮宽度。
+        title_bar = self.window.titleBar
+        title_inset = TITLE_BAR_MARGIN + (
+            SIDEBAR_BUTTON_WIDTH if self.return_visible else 0
+        )
+        title_bar.hBoxLayout.setContentsMargins(title_inset, 0, 0, 0)
+        title_bar.hBoxLayout.activate()
+        self.tools.raise_()
+
+    def show_tools(self):
+        self.tools.show()
+        self.raise_later()
+
+    def hide_tools(self):
+        self.tools.hide()
+
+    def raise_tools(self):
+        self.tools.raise_()
+
+    def raise_later(self):
+        """在 FluentWindow 本轮标题栏 raise 后将导航按钮抬到最上层。"""
+        if self._raise_pending:
+            return
+        self._raise_pending = True
+        QTimer.singleShot(0, self._raise_safe)
+
+    def settle_later(self):
+        """窗口重排后重设按钮和标题栏位置。"""
+        if self._settle_pending:
+            return
+        self._settle_pending = True
+        QTimer.singleShot(0, self._settle_safe)
+
+    def _raise_safe(self):
+        self._raise_pending = False
+        with contextlib.suppress(RuntimeError):
+            self.tools.raise_()
+
+    def _settle_safe(self):
+        self._settle_pending = False
+        with contextlib.suppress(RuntimeError):
+            self.set_return_visible(self.return_visible)
+
+
 class SidebarPanel(NavigationPanel):
-    """以最后一次操作为准，从当前宽度平滑切换侧边栏。"""
+    """管理侧边栏模式、树节点和宽度动画。"""
 
     expandedChanged = Signal(bool)
     layoutSettled = Signal()
 
     def __init__(self, parent):
-        # 基类构造里就会设置返回按钮的可见性，两个字段要先就位。
+        # 基类构造过程可能派发显示和尺寸事件。
+        self._chrome = None
         self._expanded = False
-        self._tools = None
-        self._return_button_visible = False
-        # 基类构造期间窗口就会开始派发尺寸事件，待办标记也要先有值。
         self._overlay_reflow_pending = False
-        self._tools_raise_pending = False
-        self._tools_settle_pending = False
         super().__init__(parent)
-        self._install_tools()
-        # 选中标记由可见条目绘制，避免浮动标记跨布局移动到已隐藏的子项位置。
+        self._chrome = _SidebarChrome(self)
         self.setIndicatorAnimationEnabled(False)
-        # 只动画宽度；窗口高度变化不再被旧的 geometry 动画值覆盖。
+        # 只动画宽度，避免旧 geometry 动画覆盖窗口高度变化。
         self.expandAni.deleteLater()
         self.expandAni = QVariantAnimation(self)
         self.expandAni.setDuration(150)
@@ -143,111 +220,18 @@ class SidebarPanel(NavigationPanel):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self._tools is not None:
-            self._tools.show()
-            self._raise_tools()
-            self._raise_tools_later()
+        if self._chrome is not None:
+            self._chrome.show_tools()
 
     def hideEvent(self, event):
-        if self._tools is not None:
-            self._tools.hide()
+        if self._chrome is not None:
+            self._chrome.hide_tools()
         super().hideEvent(event)
 
-    def _install_tools(self):
-        """把返回与菜单按钮并排放在侧边栏左上角。
-
-        两个按钮随返回状态切换槽位：首页隐藏返回按钮，菜单按钮占左槽；子页面显示
-        返回按钮，菜单按钮移到右槽。标题栏内容也按同一状态右移，保持菜单与标题
-        之间的间距稳定；不要把首页菜单固定在右槽。
-
-        面板顶部的留白用 ``topLayout`` 的上边距给出：组件库会把“顶部”位置的
-        导航项插进同一个布局，用间距只会把下面的滚动区一起推下去。
-        """
-        self._tools = QWidget(self.window())
-        self.topLayout.removeWidget(self.returnButton)
-        self.topLayout.removeWidget(self.menuButton)
-        for button in (self.returnButton, self.menuButton):
-            button.setParent(self._tools)
-            button.setFixedSize(SIDEBAR_BUTTON_WIDTH, SIDEBAR_BUTTON_HEIGHT)
-        self.topLayout.setContentsMargins(4, SIDEBAR_HEADER_INSET, 4, 0)
-        self.topLayout.setSpacing(4)
-        self._settle_tools()
-
     def setReturnButtonVisible(self, isVisible):
-        """同步返回按钮、菜单按钮与标题栏的槽位。"""
-        self._return_button_visible = isVisible
         super().setReturnButtonVisible(isVisible)
-        self._settle_tools()
-
-    def _settle_tools(self):
-        """按返回按钮状态排布菜单，并同步标题栏的左侧留白。"""
-        tools = self._tools
-        if tools is None:
-            return
-        self.returnButton.move(0, 0)
-        menu_x = SIDEBAR_BUTTON_WIDTH if self._return_button_visible else 0
-        self.menuButton.move(menu_x, 0)
-        # 只占实际按钮的宽度：首页没有返回按钮时，右半格若仍属于工具层，
-        # 会挡住标题栏的拖动/双击最大化区域。
-        tools_width = SIDEBAR_BUTTON_WIDTH * (2 if self._return_button_visible else 1)
-        tools.setGeometry(
-            SIDEBAR_BUTTON_INSET,
-            SIDEBAR_BUTTON_TOP,
-            tools_width,
-            SIDEBAR_BUTTON_HEIGHT,
-        )
-        # FluentTitleBar 左缘固定在 46。菜单占左槽时标题只预留文字间距；子页面
-        # 显示返回后，菜单和标题再一起右移一格，避免两者位置失配。
-        title_bar = self.window().titleBar
-        reserved_width = SIDEBAR_BUTTON_WIDTH if self._return_button_visible else 0
-        title_bar.hBoxLayout.setContentsMargins(
-            TITLE_BAR_MARGIN + reserved_width, 0, 0, 0
-        )
-        title_bar.hBoxLayout.activate()
-        self._raise_tools()
-
-    def _raise_tools(self):
-        """面板或标题栏抬到最上层之后，把按钮重新压回它们上面。"""
-        self._tools.raise_()
-
-    def _raise_tools_later(self):
-        """等本轮布局/标题栏 raise 结束后再抬按钮。
-
-        FluentWindow 在 resizeEvent、showEvent 与 displayModeChanged 里都会
-        ``titleBar.raise_()``；如果只在 expand() 里同步 raise，标题栏随后会把
-        侧边栏左上角的返回/菜单按钮盖住，表现为“按钮点不动”。排到事件循环
-        下一拍再抬一次，保证按钮始终在标题栏之上。
-        """
-        if self._tools_raise_pending:
-            return
-        self._tools_raise_pending = True
-        QTimer.singleShot(0, self._raise_tools_safe)
-
-    def _raise_tools_safe(self):
-        """延迟回调里对象可能已销毁，忽略 C++ 侧已删除的 RuntimeError。"""
-        self._tools_raise_pending = False
-        if self._tools is None:
-            return
-        with contextlib.suppress(RuntimeError):
-            self._tools.raise_()
-
-    def _settle_tools_later(self):
-        """窗口尺寸变化后重新应用按钮位置与标题栏左侧留白。
-
-        FluentTitleBar 在最大化/还原与页面切换时会重新布局，若只在返回
-        按钮状态变化时写 contentsMargins，菜单按钮与标题会错位重叠。
-        """
-        if self._tools_settle_pending:
-            return
-        self._tools_settle_pending = True
-        QTimer.singleShot(0, self._settle_tools_safe)
-
-    def _settle_tools_safe(self):
-        self._tools_settle_pending = False
-        if self._tools is None:
-            return
-        with contextlib.suppress(RuntimeError):
-            self._settle_tools()
+        if self._chrome is not None:
+            self._chrome.set_return_visible(isVisible)
 
     def insertItem(
         self,
@@ -297,8 +281,9 @@ class SidebarPanel(NavigationPanel):
             self._detach_to_window()
         # 浮出的面板是窗口的子控件，新排进最上层后要先让按钮浮回面板之上。
         self.displayModeChanged.emit(self.displayMode)
-        self._raise_tools()
-        self._raise_tools_later()
+        if self._chrome is not None:
+            self._chrome.raise_tools()
+            self._chrome.raise_later()
         if changed:
             self.expandedChanged.emit(True)
         if useAni:
@@ -332,13 +317,16 @@ class SidebarPanel(NavigationPanel):
 
     def eventFilter(self, obj, e):
         """窗口变宽后把浮出的面板收回布局，避免它盖在内容上。"""
-        if obj is self.window():
-            if e.type() in (QEvent.Resize, QEvent.Show):
-                # 标题栏会在同一轮 resize/show 里 raise_，按钮要晚一拍再抬。
-                self._raise_tools_later()
-                self._settle_tools_later()
-            if e.type() == QEvent.Resize:
-                self._queue_overlay_reflow(e.size().width())
+        if (
+            obj is self.window()
+            and e.type() in (QEvent.Resize, QEvent.Show)
+            and self._chrome is not None
+        ):
+            # 标题栏会在同一轮 resize/show 里 raise_，按钮要晚一拍再抬。
+            self._chrome.raise_later()
+            self._chrome.settle_later()
+        if obj is self.window() and e.type() == QEvent.Resize:
+            self._queue_overlay_reflow(e.size().width())
         return super().eventFilter(obj, e)
 
     def _queue_overlay_reflow(self, width):
@@ -353,7 +341,7 @@ class SidebarPanel(NavigationPanel):
     def _reflow_overlay_safe(self):
         """延迟回调里对象可能已销毁，忽略 RuntimeError。"""
         self._overlay_reflow_pending = False
-        if self._tools is None:
+        if self._chrome is None:
             return
         with contextlib.suppress(RuntimeError):
             self._reflow_overlay()
@@ -411,10 +399,12 @@ class SidebarPanel(NavigationPanel):
     def _onExpandAniFinished(self):
         super()._onExpandAniFinished()
         self._stopIndicatorAnimation()
-        self._raise_tools()
-        self._raise_tools_later()
+        if self._chrome is not None:
+            self._chrome.raise_tools()
+            self._chrome.raise_later()
         self.layout().activate()
         self.scrollLayout.activate()
+        self.window().hBoxLayout.activate()
         self.layoutSettled.emit()
 
 

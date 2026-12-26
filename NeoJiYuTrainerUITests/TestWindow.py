@@ -322,9 +322,8 @@ class GuiTests(unittest.TestCase):
         self.assertIn("开发者", labels)
         self.assertNotIn("作者", labels)
         hero = about.findChild(QWidget, "aboutHero")
-        self.assertIsNotNone(hero)
-        self.assertNotIsInstance(hero, components.SectionCard)
-        self.assertFalse(hero.findChildren(components.SectionCard))
+        self.assertIsInstance(hero, components.SectionCard)
+        self.assertEqual(hero.borderRadius, theme.SURFACE_CORNER_RADIUS)
 
     def test_about_project_card_sits_above_developer_card(self):
         about = self.show_about_page()
@@ -624,6 +623,13 @@ class GuiTests(unittest.TestCase):
             left(bar.titleLabel),
         )
 
+    def _content_is_right_of_sidebar(self):
+        window = self.window
+        panel = window.navigationInterface.panel
+        content_left = window.stackedWidget.mapTo(window, QPoint()).x()
+        sidebar_right = panel.mapTo(window, panel.rect().topRight()).x()
+        return content_left >= sidebar_right
+
     def test_return_button_visibility_keeps_menu_and_title_aligned(self):
         self.window.show()
         self.window.expand_navigation()
@@ -696,7 +702,7 @@ class GuiTests(unittest.TestCase):
         panel = self.window.navigationInterface.panel
         self.window.show_page("message")
         self.application.processEvents()
-        tools = panel._tools
+        tools = panel.menuButton.parentWidget()
         self.assertIs(panel.menuButton.parent(), tools)
         self.assertIs(panel.returnButton.parent(), tools)
         before = self._chrome_snapshot()
@@ -726,7 +732,7 @@ class GuiTests(unittest.TestCase):
     def test_sidebar_tools_follow_panel_visibility(self):
         self.window.show()
         panel = self.window.navigationInterface.panel
-        tools = panel._tools
+        tools = panel.menuButton.parentWidget()
         self.application.processEvents()
         self.assertTrue(tools.isVisible())
 
@@ -742,8 +748,9 @@ class GuiTests(unittest.TestCase):
         # 窄窗口里侧边栏浮在内容之上，按钮必须是那一坐标上的顶层控件。
         self.window.resize(1000, 800)
         self.window.show()
-        self.window.expand_navigation()
         panel = self.window.navigationInterface.panel
+        panel.setMinimumExpandWidth(1050)
+        self.window.expand_navigation()
         self.wait_for(lambda: not panel.isCollapsed() and panel.width() >= 200)
         self.application.processEvents()
         point = panel.menuButton.mapTo(self.window, panel.menuButton.rect().center())
@@ -765,6 +772,39 @@ class GuiTests(unittest.TestCase):
         self.wait_for(lambda: not panel.isCollapsed() and panel.width() >= 200)
         self.application.processEvents()
         self.assertEqual(self._chrome_snapshot(), before)
+
+    def test_default_sidebar_expands_inline_after_switching_pages(self):
+        self.window.resize(
+            gui_data.WINDOW_DEFAULT_WIDTH, gui_data.WINDOW_DEFAULT_HEIGHT
+        )
+        self.window.show()
+        panel = self.window.navigationInterface.panel
+        self.window.expand_navigation()
+        self.wait_for(lambda: not panel.isCollapsed() and panel.width() >= 200)
+
+        self.assertEqual(panel.displayMode, NavigationDisplayMode.EXPAND)
+        self.assertIs(panel.parent(), self.window.navigationInterface)
+        self.assertTrue(
+            self._content_is_right_of_sidebar(),
+            (
+                self.window.navigationInterface.width(),
+                self.window.stackedWidget.mapTo(self.window, QPoint()).x(),
+                panel.mapTo(self.window, panel.rect().topRight()).x(),
+            ),
+        )
+
+        item = panel.widget("aliases")
+        item.clicked.emit(True)
+        self.wait_for(lambda: self.window.current_page() == "aliases")
+        self.assertFalse(panel.isCollapsed())
+        self.assertEqual(panel.displayMode, NavigationDisplayMode.EXPAND)
+
+        QTest.mouseClick(panel.menuButton, Qt.MouseButton.LeftButton)
+        self.wait_for(lambda: panel.isCollapsed() and panel.width() <= 48)
+        QTest.mouseClick(panel.menuButton, Qt.MouseButton.LeftButton)
+        self.wait_for(lambda: not panel.isCollapsed() and panel.width() >= 200)
+        self.assertEqual(panel.displayMode, NavigationDisplayMode.EXPAND)
+        self.assertTrue(self._content_is_right_of_sidebar())
 
     def test_navigation_click_starts_student_polling(self):
         self.window.show()
@@ -1012,6 +1052,7 @@ class GuiTests(unittest.TestCase):
     def test_sidebar_narrow_overlay_returns_to_interface(self):
         self.window.show()
         panel = self.window.navigationInterface.panel
+        panel.setMinimumExpandWidth(1050)
         for width in (960, 1049, 1050, 1200):
             with self.subTest(width=width):
                 self.window.resize(width, 760)
@@ -1037,6 +1078,7 @@ class GuiTests(unittest.TestCase):
     def test_sidebar_overlay_can_become_inline_without_collapsing(self):
         self.window.show()
         panel = self.window.navigationInterface.panel
+        panel.setMinimumExpandWidth(1050)
         self.window.resize(960, 760)
         self.application.processEvents()
         panel.expand(useAni=False)
@@ -1056,6 +1098,7 @@ class GuiTests(unittest.TestCase):
         """窄窗浮出侧栏后窗口变宽，面板要回到布局里，不再盖住内容。"""
         self.window.show()
         panel = self.window.navigationInterface.panel
+        panel.setMinimumExpandWidth(1050)
         self.window.resize(960, 760)
         self.application.processEvents()
         panel.expand(useAni=False)
@@ -1078,6 +1121,7 @@ class GuiTests(unittest.TestCase):
         """窗口仍低于展开阈值时保持浮出，不要把内容挤窄。"""
         self.window.show()
         panel = self.window.navigationInterface.panel
+        panel.setMinimumExpandWidth(1050)
         self.window.resize(960, 760)
         self.application.processEvents()
         panel.expand(useAni=False)
@@ -3082,7 +3126,7 @@ class GuiTests(unittest.TestCase):
         ]
         self.assertTrue(pixmaps)
         ratio = about.devicePixelRatioF()
-        expected = QApplication.windowIcon().pixmap(QSize(96, 96), ratio)
+        expected = QApplication.windowIcon().pixmap(QSize(72, 72), ratio)
         self.assertEqual(pixmaps[0].toImage(), expected.toImage())
         self.assertAlmostEqual(pixmaps[0].devicePixelRatio(), ratio, places=2)
 
@@ -3114,6 +3158,26 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(settings_page.close_behavior_switch.label.text(), "")
         self.assertEqual(settings_page.data_card.objectName(), "settingsDataCard")
         self.assertTrue(settings_page.clear_data_button.isVisibleTo(settings_page))
+        self.assertEqual(
+            settings_page.advanced_card.objectName(), "settingsAdvancedCard"
+        )
+        self.assertEqual(settings_page.debug_card.objectName(), "settingsDebugCard")
+        self.assertIsNot(settings_page.advanced_card, settings_page.debug_card)
+        self.assertIsNone(settings_page.findChild(QWidget, "settingsOptionsPivot"))
+        self.assertEqual(
+            [
+                settings_page.advanced_card.findChild(
+                    StrongBodyLabel, "settingLabel_" + key
+                ).text()
+                for key, _, _ in settings_page.ADVANCED_SWITCHES
+            ],
+            [title for _, title, _ in settings_page.ADVANCED_SWITCHES],
+        )
+        self.assertTrue(
+            settings_page.debug_card.findChild(
+                CaptionLabel, "settingDescription_kill_mode"
+            ).text()
+        )
         self.assertFalse(hasattr(self.window.pages["about"], "clear_data_button"))
 
     def test_window_material_reflects_support_and_persists(self):

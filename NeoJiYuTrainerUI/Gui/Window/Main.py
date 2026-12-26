@@ -105,7 +105,6 @@ from NeoJiYuTrainerUI.Gui.Window.Data import (
     AUTO_GUARD_INTERVAL,
     AUTO_GUARD_MAX_RETRIES,
     AUTO_GUARD_RETRY_SECONDS,
-    CAPTION_BUTTON_MARGIN,
     STUDENT_POLL_INTERVAL,
     TAB_GROUPS,
     WINDOW_DEFAULT_HEIGHT,
@@ -261,10 +260,7 @@ class MainWindow(FluentWindow):
         if log_level_error:
             self.logs.warning("设置", log_level_error)
         self.setWindowTitle(APP_NAME)
-        # 组件库把三个窗口按钮顶对齐在 48 像素标题栏里，补上等分留白才居中。
-        self.titleBar.buttonLayout.setContentsMargins(
-            0, CAPTION_BUTTON_MARGIN, 0, CAPTION_BUTTON_MARGIN
-        )
+        self._window_service.configure_title_bar()
         self.setWindowIcon(app_icon())
         self._setup_tray()
         self.window_material = self._load_window_material()

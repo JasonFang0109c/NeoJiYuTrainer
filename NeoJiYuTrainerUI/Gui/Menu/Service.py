@@ -23,6 +23,7 @@ from NeoJiYuTrainerUI.Gui.Window.Data import (
     HOME_LINKS,
     NAVIGATION_ITEMS,
     PAGE_TABS,
+    WINDOW_MIN_WIDTH,
 )
 
 
@@ -37,7 +38,7 @@ class NavigationService:
         window = self.window
         panel = install_sidebar(window.navigationInterface)
         window.navigationInterface.setExpandWidth(200)
-        window.navigationInterface.setMinimumExpandWidth(1050)
+        window.navigationInterface.setMinimumExpandWidth(WINDOW_MIN_WIDTH)
         # 首页没有“返回”目标，先隐藏；切到其它页面时再按需显示。
         window.navigationInterface.setReturnButtonVisible(False)
         window.addSubInterface(window.pages["home"], FIF.HOME, "首页")

@@ -110,6 +110,7 @@ class LogPage(Page):
         )
         self.content_card.body.addWidget(self.table, 1)
         self.count_label = CaptionLabel("0 条记录", self.content_card)
+        self.count_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.content_card.body.addWidget(self.count_label)
         self.vbox.addWidget(self.content_card, 1)
         store.added.connect(self._append_entry)

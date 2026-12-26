@@ -265,11 +265,11 @@ class AboutPage(Page):
         page_heading(content, "关于")
         content.addSpacing(8)
 
-        hero = QWidget(content_host)
+        hero = SectionCard(content_host, spacing=0, margins=(20, 18, 20, 18))
         hero.setObjectName("aboutHero")
-        hero_body = QVBoxLayout(hero)
-        hero_body.setContentsMargins(20, 18, 20, 18)
-        hero_body.setSpacing(10)
+        hero_body = QHBoxLayout()
+        hero_body.setContentsMargins(0, 0, 0, 0)
+        hero_body.setSpacing(20)
         icon = QApplication.windowIcon()
         if icon.isNull():
             icon = app_icon()
@@ -278,27 +278,27 @@ class AboutPage(Page):
         self._hero_icon_source = icon
         self._hero_icon_label = icon_label
         self._hero_icon_loaded = False
-        icon_label.setFixedSize(96, 96)
+        icon_label.setFixedSize(72, 72)
         icon_label.setAlignment(Qt.AlignCenter)
-        icon_row = QHBoxLayout()
-        icon_row.addStretch()
-        icon_row.addWidget(icon_label)
-        icon_row.addStretch()
-        hero_body.addLayout(icon_row)
+        hero_body.addWidget(icon_label, 0, Qt.AlignVCenter)
+        hero_text = QVBoxLayout()
+        hero_text.setSpacing(6)
         title = TitleLabel("NeoJiYuTrainer", hero)
-        title.setAlignment(Qt.AlignCenter)
-        hero_body.addWidget(title)
+        title.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        hero_text.addWidget(title)
         # 与 README 首页说明保持一致。
         for line in (
             "极域电子教室辅助工具：自动将全屏广播切换为窗口，处理黑屏并支持课堂防护",
-            "提供学生端管理、消息与文件传送等功能，完整版 Windows EXE 同时支持图形界面与命令行",
+            "完整版支持学生端管理、消息发送、文件传送以及图形界面和命令行操作",
             "图形界面采用 PySide6-Fluent-Widgets",
         ):
             subtitle = BodyLabel(line, hero)
-            subtitle.setAlignment(Qt.AlignCenter)
+            subtitle.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             # 窗口变窄时按可用宽度换行，否则整句会被裁在右边界外。
             subtitle.setWordWrap(True)
-            hero_body.addWidget(subtitle)
+            hero_text.addWidget(subtitle)
+        hero_body.addLayout(hero_text, 1)
+        hero.body.addLayout(hero_body)
         content.addWidget(hero)
 
         self.project_card = AboutInfoCard(
@@ -385,5 +385,5 @@ class AboutPage(Page):
             self._hero_icon_loaded = True
             ratio = self.devicePixelRatioF()
             self._hero_icon_label.setPixmap(
-                self._hero_icon_source.pixmap(QSize(96, 96), ratio)
+                self._hero_icon_source.pixmap(QSize(72, 72), ratio)
             )

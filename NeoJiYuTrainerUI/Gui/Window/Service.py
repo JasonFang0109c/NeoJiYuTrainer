@@ -43,6 +43,7 @@ from NeoJiYuTrainerUI.Gui.Theme import (
     accent_color,
     window_background,
 )
+from NeoJiYuTrainerUI.Gui.Window.Data import CAPTION_BUTTON_MARGIN
 from NeoJiYuTrainerUI.Gui.WindowEffect import apply_acrylic, apply_mica, clear_material
 
 
@@ -52,6 +53,11 @@ class WindowService:
     def __init__(self, window):
         self.window = window
         self._watched_screen = None
+
+    def configure_title_bar(self):
+        """垂直居中标题栏的最小化、最大化和关闭按钮。"""
+        layout = self.window.titleBar.buttonLayout
+        layout.setContentsMargins(0, CAPTION_BUTTON_MARGIN, 0, CAPTION_BUTTON_MARGIN)
 
     def watch_screen_geometry(self):
         """跟随当前屏幕的可用区域变化，任务栏移动后重新夹取窗口。
