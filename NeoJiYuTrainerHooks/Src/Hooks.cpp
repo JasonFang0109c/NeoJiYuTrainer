@@ -491,7 +491,14 @@ namespace
         return payload.rfind(L"hw:", 0) == 0;
     }
 
-    std::vector<std::wstring> g_pending_guard_logs;
+    struct GuardLogRecord
+    {
+        SYSTEMTIME time;
+        wchar_t level;
+        std::wstring message;
+    };
+
+    std::vector<GuardLogRecord> g_pending_guard_logs;
     void FlushPendingGuardLogs();
     volatile LONG g_host_seen = 0;
     volatile LONG g_disconnect_handled = 0;
@@ -2361,10 +2368,19 @@ namespace
     }
 
     // 状态窗里的注入端日志：上游 IDD_MSGCT 的列表，这里用只读多行 EDIT 代替。
-    // 同一条记录同时追加到 数据目录\Log\Guard-<pid>.log：
-    // 学生端没有桌面、状态窗起不来时，仍能在事后查到防护做了什么。
+    // 文件日志使用 Guard-<pid>.jsonl；PID 隔离写入者，run_id 区分同 PID 的运行。
+    // 同一条记录仍会写入状态窗纯文本，JSONL 只改变磁盘诊断格式。
     SRWLOCK g_log_lock = SRWLOCK_INIT;
     std::wstring g_log_path;
+    std::wstring g_log_locked_path;
+    HANDLE g_log_lock_file = INVALID_HANDLE_VALUE;
+    OVERLAPPED g_log_lock_range = {};
+    std::wstring g_log_run_id;
+    ULONGLONG g_log_sequence = 0;
+
+    constexpr ULONGLONG kGuardLogMaxBytes = 5ull * 1024ull * 1024ull;
+    constexpr size_t kGuardLogMaxRecordBytes = 64u * 1024u;
+    constexpr size_t kGuardLogMaxMessageChars = 8192;
 
     std::wstring GuardLogPath()
     {
@@ -2402,7 +2418,7 @@ namespace
             OutputDebugStringW(message);
         }
         return directory + L"\\Guard-" + std::to_wstring(GetCurrentProcessId()) +
-               L".log";
+               L".jsonl";
     }
 
     // 备份从新到旧命名为 -old1.log 到 -old5.log，只保留 5 份。
@@ -2411,11 +2427,11 @@ namespace
     std::wstring GuardLogBackupPath(int index)
     {
         std::wstring backup = g_log_path;
-        if (backup.size() > 4 && backup.compare(backup.size() - 4, 4, L".log") == 0)
+        if (backup.size() > 6 && backup.compare(backup.size() - 6, 6, L".jsonl") == 0)
         {
-            backup.resize(backup.size() - 4);
+            backup.resize(backup.size() - 6);
         }
-        backup += L"-old" + std::to_wstring(index) + L".log";
+        backup += L"-old" + std::to_wstring(index) + L".jsonl";
         return backup;
     }
 
@@ -2432,12 +2448,271 @@ namespace
         }
     }
 
-    void RotateGuardLogLocked()
+    void ReleaseGuardLogFileLockLocked()
+    {
+        if (g_log_lock_file != INVALID_HANDLE_VALUE)
+        {
+            UnlockFileEx(g_log_lock_file, 0, 1, 0, &g_log_lock_range);
+            CloseHandle(g_log_lock_file);
+            g_log_lock_file = INVALID_HANDLE_VALUE;
+        }
+        g_log_locked_path.clear();
+        g_log_lock_range = {};
+    }
+
+    bool EnsureGuardLogFileLockLocked()
+    {
+        if (g_log_path.empty())
+        {
+            return false;
+        }
+        if (g_log_lock_file != INVALID_HANDLE_VALUE && g_log_locked_path == g_log_path)
+        {
+            return true;
+        }
+        ReleaseGuardLogFileLockLocked();
+        const std::wstring lock_path = g_log_path + L".lock";
+        HANDLE lock_file =
+            CreateFileW(lock_path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (lock_file == INVALID_HANDLE_VALUE)
+        {
+            ReportGuardLogError(L"打开日志锁");
+            return false;
+        }
+        OVERLAPPED range = {};
+        if (!LockFileEx(lock_file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                        0, 1, 0, &range))
+        {
+            CloseHandle(lock_file);
+            ReportGuardLogError(L"获取日志锁");
+            return false;
+        }
+        g_log_lock_file = lock_file;
+        g_log_lock_range = range;
+        g_log_locked_path = g_log_path;
+        return true;
+    }
+
+    bool IsDebugMainExecutable()
+    {
+        const std::wstring path = MainExePath();
+        const size_t separator = path.find_last_of(L"\\/");
+        const std::wstring name =
+            separator == std::wstring::npos ? path : path.substr(separator + 1);
+        const wchar_t suffix[] = L"_debug.exe";
+        const size_t suffix_length = _countof(suffix) - 1;
+        return name.size() >= suffix_length &&
+               _wcsicmp(name.c_str() + name.size() - suffix_length, suffix) == 0;
+    }
+
+    int GuardLogLevelRank(wchar_t level)
+    {
+        switch (towupper(level))
+        {
+        case L'D':
+            return 0;
+        case L'I':
+            return 1;
+        case L'W':
+            return 2;
+        case L'E':
+            return 3;
+        default:
+            return 1;
+        }
+    }
+
+    int GuardLogMinimumRank()
+    {
+        // PyInstaller 的官方调试产物使用 _debug.exe 后缀；源码运行或
+        // 无法确认构建类型时按发布版处理，不猜测 DEBUG 等级。
+        if (IsDebugMainExecutable())
+        {
+            return 0;
+        }
+        const std::wstring ini_path = IniPath();
+        if (ini_path.empty())
+        {
+            return 1;
+        }
+        wchar_t configured[32] = L"INFO";
+        GetPrivateProfileStringW(L"JTSettings", L"LogLevel", L"INFO", configured,
+                                 _countof(configured), ini_path.c_str());
+        if (_wcsicmp(configured, L"WARNING") == 0 || _wcsicmp(configured, L"WARN") == 0)
+        {
+            return 2;
+        }
+        if (_wcsicmp(configured, L"ERROR") == 0)
+        {
+            return 3;
+        }
+        // DEBUG 在发布版不接受，未知值也安全回退为 INFO。
+        return 1;
+    }
+
+    GuardLogRecord MakeGuardLogRecord(const wchar_t* text, wchar_t level)
+    {
+        GuardLogRecord record = {};
+        GetSystemTime(&record.time);
+        record.level = level;
+        if (text != nullptr)
+        {
+            record.message = text;
+        }
+        return record;
+    }
+
+    const wchar_t* GuardLogLevelName(wchar_t level)
+    {
+        switch (towupper(level))
+        {
+        case L'D':
+            return L"DEBUG";
+        case L'W':
+            return L"WARNING";
+        case L'E':
+            return L"ERROR";
+        case L'I':
+        default:
+            return L"INFO";
+        }
+    }
+
+    void InitializeGuardLogRunIdLocked()
+    {
+        if (!g_log_run_id.empty())
+        {
+            return;
+        }
+        unsigned char bytes[8] = {};
+        if (!SystemFunction036(bytes, sizeof(bytes)))
+        {
+            LARGE_INTEGER counter = {};
+            FILETIME now = {};
+            QueryPerformanceCounter(&counter);
+            GetSystemTimeAsFileTime(&now);
+            const ULONGLONG mixed =
+                counter.QuadPart ^ (static_cast<ULONGLONG>(now.dwHighDateTime) << 32) ^
+                now.dwLowDateTime ^
+                (static_cast<ULONGLONG>(GetCurrentProcessId()) << 17) ^
+                static_cast<ULONGLONG>(reinterpret_cast<ULONG_PTR>(&bytes));
+            memcpy(bytes, &mixed, sizeof(bytes));
+        }
+        static const wchar_t hex[] = L"0123456789abcdef";
+        g_log_run_id.reserve(16);
+        for (unsigned char byte : bytes)
+        {
+            g_log_run_id.push_back(hex[(byte >> 4) & 0x0f]);
+            g_log_run_id.push_back(hex[byte & 0x0f]);
+        }
+    }
+
+    void AppendJsonString(std::wstring& output, const std::wstring& value)
+    {
+        static const wchar_t hex[] = L"0123456789abcdef";
+        output.push_back(L'"');
+        for (wchar_t character : value)
+        {
+            switch (character)
+            {
+            case L'"':
+                output += L"\\\"";
+                break;
+            case L'\\':
+                output += L"\\\\";
+                break;
+            case L'\b':
+                output += L"\\b";
+                break;
+            case L'\f':
+                output += L"\\f";
+                break;
+            case L'\n':
+                output += L"\\n";
+                break;
+            case L'\r':
+                output += L"\\r";
+                break;
+            case L'\t':
+                output += L"\\t";
+                break;
+            default:
+                if (character < 0x20)
+                {
+                    output += L"\\u00";
+                    output.push_back(hex[(character >> 4) & 0x0f]);
+                    output.push_back(hex[character & 0x0f]);
+                }
+                else
+                {
+                    output.push_back(character);
+                }
+                break;
+            }
+        }
+        output.push_back(L'"');
+    }
+
+    std::string SerializeGuardLogRecord(const GuardLogRecord& record,
+                                        ULONGLONG sequence)
+    {
+        std::wstring message = record.message;
+        bool truncated = message.size() > kGuardLogMaxMessageChars;
+        if (truncated)
+        {
+            message.resize(kGuardLogMaxMessageChars);
+            if (!message.empty() && message.back() >= 0xd800 &&
+                message.back() <= 0xdbff)
+            {
+                message.pop_back();
+            }
+            message += L" [日志内容已截断]";
+        }
+
+        wchar_t timestamp[32] = {};
+        swprintf_s(timestamp, L"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ",
+                   static_cast<unsigned int>(record.time.wYear),
+                   static_cast<unsigned int>(record.time.wMonth),
+                   static_cast<unsigned int>(record.time.wDay),
+                   static_cast<unsigned int>(record.time.wHour),
+                   static_cast<unsigned int>(record.time.wMinute),
+                   static_cast<unsigned int>(record.time.wSecond),
+                   static_cast<unsigned int>(record.time.wMilliseconds));
+        std::wstring json = L"{\"v\":1,\"ts\":\"";
+        json += timestamp;
+        json += L"\",\"level\":\"";
+        json += GuardLogLevelName(record.level);
+        json += L"\",\"source\":\"guard\",\"pid\":";
+        json += std::to_wstring(GetCurrentProcessId());
+        json += L",\"run_id\":\"";
+        json += g_log_run_id;
+        json += L"\",\"seq\":";
+        json += std::to_wstring(sequence);
+        json += L",\"message\":";
+        AppendJsonString(json, message);
+        if (truncated)
+        {
+            json += L",\"message_truncated\":true";
+        }
+        json += L"}";
+        std::string encoded = WideToUtf8(json);
+        if (encoded.empty() || encoded.size() + 1 > kGuardLogMaxRecordBytes)
+        {
+            return std::string();
+        }
+        encoded.push_back('\n');
+        return encoded;
+    }
+
+    bool RotateGuardLogLocked()
     {
         const std::wstring oldest = GuardLogBackupPath(kGuardLogBackupCount);
         if (!DeleteFileW(oldest.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
         {
             ReportGuardLogError(L"删除最旧备份");
+            return false;
         }
         for (int index = kGuardLogBackupCount - 1; index >= 1; --index)
         {
@@ -2447,99 +2722,113 @@ namespace
                              MOVEFILE_REPLACE_EXISTING))
             {
                 ReportGuardLogError(L"轮转旧备份");
+                return false;
             }
         }
         if (!MoveFileExW(g_log_path.c_str(), GuardLogBackupPath(1).c_str(),
                          MOVEFILE_REPLACE_EXISTING))
         {
             ReportGuardLogError(L"轮转当前日志");
+            return false;
         }
+        return true;
     }
 
-    std::wstring MakeGuardLogEntry(const wchar_t* text, wchar_t level)
+    bool AppendGuardLogLocked(const GuardLogRecord& record)
     {
-        std::wstring entry;
-        if (text == nullptr)
+        if (g_log_path.empty() || record.message.empty() ||
+            !EnsureGuardLogFileLockLocked())
         {
-            return entry;
+            return false;
         }
-        // 时间戳在事件发生时就固定；路径尚未就绪时日志会先缓存，刷盘时再取
-        // 当前时间会让安装日志看起来晚于宿主收到的安装完成回复。
-        SYSTEMTIME now = {};
-        GetLocalTime(&now);
-        wchar_t prefix[96] = {};
-        swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ", now.wYear,
-                   now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
-                   now.wMilliseconds, GetCurrentProcessId());
-        entry.reserve(wcslen(prefix) + wcslen(text) + 8);
-        entry += prefix;
-        entry += L"[";
-        entry += level;
-        entry += L"] ";
-        entry += text;
-        return entry;
-    }
-
-    void AppendGuardLogLocked(const std::wstring& entry)
-    {
-        if (g_log_path.empty() || entry.empty())
+        InitializeGuardLogRunIdLocked();
+        const std::string line = SerializeGuardLogRecord(record, ++g_log_sequence);
+        if (line.empty() || line.size() > kGuardLogMaxRecordBytes)
         {
-            return;
+            ReportGuardLogError(L"序列化日志");
+            return false;
         }
-        // 单文件上限 4 MB，超出后当前文件变成 -old1.log，旧备份依次后移。
-        HANDLE file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
-                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                  OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        HANDLE file =
+            CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
         {
             ReportGuardLogError(L"打开文件");
-            return;
+            return false;
         }
         LARGE_INTEGER size = {};
-        if (GetFileSizeEx(file, &size) && size.QuadPart > 4 * 1024 * 1024)
+        if (!GetFileSizeEx(file, &size))
         {
             CloseHandle(file);
-            RotateGuardLogLocked();
+            ReportGuardLogError(L"读取文件大小");
+            return false;
+        }
+        if (size.QuadPart > 0 &&
+            static_cast<ULONGLONG>(size.QuadPart) + line.size() > kGuardLogMaxBytes)
+        {
+            CloseHandle(file);
+            if (!RotateGuardLogLocked())
+            {
+                return false;
+            }
             file = CreateFileW(g_log_path.c_str(), FILE_APPEND_DATA,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, nullptr);
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (file == INVALID_HANDLE_VALUE)
             {
                 ReportGuardLogError(L"轮转后重新打开");
-                return;
+                return false;
             }
         }
-        std::wstring line(entry);
-        line += L"\r\n";
-        const std::string utf8 = WideToUtf8(line);
-        if (utf8.empty())
-        {
-            CloseHandle(file);
-            ReportGuardLogError(L"UTF-8 编码");
-            return;
-        }
         DWORD written = 0;
-        if (!WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written,
-                       nullptr) ||
-            written != utf8.size())
+        const BOOL success = WriteFile(
+            file, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+        if (!success || written != static_cast<DWORD>(line.size()))
         {
+            // 单次 WriteFile 可能因磁盘耗尽留下半条 JSON；尽力隔开下一条，
+            // 读取器即可跳过损坏行而继续读取后续记录。
+            DWORD separator_written = 0;
+            WriteFile(file, "\n", 1, &separator_written, nullptr);
+            CloseHandle(file);
             ReportGuardLogError(L"写入文件");
+            return false;
         }
         CloseHandle(file);
+        return true;
+    }
+
+    void QueuePendingGuardLogLocked(const GuardLogRecord& record)
+    {
+        if (g_pending_guard_logs.size() < 200)
+        {
+            g_pending_guard_logs.emplace_back(record);
+            return;
+        }
+        static volatile LONG dropped = 0;
+        if (InterlockedIncrement(&dropped) == 1)
+        {
+            OutputDebugStringW(L"JiyuGuard 日志待写队列超过 200 条，后续记录丢弃\r\n");
+        }
     }
 
     void FlushPendingGuardLogs()
     {
         AcquireSRWLockExclusive(&g_log_lock);
-        if (g_log_path.empty())
+        const std::wstring path = GuardLogPath();
+        if (!path.empty() && path != g_log_path)
         {
-            g_log_path = GuardLogPath();
+            ReleaseGuardLogFileLockLocked();
+            g_log_path = path;
         }
-        if (!g_log_path.empty())
+        if (!g_log_path.empty() && EnsureGuardLogFileLockLocked())
         {
-            for (const std::wstring& item : g_pending_guard_logs)
+            for (const GuardLogRecord& record : g_pending_guard_logs)
             {
-                AppendGuardLogLocked(item);
+                if (GuardLogLevelRank(record.level) >= GuardLogMinimumRank())
+                {
+                    AppendGuardLogLocked(record);
+                }
             }
             g_pending_guard_logs.clear();
         }
@@ -2552,37 +2841,40 @@ namespace
         {
             return;
         }
-        const std::wstring entry = MakeGuardLogEntry(text, level);
+        const GuardLogRecord record = MakeGuardLogRecord(text, level);
         AcquireSRWLockExclusive(&g_log_lock);
-        if (g_log_path.empty())
+        const std::wstring path = GuardLogPath();
+        if (!path.empty() && path != g_log_path)
         {
-            g_log_path = GuardLogPath();
+            ReleaseGuardLogFileLockLocked();
+            g_log_path = path;
         }
         if (g_log_path.empty())
         {
             // 路径由宿主稍后通过 hk:inipath 送入；先缓存最早的安装日志。
-            if (g_pending_guard_logs.size() < 200)
-            {
-                g_pending_guard_logs.emplace_back(entry);
-            }
-            else
-            {
-                static volatile LONG dropped = 0;
-                if (InterlockedIncrement(&dropped) == 1)
-                {
-                    OutputDebugStringW(L"JiyuGuard 日志路径尚未就绪，待写日志超过 200 "
-                                       L"条，后续记录丢弃\r\n");
-                }
-            }
+            QueuePendingGuardLogLocked(record);
             ReleaseSRWLockExclusive(&g_log_lock);
             return;
         }
-        for (const std::wstring& item : g_pending_guard_logs)
+        if (GuardLogLevelRank(record.level) >= GuardLogMinimumRank())
         {
-            AppendGuardLogLocked(item);
+            if (!EnsureGuardLogFileLockLocked())
+            {
+                QueuePendingGuardLogLocked(record);
+            }
+            else
+            {
+                for (const GuardLogRecord& pending : g_pending_guard_logs)
+                {
+                    if (GuardLogLevelRank(pending.level) >= GuardLogMinimumRank())
+                    {
+                        AppendGuardLogLocked(pending);
+                    }
+                }
+                g_pending_guard_logs.clear();
+                AppendGuardLogLocked(record);
+            }
         }
-        g_pending_guard_logs.clear();
-        AppendGuardLogLocked(entry);
         ReleaseSRWLockExclusive(&g_log_lock);
     }
 
@@ -6301,6 +6593,12 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)
         // 进程退出时所有线程都会被系统终止，这里再做 Stop/Suspend/Unhook
         // 既没有意义，也可能在加载器锁里等待其它正在退出的线程。模块正常
         // 卸载由卸载方先调用 JiyuGuardUninstall；这里只清运行标记。
+        // 关闭 sidecar 句柄会释放 JSONL 写锁；此处不再执行轮转或写入。
+        if (g_log_lock_file != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(g_log_lock_file);
+            g_log_lock_file = INVALID_HANDLE_VALUE;
+        }
         InterlockedExchange(&g_installed, 0);
         if (g_module_identity != nullptr)
         {

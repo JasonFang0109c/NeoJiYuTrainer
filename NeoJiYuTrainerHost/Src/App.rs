@@ -83,7 +83,10 @@ impl AppState {
 
     fn refresh_paths(&mut self) {
         self.part_ini = join_path(&self.full_dir, "NeoJiYuTrainer.ini");
-        self.part_log = join_path(&self.full_dir, "Log\\Host.log");
+        self.part_log = join_path(
+            &self.full_dir,
+            &format!("Log\\Host-{}.jsonl", std::process::id()),
+        );
         // 数据目录可能在设置 hooker 之后再次刷新；显式传入的注入 DLL
         // 路径必须保留，否则宿主会去 Data 目录找不存在的注入组件。
         if !self.hooker_explicit {
@@ -1061,7 +1064,13 @@ mod tests {
             state.part_ini,
             to_wide("C:\\Portable\\Data\\NeoJiYuTrainer.ini")
         );
-        assert_eq!(state.part_log, to_wide("C:\\Portable\\Data\\Log\\Host.log"));
+        assert_eq!(
+            state.part_log,
+            to_wide(&format!(
+                "C:\\Portable\\Data\\Log\\Host-{}.jsonl",
+                std::process::id()
+            ))
+        );
     }
 
     #[test]

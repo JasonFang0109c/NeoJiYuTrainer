@@ -2,6 +2,8 @@
 """CLI 帮助、参数错误与日志句柄生命周期的离线测试。"""
 
 import io
+import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -19,13 +21,15 @@ class CliLifecycleTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(dir=build, prefix="audit_cli_log_")
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.log_path = self.root / "Data" / "Log" / "Cli.log"
+        self.log_path = self.root / "Data" / "Log" / ("Cli-%d.jsonl" % os.getpid())
         self.log = cli.cli_log.CliLog()
         self.addCleanup(self.log.close)
         self.enterContext(patch.object(cli.cli_log, "LOG", self.log))
-        self.enterContext(patch.object(cli.cli_log, "allows", return_value=True))
         self.path_lookup = self.enterContext(
-            patch.object(cli, "portable_cli_log_path", return_value=self.log_path)
+            patch.object(cli, "portable_log_path", return_value=self.log_path)
+        )
+        self.enterContext(
+            patch.object(cli, "configured_minimum_level", return_value="INFO")
         )
         self.dispatch = self.enterContext(
             patch.object(cli, "run_from_cmd", return_value=0)
@@ -103,7 +107,7 @@ class CliLifecycleTests(unittest.TestCase):
         self.assertEqual(self.dispatch.call_args.args[0].msg, "--help")
         self.path_lookup.assert_called_once_with()
         self.assertTrue(self.log_path.exists())
-        self.assertIsNone(self.log._handle)
+        self.assertIsNone(self.log._writer)
 
     def test_parameter_error_is_logged_and_closes_handle(self):
         for arguments in (["remote"], ["remote", "missing", "--help"]):
@@ -111,30 +115,45 @@ class CliLifecycleTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as caught:
                     cli.main(arguments)
                 self.assertEqual(caught.exception.code, 2)
-                self.assertIsNone(self.log._handle)
+                self.assertIsNone(self.log._writer)
         self.dispatch.assert_not_called()
-        text = self.log_path.read_text(encoding="utf-8")
-        self.assertIn("参数解析未通过", text)
-        self.assertIn("WARNING", text)
+        records = [
+            json.loads(line)
+            for line in self.log_path.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn("参数解析未通过", [record["message"] for record in records])
+        self.assertIn("WARNING", [record["level"] for record in records])
 
     def test_success_returns_dispatch_status_and_closes_handle(self):
         self.dispatch.return_value = 7
         self.assertEqual(
             cli.main(["remote", "message", "-ip", "127.0.0.1", "-msg", "hi"]), 7
         )
-        self.assertIsNone(self.log._handle)
+        self.assertIsNone(self.log._writer)
         self.assertIsNone(self.log.path)
         self.log.error("命令结束后的模块日志", "测试")
-        text = self.log_path.read_text(encoding="utf-8")
-        self.assertIn("退出码：7", text)
-        self.assertNotIn("命令结束后的模块日志", text)
+        records = [
+            json.loads(line)
+            for line in self.log_path.read_text(encoding="utf-8").splitlines()
+        ]
+        entries = [
+            "\n".join((record["message"], record.get("details", "")))
+            for record in records
+        ]
+        self.assertTrue(any("退出码：7" in entry for entry in entries))
+        self.assertFalse(any("命令结束后的模块日志" in entry for entry in entries))
 
     def test_dispatch_exception_closes_handle(self):
         self.dispatch.side_effect = RuntimeError("handler failed")
         with self.assertRaisesRegex(RuntimeError, "handler failed"):
             cli.main(["remote", "message", "-ip", "127.0.0.1", "-msg", "hi"])
         self.assertTrue(self.log_path.exists())
-        self.assertIsNone(self.log._handle)
+        self.assertIsNone(self.log._writer)
+        records = [
+            json.loads(line)
+            for line in self.log_path.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn("exception", [record.get("event") for record in records])
 
 
 class CliDispatchTests(unittest.TestCase):

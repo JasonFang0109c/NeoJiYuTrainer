@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """运行日志页：筛选、勾选、导出与删除运行日志。"""
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal, Slot
-from PySide6.QtWidgets import QHBoxLayout, QTableWidgetItem
+import json
+
+from PySide6.QtCore import QSignalBlocker, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QTableWidgetItem
 from qfluentwidgets import CaptionLabel, SearchLineEdit
 from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Features.Logs.Data import LOG_CATEGORY_NAMES, LOG_LEVELS
+from NeoJiYuTrainer.Shared.Logs import Reader
+from NeoJiYuTrainer.Shared.Logs.Events import record_key
+from NeoJiYuTrainerUI.Features.Logs.Data import LogEntryView
 from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentComboBox,
@@ -20,6 +25,47 @@ from NeoJiYuTrainerUI.Gui.Widgets.Page import (
     Page,
     table_widget,
 )
+
+_SOURCE_OPTIONS = (
+    ("图形界面", "gui"),
+    ("命令行", "cli"),
+    ("宿主", "host"),
+    ("网络库", "net"),
+    ("课堂防护", "guard"),
+    ("崩溃诊断", "fatal"),
+    ("全部来源", "all"),
+)
+
+_SOURCE_LABELS = {value: label for label, value in _SOURCE_OPTIONS}
+
+
+class _RecordReader(QThread):
+    """在工作线程读取各来源文件，避免轮转备份拖慢 GUI。"""
+
+    completed = Signal(object, str, int)
+
+    def __init__(
+        self, directory, source, limit, include_backups, generation, parent=None
+    ):
+        super().__init__(parent)
+        self.directory = directory
+        self.source = source
+        self.limit = limit
+        self.include_backups = include_backups
+        self.generation = generation
+
+    def run(self):
+        try:
+            records = Reader.recent_records(
+                self.directory,
+                source=self.source,
+                limit=self.limit,
+                include_backups=self.include_backups,
+            )
+        except Exception as error:
+            self.completed.emit([], str(error), self.generation)
+        else:
+            self.completed.emit(records, "", self.generation)
 
 
 class LogPage(Page):
@@ -40,6 +86,7 @@ class LogPage(Page):
         # 刷新统计时不必再逐个单元格取文本。
         self._row_by_uid = {}
         self._uid_by_row = []
+        self._entry_by_uid = {}
         self._meta_by_uid = {}
         # 勾选与可见集合按 uid 记录，删除或淘汰行时不会错位。
         self._checked_uids = set()
@@ -47,6 +94,12 @@ class LogPage(Page):
         self._query = ""
         self._category = "全部功能"
         self._level = "全部级别"
+        self._source = "gui"
+        self._external_entries = []
+        self._reader_thread = None
+        self._reader_threads = []
+        self._reader_generation = 0
+        self._external_loaded = False
         # 回填历史日志时先挂起筛选，最后统一计算一次可见行。
         self._suspend_filter = False
         page_heading(self.vbox, "运行日志")
@@ -55,6 +108,11 @@ class LogPage(Page):
         self.search.setPlaceholderText("搜索日志")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._on_query_changed)
+        self.source_filter = FluentComboBox(self)
+        for label, source in _SOURCE_OPTIONS:
+            self.source_filter.addItem(label, userData=source)
+        self.source_filter.currentIndexChanged.connect(self._source_changed)
+        self.source_filter.setMinimumWidth(120)
         self.category = FluentComboBox(self)
         self.category.addItems(list(LOG_CATEGORY_NAMES))
         self.category.currentIndexChanged.connect(self.apply_filter)
@@ -63,6 +121,12 @@ class LogPage(Page):
         self.level_filter.addItems(["全部级别"] + [str(level) for level in LOG_LEVELS])
         self.level_filter.currentIndexChanged.connect(self.apply_filter)
         self.level_filter.setMinimumWidth(120)
+        self.include_backups = QCheckBox("包含备份", self)
+        self.include_backups.setToolTip("读取轮转备份中的较早日志")
+        self.include_backups.toggled.connect(self._include_backups_changed)
+        self.refresh_button = tool_button(
+            FIF.SYNC, "刷新其他来源日志", self, self.refresh_external
+        )
         self.cancel_button = tool_button(
             FIF.CANCEL, "取消当前发送", self, self.cancelRequested.emit
         )
@@ -74,15 +138,18 @@ class LogPage(Page):
             FIF.DELETE, "删除选中日志", self, self._delete_selected
         )
         toolbar.addWidget(self.search, 1)
+        toolbar.addWidget(self.source_filter)
         toolbar.addWidget(self.category)
         toolbar.addWidget(self.level_filter)
+        toolbar.addWidget(self.include_backups)
+        toolbar.addWidget(self.refresh_button)
         for button in [self.cancel_button, self.export_button, self.delete_button]:
             toolbar.addWidget(button)
 
         self.content_card = SectionCard(self, spacing=10)
         self.content_card.body.addLayout(toolbar)
         self.table = table_widget(
-            ["", "时间", "级别", "功能", "内容", "线程", "输出位置"],
+            ["", "时间", "级别", "来源", "功能", "内容", "线程", "输出位置"],
             self.content_card,
             LogTableWidget,
             stretch_last=False,
@@ -99,10 +166,11 @@ class LogPage(Page):
             (0, 42),
             (1, 190),
             (2, 112),
-            (3, 96),
-            (4, 220),
-            (5, 145),
-            (6, 165),
+            (3, 116),
+            (4, 96),
+            (5, 220),
+            (6, 145),
+            (7, 165),
         ):
             self.table.setColumnWidth(column, width)
         self.table.itemChanged.connect(self._item_changed)
@@ -119,6 +187,7 @@ class LogPage(Page):
         store.added.connect(self._append_entry)
         store.removed.connect(self._remove_entries)
         store.cleared.connect(self._clear_entries)
+        store.refreshed.connect(self._replace_external_entries)
         store.levelChanged.connect(self._level_changed)
         self._follow_latest = True
         self._scroll_timer = QTimer(self)
@@ -174,6 +243,7 @@ class LogPage(Page):
             values = [
                 entry.time,
                 str(entry.level),
+                _SOURCE_LABELS.get(entry.source, entry.source),
                 entry.category,
                 entry.message,
                 "%s (%d)" % (entry.thread_name, entry.thread_id),
@@ -188,11 +258,21 @@ class LogPage(Page):
             self.table.blockSignals(False)
         self._row_by_uid[entry.uid] = row
         self._uid_by_row.append(entry.uid)
+        self._entry_by_uid[entry.uid] = entry
         # 筛选字段预先算好，后续刷新只做字符串比较。
         self._meta_by_uid[entry.uid] = (
+            entry.source,
             entry.category,
             str(entry.level),
-            " ".join(values).casefold(),
+            " ".join(
+                [
+                    *values,
+                    entry.details,
+                    entry.event,
+                    json.dumps(entry.attrs, ensure_ascii=False, default=str),
+                    json.dumps(entry.error, ensure_ascii=False, default=str),
+                ]
+            ).casefold(),
         )
         if self._suspend_filter:
             return
@@ -231,6 +311,123 @@ class LogPage(Page):
         super().showEvent(event)
         if self._follow_latest:
             self.table.scrollToBottom()
+        if self._source != "gui" and not self._external_loaded:
+            self.refresh_external()
+
+    @Slot(int)
+    def _source_changed(self, _index):
+        source = self.source_filter.currentData()
+        self._source = str(source or "gui")
+        self.apply_filter()
+        self.refresh_external()
+
+    @Slot(bool)
+    def _include_backups_changed(self, _checked):
+        self.refresh_external()
+
+    def refresh_external(self):
+        """异步刷新磁盘来源；GUI 实时记录仍由 LogStore 信号更新。"""
+        directory = getattr(self.store, "log_directory", None)
+        source = self._source
+        include_backups = self.include_backups.isChecked()
+        self._reader_generation += 1
+        generation = self._reader_generation
+        if directory is None or (source == "gui" and not include_backups):
+            self._replace_external_entries([])
+            self._external_loaded = True
+            return
+        thread = _RecordReader(
+            directory,
+            source,
+            self.store.entries.maxlen or 2000,
+            include_backups,
+            generation,
+            self,
+        )
+        self._reader_thread = thread
+        self._reader_threads.append(thread)
+        thread.completed.connect(self._on_external_records)
+        thread.finished.connect(lambda worker=thread: self._reader_finished(worker))
+        thread.finished.connect(thread.deleteLater)
+        self.refresh_button.setEnabled(False)
+        thread.start()
+
+    @Slot(object, str, int)
+    def _on_external_records(self, records, error, generation):
+        if generation != self._reader_generation:
+            return
+        if error:
+            self.store.storage_error = "日志读取失败：%s" % error
+            return
+        self.store.storage_error = ""
+        self._external_loaded = True
+        self.store.replace_external(records)
+
+    def _reader_finished(self, worker):
+        if worker in self._reader_threads:
+            self._reader_threads.remove(worker)
+        if self._reader_thread is worker:
+            self._reader_thread = None
+        self.refresh_button.setEnabled(not self._reader_threads)
+
+    @staticmethod
+    def _record_key(record):
+        from NeoJiYuTrainer.Shared.Logs.Events import record_key
+
+        return record_key(record)
+
+    @Slot(object)
+    def _replace_external_entries(self, records):
+        """替换只读来源并保持统一的最近记录窗口。"""
+        current = [
+            entry
+            for entry in self.store.snapshot_entries()
+            if self._source == "all" or entry.source == self._source
+        ]
+        current_keys = {
+            record_key(entry.record) for entry in current if entry.record is not None
+        }
+        new_external = []
+        for record in records:
+            if isinstance(record, LogEntryView):
+                entry = record
+                key = record_key(entry.record) if entry.record is not None else None
+            else:
+                key = record_key(record)
+                entry = self.store.allocate_entry(record)
+            if key is not None and key in current_keys:
+                continue
+            new_external.append(entry)
+        combined = sorted(
+            [*current, *new_external],
+            key=lambda entry: (entry.time, entry.pid, entry.seq),
+        )
+        limit = self.store.entries.maxlen
+        if limit:
+            combined = combined[-limit:]
+        self._external_entries = [entry for entry in combined if entry.source != "gui"]
+        self._rebuild_rows(combined)
+
+    def _rebuild_rows(self, entries):
+        self._suspend_filter = True
+        self.table.setUpdatesEnabled(False)
+        self.table.blockSignals(True)
+        try:
+            self.table.setRowCount(len(entries))
+            self._row_by_uid.clear()
+            self._uid_by_row.clear()
+            self._entry_by_uid.clear()
+            self._meta_by_uid.clear()
+            self._checked_uids.clear()
+            self._visible_uids.clear()
+            for row, entry in enumerate(entries):
+                self._append_entry(entry, row)
+        finally:
+            self.table.blockSignals(False)
+            self.table.setUpdatesEnabled(True)
+            self._suspend_filter = False
+        self.apply_filter()
+        self._position_header_checkbox()
 
     def _trim_rows(self, *, force=False):
         """追加期间按批裁剪，刷新统计时收敛到存储上限。
@@ -260,6 +457,7 @@ class LogPage(Page):
         del self._uid_by_row[:count]
         for uid in dropped:
             self._row_by_uid.pop(uid, None)
+            self._entry_by_uid.pop(uid, None)
             self._meta_by_uid.pop(uid, None)
             self._checked_uids.discard(uid)
             self._visible_uids.discard(uid)
@@ -278,9 +476,10 @@ class LogPage(Page):
 
     def _matches(self, uid):
         """判断一条记录是否满足当前的关键字、功能与级别条件。"""
-        category, level, text = self._meta_by_uid.get(uid, ("", "", ""))
+        source, category, level, text = self._meta_by_uid.get(uid, ("", "", "", ""))
         return (
-            (self._category == "全部功能" or category == self._category)
+            (self._source == "all" or source == self._source)
+            and (self._category == "全部功能" or category == self._category)
             and (self._level == "全部级别" or level == self._level)
             and (not self._query or self._query in text)
         )
@@ -298,9 +497,9 @@ class LogPage(Page):
     def selected_entries(self):
         """按日志顺序返回勾选的记录。"""
         return [
-            entry
-            for entry in self.store.snapshot_entries()
-            if entry.uid in self._checked_uids
+            self._entry_by_uid[uid]
+            for uid in self._uid_by_row
+            if uid in self._checked_uids and uid in self._entry_by_uid
         ]
 
     def selected_uids(self):
@@ -317,12 +516,18 @@ class LogPage(Page):
         self._trim_rows(force=True)
         visible_count = len(self._visible_uids)
         selected_count = len(self._checked_uids)
+        deletable_count = sum(
+            1
+            for uid in self._checked_uids
+            if uid in self._entry_by_uid
+            and self.store.is_deletable(self._entry_by_uid[uid])
+        )
         all_checked = visible_count > 0 and self._visible_uids <= self._checked_uids
         with QSignalBlocker(self.select_all_checkbox):
             self.select_all_checkbox.setChecked(all_checked)
         self.select_all_checkbox.setEnabled(visible_count > 0)
-        for button in (self.export_button, self.delete_button):
-            button.setEnabled(selected_count > 0)
+        self.export_button.setEnabled(selected_count > 0)
+        self.delete_button.setEnabled(deletable_count > 0)
         self.count_label.setText(
             "已筛选 %d / %d 条 | 日志等级 %s | 已选 %d 条"
             % (
@@ -378,7 +583,11 @@ class LogPage(Page):
             self.exportSelectedRequested.emit(entries)
 
     def _delete_selected(self):
-        uids = self.selected_uids()
+        uids = [
+            entry.uid
+            for entry in self.selected_entries()
+            if self.store.is_deletable(entry)
+        ]
         if uids:
             self.deleteSelectedRequested.emit(uids)
 
@@ -397,6 +606,7 @@ class LogPage(Page):
             self.table.blockSignals(False)
         for uid in removed_uids:
             self._row_by_uid.pop(uid, None)
+            self._entry_by_uid.pop(uid, None)
             self._meta_by_uid.pop(uid, None)
             self._checked_uids.discard(uid)
             self._visible_uids.discard(uid)
@@ -405,13 +615,8 @@ class LogPage(Page):
         self._refresh_selection_controls()
 
     def _clear_entries(self):
-        self.table.setRowCount(0)
-        self._row_by_uid.clear()
-        self._uid_by_row = []
-        self._meta_by_uid.clear()
-        self._checked_uids.clear()
-        self._visible_uids.clear()
-        self.apply_filter()
+        external = [] if self.store.clear_all_sources else self._external_entries
+        self._replace_external_entries(external)
 
     def apply_filter(self, *_):
         """按关键字、功能与级别刷新可见行，最后同步勾选统计。"""
@@ -451,4 +656,20 @@ class LogPage(Page):
         Returns:
             str: 可直接写入文件的文本。
         """
-        return self.store.export_text(entries)
+        if entries is None:
+            entries = self.selected_entries()
+        return "\n".join(entry.as_text() for entry in entries)
+
+    def export_jsonl(self, entries=None):
+        """导出所选的结构化日志，不带读取器的内部路径字段。"""
+        if entries is None:
+            entries = self.selected_entries()
+        lines = []
+        for entry in entries:
+            record = {
+                key: value
+                for key, value in (entry.record or {}).items()
+                if not key.startswith("_")
+            }
+            lines.append(json.dumps(record, ensure_ascii=False, separators=(",", ":")))
+        return "\n".join(lines) + ("\n" if lines else "")

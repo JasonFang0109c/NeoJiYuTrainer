@@ -19,6 +19,18 @@ mod shell_server;
 
 use std::ffi::{c_char, c_int, c_void};
 
+/// 原生日志格式能力：版本 1 表示 per-PID UTF-8 JSONL 与共享 sidecar 锁。
+#[unsafe(no_mangle)]
+pub extern "system" fn JiyuNetLogFormatVersion() -> c_int {
+    1
+}
+
+/// 设置网络库 JSONL 写入门槛：0 DEBUG、1 INFO、2 WARNING、3 ERROR。
+#[unsafe(no_mangle)]
+pub extern "system" fn JiyuNetSetLogLevel(level: c_int) -> c_int {
+    logger::set_level(level) as c_int
+}
+
 /// 设置原生网络库日志文件路径；空指针或空路径返回 0。
 ///
 /// # Safety

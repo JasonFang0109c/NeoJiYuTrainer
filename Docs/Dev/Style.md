@@ -34,7 +34,7 @@ Python 按完整模块路径导入，例如 `from NeoJiYuTrainer.Features.Studen
 | `AGENTS.md`、`README.md`、`TODO.md`、`LICENSE`、`LICENSE-JiYuTrainer.txt`、`COPYING-Mhook.txt` | 原样 | 仓库约定、许可与版权声明 |
 | `NeoJiYuTrainerHooks/Mhook/`、`DisasmLib/` | 原样 | 便于与上游对照和升级 |
 | 构建产物 | 由打包脚本决定 | 见[文件名与输出目录](Build.md#输出清理与数据) |
-| 运行数据文件 | 大驼峰 | `Log/Runtime.log`、`Cli.log`、`Host.log`、`Net.log`、`Fatal.log`、`CrashInfo-<时间>.txt`、`Log/Pending.txt`、`NeoJiYuTrainer.ini` |
+| 运行数据文件 | 大驼峰 | `Log/Runtime-<pid>.jsonl`、`Cli-<pid>.jsonl`、`Host-<pid>.jsonl`、`Net-<pid>.jsonl`、`Guard-<pid>.jsonl`、`Fatal-<pid>.log`、`NeoJiYuTrainer.ini` |
 | INI 键名 | 上游 PascalCase | `[JTSettings]` 的 `AutoIncludeFullWindow`、`KillProcess` 等；代码内仍用 `core/...`、`gui/...` 路径键，映射在 `Shared/Settings.py` |
 
 新增文件直接按此命名；改名属于跨模块改动，必须同步更新导入、文档和测试断言，并通过 `ruff check` 与全量 unittest。

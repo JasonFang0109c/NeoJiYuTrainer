@@ -1,380 +1,179 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""运行日志的并发写入、重写与信号顺序回归。"""
+"""GUI JSONL 日志写入、兼容读取与并发回归。"""
 
-import inspect
+import json
 import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QObject, Slot
 from PySide6.QtWidgets import QApplication
 
-from NeoJiYuTrainer.Features.Logs.Data import LOG_HEADER_RE, LogEntry, LogLevel
+from NeoJiYuTrainer.Shared.Logs import Events, Reader
 from NeoJiYuTrainerUI.Features.Logs.Data import LogStore
 
 
-class _ObservedLock:
-    def __init__(self, lock, attempted):
-        self.lock = lock
-        self.attempted = attempted
-
-    def __enter__(self):
-        if threading.current_thread().name == "gui-mutation":
-            self.attempted.set()
-        self.lock.acquire()
-        return self
-
-    def __exit__(self, *_exc):
-        self.lock.release()
-
-
-class _TimedLock:
-    def __init__(self, lock):
-        self.lock = lock
-
-    def __enter__(self):
-        # 自锁时及时结束测试，不让回归用例挂住整个测试进程。
-        if not self.lock.acquire(timeout=0.1):
-            raise TimeoutError("日志文件锁重复获取超时")
-        return self
-
-    def __exit__(self, *_exc):
-        self.lock.release()
-
-
-class _GatedHandle:
-    def __init__(self, handle, started, release, attempted):
-        self.handle = handle
-        self.started = started
-        self.release = release
-        self.attempted = attempted
-
-    def write(self, text):
-        self.started.set()
-        if not self.release.wait(5):
-            raise TimeoutError("日志写入屏障未释放")
-        return self.handle.write(text)
-
-    def flush(self):
-        self.handle.flush()
-
-    def close(self):
-        self.handle.close()
-        self.attempted.set()
-
-
-class _LogObserver(QObject):
-    def __init__(self):
-        super().__init__()
-        self.events = []
-
-    @Slot(object)
-    def added(self, entry):
-        self.events.append(("added", entry.uid))
-
-    @Slot()
-    def cleared(self):
-        self.events.append(("cleared", None))
-
-
-class LogEntryFormatTests(unittest.TestCase):
-    """日志文本格式：多行详情缩进续行，不产生尾部空续行。"""
-
-    def test_details_trailing_newline_does_not_add_blank_continuation(self):
-        entry = LogEntry(
-            "2026-01-01 00:00:00.000",
-            "测试",
-            LogLevel.ERROR,
-            "失败",
-            details="Traceback (most recent call last):\n  ...\nRuntimeError: boom\n",
-        )
-        text = entry.as_text()
-        self.assertEqual(text.splitlines()[-1], "    RuntimeError: boom")
-        self.assertNotIn("\n    \n", text + "\n")
-        self.assertFalse(text.endswith("    "))
-
-    def test_whitespace_only_details_are_omitted(self):
-        entry = LogEntry(
-            "2026-01-01 00:00:00.000",
-            "测试",
-            LogLevel.INFO,
-            "正常",
-            details="\n  \n",
-        )
-        self.assertNotIn("\n", entry.as_text())
-
-
-class LogStoreMigrationTests(unittest.TestCase):
-    """旧版 JSONL 日志迁移不能丢掉内存窗口之外的记录。"""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.application = QApplication.instance() or QApplication([])
-
-    def test_jsonl_migration_keeps_records_beyond_memory_window(self):
-        import json
-
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "Runtime.log"
-            rows = [
-                json.dumps(
-                    {
-                        "time": "2026-01-01 00:00:00.000",
-                        "category": "迁移",
-                        "level": "INFO",
-                        "message": "旧记录 %d" % index,
-                    },
-                    ensure_ascii=False,
-                )
-                for index in range(2005)
-            ]
-            path.write_text("\n".join(rows) + "\n", encoding="utf-8")
-            store = LogStore(limit=2000, log_path=path)
-            self.addCleanup(store.close)
-            self.assertEqual(len(store.entries), 2000)
-            self.assertEqual(store.entries[0].message, "旧记录 5")
-            text = path.read_text(encoding="utf-8")
-            self.assertIn("旧记录 0", text)
-            self.assertIn("旧记录 2004", text)
-            self.assertEqual(
-                sum(1 for line in text.splitlines() if LOG_HEADER_RE.match(line)), 2005
-            )
-
-
-class LogStoreConcurrencyTests(unittest.TestCase):
-    """用显式屏障控制句柄关闭和迭代期间的后台写入。"""
-
+class LogStoreTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.application = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        Path("Build").mkdir(exist_ok=True)
-        temporary = TemporaryDirectory(prefix="log-concurrency-", dir="Build")
-        self.addCleanup(temporary.cleanup)
-        self.log_path = Path(temporary.name) / "Runtime.log"
-        self.store = LogStore(log_path=self.log_path, minimum_level="INFO")
-        self.addCleanup(self.store.close)
+        self.temporary = TemporaryDirectory(prefix="gui-jsonl-log-")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
 
-    def _start(self, function, errors, name):
-        def run():
-            try:
-                function()
-            except Exception as error:
-                errors.append(error)
+    def make_store(self, **kwargs):
+        kwargs.setdefault("minimum_level", "INFO")
+        store = LogStore(log_directory=self.directory, **kwargs)
+        self.addCleanup(store.close)
+        return store
 
-        thread = threading.Thread(target=run, name=name, daemon=True)
-        thread.start()
-        return thread
-
-    def test_write_error_closes_handle_and_allows_later_append(self):
-        for operation in ("write", "flush"):
-            with self.subTest(operation=operation):
-                self.store.clear()
-                self.store.warning("测试", "原记录")
-                handle = Mock(wraps=self.store._file_handle)
-                getattr(handle, operation).side_effect = OSError("模拟写盘异常")
-                self.store._file_handle = handle
-                events = []
-                self.store.added.connect(events.append)
-                try:
-                    with patch.object(
-                        self.store, "_file_lock", _TimedLock(self.store._file_lock)
-                    ):
-                        failed = self.store.warning("测试", "写盘失败的记录")
-                    self.assertIn("模拟写盘异常", self.store.storage_error)
-                    self.assertIsNone(self.store._file_handle)
-                    handle.close.assert_called_once_with()
-                    recovered = self.store.warning("测试", "恢复后的记录")
-                    self.assertEqual(events, [failed, recovered])
-                    self.assertIn(
-                        recovered.as_text(), self.log_path.read_text(encoding="utf-8")
-                    )
-                finally:
-                    self.store.added.disconnect(events.append)
-
-    def test_rewrite_waits_for_inflight_append(self):
-        for action in ("remove", "clear", "rewrite", "close", "disable"):
-            with self.subTest(action=action):
-                self.store.clear()
-                self.store.log_path = self.log_path
-                seed = self.store.warning("测试", "原记录")
-                started = threading.Event()
-                release = threading.Event()
-                attempted = threading.Event()
-                # 旧实现没有锁：由 close() 通知已关闭；修复后由锁通知正等待写入。
-                lock = getattr(self.store, "_lock", threading.RLock())
-                self.store._lock = _ObservedLock(lock, attempted)
-                self.store._file_handle = _GatedHandle(
-                    self.store._file_handle, started, release, attempted
-                )
-                errors = []
-                writer = self._start(
-                    lambda: self.store.warning("测试", "后台记录"),
-                    errors,
-                    "log-writer",
-                )
-                mutation = None
-                actions = {
-                    "remove": lambda seed=seed: self.store.remove_entries([seed.uid]),
-                    "clear": self.store.clear,
-                    "rewrite": self.store._rewrite_file,
-                    "close": self.store.close,
-                    "disable": lambda: setattr(self.store, "log_path", None),
-                }
-                try:
-                    self.assertTrue(started.wait(5), "后台写入尚未到达屏障")
-                    mutation = self._start(actions[action], errors, "gui-mutation")
-                    self.assertTrue(attempted.wait(5), "变更尚未请求同一个句柄")
-                finally:
-                    release.set()
-                    writer.join(5)
-                    if mutation is not None:
-                        mutation.join(5)
-                    self.store._lock = lock
-                self.assertFalse(writer.is_alive())
-                self.assertIsNotNone(mutation)
-                self.assertFalse(mutation.is_alive())
-                self.assertEqual(errors, [])
-                expected = self.store.export_text()
-                self.assertEqual(
-                    self.log_path.read_text(encoding="utf-8"),
-                    expected + ("\n" if expected else ""),
-                )
-
-    def test_export_uses_snapshot_during_concurrent_append(self):
-        first = self.store.warning("测试", "第一条")
-        self.store.warning("测试", "第二条")
-        started = threading.Event()
-        release = threading.Event()
-        results = []
-        errors = []
-        as_text = LogEntry.as_text
-
-        def gated_text(entry):
-            if (
-                entry.uid == first.uid
-                and threading.current_thread().name == "log-reader"
-            ):
-                started.set()
-                if not release.wait(5):
-                    raise TimeoutError("日志导出屏障未释放")
-            return as_text(entry)
-
-        with patch.object(LogEntry, "as_text", gated_text):
-            reader = self._start(
-                lambda: results.append(self.store.export_text()), errors, "log-reader"
-            )
-            try:
-                self.assertTrue(started.wait(5))
-                self.store.warning("测试", "之后追加")
-            finally:
-                release.set()
-                reader.join(5)
-        self.assertFalse(reader.is_alive())
-        self.assertEqual(errors, [])
-        self.assertIn("第一条", results[0])
-        self.assertIn("第二条", results[0])
-        self.assertNotIn("之后追加", results[0])
-
-    def test_pending_worker_added_is_delivered_before_main_thread_clear(self):
-        observer = _LogObserver()
-        self.store.added.connect(observer.added)
-        self.store.cleared.connect(observer.cleared)
-        errors = []
-        writer = self._start(
-            lambda: self.store.warning("测试", "即将清除"), errors, "log-writer"
+    def test_writes_one_utf8_json_object_per_line_with_common_fields(self):
+        store = self.make_store()
+        entry = store.add(
+            "调试",
+            "处理完成",
+            "INFO",
+            "第一行\n第二行",
+            event="operation.completed",
+            attrs={"duration_ms": 12},
+            error={"type": "ExampleError", "message": "safe"},
         )
-        writer.join(5)
-        self.assertFalse(writer.is_alive())
-        self.assertEqual(errors, [])
-        self.store.clear()
-        self.application.processEvents()
-        self.assertEqual(observer.events, [("added", 1), ("cleared", None)])
-        self.assertEqual(list(self.store.entries), [])
+        self.assertIsNotNone(entry)
+        self.assertRegex(store.log_path.name, r"^Runtime-\d+\.jsonl$")
+        raw = store.log_path.read_bytes()
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+        lines = raw.splitlines()
+        self.assertEqual(len(lines), 1)
+        record = json.loads(lines[0].decode("utf-8"))
+        self.assertEqual(record["source"], "gui")
+        self.assertEqual(record["pid"], store.writer.pid)
+        self.assertEqual(record["run_id"], store.writer.run_id)
+        self.assertEqual(record["seq"], 1)
+        self.assertEqual(record["event"], "operation.completed")
+        self.assertEqual(record["details"], "第一行\n第二行")
+        self.assertEqual(record["attrs"]["duration_ms"], 12)
+        self.assertEqual(record["error"]["type"], "ExampleError")
 
-    def test_snapshot_remains_stable_after_append_and_remove(self):
-        first = self.store.warning("测试", "快照记录")
-        snapshot = self.store.snapshot_entries()
-        self.store.warning("测试", "随后追加")
-        self.store.remove_entries([first.uid])
-        self.assertEqual(snapshot, (first,))
-        self.assertEqual(self.store.entries.maxlen, 2000)
-        self.assertEqual(len(self.store.snapshot_entries()), 1)
+    def test_default_threshold_drops_lower_records_and_debug_override_stays(self):
+        store = self.make_store(minimum_level="WARNING")
+        self.assertIsNone(store.info("测试", "不写入"))
+        entry = store.warning("测试", "写入")
+        self.assertIsNotNone(entry)
+        records = Reader.recent_records(self.directory, source="gui")
+        self.assertEqual([record["message"] for record in records], ["写入"])
 
-    def test_owner_notification_runs_outside_lock_and_keeps_reentrant_order(self):
-        events = []
-        errors = []
-        writers = []
+    def test_reload_reads_pid_jsonl_and_preserves_details(self):
+        store = self.make_store()
+        first = store.error("测试", "异常", "Traceback\nValueError", event="exception")
+        path = store.log_path
+        expected = first.record["run_id"]
+        store.close()
+        reloaded = LogStore(log_directory=self.directory, minimum_level="INFO")
+        self.addCleanup(reloaded.close)
+        self.assertEqual(len(reloaded.entries), 1)
+        self.assertEqual(reloaded.entries[0].message, "异常")
+        self.assertEqual(reloaded.entries[0].details, "Traceback\nValueError")
+        self.assertEqual(reloaded.entries[0].run_id, expected)
+        self.assertEqual(path, reloaded.log_path)
 
-        def on_added(entry):
-            events.append(("added", entry.uid))
-            if entry.uid == 1:
-                writer = self._start(
-                    lambda: self.store.warning("测试", "槽内后台追加"),
-                    errors,
-                    "slot-writer",
-                )
-                writers.append(writer)
-                writer.join(5)
-                self.store.clear()
-
-        self.store.added.connect(on_added)
-        self.store.cleared.connect(lambda: events.append(("cleared", None)))
-        self.store.warning("测试", "触发同步通知")
-        self.assertFalse(writers[0].is_alive())
-        self.assertEqual(errors, [])
-        self.assertEqual(events, [("added", 1), ("added", 2), ("cleared", None)])
-        self.application.processEvents()
-        self.assertEqual(events, [("added", 1), ("added", 2), ("cleared", None)])
-
-    def test_writer_location_and_thread_metadata_are_preserved(self):
-        results = []
-        errors = []
-
-        def write():
-            line = inspect.currentframe().f_lineno + 1
-            entry = self.store.info("测试", "调用位置")
-            results.append((line, threading.get_ident(), entry))
-
-        writer = self._start(write, errors, "location-writer")
-        writer.join(5)
-        self.assertFalse(writer.is_alive())
-        self.assertEqual(errors, [])
-        line, thread_id, entry = results[0]
-        self.assertEqual(entry.line_number, line)
-        self.assertEqual(entry.thread_id, thread_id)
-        self.assertEqual(entry.thread_name, "location-writer")
-        self.assertEqual(entry.logger_name, f"{__name__}.{type(self).__qualname__}")
-
-    def test_remove_keeps_older_records_outside_memory_window(self):
-        self.store.close()
-        entries = [
-            LogEntry(
-                "2026-01-01 00:00:00.%03d" % (index % 1000),
-                "测试",
-                LogLevel.INFO,
-                "m%d" % index,
+    def test_reads_legacy_jsonl_and_text_without_rewriting_either_file(self):
+        legacy_json = self.directory / "Runtime.log"
+        records = [
+            json.dumps(
+                {
+                    "time": "2026-01-02 03:04:%02d.000" % (index % 60),
+                    "category": "迁移",
+                    "level": "INFO",
+                    "message": "旧 JSON %d" % index,
+                },
+                ensure_ascii=False,
             )
-            for index in range(2500)
+            for index in range(25)
         ]
-        self.log_path.write_text(
-            "\n".join(entry.as_text() for entry in entries) + "\n",
+        legacy_json.write_text("\n".join(records) + "\n", encoding="utf-8")
+        legacy_text = self.directory / "Cli.log"
+        legacy_text.write_text(
+            "2026-01-02 03:04:05.000 [42] [MainThread] WARNING "
+            "module.run:7 - [命令行] 旧文本\n    续行\n",
             encoding="utf-8",
         )
-        store = LogStore(log_path=self.log_path, limit=2000, minimum_level="INFO")
-        self.addCleanup(store.close)
-        self.assertEqual(len(store.entries), 2000)
-        store.remove_entries([store.entries[0].uid])
-        text = self.log_path.read_text(encoding="utf-8")
-        self.assertIn("m0", text)
+        json_before = legacy_json.read_bytes()
+        text_before = legacy_text.read_bytes()
+        store = self.make_store()
+        rows = Reader.recent_records(self.directory, source="all")
+        self.assertEqual(sum(row["source"] == "gui" for row in rows), 25)
+        self.assertTrue(any(row["message"] == "旧文本" for row in rows))
+        self.assertEqual(legacy_json.read_bytes(), json_before)
+        self.assertEqual(legacy_text.read_bytes(), text_before)
+        store.info("应用", "新格式")
+        self.assertNotEqual(store.log_path, legacy_json)
+        self.assertEqual(legacy_json.read_bytes(), json_before)
+
+    def test_delete_only_removes_current_writer_entries(self):
+        store = self.make_store()
+        kept = store.info("测试", "保留")
+        removed = store.error("测试", "删除")
+        self.assertTrue(store.is_deletable(removed))
+        self.assertEqual(store.remove_entries([removed.uid]), [removed])
+        rows = Reader.recent_records(self.directory, source="gui")
+        self.assertEqual([row["message"] for row in rows], ["保留"])
+        self.assertEqual(list(store.entries), [kept])
+
+    def test_store_lock_failure_keeps_memory_record_and_explains_file_owner(self):
+        first = self.make_store()
+        first.info("应用", "首个写入器")
+        competing = LogStore(log_directory=self.directory, minimum_level="INFO")
+        self.addCleanup(competing.close)
+        memory_record = competing.info("应用", "只保留在内存")
+        self.assertIsNotNone(memory_record)
+        self.assertIn("另一写入者", competing.storage_error)
+        rows = Reader.recent_records(self.directory, source="gui")
+        self.assertEqual([row["message"] for row in rows], ["首个写入器"])
+        self.assertEqual(competing.entries[-1].message, "只保留在内存")
+
+    def test_parallel_gui_threads_produce_complete_parseable_lines(self):
+        store = self.make_store(limit=2000)
+        errors = []
+
+        def write_group(group):
+            try:
+                for number in range(20):
+                    store.info("并发", "%s-%d" % (group, number))
+            except Exception as error:  # Test worker failures in the main thread.
+                errors.append(error)
+
+        workers = [
+            threading.Thread(
+                target=write_group, args=(index,), name="gui-log-%d" % index
+            )
+            for index in range(5)
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(5)
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertEqual(errors, [])
+        rows = [
+            json.loads(line)
+            for line in store.log_path.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual(len(rows), 100)
+        self.assertEqual(len({Events.record_key(row) for row in rows}), 100)
         self.assertEqual(
-            len([line for line in text.splitlines() if LOG_HEADER_RE.match(line)]),
-            2499,
+            {row["thread_name"] for row in rows}, {worker.name for worker in workers}
         )
-        self.assertEqual(len(store.entries), 1999)
+
+    def test_close_releases_sidecar_file_lock(self):
+        store = self.make_store()
+        path = store.log_path
+        store.close()
+        competing = LogStore(log_directory=self.directory, minimum_level="INFO")
+        self.addCleanup(competing.close)
+        self.assertTrue(competing.writer.locked)
+        self.assertEqual(competing.log_path, path)
 
 
 if __name__ == "__main__":

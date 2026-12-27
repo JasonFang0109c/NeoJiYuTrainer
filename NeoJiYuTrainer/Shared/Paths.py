@@ -19,6 +19,8 @@ LEGACY_DATA_DIRECTORY_NAMES = (
     "data",
 )
 LOG_DIRECTORY_NAME = "Log"
+# These flat filenames are retained only for migration/read compatibility. New
+# process-isolated writers use Shared.Logs.Files under this same directory.
 LOG_FILE_NAME = "Runtime.log"
 CLI_LOG_FILE_NAME = "Cli.log"
 FATAL_LOG_NAME = "Fatal.log"
@@ -160,11 +162,11 @@ def portable_cli_log_path(data_dir=None):
 
 
 def migrate_legacy_logs(data_dir=None):
-    """把旧位置的日志与崩溃报告移进 ``Log`` 目录。
+    """把旧位置的日志与历史诊断文件移进 ``Log`` 目录。
 
     旧版把 ``runtime.log``、``cli.log`` 直接放在数据目录，崩溃报告另放
-    ``Crash`` 目录；这里统一搬到 ``Log`` 并把文件名改成大驼峰。目录不存在、
-    目标已存在或文件被占用时保留原样，迁移失败不阻断启动。
+    ``Crash`` 目录；迁移只移动既有文件，不创建新报告或待提示标记。目标已存在
+    或文件被占用时保留原样，迁移失败不阻断启动。
 
     Args:
         data_dir: 数据目录；None 表示由 :func:`portable_data_dir` 推断。

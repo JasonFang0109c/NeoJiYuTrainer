@@ -34,7 +34,7 @@ NeoJiYuTrainer/
 |   |       `-- Process/{Command,Process,Privileges,Relaunch}.py  # 进程、权限、启动与命令适配
 |   |-- Shared/
 |   |   |-- {HttpServer,Crash,Settings,Paths,Resources,Version,BuildInfo,BuildVariant,NativeLoader,CliUi}.py
-|   |   `-- Logs/{Cli,Levels,Rotation,Runtime}.py   # 无 Qt 命令行日志、等级、5 MiB 轮转与运行日志出口
+|   |   `-- Logs/{Cli,Events,Files,Levels,Reader,Rotation,Runtime}.py  # 无 Qt JSONL 契约、按 PID 写入、读取与兼容
 |   `-- Resources/
 |       |-- Icons/App.ico、App-{16,20,24,30,32,36,40,48,60,64,72,80,96,128,256,512,1024}.png
 |       `-- Native/                    # 随包 DLL、注入器、许可证与 README.md
@@ -97,7 +97,7 @@ NeoJiYuTrainer/
 | `System/Windows/` | `Native.py` 连接原生宿主。`Ports.py` 筛选端口表，`Hotkey.py` 处理热键，`Guard.py` 协调防护状态 |
 | `System/Windows/Process/` | `Command.py` 运行本机命令，`Process.py` 查询和管理进程，`Privileges.py` 处理权限，`Relaunch.py` 处理崩溃后的重启 |
 | `Shared/Settings.py` | 跨进程加锁后重读、合并并保存 UTF-16 BOM 格式的 `NeoJiYuTrainer.ini`。沿用 `[JTSettings]`、`[JTArgeement]` 的拼写，另有 `[Gui]`、`[DeviceAliases]` |
-| `Shared/` 其他模块 | 路径、资源、版本、构建信息、临时 HTTP 服务和崩溃报告。`CliUi.py` 用 Rich 绘制帮助和表格，`Logs/` 统一[运行日志](Contributing.md#运行日志) |
+| `Shared/` 其他模块 | 路径、资源、版本、构建信息、临时 HTTP 服务和硬崩溃原始堆栈兜底。`CliUi.py` 用 Rich 绘制帮助和表格，`Logs/` 统一[运行日志](Contributing.md#运行日志) |
 | `Resources/Icons/` | 四个 EXE 共用多帧 `App.ico`（16–256 px）。界面按尺寸加载 16–512 px 的 PNG，`App-1024.png` 仅用于首页文档 |
 | `Resources/Native/` | 三个原生项目的预编译文件和上游许可。详见[文件清单](../../NeoJiYuTrainer/Resources/Native/README.md)和[原生构建](Native.md) |
 
@@ -142,6 +142,6 @@ NeoJiYuTrainer/
 | `.venv/` | 由 uv 管理的 Python 虚拟环境 | 保留供开发与构建使用，由 `uv sync` 创建与更新 |
 | `Build/` | 构建、测试与截图临时产物 | 整目录可删，构建脚本按需重建 |
 | `Output/` | 最终 EXE | 保留需要运行或分发的产物 |
-| `Data/` | 源码运行的数据目录（设置、备注、日志、崩溃报告） | 保留设置与备注；清理脚本会清掉 `Log/` |
+| `Data/` | 源码运行的数据目录（设置、备注、JSONL 日志、硬崩溃原始堆栈与旧版数据） | 保留设置与备注；清理脚本会清掉 `Log/` |
 
 EXE 的 `Output/Data/` 与源码的 `Data/` 清理规则相同。以上目录、字节码和工具缓存均由 `.gitignore` 排除。详见[清理脚本](Build.md#清理脚本)。

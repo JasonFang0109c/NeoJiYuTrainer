@@ -9,7 +9,7 @@ use windows::Win32::Foundation::HWND;
 pub const PART_INI: i32 = -1;
 /// 主程序部件编号，对应完整路径。
 pub const PART_MAIN: i32 = 0;
-/// 日支部件编号，对应 `Log\Host.log`。
+/// 日志部件编号，对应当前宿主进程的 `Log\Host-<pid>.jsonl`。
 pub const PART_LOG: i32 = 1;
 /// 注入端 DLL 部件编号。
 pub const PART_HOOKER: i32 = 3;

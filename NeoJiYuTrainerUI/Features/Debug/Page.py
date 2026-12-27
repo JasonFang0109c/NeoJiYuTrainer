@@ -41,7 +41,7 @@ QUICK_BUTTONS = (
     ("ckend", "分离本程序与极域", FIF.CUT),
     ("unload-netfilter", "解除网络控制", FIF.DELETE),
     ("fuljydrv", "卸载极域保护驱动", FIF.REMOVE),
-    ("crash", "写入调试崩溃报告", FIF.SAVE),
+    ("crash", "写入合成异常日志测试记录", FIF.SAVE),
     ("rerunst", "启动学生端", FIF.PLAY),
     ("killst", "结束学生端", FIF.POWER_BUTTON),
     ("jypasswd", "读取极域密码", FIF.FINGERPRINT),

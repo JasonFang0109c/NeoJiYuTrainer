@@ -86,7 +86,7 @@ COMMANDS = {
         "version": "显示版本",
         "whereisi": "显示程序目录",
         "testupdate": "打开 Releases 页面",
-        "crash": "写入调试崩溃报告",
+        "crash": "写入合成异常日志测试记录",
         "hide": "隐藏主界面",
         "exit": "退出程序",
     },

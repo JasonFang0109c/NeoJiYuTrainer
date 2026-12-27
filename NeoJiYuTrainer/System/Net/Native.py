@@ -68,6 +68,8 @@ _HOST_FOUND = ctypes.WINFUNCTYPE(
 # Python 按无修饰名查找，缺失时按这里给出的参数栈大小回退到修饰名。
 _EXPORT_STACK = {
     "JiyuNetVersion": 0,
+    "JiyuNetLogFormatVersion": 0,
+    "JiyuNetSetLogLevel": 4,
     "JiyuNetSendBatch": 32,
     "JiyuNetSendTracked": 48,
     "JiyuNetScanARP": 32,
@@ -116,6 +118,43 @@ def _resolve_export(library, name):
         return getattr(library, f"_{name}@{stack}")
 
 
+def _configure_native_logging(library, data_dir=None):
+    """Configure versioned native JSONL logging without changing legacy DLL behavior."""
+    if not hasattr(library, "JiyuNetSetLogPath"):
+        return
+    library.JiyuNetSetLogPath.restype = ctypes.c_int
+    library.JiyuNetSetLogPath.argtypes = [ctypes.c_wchar_p]
+    try:
+        from NeoJiYuTrainer.Shared.Paths import portable_log_path
+
+        log_directory = portable_log_path(data_dir).parent
+        jsonl_supported = False
+        if hasattr(library, "JiyuNetLogFormatVersion"):
+            library.JiyuNetLogFormatVersion.restype = ctypes.c_int
+            library.JiyuNetLogFormatVersion.argtypes = []
+            jsonl_supported = library.JiyuNetLogFormatVersion() == 1
+        if jsonl_supported:
+            from NeoJiYuTrainer.Shared.Logs.Files import active_path
+
+            log_path = str(active_path(log_directory, "net"))
+        else:
+            # Older DLLs still use their legacy text format and must not receive JSONL paths.
+            log_path = str(log_directory / "Net.log")
+        if not library.JiyuNetSetLogPath(log_path):
+            runtime.warning("网络", "原生网络库日志文件设置失败", log_path)
+        if jsonl_supported and hasattr(library, "JiyuNetSetLogLevel"):
+            from NeoJiYuTrainer.Shared.Logs.Levels import configured_minimum_level
+
+            library.JiyuNetSetLogLevel.restype = ctypes.c_int
+            library.JiyuNetSetLogLevel.argtypes = [ctypes.c_int]
+            level = configured_minimum_level(data_dir)
+            level_code = {"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERROR": 3}[level]
+            if not library.JiyuNetSetLogLevel(level_code):
+                runtime.debug("网络", "原生网络库日志等级设置失败", level)
+    except (OSError, TypeError, ValueError, ImportError) as error:
+        runtime.debug("网络", "设置原生网络库日志路径失败", str(error))
+
+
 _library = None
 _load_failed = False
 _load_error = ""
@@ -147,17 +186,7 @@ def _declare(library):
             continue
         with suppress(AttributeError, TypeError):
             setattr(library, name, function)
-    if hasattr(library, "JiyuNetSetLogPath"):
-        library.JiyuNetSetLogPath.restype = ctypes.c_int
-        library.JiyuNetSetLogPath.argtypes = [ctypes.c_wchar_p]
-        try:
-            from NeoJiYuTrainer.Shared.Paths import portable_log_path
-
-            log_path = str(portable_log_path().with_name("Net.log"))
-            if not library.JiyuNetSetLogPath(log_path):
-                runtime.warning("网络", "原生网络库日志文件设置失败", log_path)
-        except Exception as error:
-            runtime.debug("网络", "设置原生网络库日志路径失败", str(error))
+    _configure_native_logging(library)
 
     library.JiyuNetVersion.restype = ctypes.c_wchar_p
     library.JiyuNetVersion.argtypes = []
@@ -344,6 +373,24 @@ def _declare(library):
         function = getattr(library, name)
         function.restype = restype
         function.argtypes = argtypes
+
+
+def set_log_level(level_code: int) -> bool:
+    """更新已加载网络库的 JSONL 阈值；未加载时由下次初始化读取设置。
+
+    代码映射：0 DEBUG、1 INFO、2 WARNING、3 ERROR。
+    """
+    library = _library
+    if library is None:
+        return True
+    if not hasattr(library, "JiyuNetSetLogLevel"):
+        # Legacy DLLs still run, but cannot update their output level at runtime.
+        return False
+    try:
+        return bool(library.JiyuNetSetLogLevel(int(level_code)))
+    except (OSError, TypeError, ValueError) as error:
+        runtime.debug("网络", "原生网络库日志等级设置失败", str(error))
+        return False
 
 
 def _load():

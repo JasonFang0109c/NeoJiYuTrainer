@@ -32,7 +32,7 @@ COMMANDS = (
     DebugCommand("whereisi", "", "显示当前程序目录"),
     DebugCommand("version", "", "显示当前程序版本"),
     DebugCommand("testupdate", "", "打开项目 Releases 页面"),
-    DebugCommand("crash", "", "写入一份调试崩溃报告", True),
+    DebugCommand("crash", "", "写入一条合成异常日志测试记录"),
     DebugCommand("exit", "", "退出程序", True),
     DebugCommand("hide", "", "隐藏主界面"),
     DebugCommand("jypasswd", "[--force-knock]", "破解极域电子教室密码"),

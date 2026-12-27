@@ -3,6 +3,7 @@
 
 import io
 import json
+import os
 import shutil
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -23,10 +24,13 @@ class CliWorkflowTests(OfflineCase):
         self.data_dir = self.test_root / "Data"
         shutil.rmtree(self.data_dir, ignore_errors=True)
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.log_path = self.data_dir / "Log" / "Cli.log"
+        self.log_path = self.data_dir / "Log" / ("Cli-%d.jsonl" % os.getpid())
         self.enterContext(patch.object(cli, "migrate_legacy_logs", return_value=None))
         self.enterContext(
-            patch.object(cli, "portable_cli_log_path", return_value=self.log_path)
+            patch.object(cli, "portable_log_path", return_value=self.log_path)
+        )
+        self.enterContext(
+            patch.object(cli, "configured_minimum_level", return_value="INFO")
         )
         self.enterContext(
             patch.object(
@@ -64,6 +68,18 @@ class CliWorkflowTests(OfflineCase):
         ]
         self.assertTrue(panel_lines)
         self.assertEqual(len({cell_len(line) for line in panel_lines}), 1)
+
+    def test_cli_runtime_logs_use_pid_scoped_jsonl(self):
+        code, _ = self._run(["settings", "show"])
+        self.assertEqual(code, 0)
+        records = [
+            json.loads(line)
+            for line in self.log_path.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertTrue(records)
+        self.assertTrue(all(record["source"] == "cli" for record in records))
+        self.assertTrue(all(record["pid"] == os.getpid() for record in records))
+        self.assertIn("命令行启动", [record["message"] for record in records])
 
     def test_settings_set_and_show_round_trip(self):
         code, output = self._run(["settings", "set", "core/app/auto_guard", "off"])

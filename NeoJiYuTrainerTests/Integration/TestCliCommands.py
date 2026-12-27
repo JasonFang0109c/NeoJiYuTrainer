@@ -2,6 +2,8 @@
 """按模块组织的离线回归测试。"""
 
 import io
+import json
+import os
 import shutil
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -14,6 +16,7 @@ from NeoJiYuTrainer.Features.Command import Cli as command_cli
 from NeoJiYuTrainer.Features.Files import Cli as files_cli
 from NeoJiYuTrainer.Features.Send import Cli as send_cli
 from NeoJiYuTrainer.Features.Shell import Cli as shell_cli
+from NeoJiYuTrainer.Shared.Logs.Files import active_path
 from NeoJiYuTrainer.Start import Cli as cli
 from NeoJiYuTrainer.Start.Parser import build_group_parser
 from NeoJiYuTrainerTests.Fixtures.Offline import OfflineCase
@@ -187,34 +190,40 @@ class CliCommandsTests(OfflineCase):
         self.assertEqual(args.file, ["a.txt", "文件夹", "b.bin"])
 
     def test_cli_log_follows_build_variant_level(self):
-        # 正常版本只记 WARNING 及以上，DEBUG 与 INFO 都不落盘。
-        log_path = self.test_root / "cli-log" / "cli.log"
-        shutil.rmtree(log_path.parent, ignore_errors=True)
-        log = cli_log.configure(log_path)
+        # 正常版配置门槛可为 WARNING；低于门槛的事件不落盘。
+        log_directory = self.test_root / "cli-log"
+        shutil.rmtree(log_directory, ignore_errors=True)
+        log = cli_log.configure(log_directory, minimum_level="WARNING")
         try:
             log.debug("调试细节", "测试", "附加：值")
             log.info("关键节点", "测试")
             log.warning("参数不合法", "测试", "附加：值")
+            log_path = log.path
         finally:
             cli_log.close()
-        text = log_path.read_text(encoding="utf-8")
-        self.assertIn("WARNING", text)
-        self.assertIn("[测试] 参数不合法", text)
-        self.assertIn("\n    附加：值", text)
-        self.assertNotIn("DEBUG", text)
-        self.assertNotIn("关键节点", text)
-        self.assertIsNone(log._handle)
+        records = [
+            json.loads(line)
+            for line in log_path.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual(log_path.name, "Cli-%d.jsonl" % os.getpid())
+        self.assertEqual([record["level"] for record in records], ["WARNING"])
+        self.assertEqual(records[0]["message"], "参数不合法")
+        self.assertEqual(records[0]["details"], "附加：值")
+        self.assertIsNone(log._writer)
 
     def test_cli_main_writes_log_next_to_data_directory(self):
-        log_path = self.test_root / "cli-main" / "cli.log"
-        shutil.rmtree(log_path.parent, ignore_errors=True)
+        log_directory = self.test_root / "cli-main"
+        log_path = active_path(log_directory, "cli", os.getpid())
+        shutil.rmtree(log_directory, ignore_errors=True)
         outcome = SimpleNamespace(deliveries=[], failed=[])
         buffer = io.StringIO()
         with (
-            # 正常版本只写 WARNING 及以上，这条用例验证的是日志写在数据目录旁，
-            # 因此临时放开 CLI 日志的等级过滤。
-            patch.object(cli_log, "allows", lambda level: True),
-            patch.object(cli, "portable_cli_log_path", return_value=log_path),
+            patch.object(
+                cli,
+                "portable_log_path",
+                return_value=log_directory / ("Runtime-%d.jsonl" % os.getpid()),
+            ),
+            patch.object(cli, "configured_minimum_level", return_value="DEBUG"),
             patch.object(send_cli, "send_tracked", return_value=outcome),
             redirect_stdout(buffer),
         ):
@@ -222,7 +231,13 @@ class CliCommandsTests(OfflineCase):
                 ["remote", "message", "-ip", "192.168.1.10", "-msg", "通知"]
             )
         self.assertEqual(code, 0)
-        text = log_path.read_text(encoding="utf-8")
+        records = [
+            json.loads(line)
+            for line in log_path.read_text(encoding="utf-8").splitlines()
+        ]
+        text = "\n".join(
+            record["message"] + "\n" + record.get("details", "") for record in records
+        )
         self.assertIn("命令行启动", text)
         self.assertIn("命令行参数", text)
         self.assertIn("target=192.168.1.10", text)
@@ -233,11 +248,16 @@ class CliCommandsTests(OfflineCase):
 
     def test_command_text_is_not_written_to_cli_log(self):
         secret_command = "cmd.exe /c echo secret-token"
-        log_path = self.test_root / "cli-command" / "cli.log"
+        log_directory = self.test_root / "cli-command"
+        log_path = active_path(log_directory, "cli", os.getpid())
         outcome = SimpleNamespace(deliveries=[], failed=[])
         with (
-            patch.object(cli_log, "allows", lambda level: True),
-            patch.object(cli, "portable_cli_log_path", return_value=log_path),
+            patch.object(
+                cli,
+                "portable_log_path",
+                return_value=log_directory / ("Runtime-%d.jsonl" % os.getpid()),
+            ),
+            patch.object(cli, "configured_minimum_level", return_value="DEBUG"),
             patch.object(send_cli, "send_tracked", return_value=outcome),
             # 命令改由托管脚本下发，这里只验证日志，不真起服务与等待。
             patch.object(
@@ -250,13 +270,19 @@ class CliCommandsTests(OfflineCase):
                 ["remote", "command", "-ip", "192.168.1.10", "-c", secret_command]
             )
         self.assertEqual(code, 0)
-        text = log_path.read_text(encoding="utf-8")
+        records = [
+            json.loads(line)
+            for line in log_path.read_text(encoding="utf-8").splitlines()
+        ]
+        text = "\n".join(
+            record["message"] + "\n" + record.get("details", "") for record in records
+        )
         self.assertIn("命令字符数", text)
         self.assertNotIn(secret_command, text)
 
         for arguments in (["-h"], ["--version"]):
             with (
-                patch.object(cli, "portable_cli_log_path") as log_path,
+                patch.object(cli, "portable_log_path") as log_path,
                 redirect_stdout(io.StringIO()),
                 self.assertRaises(SystemExit),
             ):
@@ -275,13 +301,17 @@ class CliCommandsTests(OfflineCase):
             "files": ["包/a.txt", "单.txt"],
             "file_count": 2,
         }
-        log_path = self.test_root / "cli-multi" / "cli.log"
-        shutil.rmtree(log_path.parent, ignore_errors=True)
+        log_directory = self.test_root / "cli-multi"
+        log_path = active_path(log_directory, "cli", os.getpid())
+        shutil.rmtree(log_directory, ignore_errors=True)
         buffer = io.StringIO()
         with (
-            # 正常版本只记 WARNING 及以上，这里验证的是参数落到了日志里。
-            patch.object(cli_log, "allows", lambda level: True),
-            patch.object(cli, "portable_cli_log_path", return_value=log_path),
+            patch.object(
+                cli,
+                "portable_log_path",
+                return_value=log_directory / ("Runtime-%d.jsonl" % os.getpid()),
+            ),
+            patch.object(cli, "configured_minimum_level", return_value="DEBUG"),
             patch.object(files_cli, "transfer_file", return_value=result) as transfer,
             redirect_stdout(buffer),
         ):
@@ -299,7 +329,13 @@ class CliCommandsTests(OfflineCase):
         self.assertEqual(code, 0)
         self.assertEqual(transfer.call_args.kwargs["paths"], ["包", "单.txt"])
         self.assertIn("文件已传送", buffer.getvalue())
-        self.assertIn("文件传送参数", log_path.read_text(encoding="utf-8"))
+        records = [
+            json.loads(line)
+            for line in log_path.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn(
+            "文件传送参数", "\n".join(record["message"] for record in records)
+        )
 
     def test_send_cli_range_prescan_applies_to_message_command_device(self):
         for command in ("message", "command", "device"):

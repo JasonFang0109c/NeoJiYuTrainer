@@ -29,7 +29,7 @@ SIMPLE_COMMANDS = (
     ("version", "显示当前程序版本"),
     ("whereisi", "显示当前程序目录"),
     ("testupdate", "显示项目 Releases 页面地址"),
-    ("crash", "写入一份调试崩溃报告"),
+    ("crash", "写入一条合成异常日志测试记录"),
     ("hide", "隐藏主界面（仅图形界面）"),
     ("exit", "退出程序"),
 )

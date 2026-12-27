@@ -223,16 +223,18 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
 | `-n N` / `--lines N` | `50` | `logs tail` 显示筛选后最后 N 条记录，最少 1 条。多行堆栈随所属记录显示 |
-| `--source runtime/cli` | `runtime` | `Runtime.log`（界面）或 `Cli.log`（命令行） |
+| `--source runtime/cli/host/net/guard/fatal/all` | `runtime` | 按来源查看界面、命令行、宿主、网络库、课堂防护、硬崩溃堆栈记录，或 `all` 汇总 |
 | `--level LEVEL` | 全部 | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 | `--category NAME` | 全部 | 功能分类，如 `重放攻击`、`课堂防护` |
 | `--grep TEXT` | 无 | 关键词过滤 |
+| `--include-backups` | 关 | 读取匹配来源的轮转备份；默认仅读当前日志文件 |
 | `--file PATH` | 必填 | `logs export` 的输出路径。请选择其他文件；源日志、备份及指向同一文件的链接都不能用作输出 |
+| `--format text/jsonl` | `text` | `logs export` 选择可读文本或结构化 JSONL |
 | `--yes` | 关 | `logs clear` 和 `logs delete` 的必填确认项 |
 
-- `logs tail` 和 `logs export` 只读取当前文件。交互终端按等级和分类着色，重定向时保留原始文本。
-- `logs delete` 同时筛选当前文件和轮转备份。至少指定 `--level`、`--category`、`--grep` 中的一项。省略 `--yes` 可先查看匹配数量。
-- `logs clear --yes` 会清空所选来源的当前日志并删除轮转备份。删除前请另存一份，事后只能从自行保存的副本恢复。文件位置见[运行日志](Gui.md#运行日志)。
+- `logs tail` 和 `logs export` 默认只读取当前文件；`fatal` 是从原始硬崩溃文本中抽取的只读记录。交互终端按等级和来源着色，重定向时保留完整记录和异常详情。
+- `logs delete` 可加 `--include-backups` 检查轮转备份。至少指定 `--level`、`--category`、`--grep` 中的一项。活动写入文件无法安全锁定时，删除或清空会拒绝执行。
+- `logs clear --yes` 会清空所选来源中可以安全独占的日志及备份；来源 `all` 仅供查看和导出，不支持清空或删除。删除前请另存一份，事后只能从自行保存的副本恢复。文件位置见[运行日志](Gui.md#运行日志)。
 
 ### settings（设置）
 
@@ -248,10 +250,10 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `settings appearance --close-behavior tray/quit` | 不改 | 关闭窗口行为 |
 | `settings appearance --top-most on/off` | 不改 | 主窗口置顶 |
 | `settings hotkey --show-hide TEXT` / `--fake-full TEXT` | 不改 | 设置全局热键，传空字符串禁用 |
-| `settings log-level LEVEL` | 不改 | 设置 GUI 日志等级。调试版固定为 `DEBUG`，无法修改 |
+| `settings log-level LEVEL` | 不改 | 设置各来源新写入的日志等级。调试版固定为 `DEBUG`，无法修改 |
 | `settings clear-data --yes` / `settings uninstall --yes` | 关 | 删除本地数据或卸载软件的确认开关 |
 
-通过 CLI 修改主题色、窗口材质、快捷键或日志等级后，下次启动 GUI 时生效。
+通过 CLI 修改主题色、窗口材质或快捷键后，下次启动 GUI 时生效。CLI 修改的日志等级由后续启动的 CLI 与原生组件读取；已记录的日志不会被改写。GUI 内设置的等级会立即影响当前 GUI 及已支持热更新的原生组件。
 
 | 命令 | 前提条件 | 可能影响 | 怎么恢复 |
 | --- | --- | --- | --- |
@@ -279,7 +281,7 @@ GUI 与 CLI 共用配置，见[运行数据](Gui.md#运行数据)。
 | `debug jypasswd [--force-knock]` | 读取极域解锁密码 |
 | `debug attack` / `config` / `hide` | 打开重放攻击页 / 设置页 / 隐藏主界面（需要图形界面） |
 | `debug exit` | 结束本次命令行进程 |
-| `debug version` / `whereisi` / `testupdate` / `crash` | 版本、程序目录、打印 Releases 页面地址、写入调试崩溃报告 |
+| `debug version` / `whereisi` / `testupdate` / `crash` | 版本、程序目录、打印 Releases 页面地址、记录一条模拟异常事件 |
 
 ## 行为与限制
 

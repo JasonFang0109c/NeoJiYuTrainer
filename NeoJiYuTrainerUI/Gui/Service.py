@@ -358,14 +358,17 @@ class GuiService:
         )
 
     def _save_text(self, filename, text):
-        """写出 UTF-8（带 BOM）文本，失败时提示并记录日志。
+        """写出文本；JSONL 使用标准 UTF-8 无 BOM，其他文本带 BOM。
 
         Returns:
             bool: 写入成功返回 True，否则返回 False。
         """
         window = self.window
         try:
-            Path(filename).write_text(text, encoding="utf-8-sig")
+            encoding = (
+                "utf-8" if Path(filename).suffix.casefold() == ".jsonl" else "utf-8-sig"
+            )
+            Path(filename).write_text(text, encoding=encoding, newline="\n")
         except (OSError, UnicodeError) as error:
             import traceback
 

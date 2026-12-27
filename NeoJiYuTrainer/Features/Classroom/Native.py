@@ -37,6 +37,7 @@ __all__ = [
     "rerun",
     "running",
     "set_hooker_path",
+    "set_log_level",
     "set_notify_callback",
     "set_student_path",
     "start",
@@ -114,6 +115,45 @@ def _declare(library) -> None:
         getattr(library, name).restype = ctypes.c_int
     library.JiyuClassroomSetNotifyCallback.argtypes = [ctypes.c_void_p]
     library.JiyuClassroomSetNotifyCallback.restype = ctypes.c_int
+    # 新版 Host 支持统一日志门槛；旧版 DLL 没有这个可选导出。
+    if hasattr(library, "JiyuClassroomHostSetLogLevel"):
+        library.JiyuClassroomHostSetLogLevel.argtypes = [ctypes.c_int]
+        library.JiyuClassroomHostSetLogLevel.restype = ctypes.c_int
+
+
+def _configured_log_level_code(data_dir=None) -> int:
+    """返回共享设置对应的原生等级代码；配置不可用时回落到 INFO。"""
+    try:
+        from NeoJiYuTrainer.Shared.Logs.Levels import configured_minimum_level
+
+        return {"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERROR": 3}[
+            configured_minimum_level(data_dir)
+        ]
+    except (ImportError, KeyError, OSError, ValueError) as error:
+        runtime.debug("课堂助手", "读取日志等级失败，使用 INFO", str(error))
+        return 1
+
+
+def set_log_level(level_code: int) -> bool:
+    """设置已初始化宿主的 JSONL 日志等级（0 DEBUG 到 3 ERROR）。"""
+    library = _load()
+    if library is None or not hasattr(library, "JiyuClassroomHostSetLogLevel"):
+        return False
+    try:
+        return bool(library.JiyuClassroomHostSetLogLevel(int(level_code)))
+    except (TypeError, ValueError, OSError) as error:
+        runtime.debug("课堂助手", "设置宿主日志等级失败", str(error))
+        return False
+
+
+def _apply_configured_log_level(library, data_dir=None) -> None:
+    """在宿主初始化或设置重载后同步 Python 日志门槛。"""
+    setter = getattr(library, "JiyuClassroomHostSetLogLevel", None)
+    if setter is None:
+        return
+    level_code = _configured_log_level_code(data_dir)
+    if not setter(level_code):
+        runtime.debug("课堂助手", "宿主日志等级同步失败", str(level_code))
 
 
 def _load():
@@ -190,6 +230,7 @@ def start(data_dir=None, hooker=None) -> bool:
     library = _load()
     if library is None:
         return False
+    _apply_configured_log_level(library, data_dir)
     if data_dir:
         library.JiyuTrainerInit(str(Path(data_dir)))
     if hooker:
@@ -225,7 +266,10 @@ def reload_settings() -> bool:
     library = _load()
     if library is None:
         return False
-    return bool(library.JiyuClassroomReloadSettings())
+    result = bool(library.JiyuClassroomReloadSettings())
+    if result:
+        _apply_configured_log_level(library)
+    return result
 
 
 def stop() -> bool:
@@ -279,7 +323,9 @@ def init(data_dir=None, hooker=None) -> bool:
         return False
     data = str(Path(data_dir)) if data_dir else None
     hook = str(Path(hooker)) if hooker else None
-    return bool(library.JiyuClassroomInit(data, hook))
+    _apply_configured_log_level(library, data_dir)
+    result = bool(library.JiyuClassroomInit(data, hook))
+    return result
 
 
 def host_bye() -> bool:
@@ -299,6 +345,7 @@ def watch(data_dir=None, hooker=None) -> bool:
     library = _load()
     if library is None:
         return False
+    _apply_configured_log_level(library, data_dir)
     if data_dir:
         library.JiyuTrainerInit(str(Path(data_dir)))
     if hooker:

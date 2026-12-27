@@ -12,6 +12,7 @@ os.environ.setdefault(
 )
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from NeoJiYuTrainerUI.Features.Logs.Data import LogStore
@@ -39,6 +40,8 @@ class LogPageTests(unittest.TestCase):
         """释放页面与待执行的滚动定时器，避免影响其他界面用例。"""
         page = self.page
         page._scroll_timer.stop()
+        for reader in tuple(page._reader_threads):
+            reader.wait(5000)
         page.deleteLater()
         QCoreApplication.sendPostedEvents(page, QEvent.Type.DeferredDelete)
         self.store.close()
@@ -241,21 +244,80 @@ class LogPageTests(unittest.TestCase):
         self.assertEqual(refresh.call_count, 1)
         self.assertTrue(self.page.select_all_checkbox.isChecked())
 
-    def test_selection_and_export_use_store_snapshot(self):
+    def test_selection_and_export_use_loaded_rows(self):
         entry = self.store.info("应用", "快照记录")
         self.page.select_all_checkbox.click()
-        with patch.object(
-            self.store, "snapshot_entries", return_value=[entry]
-        ) as snapshot:
-            self.assertEqual(self.page.selected_entries(), [entry])
-            self.assertEqual(self.page.selected_uids(), [entry.uid])
-            self.assertEqual(snapshot.call_count, 2)
-        with patch.object(self.store, "export_text", return_value="导出结果") as export:
-            self.assertEqual(self.page.export_text(), "导出结果")
-            export.assert_called_once_with(None)
-            export.reset_mock()
-            self.assertEqual(self.page.export_text([entry]), "导出结果")
-            export.assert_called_once_with([entry])
+        self.assertEqual(self.page.selected_entries(), [entry])
+        self.assertEqual(self.page.selected_uids(), [entry.uid])
+        self.assertIn("快照记录", self.page.export_text())
+        exported = self.page.export_jsonl()
+        self.assertIn('"source":"gui"', exported)
+        self.assertTrue(exported.endswith("\n"))
+        self.assertFalse(exported.encode("utf-8").startswith(b"\xef\xbb\xbf"))
+
+    def test_all_sources_refresh_deduplicates_gui_and_searches_details(self):
+        from NeoJiYuTrainer.Shared.Logs.Events import EventFactory
+
+        own = self.store.info("应用", "当前 GUI 记录")
+        host = EventFactory("host").create(
+            "ERROR",
+            "宿主",
+            "宿主启动失败",
+            "详情含错误码 1234",
+            event="host.start.exception",
+            attrs={"error_code": 1234},
+        )
+        fatal = EventFactory("fatal").create(
+            "ERROR",
+            "崩溃诊断",
+            "Fatal Python error: access violation",
+            "native stack marker",
+            event="process.fatal",
+        )
+        self.store._log_directory = "."
+        with patch(
+            "NeoJiYuTrainerUI.Features.Logs.Page.Reader.recent_records",
+            return_value=[own.record, host, fatal],
+        ) as reader:
+            self.page.source_filter.setCurrentIndex(
+                self.page.source_filter.findData("all")
+            )
+            deadline = 5000
+            while deadline > 0 and (
+                self.page._reader_thread is not None or not self.page._external_loaded
+            ):
+                self.application.processEvents()
+                QTest.qWait(5)
+                deadline -= 5
+            self.application.processEvents()
+        reader.assert_called_once()
+        self.assertEqual(
+            sorted(entry.message for entry in self.page._entry_by_uid.values()),
+            ["Fatal Python error: access violation", "宿主启动失败", "当前 GUI 记录"],
+        )
+        self.page.search.setText("错误码 1234")
+        self.page.apply_filter()
+        visible = [
+            self.page._entry_by_uid[uid].message for uid in self.page._visible_uids
+        ]
+        self.assertEqual(visible, ["宿主启动失败"])
+
+    def test_external_selection_exports_but_delete_is_read_only(self):
+        from NeoJiYuTrainer.Shared.Logs.Events import EventFactory
+
+        external = EventFactory("net").create(
+            "WARNING", "网络", "连接失败", event="net.connect.failed"
+        )
+        self.page.source_filter.setCurrentIndex(self.page.source_filter.findData("all"))
+        self.store.replace_external([external])
+        self.page.select_all_checkbox.click()
+        self.assertEqual(self.page.selected_entries()[0].source, "net")
+        self.assertTrue(self.page.export_jsonl().startswith('{"v":1'))
+        self.assertFalse(self.page.delete_button.isEnabled())
+        emitted = []
+        self.page.deleteSelectedRequested.connect(emitted.append)
+        self.page._delete_selected()
+        self.assertEqual(emitted, [])
 
 
 if __name__ == "__main__":

@@ -1,148 +1,173 @@
 # SPDX-License-Identifier: MIT
-"""命令行模式的运行日志。
-
-命令行没有界面，排查问题时只能靠终端回滚，日志文件保留完整过程。写入阈值
-与界面共用 :mod:`NeoJiYuTrainer.Shared.Logs.Levels`：正常版本只记 ``WARNING`` 及以上，debug
-版本从 ``DEBUG`` 起全量记录，运行时不可更改。文件与界面的 ``Runtime.log``
-分开，两者可以同时运行。
-
-本模块只依赖标准库：``NeoJiYuTrainer/Shared/Logs/Cli.py`` 不允许引入 ``PySide6``。
-"""
+"""命令行模式的 JSONL 运行日志。"""
 
 import inspect
 import threading
-from contextlib import suppress
-from datetime import datetime
+import traceback
 from pathlib import Path
 
-from NeoJiYuTrainer.Shared.Logs.Levels import allows, normalize
-from NeoJiYuTrainer.Shared.Logs.Rotation import rotate_if_needed
+from NeoJiYuTrainer.Shared.Logs.Events import EventFactory, render_text
+from NeoJiYuTrainer.Shared.Logs.Files import EventWriter
+from NeoJiYuTrainer.Shared.Logs.Levels import (
+    FORCED_LEVEL,
+    LEVELS,
+    configured_minimum_level,
+    normalize,
+)
 
 DEFAULT_CATEGORY = "命令行"
 
 
 class CliLog:
-    """把日志按界面的文本格式追加到 ``Cli.log``。
+    """把命令行日志按共享事件格式追加到 ``Cli-<pid>.jsonl``。"""
 
-    复用文件句柄，每条记录写入后刷新文件缓冲，减少重复打开文件的开销。
-    """
-
-    def __init__(self, path=None, category=DEFAULT_CATEGORY):
-        """创建日志对象。
-
-        Args:
-            path: 日志文件路径；None 表示只在内存里记录，不落盘。
-            category: 未显式指定功能分类时使用的名称。
-        """
-        self._path = Path(path) if path is not None else None
+    def __init__(self, directory=None, category=DEFAULT_CATEGORY, minimum_level=None):
+        self._directory = Path(directory) if directory is not None else None
         self._category = category
-        self._handle = None
-        self._lines_since_rotate = 0
+        data_dir = self._directory.parent if self._directory is not None else None
+        self._minimum_level = normalize(
+            minimum_level or configured_minimum_level(data_dir)
+        )
+        self._factory = EventFactory("cli")
+        self._writer = (
+            EventWriter(self._directory, "cli") if self._directory is not None else None
+        )
         self._lock = threading.RLock()
         self.storage_error = ""
 
     @property
     def path(self):
-        """返回日志文件路径。"""
-        return self._path
+        """返回当前进程的命令行 JSONL 文件。"""
+        return self._writer.path if self._writer is not None else None
+
+    @property
+    def minimum_level(self):
+        """返回当前 CLI 进程实际使用的写入门槛。"""
+        return self._minimum_level
 
     def close(self):
-        """关闭写入句柄并释放文件占用。"""
-        with self._lock:
-            handle = self._handle
-            self._handle = None
-        if handle is None:
-            return
-        with suppress(OSError):
-            handle.close()
+        """关闭文件写入器。"""
+        writer = self._writer
+        self._writer = None
+        if writer is not None:
+            writer.close()
+            self.storage_error = getattr(writer, "storage_error", "")
 
-    def debug(self, message, category=None, details=""):
+    def set_level(self, level):
+        """设置当前进程的写入门槛；调试版固定为 DEBUG。"""
+        if FORCED_LEVEL:
+            self._minimum_level = FORCED_LEVEL
+            return
+        self._minimum_level = normalize(level)
+
+    def debug(self, message, category=None, details="", **kwargs):
         """记录调试信息：参数、路径与中间结果。"""
-        self.add("DEBUG", message, category, details)
+        return self.add("DEBUG", message, category, details, **kwargs)
 
-    def info(self, message, category=None, details=""):
+    def info(self, message, category=None, details="", **kwargs):
         """记录关键节点：任务开始、完成与结果。"""
-        self.add("INFO", message, category, details)
+        return self.add("INFO", message, category, details, **kwargs)
 
-    def warning(self, message, category=None, details=""):
+    def warning(self, message, category=None, details="", **kwargs):
         """记录可恢复的问题：参数不合法、目标未响应。"""
-        self.add("WARNING", message, category, details)
+        return self.add("WARNING", message, category, details, **kwargs)
 
-    def error(self, message, category=None, details=""):
-        """记录失败：任务异常结束。"""
-        self.add("ERROR", message, category, details)
+    def error(self, message, category=None, details="", **kwargs):
+        """记录失败；详情或异常堆栈作为同一 JSONL 事件字段保存。"""
+        return self.add("ERROR", message, category, details, **kwargs)
 
-    def add(self, level, message, category=None, details="", skip=2):
-        """写入一条记录。
-
-        Args:
-            level: ``DEBUG``、``INFO``、``WARNING`` 或 ``ERROR``。
-            message: 日志正文，允许包含换行。
-            category: 功能分类，默认使用构造时的分类。
-            details: 附加上下文，按续行写在正文之后。
-            skip: 计算调用位置时跳过的栈帧数。
-        """
-        level = normalize(level)
-        if not allows(level):
-            return
-        category = str(category or self._category)
+    def add(
+        self,
+        level,
+        message,
+        category=None,
+        details="",
+        *,
+        event="",
+        attrs=None,
+        error=None,
+        skip=2,
+    ):
+        """构建并追加一条日志事件。"""
+        normalized = normalize(level)
+        if LEVELS.index(normalized) < LEVELS.index(self._minimum_level):
+            return None
         logger_name, line_number = self._caller_location(skip + 1)
-        self._write(level, category, message, details, logger_name, line_number)
-
-    def log(self, level, category, message, details="", logger_name="", line_number=0):
-        """用调用方给出的位置写一条记录，供核心模块的轻量日志转发。
-
-        Args:
-            level: 等级文本。
-            category: 功能分类。
-            message: 日志正文。
-            details: 附加上下文。
-            logger_name: 产生日志的模块与函数名。
-            line_number: 源码行号。
-        """
-        level = normalize(level)
-        if not allows(level):
-            return
-        self._write(
-            level,
+        error_data = self._error_data(error)
+        record = self._factory.create(
+            normalized,
             str(category or self._category),
-            message,
-            details,
-            logger_name or "NeoJiYuTrainer",
-            int(line_number or 0),
-        )
-
-    def _write(self, level, category, message, details, logger_name, line_number):
-        """按已规范化的等级拼装并追加一条记录。"""
-        text = self._format(
-            level, category, str(message), str(details or ""), logger_name, line_number
-        )
-        self._append(text)
-
-    def _format(self, level, category, message, details, logger_name, line_number):
-        """按与界面日志相同的文本格式拼出一条记录。"""
-        lines = message.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-        text = "%s [%d] [%s] %-7s %s:%d - [%s] %s" % (
-            datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
-            threading.get_ident(),
-            threading.current_thread().name,
-            level,
+            str(message),
+            str(details or ""),
             logger_name,
             line_number,
-            category,
-            lines[0],
+            event=event,
+            attrs=attrs,
+            error=error_data,
         )
-        continuation = ["    " + line for line in lines[1:]]
-        if details:
-            detail_lines = details.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-            continuation.extend("    " + line for line in detail_lines)
-        if continuation:
-            text += "\n" + "\n".join(continuation)
-        return text
+        return self._append(record)
+
+    def log(
+        self,
+        level,
+        category,
+        message,
+        details="",
+        logger_name="",
+        line_number=0,
+        *,
+        event="",
+        attrs=None,
+        error=None,
+    ):
+        """供 ``Shared.Logs.Runtime`` 调用的轻量日志接收器。"""
+        normalized = normalize(level)
+        if LEVELS.index(normalized) < LEVELS.index(self._minimum_level):
+            return None
+        record = self._factory.create(
+            normalized,
+            str(category or self._category),
+            str(message),
+            str(details or ""),
+            logger_name or "NeoJiYuTrainer",
+            int(line_number or 0),
+            event=event,
+            attrs=attrs,
+            error=self._error_data(error),
+        )
+        return self._append(record)
+
+    def _append(self, record):
+        writer = self._writer
+        if writer is None:
+            return record
+        try:
+            writer.append(record)
+            self.storage_error = getattr(writer, "storage_error", "")
+        except OSError as error:
+            self.storage_error = "命令行日志保存失败：%s" % error
+        return record
+
+    @staticmethod
+    def _error_data(error):
+        """返回异常的结构化诊断字段；不序列化任意对象。"""
+        if error is None:
+            return None
+        if isinstance(error, BaseException):
+            return {
+                "type": "%s.%s" % (type(error).__module__, type(error).__qualname__),
+                "message": str(error),
+                "stacktrace": "".join(
+                    traceback.format_exception(type(error), error, error.__traceback__)
+                ).rstrip(),
+            }
+        if isinstance(error, dict):
+            return error
+        return {"message": str(error)}
 
     @staticmethod
     def _caller_location(skip):
-        """沿调用栈上溯，返回“模块.函数”与行号，便于从日志定位代码。"""
+        """沿调用栈上溯，返回模块和行号。"""
         frame = inspect.currentframe()
         try:
             for _ in range(skip):
@@ -156,59 +181,30 @@ class CliLog:
         finally:
             del frame
 
-    def _append(self, text):
-        """追加一行记录；写失败只记录状态，不打断命令本身。
-
-        扫描进度等回调来自原生库工作线程，同一个日志对象可能被多个线程同时
-        写入；加锁保证句柄打开、写入与轮转不会交叉。
-        """
-        if self._path is None:
-            return
-        with self._lock:
-            try:
-                handle = self._handle
-                if handle is None:
-                    self._path.parent.mkdir(parents=True, exist_ok=True)
-                    handle = self._path.open("a", encoding="utf-8", newline="\n")
-                    self._handle = handle
-                handle.write(text + "\n")
-                handle.flush()
-                self._lines_since_rotate += 1
-                if self._lines_since_rotate >= 100:
-                    self._lines_since_rotate = 0
-                    self.close()
-                    rotate_if_needed(self._path)
-            except OSError as error:
-                self.storage_error = "命令行日志保存失败：%s" % error
-                self.close()
+    @staticmethod
+    def format_record(record):
+        """把结构化记录格式化为用户可读的文本。"""
+        return render_text(record)
 
 
 LOG = CliLog()
 
 
-def configure(path=None, category=DEFAULT_CATEGORY):
-    """配置全局日志对象，返回配置后的实例。
-
-    Args:
-        path: 日志文件路径；None 关闭落盘。
-        category: 默认功能分类。
-
-    Returns:
-        CliLog: 全局日志对象。
-    """
+def configure(directory=None, category=DEFAULT_CATEGORY, minimum_level=None):
+    """配置全局 CLI 日志器并返回实例。``directory`` 是 ``Data/Log``。"""
     LOG.close()
-    LOG._path = Path(path) if path is not None else None
-    LOG._category = category
-    LOG.storage_error = ""
+    replacement = CliLog(directory, category, minimum_level)
+    LOG.__dict__.update(replacement.__dict__)
+    replacement._writer = None
     return LOG
 
 
 def close():
-    """关闭全局日志对象的文件句柄。"""
+    """关闭全局日志文件句柄。"""
     LOG.close()
 
 
 def report(message, category=None):
-    """把命令行进度同时打印到终端并写入 ``cli.log`` 的 ``DEBUG``。"""
+    """把命令行进度同时打印到终端并写入 DEBUG 日志。"""
     print(message)
     LOG.debug(message, category)

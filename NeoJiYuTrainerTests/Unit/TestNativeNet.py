@@ -2,9 +2,12 @@
 """原生网络库封装的离线测试：参数编组、结果映射与失败文案。"""
 
 import ctypes
+import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from NeoJiYuTrainer.System.Net import Native as native
 
@@ -18,9 +21,22 @@ class _FakeLibrary:
         self.version = version
         self.send_calls = []
         self.scan_calls = []
+        self.log_paths = []
+        self.log_levels = []
 
     def JiyuNetVersion(self):
         return self.version
+
+    def JiyuNetSetLogPath(self, path):
+        self.log_paths.append(path)
+        return 1
+
+    def JiyuNetLogFormatVersion(self):
+        return 1
+
+    def JiyuNetSetLogLevel(self, level):
+        self.log_levels.append(level)
+        return 1
 
     def JiyuNetSendBatch(
         self, entries, count, hosts, host_count, port, loops, interval, cancel
@@ -61,6 +77,44 @@ class NativeTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         return library
+
+    def test_native_log_configuration_uses_pid_jsonl_and_shared_level(self):
+        library = SimpleNamespace(
+            JiyuNetLogFormatVersion=Mock(return_value=1),
+            JiyuNetSetLogPath=Mock(return_value=1),
+            JiyuNetSetLogLevel=Mock(return_value=1),
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            data_dir = Path(temp_dir) / "Data"
+            data_dir.mkdir()
+            with patch(
+                "NeoJiYuTrainer.Shared.Logs.Levels.configured_minimum_level",
+                return_value="WARNING",
+            ):
+                native._configure_native_logging(library, data_dir)
+        self.assertRegex(
+            library.JiyuNetSetLogPath.call_args.args[0], r"Net-\d+\.jsonl$"
+        )
+        self.assertEqual(library.JiyuNetSetLogLevel.call_args.args, (2,))
+
+    def test_legacy_dll_keeps_legacy_text_log_path(self):
+        library = SimpleNamespace(JiyuNetSetLogPath=Mock(return_value=1))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            data_dir = Path(temp_dir) / "Data"
+            data_dir.mkdir()
+            native._configure_native_logging(library, data_dir)
+        self.assertEqual(
+            Path(library.JiyuNetSetLogPath.call_args.args[0]).name, "Net.log"
+        )
+
+    def test_runtime_level_changes_update_loaded_jsonl_dll(self):
+        library = self.install(_FakeLibrary())
+        self.assertTrue(native.set_log_level(0))
+        self.assertEqual(library.log_levels, [0])
+
+    def test_runtime_level_changes_skip_unloaded_dll(self):
+        with patch.object(native, "_library", None):
+            self.assertTrue(native.set_log_level(2))
 
     def test_send_passes_payloads_and_hosts(self):
         library = self.install(_FakeLibrary(sent=4))

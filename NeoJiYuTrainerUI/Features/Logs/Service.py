@@ -5,10 +5,12 @@ import threading
 
 from PySide6.QtWidgets import QFileDialog
 
+from NeoJiYuTrainer.Features.Classroom import Native as classroom_native
 from NeoJiYuTrainer.Features.Logs.Data import LogLevel, normalize_log_level
 from NeoJiYuTrainer.Features.Settings.Data import LOG_LEVEL_SETTINGS_KEY
 from NeoJiYuTrainer.Shared.BuildInfo import version_text
 from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
+from NeoJiYuTrainer.System.Net import Native as network_native
 from NeoJiYuTrainerUI.Gui.Window.Data import APP_NAME
 
 
@@ -35,13 +37,22 @@ class LogService:
         )
 
     def export_selected_logs(self, entries):
-        """把选中的日志记录导出为文本文件。"""
+        """把选中的日志记录导出为文本或 JSONL。"""
         window = self.window
         filename, _ = QFileDialog.getSaveFileName(
-            window, "导出选中日志", "运行日志-选中.txt", "文本文件 (*.txt)"
+            window,
+            "导出选中日志",
+            "运行日志-选中.txt",
+            "可读文本 (*.txt);;JSON Lines (*.jsonl)",
         )
         if filename:
-            window._save_text(filename, window.pages["logs"].export_text(entries))
+            page = window.pages["logs"]
+            text = (
+                page.export_jsonl(entries)
+                if filename.lower().endswith(".jsonl")
+                else page.export_text(entries)
+            )
+            window._save_text(filename, text)
         else:
             window.logs.info(
                 "运行日志", "用户取消了日志导出", "待导出记录数：%d" % len(entries)
@@ -95,6 +106,25 @@ class LogService:
             )
             return
         window.logs.set_level(normalized)
+        level_code = {"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERROR": 3}[str(normalized)]
+        try:
+            if not classroom_native.set_log_level(level_code):
+                window.logs.warning(
+                    "运行日志",
+                    "宿主日志等级更新失败",
+                    "当前等级：%s" % normalized,
+                )
+        except (AttributeError, OSError, RuntimeError) as error:
+            window.logs.warning("运行日志", "宿主日志等级更新失败", str(error))
+        try:
+            if not network_native.set_log_level(level_code):
+                window.logs.warning(
+                    "运行日志",
+                    "网络库日志等级更新失败",
+                    "当前等级：%s" % normalized,
+                )
+        except (AttributeError, OSError, RuntimeError) as error:
+            window.logs.warning("运行日志", "网络库日志等级更新失败", str(error))
         window.logs.info(
             "运行日志",
             "运行日志等级已调整",

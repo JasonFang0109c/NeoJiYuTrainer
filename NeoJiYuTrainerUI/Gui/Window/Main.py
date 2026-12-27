@@ -252,7 +252,7 @@ class MainWindow(FluentWindow):
             log_level = None
         self.logs = LogStore(
             self,
-            log_path=portable_log_path(self.data_dir),
+            log_directory=portable_log_path(self.data_dir).parent,
             minimum_level=log_level,
         )
         self.logs.storageError.connect(self._log_storage_changed)
@@ -1230,11 +1230,20 @@ class MainWindow(FluentWindow):
                     or resolved == Path.cwd().resolve()
                 ):
                     raise OSError("拒绝删除非数据目录路径：%s" % resolved)
-                # Fatal.log 由 faulthandler 长期持有，Windows 上不关句柄删不掉。
+                # Fatal-<PID>.log 由 faulthandler 长期持有，Windows 上不关句柄删不掉。
                 Crash.close()
                 clear_data_dir(resolved)
         except OSError as error:
             self.logs.log_path = log_path
+            try:
+                Crash.install(self.data_dir)
+                Crash.set_log_store(self.logs)
+            except Exception as crash_error:
+                self.logs.warning(
+                    "崩溃诊断",
+                    "恢复硬崩溃日志失败",
+                    str(crash_error),
+                )
             if self.enable_tray and QSystemTrayIcon.isSystemTrayAvailable():
                 self._setup_tray()
             if had_host:

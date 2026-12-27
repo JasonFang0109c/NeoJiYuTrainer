@@ -318,7 +318,7 @@ def _run_log_level(arguments):
         return 1
     if not _save_option(LOG_LEVEL_SETTINGS_KEY, value):
         return 1
-    print("运行日志等级已保存，GUI 下次启动时生效")
+    print("运行日志等级已保存，后续启动的 CLI 与原生组件将使用新等级")
     return 0
 
 

@@ -17,16 +17,20 @@ from NeoJiYuTrainer.Features.Student import Cli as student_cli
 from NeoJiYuTrainer.Shared import CliUi
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
-from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_cli_log_path
+from NeoJiYuTrainer.Shared.Logs.Levels import configured_minimum_level
+from NeoJiYuTrainer.Shared.Paths import migrate_legacy_logs, portable_log_path
 from NeoJiYuTrainer.Start.Parser import build_group_parser
 from NeoJiYuTrainer.System.Windows.Process import Privileges
 
 
 def start_logging():
-    """启用命令行日志；写入阈值跟构建变体一致，文件与界面日志分开。"""
+    """启用命令行 JSONL 日志；门槛与其他组件共用同一份设置。"""
     # 帮助、版本和许可证由解析器输出，执行命令时才碰数据目录。
     migrate_legacy_logs()
-    cli_log.configure(portable_cli_log_path())
+    cli_log.configure(
+        portable_log_path().parent,
+        minimum_level=configured_minimum_level(),
+    )
     log = cli_log.LOG
     # 核心模块（发送、扫描、文件、终端）通过这个出口写同一条命令行日志。
     runtime.set_sink(log.log)
@@ -167,6 +171,16 @@ def main(argv=None):
         code = run_from_cmd(options)
         cli_log.LOG.info("命令行结束", "命令行", "退出码：%s" % code)
         return code
+    except Exception as error:
+        # run_from_cmd 已处理可恢复业务错误；这里仅兜住启动或外层未预期异常。
+        cli_log.LOG.error(
+            "命令行未捕获异常",
+            "命令行",
+            event="exception",
+            attrs={"phase": "cli-main"},
+            error=error,
+        )
+        raise
     finally:
         runtime.clear_sink(cli_log.LOG.log)
         if cli_log.LOG.storage_error:

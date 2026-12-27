@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -1872,19 +1873,19 @@ class GuiTests(unittest.TestCase):
     def test_runtime_logs_are_persisted_and_loaded(self):
         self.window.logs.clear()
         self.window.logs.add("应用", "第一行\n第二行", "成功")
-        log_path = data_paths.portable_log_path(self.data_dir)
+        log_path = self.window.logs.log_path
         self.assertTrue(log_path.exists())
-        text = log_path.read_text(encoding="utf-8")
-        self.assertIn(" INFO    ", text)
-        self.assertIn("[应用] 第一行", text)
-        self.assertIn("    第二行", text)
-        reloaded = log_store.LogStore(log_path=log_path)
+        record = json.loads(log_path.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(record["level"], "INFO")
+        self.assertEqual(record["category"], "应用")
+        self.assertEqual(record["message"], "第一行\n第二行")
+        reloaded = log_store.LogStore(log_directory=log_path.parent)
         self.assertEqual(reloaded.entries[-1].message, "第一行\n第二行")
         self.assertEqual(reloaded.entries[-1].level, logs_data.LogLevel.INFO)
         self.assertGreater(reloaded.entries[-1].line_number, 0)
         self.assertTrue(reloaded.entries[-1].logger_name.endswith(".GuiTests"))
         self.window.logs.clear()
-        self.assertEqual(log_path.read_text(encoding="utf-8"), "")
+        self.assertFalse(log_path.exists())
 
     def test_target_has_four_ipv4_segments_and_manual_address_still_works(self):
         targets = self.message.targets
@@ -2928,7 +2929,8 @@ class GuiTests(unittest.TestCase):
         page.apply_filter()
         self.assertTrue(page.table.isRowHidden(0))
         self.assertFalse(page.table.isRowHidden(1))
-        self.assertEqual(len(page.export_text().splitlines()), 2)
+        page.table.item(1, 0).setCheckState(Qt.Checked)
+        self.assertEqual(len(page.export_text().splitlines()), 1)
         page.category.setCurrentIndex(2)
         self.assertTrue(page.table.isRowHidden(1))
         store.clear()
@@ -3066,14 +3068,13 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(page.selected_uids(), [])
 
     def test_log_level_options_follow_build_variant(self):
-        # 正常版本不提供 DEBUG，默认 WARNING；用例为了验证 INFO 记录放宽了默认值，
-        # 这里只看构建变体给出的取值。
-        self.assertEqual(levels.MINIMUM_LEVEL, "WARNING")
+        # 正常版本不提供 DEBUG，默认 INFO；用例为了验证等级过滤会独立指定等级。
+        self.assertEqual(levels.MINIMUM_LEVEL, "INFO")
         self.assertEqual(
             [str(level) for level in logs_data.LOG_LEVELS], ["INFO", "WARNING", "ERROR"]
         )
         self.assertFalse(levels.allows("DEBUG"))
-        self.assertFalse(levels.allows("INFO"))
+        self.assertTrue(levels.allows("INFO"))
         self.assertTrue(levels.allows("WARNING"))
         store = log_store.LogStore(minimum_level="WARNING")
         self.assertIsNone(store.info("应用", "被过滤"))
@@ -3130,7 +3131,7 @@ class GuiTests(unittest.TestCase):
         store.clear()
         first = store.info("应用", "保留记录")
         removed = store.error("应用", "删除记录")
-        log_path = data_paths.portable_log_path(self.data_dir)
+        log_path = store.log_path
         page = self.window.pages["logs"]
         row = page._row_by_uid[removed.uid]
         page.table.item(row, 0).setCheckState(Qt.Checked)
@@ -3140,48 +3141,61 @@ class GuiTests(unittest.TestCase):
         self.assertNotIn(removed.uid, remaining_uids)
         text = log_path.read_text(encoding="utf-8")
         self.assertIn("保留记录", text)
-        self.assertNotIn("[应用] 删除记录", text)
+        self.assertNotIn('"message":"删除记录"', text)
 
-    def test_legacy_json_log_is_loaded_and_migrated_on_next_write(self):
-        log_path = data_paths.portable_log_path(self.data_dir)
-        legacy = {
-            "time": "2026-01-02 03:04:05",
-            "category": "应用",
-            "level": "警告",
-            "message": "旧格式记录",
-        }
-        log_path.write_text(
-            json.dumps(legacy, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
-        store = log_store.LogStore(log_path=log_path)
-        self.addCleanup(store.close)
-        self.assertEqual(store.entries[0].level, logs_data.LogLevel.WARNING)
-        store.info("应用", "新格式记录")
-        text = log_path.read_text(encoding="utf-8")
-        self.assertIn("WARNING", text)
-        self.assertIn("INFO", text)
-        self.assertIn("旧格式记录", text)
-        reloaded = log_store.LogStore(log_path=log_path)
-        self.addCleanup(reloaded.close)
-        self.assertEqual(reloaded.entries[0].level, logs_data.LogLevel.WARNING)
+    def test_legacy_json_log_is_read_without_rewriting_on_new_write(self):
+        with TemporaryDirectory() as directory:
+            log_path = Path(directory) / "Runtime.log"
+            legacy = {
+                "time": "2026-01-02 03:04:05",
+                "category": "应用",
+                "level": "警告",
+                "message": "旧格式记录",
+            }
+            log_path.write_text(
+                json.dumps(legacy, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            legacy_before = log_path.read_bytes()
+            store = log_store.LogStore(log_directory=log_path.parent)
+            try:
+                legacy_entry = next(
+                    entry for entry in store.entries if entry.message == "旧格式记录"
+                )
+                self.assertEqual(legacy_entry.level, logs_data.LogLevel.WARNING)
+                store.info("应用", "新格式记录")
+                text = store.log_path.read_text(encoding="utf-8")
+                self.assertIn('"level":"INFO"', text)
+                self.assertIn('"message":"新格式记录"', text)
+                self.assertEqual(log_path.read_bytes(), legacy_before)
+                store.close()
+                reloaded = log_store.LogStore(log_directory=log_path.parent)
+                try:
+                    reloaded_legacy = next(
+                        entry
+                        for entry in reloaded.entries
+                        if entry.message == "旧格式记录"
+                    )
+                    self.assertEqual(reloaded_legacy.level, logs_data.LogLevel.WARNING)
+                finally:
+                    reloaded.close()
+            finally:
+                store.close()
 
-    def test_log_file_keeps_one_handle_and_flushes_each_line(self):
-        log_path = data_paths.portable_log_path(self.data_dir)
-        store = log_store.LogStore(log_path=log_path)
-        try:
-            store.info("应用", "第一行")
-            handle = store._file_handle
-            self.assertIsNotNone(handle)
-            store.info("应用", "第二行")
-            # 同一个句柄跨条复用，且每条写完即可从磁盘读到。
-            self.assertIs(store._file_handle, handle)
-            self.assertFalse(handle.closed)
-            text = log_path.read_text(encoding="utf-8")
-            self.assertIn("[应用] 第一行", text)
-            self.assertIn("[应用] 第二行", text)
-        finally:
-            store.close()
-        self.assertIsNone(store._file_handle)
+    def test_log_writer_reuses_pid_path_and_flushes_each_event(self):
+        with TemporaryDirectory() as directory:
+            store = log_store.LogStore(log_directory=Path(directory))
+            try:
+                log_path = store.log_path
+                store.info("应用", "第一行")
+                self.assertTrue(log_path.exists())
+                store.info("应用", "第二行")
+                self.assertEqual(store.log_path, log_path)
+                text = log_path.read_text(encoding="utf-8")
+                self.assertIn('"message":"第一行"', text)
+                self.assertIn('"message":"第二行"', text)
+            finally:
+                store.close()
+            self.assertIsNone(store.writer)
 
     def test_log_page_coalesces_scroll_requests_into_one(self):
         store = self.window.logs
@@ -3785,6 +3799,13 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(
             any("保存文本失败" in entry.message for entry in self.window.logs.entries)
         )
+
+    def test_jsonl_export_is_utf8_without_bom_and_keeps_lf(self):
+        target = self.temp_root / "导出.jsonl"
+        self.assertTrue(self.window._save_text(str(target), '{"v":1}\n'))
+        encoded = target.read_bytes()
+        self.assertFalse(encoded.startswith(b"\xef\xbb\xbf"))
+        self.assertTrue(encoded.endswith(b"\n"))
 
     def test_invalid_hotkey_restores_editor_without_saving(self):
         settings_page = self.window.pages["settings"]
@@ -4580,6 +4601,10 @@ class UsageNoticeTests(unittest.TestCase):
         instance_class.assert_called_once()
         instance_class.return_value.acquire_later.assert_called_once_with()
         window_class.return_value.show.assert_called_once_with()
+        window_class.return_value._notify.assert_not_called()
+        warning_call = window_class.return_value.logs.warning.call_args
+        self.assertIsNotNone(warning_call)
+        self.assertEqual(warning_call.kwargs["event"], "application.crash_restart")
 
     def test_startup_shows_splash_before_event_loop(self):
         with (

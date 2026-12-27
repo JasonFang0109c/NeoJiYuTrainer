@@ -28,6 +28,7 @@ _EXPORTED_FUNCTIONS = {
     "JiyuClassroomDetach",
     "JiyuClassroomFakeFull",
     "JiyuClassroomHostBye",
+    "JiyuClassroomHostSetLogLevel",
     "JiyuClassroomInit",
     "JiyuClassroomKill",
     "JiyuClassroomPassword",
@@ -111,22 +112,26 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(Native.version(), "1.0")
 
     def test_start_passes_data_dir_and_hooker(self):
-        self.assertTrue(Native.start("D:/data", "D:/data/GuardX64.dll"))
+        with patch.object(Native, "_configured_log_level_code", return_value=1):
+            self.assertTrue(Native.start("D:/data", "D:/data/GuardX64.dll"))
         names = [call[0] for call in self.library.calls]
         self.assertEqual(
             names,
             [
+                "JiyuClassroomHostSetLogLevel",
                 "JiyuTrainerInit",
                 "JiyuTrainerSetHookerPath",
                 "JiyuClassroomStart",
             ],
         )
-        self.assertEqual(self.library.calls[0][1], "D:\\data")
+        self.assertEqual(self.library.calls[1][1], "D:\\data")
 
-    def test_start_without_options_skips_both_setters(self):
-        self.assertTrue(Native.start())
+    def test_start_without_options_still_applies_saved_log_level(self):
+        with patch.object(Native, "_configured_log_level_code", return_value=1):
+            self.assertTrue(Native.start())
         self.assertEqual(
-            [call[0] for call in self.library.calls], ["JiyuClassroomStart"]
+            [call[0] for call in self.library.calls],
+            ["JiyuClassroomHostSetLogLevel", "JiyuClassroomStart"],
         )
 
     def test_stop_and_running_flip_the_result(self):
@@ -171,10 +176,12 @@ class NativeTests(unittest.TestCase):
         )
 
     def test_watch_starts_the_upstream_host_scan(self):
-        self.assertTrue(Native.watch("D:/data", "D:/data/GuardX64.dll"))
+        with patch.object(Native, "_configured_log_level_code", return_value=1):
+            self.assertTrue(Native.watch("D:/data", "D:/data/GuardX64.dll"))
         self.assertEqual(
             [call[0] for call in self.library.calls],
             [
+                "JiyuClassroomHostSetLogLevel",
                 "JiyuTrainerInit",
                 "JiyuTrainerSetHookerPath",
                 "JiyuClassroomWatch",
@@ -194,7 +201,8 @@ class NativeTests(unittest.TestCase):
         )
 
     def test_init_and_host_bye_forward(self):
-        self.assertTrue(Native.init("D:/data", "D:/data/GuardX64.dll"))
+        with patch.object(Native, "_configured_log_level_code", return_value=1):
+            self.assertTrue(Native.init("D:/data", "D:/data/GuardX64.dll"))
         self.assertEqual(
             self.library.calls[-1],
             (
@@ -203,8 +211,13 @@ class NativeTests(unittest.TestCase):
                 "D:\\data\\GuardX64.dll",
             ),
         )
+        self.assertEqual(self.library.calls[0][0], "JiyuClassroomHostSetLogLevel")
         self.assertTrue(Native.host_bye())
         self.assertEqual(self.library.calls[-1], ("JiyuClassroomHostBye",))
+
+    def test_set_log_level_forwards_numeric_threshold(self):
+        self.assertTrue(Native.set_log_level(2))
+        self.assertEqual(self.library.calls, [("JiyuClassroomHostSetLogLevel", 2)])
 
     def test_inject_requests_host_injection(self):
         self.assertTrue(Native.inject())

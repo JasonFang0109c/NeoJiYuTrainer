@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 from qfluentwidgets import CaptionLabel, InfoBar, Theme, setTheme
 
-import NeoJiYuTrainer.Shared.Logs.Rotation as rotation
+import NeoJiYuTrainer.Shared.Logs.Files as log_files
 import NeoJiYuTrainerUI.Features.Debug.Service as debug_ui_service
 import NeoJiYuTrainerUI.Gui.Application as startup
 import NeoJiYuTrainerUI.Gui.Theme as theme
@@ -540,36 +540,37 @@ class LogBehaviorTests(_QtCase):
         Path("Build").mkdir(exist_ok=True)
         self._temp = tempfile.TemporaryDirectory(dir="Build")
         self.addCleanup(self._temp.cleanup)
-        self.log_path = Path(self._temp.name) / "Runtime.log"
+        self.log_directory = Path(self._temp.name)
 
     def test_rotation_checked_on_first_open(self):
-        old = LogStore(log_path=self.log_path, minimum_level="INFO")
+        old = LogStore(log_directory=self.log_directory, minimum_level="INFO")
         old.info("应用", "旧记录内容足够长用于超过阈值")
+        log_path = old.log_path
         old.close()
-        size = self.log_path.stat().st_size
-        with patch.object(rotation, "LOG_MAX_BYTES", max(1, size - 1)):
-            store = LogStore(log_path=self.log_path, minimum_level="INFO")
+        size = log_path.stat().st_size
+        with patch.object(log_files, "LOG_MAX_BYTES", max(1, size - 1)):
+            store = LogStore(log_directory=self.log_directory, minimum_level="INFO")
             self.addCleanup(store.close)
             store.info("应用", "新记录")
-        backup = rotation.backup_path(self.log_path, 1)
+        backup = log_path.with_name("%s-old1.jsonl" % log_path.stem)
         self.assertTrue(backup.is_file())
-        self.assertIn("旧记录", backup.read_text(encoding="utf-8"))
-        current = self.log_path.read_text(encoding="utf-8")
-        self.assertIn("新记录", current)
+        self.assertIn('"message":"旧记录', backup.read_text(encoding="utf-8"))
+        current = store.log_path.read_text(encoding="utf-8")
+        self.assertIn('"message":"新记录"', current)
         self.assertNotIn("旧记录", current)
 
     def test_successful_remove_clears_stale_storage_error(self):
-        store = LogStore(log_path=self.log_path, minimum_level="INFO")
+        store = LogStore(log_directory=self.log_directory, minimum_level="INFO")
         self.addCleanup(store.close)
         entry = store.info("应用", "删除我")
         store.storage_error = "旧读取错误"
-        with patch.object(store, "_remove_from_file"):
+        with patch.object(store.writer, "remove", return_value=1):
             removed = store.remove_entries([entry.uid])
         self.assertEqual(removed, [entry])
         self.assertEqual(store.storage_error, "")
 
     def test_header_checkbox_repositions_on_column_resize(self):
-        store = LogStore(log_path=self.log_path, minimum_level="INFO")
+        store = LogStore(log_directory=self.log_directory, minimum_level="INFO")
         self.addCleanup(store.close)
         page = LogPage(store)
         self.addCleanup(self._dispose_page, page)
@@ -589,7 +590,7 @@ class LogBehaviorTests(_QtCase):
         self.assertNotEqual(checkbox.x(), before)
 
     def test_appending_does_not_pull_user_back_when_scrolled_up(self):
-        store = LogStore(log_path=self.log_path, minimum_level="INFO")
+        store = LogStore(log_directory=self.log_directory, minimum_level="INFO")
         self.addCleanup(store.close)
         for index in range(60):
             store.info("应用", "记录 %d" % index)
@@ -611,6 +612,8 @@ class LogBehaviorTests(_QtCase):
         page._scroll_timer.stop()
         page._filter_timer.stop()
         page._selection_timer.stop()
+        for reader in tuple(page._reader_threads):
+            reader.wait(5000)
         self.dispose(page)
 
 

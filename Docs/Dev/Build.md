@@ -67,9 +67,9 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Edition cli
 
 | 路径 | 内容 |
 | --- | --- |
-| `Output/NeoJiYuTrainer-v<显示版本>.exe` | 完整版（CLI+GUI），正常版默认 `WARNING` 起记录 |
+| `Output/NeoJiYuTrainer-v<显示版本>.exe` | 完整版（CLI+GUI），正常版默认 `INFO` 起记录 |
 | `Output/NeoJiYuTrainer-v<显示版本>_debug.exe` | 完整版调试版，`DEBUG` 起全量记录 |
-| `Output/NeoJiYuTrainer_Cli-v<显示版本>.exe` | 纯 CLI 版（不含 Qt/界面），正常版默认 `WARNING` 起记录 |
+| `Output/NeoJiYuTrainer_Cli-v<显示版本>.exe` | 纯 CLI 版（不含 Qt/界面），正常版默认 `INFO` 起记录 |
 | `Output/NeoJiYuTrainer_Cli-v<显示版本>_debug.exe` | 纯 CLI 版调试版，`DEBUG` 起全量记录 |
 | `Build/` | 四个独立工作目录 `FullRelease/`、`FullDebug/`、`CliRelease/`、`CliDebug/` |
 | `Build/Assets/`、`Build/Native/` | 生成资源、原生重建产物 |
@@ -111,7 +111,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 
 ## 运行数据与控制台
 
-- **数据目录** 四种 EXE 都使用程序同目录的 `Data/`，源码运行时使用仓库根目录的 `Data/`。设置和备注保存在 `NeoJiYuTrainer.ini`，日志及崩溃报告保存在 `Log/`。详见[运行数据](../Usage/Gui.md#运行数据)。
+- **数据目录** 四种 EXE 都使用程序同目录的 `Data/`，源码运行时使用仓库根目录的 `Data/`。设置和备注保存在 `NeoJiYuTrainer.ini`，JSONL 运行日志与硬崩溃堆栈保存在 `Log/`。详见[运行数据](../Usage/Gui.md#运行数据)。
 - **原生缓存** 打包运行时把原生组件复制到 `Data/NativeCache-v<显示版本>/`；版本号不带提交哈希时（如正式版）再补内容短哈希。缓存只复制运行时需要的原生组件，`LICENSE-JiYuTrainer.txt` 仍随 EXE 内嵌供 `--licenses` 使用。启动和退出时都会清理不属于当前版本的旧缓存目录，被占用的目录跳过。
 - **完整版** 双击打开 GUI。带命令行参数时，`Start/Console.py` 的 `_show_cli_console()` 先沿用重定向句柄，再尝试连接调用方控制台。若仍无可用输出流，程序继续执行，输出会丢失。
 - **纯 CLI 版** 使用控制台子系统，无参数时显示帮助。需要等待完整版命令执行完毕时，见[终端用法](../Usage/Cli.md#运行环境与终端)。

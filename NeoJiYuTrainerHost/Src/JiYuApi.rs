@@ -125,6 +125,20 @@ pub unsafe extern "system" fn JiyuTrainerSetHookerPath(dll_path: *const u16) {
     app::set_hooker_path_value(path.as_deref());
 }
 
+/// 设置宿主 JSONL 写入门槛：0 DEBUG、1 INFO、2 WARNING、3 ERROR。
+#[cfg_attr(
+    target_arch = "x86",
+    unsafe(export_name = "_JiyuClassroomHostSetLogLevel@4")
+)]
+#[cfg_attr(not(target_arch = "x86"), unsafe(no_mangle))]
+pub extern "system" fn JiyuClassroomHostSetLogLevel(level: c_int) -> c_int {
+    if logger::set_minimum_level(level) {
+        1
+    } else {
+        0
+    }
+}
+
 /// 初始化宿主线程并执行一次课堂助手初始化。
 ///
 /// # Safety

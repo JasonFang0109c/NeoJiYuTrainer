@@ -24,7 +24,6 @@ from NeoJiYuTrainer.Features.Debug.Data import (
 )
 from NeoJiYuTrainer.Features.Settings.Service import advanced_options
 from NeoJiYuTrainer.Features.Student import Service as student_service
-from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Logs import Runtime as runtime
 from NeoJiYuTrainer.Shared.Paths import portable_data_dir, project_root
 from NeoJiYuTrainer.Shared.Version import runtime_version
@@ -457,14 +456,12 @@ def _testupdate(_arguments, context):
 
 
 def _crash(_arguments, context):
-    directory = Path(context.data_dir or portable_data_dir())
-    path = Crash.write_report(
-        directory,
-        "调试崩溃测试",
-        "由调试命令 crash 写入的测试报告，不会结束当前进程。",
-        pending=False,
+    runtime.error(
+        "调试",
+        "合成异常日志测试事件",
+        "由调试命令 crash 写入的测试记录，不会抛出异常或结束进程。",
     )
-    return _result(True, "已写入调试崩溃报告：%s" % path)
+    return _result(True, "已写入合成异常日志测试记录")
 
 
 def _hide(_arguments, context):
