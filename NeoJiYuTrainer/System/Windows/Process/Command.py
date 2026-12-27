@@ -10,14 +10,13 @@ def _decode_windows_output(output):
     if not output:
         return ""
     # netsh 等系统工具在中文系统上输出 GBK，新版本也可能输出 UTF-8。
-    try:
-        return output.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        pass
-    try:
-        return output.decode("mbcs")
-    except UnicodeDecodeError, LookupError:
-        return output.decode("utf-8", errors="replace")
+    # 显式尝试 GB18030，避免 runner 的 ANSI 代码页不是中文代码页时丢失中文。
+    for encoding in ("utf-8-sig", "gb18030", "mbcs"):
+        try:
+            return output.decode(encoding)
+        except UnicodeDecodeError, LookupError:
+            continue
+    return output.decode("utf-8", errors="replace")
 
 
 def run_windows_command(command):
