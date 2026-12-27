@@ -571,8 +571,10 @@ def send_tracked(
     return int(sent), rows
 
 
-class NativeScriptServer:
-    """原生临时脚本 HTTP 服务的句柄。"""
+class _NativeServerHandle:
+    """原生临时服务句柄的公共生命周期。"""
+
+    _stop_export = ""
 
     def __init__(self, handle, port):
         self._handle = handle
@@ -584,6 +586,23 @@ class NativeScriptServer:
     def port(self):
         """实际监听端口。"""
         return self._port
+
+    def close(self):
+        """停止监听并释放句柄，可重复调用。"""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            handle, self._handle = self._handle, None
+            library = _load()
+            if library is not None and handle is not None:
+                getattr(library, self._stop_export)(handle)
+
+
+class NativeScriptServer(_NativeServerHandle):
+    """原生临时脚本 HTTP 服务的句柄。"""
+
+    _stop_export = "JiyuScriptServerStop"
 
     def served(self):
         """目标是否已经取走过脚本。"""
@@ -621,17 +640,6 @@ class NativeScriptServer:
                     handle, ctypes.cast(buffer, ctypes.c_void_p), len(payload)
                 )
             )
-
-    def close(self):
-        """停止监听并释放句柄，可重复调用。"""
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-            handle, self._handle = self._handle, None
-            library = _load()
-            if library is not None and handle is not None:
-                library.JiyuScriptServerStop(handle)
 
 
 def script_server_start(bind_host, body, path=""):
@@ -677,19 +685,10 @@ def script_server_start(bind_host, body, path=""):
     return NativeScriptServer(handle, port.value)
 
 
-class NativeFileServer:
+class NativeFileServer(_NativeServerHandle):
     """原生临时文件 HTTP 服务的句柄。"""
 
-    def __init__(self, handle, port):
-        self._handle = handle
-        self._port = int(port)
-        self._closed = False
-        self._lock = threading.RLock()
-
-    @property
-    def port(self):
-        """实际监听端口。"""
-        return self._port
+    _stop_export = "JiyuFileServerStop"
 
     def set_script(self, body):
         """设置 /b/<token> 返回的引导脚本。"""
@@ -732,17 +731,6 @@ class NativeFileServer:
                 "error": int(status.errorCode),
             }
 
-    def close(self):
-        """停止监听并释放句柄，可重复调用。"""
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-            handle, self._handle = self._handle, None
-            library = _load()
-            if library is not None and handle is not None:
-                library.JiyuFileServerStop(handle)
-
 
 def file_server_create(bind_host, port, token, paths, sizes):
     """创建原生文件服务。
@@ -779,19 +767,10 @@ def file_server_create(bind_host, port, token, paths, sizes):
     return NativeFileServer(handle, actual_port.value)
 
 
-class NativeShellServer:
+class NativeShellServer(_NativeServerHandle):
     """原生反弹终端 TCP 会话句柄。"""
 
-    def __init__(self, handle, port):
-        self._handle = handle
-        self._port = int(port)
-        self._closed = False
-        self._lock = threading.RLock()
-
-    @property
-    def port(self):
-        """实际监听的 TCP 端口。"""
-        return self._port
+    _stop_export = "JiyuShellServerStop"
 
     def connected(self):
         """目标是否已连上。"""
@@ -837,17 +816,6 @@ class NativeShellServer:
                 return False
             payload = text.encode("utf-8")
             return bool(library.JiyuShellServerSend(handle, payload, len(payload)))
-
-    def close(self):
-        """关闭监听与会话，可重复调用。"""
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-            handle, self._handle = self._handle, None
-            library = _load()
-            if library is not None and handle is not None:
-                library.JiyuShellServerStop(handle)
 
 
 def shell_server_start(bind_host, port=0):

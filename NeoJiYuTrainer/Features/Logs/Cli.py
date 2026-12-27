@@ -78,6 +78,25 @@ def _write_blocks(path, blocks):
     path.write_text(text + ("\n" if blocks else ""), encoding="utf-8")
 
 
+def _is_protected_target(target, protected):
+    """判断导出目标是否指向源日志或其备份。"""
+    target_resolved = target.resolve()
+    if target_resolved in {path.resolve() for path in protected}:
+        return True
+    if not target.exists():
+        return False
+    for path in protected:
+        if not path.exists():
+            continue
+        try:
+            if target.samefile(path):
+                return True
+        except OSError:
+            # 无法确认文件身份时拒绝写入，避免误覆盖受保护日志。
+            return True
+    return False
+
+
 def _block_text(block):
     """把一条日志块转成着色文本，字符与顺序保持原样。"""
     text = Text()
@@ -180,8 +199,8 @@ def _run_export(path, arguments):
         _matching_blocks(path, arguments.level, arguments.category, arguments.grep)
     )
     target = Path(arguments.file).expanduser()
-    protected = {path.resolve(), *(item.resolve() for item in backup_paths(path))}
-    if target.resolve() in protected:
+    protected = (path, *backup_paths(path))
+    if _is_protected_target(target, protected):
         cli_log.LOG.warning("导出日志目标受保护", CATEGORY, str(target))
         print("[-] 导出目标不能是源日志或它的备份文件：%s" % target)
         return 1

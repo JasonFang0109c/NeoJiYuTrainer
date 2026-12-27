@@ -121,11 +121,6 @@ class ElevatedServer(ScriptHttpServer):
         path = "/e-%s.ps1" % secrets.token_urlsafe(8)
         super().__init__(host, self.script, path, SERVE_SECONDS)
 
-    @property
-    def url(self):
-        """返回目标下载脚本用的地址；服务构造时已绑定端口。"""
-        return self.url_for()
-
     def wait(self, timeout=WAIT_SECONDS, expected=1):
         """等目标把脚本取走。
 

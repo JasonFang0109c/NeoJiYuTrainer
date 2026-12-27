@@ -227,7 +227,7 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `--level LEVEL` | 全部 | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 | `--category NAME` | 全部 | 功能分类，如 `重放攻击`、`课堂防护` |
 | `--grep TEXT` | 无 | 关键词过滤 |
-| `--file PATH` | 必填 | `logs export` 的输出路径，不能指向源日志或其备份 |
+| `--file PATH` | 必填 | `logs export` 的输出路径。请选择其他文件；源日志、备份及指向同一文件的链接都不能用作输出 |
 | `--yes` | 关 | `logs clear` 和 `logs delete` 的必填确认项 |
 
 - `logs tail` 和 `logs export` 只读取当前文件。交互终端按等级和分类着色，重定向时保留原始文本。

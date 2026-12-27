@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 
 from NeoJiYuTrainer.Features.Names.Service import DeviceAliasService
@@ -15,10 +14,6 @@ from NeoJiYuTrainer.Shared import CliUi
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 
 CATEGORY = "设备备注"
-
-
-def _print_json(data):
-    print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
 
 
 def register(commands, defaults):
@@ -62,7 +57,7 @@ def run_command(arguments):
             {"name": name, "address": address} for name, address in service.items()
         ]
         if arguments.json:
-            _print_json(items)
+            CliUi.print_json(items)
             return 0
         if not items:
             print("没有设备备注")

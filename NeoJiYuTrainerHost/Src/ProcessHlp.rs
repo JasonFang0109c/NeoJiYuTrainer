@@ -50,6 +50,78 @@ pub struct TerminateOutcome {
     pub elevatable: i32,
 }
 
+fn process_creation_time_from_handle(handle: HANDLE) -> windows::core::Result<u64> {
+    let mut creation = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut exit = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut kernel = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut user = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    // SAFETY: handle 有效，四个 FILETIME 输出指针可写。
+    unsafe {
+        GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
+    }?;
+    Ok(((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64)
+}
+
+fn process_handle_matches_creation(
+    handle: HANDLE,
+    expected: Option<u64>,
+) -> windows::core::Result<bool> {
+    match expected {
+        Some(expected) => {
+            process_creation_time_from_handle(handle).map(|value| value == expected)
+        }
+        None => Ok(true),
+    }
+}
+
+fn already_gone() -> TerminateOutcome {
+    TerminateOutcome {
+        status: TERMINATE_ALREADY_GONE,
+        error_code: 0,
+        success: 1,
+        forced: 0,
+        gone: 1,
+        elevatable: 0,
+    }
+}
+
+fn terminate_call_failed(error: windows::core::Error) -> TerminateOutcome {
+    let error = crate::error_hlp::error_code(&error);
+    let denied = error == ERROR_ACCESS_DENIED.0;
+    TerminateOutcome {
+        status: TERMINATE_CALL_FAILED,
+        error_code: error as i32,
+        success: 0,
+        forced: 1,
+        gone: 0,
+        elevatable: i32::from(denied),
+    }
+}
+
+fn check_termination_identity(
+    handle: HANDLE,
+    creation: Option<u64>,
+) -> Result<(), TerminateOutcome> {
+    // 必须验证实际用于终止的句柄，按 PID 重新查询可能命中不同进程。
+    match process_handle_matches_creation(handle, creation) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(already_gone()),
+        Err(error) => Err(terminate_call_failed(error)),
+    }
+}
+
 fn read_process_path(pid: u32, buffer: &mut [u16]) -> Option<usize> {
     let handle = match open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION) {
         Ok(handle) => handle,
@@ -191,31 +263,9 @@ pub fn process_creation_time(pid: u32) -> Option<u64> {
             return None;
         }
     };
-    let mut creation = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let mut exit = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let mut kernel = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let mut user = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    // SAFETY: handle 有效，四个 FILETIME 输出指针可写。
-    let ok = unsafe {
-        GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
-    };
+    let creation = process_creation_time_from_handle(handle);
     crate::win_hlp::close_handle(handle);
-    if ok.is_err() {
-        return None;
-    }
-    Some(((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64)
+    creation.ok()
 }
 
 /// 判断进程是否仍存活，可按创建时间排除 PID 复用。
@@ -342,14 +392,7 @@ fn terminate_ordinary(
     timeout_ms: u32,
 ) -> TerminateOutcome {
     if !is_process_alive(pid, creation) {
-        return TerminateOutcome {
-            status: TERMINATE_ALREADY_GONE,
-            error_code: 0,
-            success: 1,
-            forced: 0,
-            gone: 1,
-            elevatable: 0,
-        };
+        return already_gone();
     }
     if process_is_critical(pid) {
         return TerminateOutcome {
@@ -370,14 +413,7 @@ fn terminate_ordinary(
         Err(error) => {
             let error = crate::error_hlp::error_code(&error);
             if error == ERROR_INVALID_PARAMETER.0 || error == ERROR_NOT_FOUND.0 {
-                return TerminateOutcome {
-                    status: TERMINATE_ALREADY_GONE,
-                    error_code: 0,
-                    success: 1,
-                    forced: 0,
-                    gone: 1,
-                    elevatable: 0,
-                };
+                return already_gone();
             }
             let denied = error == ERROR_ACCESS_DENIED.0;
             return TerminateOutcome {
@@ -394,20 +430,15 @@ fn terminate_ordinary(
             };
         }
     };
+    if let Err(outcome) = check_termination_identity(handle, creation) {
+        crate::win_hlp::close_handle(handle);
+        return outcome;
+    }
     // SAFETY: handle 有效且有终止权限，退出码固定为 1。
     let killed = unsafe { TerminateProcess(handle, 1) };
     if let Err(error) = killed {
-        let error = crate::error_hlp::error_code(&error);
         crate::win_hlp::close_handle(handle);
-        let denied = error == ERROR_ACCESS_DENIED.0;
-        return TerminateOutcome {
-            status: TERMINATE_CALL_FAILED,
-            error_code: error as i32,
-            success: 0,
-            forced: 1,
-            gone: 0,
-            elevatable: i32::from(denied),
-        };
+        return terminate_call_failed(error);
     }
     let _ = crate::win_hlp::wait_for_single_object(handle, timeout_ms);
     crate::win_hlp::close_handle(handle);
@@ -430,14 +461,7 @@ fn terminate_nt(
     exit_code: u32,
 ) -> TerminateOutcome {
     if !is_process_alive(pid, creation) {
-        return TerminateOutcome {
-            status: TERMINATE_ALREADY_GONE,
-            error_code: 0,
-            success: 1,
-            forced: 0,
-            gone: 1,
-            elevatable: 0,
-        };
+        return already_gone();
     }
     if process_is_critical(pid) {
         return TerminateOutcome {
@@ -453,7 +477,12 @@ fn terminate_nt(
     let mut error = ERROR_ACCESS_DENIED.0 as i32;
     let mut last_status = 0i32;
     let mut succeeded = false;
-    for access in [PROCESS_TERMINATE, PROCESS_FULL_ACCESS] {
+    let terminate_access = if creation.is_some() {
+        PROCESS_ACCESS_RIGHTS(PROCESS_TERMINATE.0 | PROCESS_QUERY_LIMITED_INFORMATION.0)
+    } else {
+        PROCESS_TERMINATE
+    };
+    for access in [terminate_access, PROCESS_FULL_ACCESS] {
         let access = PROCESS_ACCESS_RIGHTS(access.0 | SYNCHRONIZE.0);
         let handle = match open_process(pid, access) {
             Ok(handle) => handle,
@@ -462,6 +491,10 @@ fn terminate_nt(
                 continue;
             }
         };
+        if let Err(outcome) = check_termination_identity(handle, creation) {
+            crate::win_hlp::close_handle(handle);
+            return outcome;
+        }
         // SAFETY: handle 有效，调用原生终止例程。
         let status =
             unsafe { NtTerminateProcess(Some(handle), NTSTATUS(exit_code as i32)) };
@@ -543,5 +576,26 @@ pub unsafe fn write_process_path(pid: u32, out: *mut u16, capacity: i32) -> i32 
             }
             0
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_handle_creation_check_uses_the_open_process_identity() {
+        let handle = open_process(
+            crate::win_hlp::current_process_id(),
+            PROCESS_QUERY_LIMITED_INFORMATION,
+        )
+        .expect("打开当前进程句柄");
+        let creation = process_creation_time_from_handle(handle).expect("读取创建时间");
+
+        assert!(process_handle_matches_creation(handle, Some(creation)).unwrap());
+        assert!(!process_handle_matches_creation(handle, Some(creation + 1)).unwrap());
+        assert!(process_handle_matches_creation(handle, None).unwrap());
+
+        crate::win_hlp::close_handle(handle);
     }
 }

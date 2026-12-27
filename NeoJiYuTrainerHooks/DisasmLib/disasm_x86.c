@@ -4511,7 +4511,7 @@ INTERNAL U8* SetOperands(INSTRUCTION* Instruction, U8* Address, U32 Flags)
                 if (!SuppressErrors)
                     printf(
                         "[0x%08I64X] ERROR: AMODE_PR illegal in 16-bit mode (\"%s\")\n",
-                        VIRTUAL_ADDRESS, rex_modrm.rm, X86Instruction->Opcode.Mnemonic);
+                        VIRTUAL_ADDRESS, X86Instruction->Opcode.Mnemonic);
                 goto abort;
             }
             if (!Decode)
@@ -4544,7 +4544,7 @@ INTERNAL U8* SetOperands(INSTRUCTION* Instruction, U8* Address, U32 Flags)
                 if (!SuppressErrors)
                     printf(
                         "[0x%08I64X] ERROR: AMODE_VR illegal in 16-bit mode (\"%s\")\n",
-                        VIRTUAL_ADDRESS, rex_modrm.rm, X86Instruction->Opcode.Mnemonic);
+                        VIRTUAL_ADDRESS, X86Instruction->Opcode.Mnemonic);
                 goto abort;
             }
             if (!Decode)
@@ -5080,14 +5080,14 @@ INTERNAL U8* SetModRM16(INSTRUCTION* Instruction, U8* Address,
             X86Instruction->BaseRegister = X86_REG_BP;
             X86Instruction->IndexRegister = X86_REG_SI;
             X86Instruction->HasIndexRegister = TRUE;
-            X86_SET_SEG(REG_BP);
+            X86_SET_SEG(REG_EBP);
             break;
         case 3:
             // DISASM_OUTPUT(("[SetModRM16] Addressing mode [BP+DI]\n"));
             X86Instruction->BaseRegister = X86_REG_BP;
             X86Instruction->IndexRegister = X86_REG_DI;
             X86Instruction->HasIndexRegister = TRUE;
-            X86_SET_SEG(REG_BP);
+            X86_SET_SEG(REG_EBP);
             break;
         case 4:
             // DISASM_OUTPUT(("[SetModRM16] Addressing mode [SI]\n"));

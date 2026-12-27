@@ -55,11 +55,13 @@
 | 改动范围 | 只动工作区内的文件；确有必要越界时先说明原因并取得确认，临时脚本与验证产物放 `Build/`（由 `.gitignore` 排除）并用完删除 |
 | 系统配置 | 不改网卡 IP、路由、DNS、防火墙全局策略、系统代理、环境变量与电源计划；验证网络行为优先在进程内构造数据或走回环地址，确需调整时先说明恢复办法 |
 | 依赖安装 | 依赖只装进 uv 管理的 `.venv`，版本、清单和同步命令见[快速开始](#快速开始)，升级流程见[第三方依赖](#第三方依赖) |
+| 原生工具链 | C/C++ 与 Rust 的格式化、静态检查和编译统一在 `jiyu-native` Docker 容器内执行；宿主机可运行项目 PowerShell 包装脚本与 Docker/Compose 编排命令，不直接调用本机编译器、`clang-format`、`cargo fmt` 或 `cargo clippy`。先确认 Docker Desktop daemon 可用且 `docker info` 的 `OSType` 为 `windows`，再用 `docker compose up -d` 启动容器。 |
 | 第三方依赖 | 编写或重构模块前按[第三方依赖](#第三方依赖)评估选型；变更依赖或锁文件后运行受影响测试、构建 EXE 并冒烟 |
 | 忽略文件 | `.gitignore` 排除的内容不进 Git、不写进提交信息；`git add` 不用 `-f`、`-A` |
 | 用户数据 | `Output/Data/` 保存 EXE 用户的备注、设置与日志；人工操作不删，清理只按[清理脚本](Docs/Dev/Build.md#清理脚本)删除其中的 `Log/`，保留 `NeoJiYuTrainer.ini`、备注和其他数据 |
 | 验证 | 按[改动范围](Docs/Dev/Contributing.md#验证)选择检查；构建与冒烟要求见[构建与冒烟](#构建与冒烟) |
-| 格式化 | 改完 Python 立即用 Ruff 格式化并检查。改完 C/C++ 或 Rust 立即在 `jiyu-native` 内跑 `clang-format` 或 `cargo fmt` 与 `cargo clippy` |
+| 视觉复核 | 截图须实际读取检查；源码界面与打包 EXE 分别验收，见[截图与界面验收](#截图与界面验收) |
+| 格式化 | 改完 Python 立即在宿主机用 Ruff 格式化并检查。改完 C/C++ 或 Rust 立即通过 Docker 在 `jiyu-native` 内跑 `clang-format` 或 `cargo fmt` 与 `cargo clippy`；工具不可用时先恢复 Docker daemon，不切换到宿主机工具链 |
 | 格式复核 | 提交前按[格式化命令](Docs/Dev/Style.md#格式化命令)复核，未通过不得提交。纯排版单独用 `style` 提交，纯 Markdown 跳过代码格式检查 |
 | 收尾清理 | 汇报前执行[清理脚本](Docs/Dev/Build.md#清理脚本) `Pack/CleanBuild.ps1 -KeepExecutables`，清理 `Build/`、两处 `Data/Log/` 和清理后为空的数据目录，保留最近一轮 EXE |
 | Docker 镜像清理 | 重建[原生构建镜像](Docs/Dev/Native.md#原生构建容器)后，核对来源和容器引用。仅删除本项目无用的旧镜像和 `<none>` 悬空镜像，保留其他项目及运行中容器使用的镜像 |
@@ -91,6 +93,14 @@
 - 构建或冒烟发现本次改动的问题时，先修复并重新验证。
 - 确认最新提交属于本任务且未推送到任何远程仓库后，用 `git commit --amend` 更新该提交，再重新构建和冒烟。
 - 若已推送或无法确认，保留提交历史，不擅自改写或强推。
+
+### 截图与界面验收
+
+- 修改 GUI 外观、布局、文案或交互后，截取受影响页面并实际读取，检查裁切、重叠、图标、主题和异常留白；
+  截图生成成功不等于验收通过。源码窗口截图可用[现有工具](Docs/Dev/Contributing.md#验证)。
+- 完整版 EXE 冒烟按[构建后检查](Docs/Dev/Build.md#构建后检查)在隔离数据目录运行最终产物，设置 `AutoGuard=FALSE`，
+  不使用真实用户数据或操作真实学生端。截图并检查主窗口和图标，另行观察有无控制台；源码截图不能代替 EXE 验收，主窗口截图不能证明启动时未弹控制台。
+- 不代替用户确认首次启动声明。无可用桌面、隔离条件或权限时，报告具体未验证项；分别说明源码和 EXE 的验收结果。
 
 ### 遗留处理
 

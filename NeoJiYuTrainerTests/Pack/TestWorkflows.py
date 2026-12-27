@@ -175,6 +175,16 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertNotIn("python -m venv", self.build)
         self.assertNotIn("requirements.txt", self.build)
 
+    def test_shared_build_fails_when_an_offline_check_fails(self):
+        checks = (
+            r"unittest discover -s NeoJiYuTrainerTests -t \. -v\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}",
+            r"unittest discover -s NeoJiYuTrainerUITests -t \. -v\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}",
+            r"compileall -q NeoJiYuTrainer NeoJiYuTrainerUI NeoJiYuTrainerTests NeoJiYuTrainerUITests\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}",
+        )
+        for check in checks:
+            with self.subTest(check=check):
+                self.assertRegex(self.build, check)
+
     def test_workflow_links_each_commit(self):
         # 提交行把缩写哈希链到 commit 页面，方便从发布说明直接看改动。
         self.assertIn("/commit/%H", self.workflow)

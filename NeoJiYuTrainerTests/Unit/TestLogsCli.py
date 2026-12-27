@@ -124,6 +124,50 @@ class LogsCliTests(unittest.TestCase):
         self.assertIn("原因：连接断开", text)
         self.assertNotIn("开始发送", text)
 
+    def test_export_rejects_hard_link_to_source_log(self):
+        target = Path(self.directory.name) / "source-alias.log"
+        original = self.path.read_bytes()
+        try:
+            target.hardlink_to(self.path)
+        except OSError as error:
+            self.skipTest("当前文件系统不支持硬链接：%s" % error)
+
+        code, output = self._run(
+            command="export",
+            source="runtime",
+            file=str(target),
+            level=None,
+            category=None,
+            grep=None,
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn("不能是源日志或它的备份", output)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_export_rejects_hard_link_to_log_backup(self):
+        backup = logs_cli.backup_paths(self.path)[0]
+        backup.write_text("备份日志内容\n", encoding="utf-8")
+        target = Path(self.directory.name) / "backup-alias.log"
+        original = backup.read_bytes()
+        try:
+            target.hardlink_to(backup)
+        except OSError as error:
+            self.skipTest("当前文件系统不支持硬链接：%s" % error)
+
+        code, output = self._run(
+            command="export",
+            source="runtime",
+            file=str(target),
+            level=None,
+            category=None,
+            grep=None,
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn("不能是源日志或它的备份", output)
+        self.assertEqual(backup.read_bytes(), original)
+
     def test_clear_requires_yes_and_empties_file(self):
         backups = [
             Path(self.directory.name) / ("Runtime-old%d.log" % index)

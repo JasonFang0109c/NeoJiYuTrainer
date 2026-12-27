@@ -299,6 +299,11 @@ class ScriptHttpServer(HostedHttpServer):
             return self._port
         return super().port
 
+    @property
+    def url(self):
+        """返回目标下载脚本用的地址。"""
+        return self.url_for()
+
     def start(self):
         """启动服务；原生路径在构造时已经开始监听。"""
         with self._lifecycle_lock:
@@ -344,14 +349,16 @@ class ScriptHttpServer(HostedHttpServer):
             request.send_error(404)
             return
         # 固定局部引用：发送头和正文必须来自同一份快照，避免 set_body 竞态。
-        body = self.body
+        with self._lifecycle_lock:
+            body = self.body
         request.send_response(200)
         request.send_header("Content-Type", "text/plain; charset=utf-8")
         request.send_header("Content-Length", str(len(body)))
         request.send_header("Cache-Control", "no-store")
         request.end_headers()
         request.wfile.write(body)
-        self._served_ips.add(request.client_address[0])
+        with self._lifecycle_lock:
+            self._served_ips.add(request.client_address[0])
         self.served.set()
 
     def served_count(self):
@@ -365,8 +372,8 @@ class ScriptHttpServer(HostedHttpServer):
     def set_body(self, body):
         """更新脚本文本，供目标后续请求下载。"""
         data = str(body).encode("utf-8")
-        self.body = data
         with self._lifecycle_lock:
+            self.body = data
             native = self._native
             if native is not None:
                 native.set_body(data)

@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 import tempfile
@@ -143,10 +142,6 @@ def _parse_value(text):
         return int(text)
     except TypeError, ValueError:
         return str(text)
-
-
-def _print_json(data):
-    print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
 
 
 def _print_settings_sections(values):
@@ -509,7 +504,7 @@ def run_command(arguments):
             },
         }
         if arguments.json:
-            _print_json(values)
+            CliUi.print_json(values)
             return 0
         _print_settings_sections(values)
         return 0

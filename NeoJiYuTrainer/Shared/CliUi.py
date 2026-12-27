@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import os
 import sys
 from contextlib import contextmanager, suppress
@@ -212,6 +213,12 @@ def print_title(title, *, console=None, file=None, stderr=False):
     print_line(title, style="cli.title", console=console, file=file, stderr=stderr)
 
 
+def print_json(data, *, file=None, stderr=False):
+    """按统一格式输出 JSON 数据。"""
+    target = file if file is not None else (sys.stderr if stderr else sys.stdout)
+    print(json.dumps(data, ensure_ascii=False, indent=2, default=str), file=target)
+
+
 def _print_marked(prefix, message, style, *, console=None, file=None, stderr=False):
     """输出带彩色标签的一行提示；非终端下与 ``标签 内容`` 完全一致。"""
     line = Text()
@@ -362,7 +369,9 @@ def status_progress(description="处理中", *, console=None, file=None, stderr=
         BarColumn(bar_width=None),
         MofNCompleteColumn(),
         console=console,
-        transient=True,
+        # 真终端可以清理临时进度；强制终端的文件流应保留渲染结果，便于
+        # 测试和特殊输出目标检查实际内容。
+        transient=_stream_isatty(console.file),
         disable=not supports_rich_progress(console),
         refresh_per_second=10,
     )

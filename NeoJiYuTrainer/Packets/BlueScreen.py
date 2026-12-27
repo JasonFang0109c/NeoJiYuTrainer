@@ -46,11 +46,6 @@ class BlueScreenServer(ScriptHttpServer):
         path = "/bs-%s.ps1" % secrets.token_urlsafe(8)
         super().__init__(host, BLUE_SCREEN_SCRIPT, path, BLUE_SCREEN_SERVE_SECONDS)
 
-    @property
-    def url(self):
-        """返回目标下载脚本用的地址；服务构造时已绑定端口。"""
-        return self.url_for()
-
     def wait(self, timeout=BLUE_SCREEN_WAIT_SECONDS, expected=1):
         """等目标把脚本取走。"""
         return super().wait(timeout, expected)

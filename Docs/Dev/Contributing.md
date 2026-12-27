@@ -15,7 +15,7 @@
 | 改 `NeoJiYuTrainer/Features/` 非界面业务、`Packets/`、`System/`、`Shared/` | 对应 `NeoJiYuTrainerTests/Unit`、`NeoJiYuTrainerTests/Integration`；跨模块或报文布局改动跑全量 | 截图、构建 |
 | 改命令行启动或 `Features/*/Cli.py` | `NeoJiYuTrainerTests.Unit.TestCliParser` 及对应 `NeoJiYuTrainerTests.Integration.TestCliCommands`、`TestCliLifecycle`、`TestEntry` | 截图、构建 |
 | 改 `NeoJiYuTrainerUI/Gui/` 或 `NeoJiYuTrainerUI/Features/` 的启动、线程、任务、信号 | `NeoJiYuTrainerUITests.TestWindow` 与对应界面、业务测试 | 截图（外观也变时除外） |
-| 改 GUI 外观、布局、文案或交互 | `NeoJiYuTrainerUITests.TestWindow` 与对应界面测试，并按需截图 | 全量测试 |
+| 改 GUI 外观、布局、文案或交互 | `NeoJiYuTrainerUITests.TestWindow` 与对应界面测试，并截图复核受影响页面 | 全量测试 |
 | 改 `Pack/`、`Scripts/`、依赖清单、构建配置 | 实际执行[构建](Build.md#构建-exe)并用产出 EXE 冒烟 | 全量测试（除非同时改 Python/界面/原生） |
 | 改原生项目逻辑 | 容器内对应 `Build.ps1` 重建并同步 `Resources/Native/`，再构建 EXE 并冒烟 | 全量测试（除非同时改 Python/界面） |
 | 只改 C/C++ 排版或文档注释 | 容器内执行 `clang-format --dry-run --Werror <文件>` 等，完整命令见[格式化命令](Style.md#格式化命令)；纯排版不重建产物 | 全量测试、截图 |
@@ -39,6 +39,8 @@
 ```
 
 截图数据在 `Build/VerifyGuiData/`，工具不启动原生宿主。窗口和集成测试等使用 `Build/TestData/`，与 `Output/Data/` 隔离。验证后运行[清理脚本](Build.md#清理脚本)。
+
+`VerifyGui` 只创建源码窗口；退出码 `0` 仅表示 PNG 已保存，仍须读取检查画面。它不验证 EXE；发布程序检查见[构建后检查](Build.md#构建后检查)。
 
 ### 本机 IP 自测
 
