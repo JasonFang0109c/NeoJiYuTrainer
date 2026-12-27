@@ -9,11 +9,10 @@ from pathlib import Path
 
 from rich.text import Text
 
-from NeoJiYuTrainer.Features.Logs.Data import LOG_HEADER_RE
 from NeoJiYuTrainer.Shared import CliUi
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
 from NeoJiYuTrainer.Shared.Logs.Events import record_key, render_text
-from NeoJiYuTrainer.Shared.Logs.Files import mutate_group
+from NeoJiYuTrainer.Shared.Logs.Files import mutate_group, save_export
 from NeoJiYuTrainer.Shared.Logs.Levels import LEVELS
 from NeoJiYuTrainer.Shared.Logs.Reader import iter_records
 from NeoJiYuTrainer.Shared.Paths import portable_log_path
@@ -82,45 +81,6 @@ def _public_record(record):
     return {key: value for key, value in record.items() if not key.startswith("_")}
 
 
-def _is_protected_target(target, protected):
-    """判断导出目标是否指向任何活动日志或备份，包括硬链接。"""
-    target = Path(target)
-    target_resolved = target.resolve()
-    resolved = set()
-    for path in protected:
-        try:
-            resolved.add(Path(path).resolve())
-        except OSError:
-            return True
-    if target_resolved in resolved:
-        return True
-    if not target.exists():
-        return False
-    for path in protected:
-        path = Path(path)
-        if not path.exists():
-            continue
-        try:
-            if target.samefile(path):
-                return True
-        except OSError:
-            # 无法确认文件身份时拒绝写入，避免误覆盖受保护日志。
-            return True
-    return False
-
-
-def _protected_log_paths():
-    """返回目录中所有日志及备份，导出不得覆盖其中任何文件。"""
-    directory = _log_dir()
-    if not directory.is_dir():
-        return ()
-    return tuple(
-        path
-        for path in directory.iterdir()
-        if path.is_file() and path.suffix.casefold() in {".jsonl", ".log"}
-    )
-
-
 def _legacy_paths(source):
     """返回旧文本格式文件；CLI 不重写没有跨进程锁的旧文件。"""
     directory = _log_dir()
@@ -176,44 +136,6 @@ def _print_records(records, console=None):
         console.print(text, soft_wrap=True)
     if not console.is_terminal:
         console.file.flush()
-
-
-def _iter_blocks(handle):
-    """兼容旧文本日志的多行块解析（主要供迁移和回归测试使用）。"""
-    block = []
-    for raw in handle:
-        line = raw.rstrip("\n")
-        if LOG_HEADER_RE.match(line):
-            if block:
-                yield block
-            block = [line]
-        elif block:
-            block.append(line)
-        elif line.strip():
-            block = [line]
-    if block:
-        yield block
-
-
-def _print_blocks(blocks, console=None):
-    """兼容旧文本块输出，并保留原有测试和文本转储行为。"""
-    console = console or CliUi.make_console()
-    if not console.is_terminal:
-        for block in blocks:
-            console.file.write("\n".join(block) + "\n")
-        console.file.flush()
-        return
-    for block in blocks:
-        text = Text("\n".join(block))
-        if block:
-            match = LOG_HEADER_RE.match(block[0])
-            if match is not None:
-                text.stylize(
-                    CliUi.log_level_style(match.group("level")),
-                    *match.span("level"),
-                )
-                text.stylize("cli.log.category", *match.span("category"))
-        console.print(text, soft_wrap=True)
 
 
 def register(commands, defaults):
@@ -290,17 +212,16 @@ def _run_export(arguments):
         arguments.grep,
         getattr(arguments, "include_backups", False),
     )
-    target = Path(arguments.file).expanduser()
-    if _is_protected_target(target, _protected_log_paths()):
-        cli_log.LOG.warning("导出日志目标受保护", CATEGORY, str(target))
-        print("[-] 导出目标不能是源日志或它的备份文件：%s" % target)
-        return 1
-    target.parent.mkdir(parents=True, exist_ok=True)
+    target = Path(arguments.file)
     output_format = getattr(arguments, "format", "text")
     payload = "\n".join(_format_record(record, output_format) for record in records)
     try:
-        target.write_text(payload + ("\n" if records else ""), encoding="utf-8")
-    except OSError as error:
+        target = target.expanduser()
+        save_export(_log_dir(), target, payload + ("\n" if records else ""))
+    except PermissionError as error:
+        print("[-] 导出目标不能是源日志或它的备份文件，或目标不可写：%s" % error)
+        return 1
+    except (OSError, ValueError, RuntimeError) as error:
         cli_log.LOG.error(
             "导出日志失败",
             CATEGORY,

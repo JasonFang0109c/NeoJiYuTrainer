@@ -4,8 +4,11 @@
 import os
 import socket
 import sys
+import tempfile
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 os.environ.setdefault(
     "QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen"
@@ -17,6 +20,7 @@ from PySide6.QtWidgets import QApplication
 
 from NeoJiYuTrainerUI.Features.Logs.Data import LogStore
 from NeoJiYuTrainerUI.Features.Logs.Page import LogPage
+from NeoJiYuTrainerUI.Features.Logs.Service import LogService
 
 
 class LogPageTests(unittest.TestCase):
@@ -243,6 +247,24 @@ class LogPageTests(unittest.TestCase):
         self.assertEqual(self.page.selected_entries(), [entries[-1]])
         self.assertEqual(refresh.call_count, 1)
         self.assertTrue(self.page.select_all_checkbox.isChecked())
+
+    def test_export_dialog_cannot_overwrite_active_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Runtime-42.jsonl"
+            path.write_bytes(b"existing data")
+            window = SimpleNamespace(
+                logs=SimpleNamespace(log_directory=Path(directory)),
+                pages={"logs": self.page},
+                _notify=Mock(),
+            )
+            entries = [self.store.info("测试", "待导出记录")]
+            with patch(
+                "NeoJiYuTrainerUI.Features.Logs.Service.QFileDialog.getSaveFileName",
+                return_value=(str(path), ""),
+            ):
+                LogService(window).export_selected_logs(entries)
+            self.assertEqual(path.read_bytes(), b"existing data")
+            self.assertEqual(window._notify.call_args.args[0], "导出失败")
 
     def test_selection_and_export_use_loaded_rows(self):
         entry = self.store.info("应用", "快照记录")

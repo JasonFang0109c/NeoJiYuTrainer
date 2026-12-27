@@ -9,6 +9,7 @@ from NeoJiYuTrainer.Features.Classroom import Native as classroom_native
 from NeoJiYuTrainer.Features.Logs.Data import LogLevel, normalize_log_level
 from NeoJiYuTrainer.Features.Settings.Data import LOG_LEVEL_SETTINGS_KEY
 from NeoJiYuTrainer.Shared.BuildInfo import version_text
+from NeoJiYuTrainer.Shared.Logs.Files import save_export
 from NeoJiYuTrainer.Shared.Settings import STATUS_NO_ERROR
 from NeoJiYuTrainer.System.Net import Native as network_native
 from NeoJiYuTrainerUI.Gui.Window.Data import APP_NAME
@@ -52,7 +53,12 @@ class LogService:
                 if filename.lower().endswith(".jsonl")
                 else page.export_text(entries)
             )
-            window._save_text(filename, text)
+            try:
+                save_export(window.logs.log_directory, filename, text)
+            except (OSError, ValueError, RuntimeError) as error:
+                window._notify("导出失败", str(error), "错误")
+                return
+            window._notify("导出成功", "已保存 %d 条日志" % len(entries), "成功")
         else:
             window.logs.info(
                 "运行日志", "用户取消了日志导出", "待导出记录数：%d" % len(entries)

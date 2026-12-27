@@ -5,9 +5,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from NeoJiYuTrainer.Shared.Logs import Cli as cli_log
-from NeoJiYuTrainer.Shared.Logs import Levels, Rotation, Runtime
+from NeoJiYuTrainer.Shared.Logs import Files, Levels, Runtime
 from NeoJiYuTrainer.Shared.Settings import SettingsStore
 
 
@@ -119,53 +120,25 @@ class CliLogTests(unittest.TestCase):
 
 
 class RotationTests(unittest.TestCase):
-    def test_rotates_when_file_exceeds_limit(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "Runtime.log"
-            path.write_bytes(b"x" * (Rotation.LOG_MAX_BYTES + 1))
-            self.assertTrue(Rotation.rotate_if_needed(path))
-            self.assertFalse(path.exists())
-            self.assertTrue((Path(directory) / "Runtime-old1.log").exists())
-
-    def test_keeps_small_file(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "Runtime.log"
-            path.write_text("small", encoding="utf-8")
-            self.assertFalse(Rotation.rotate_if_needed(path))
-            self.assertTrue(path.exists())
-
     def test_backups_shift_and_keep_five(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "Runtime.log"
-            path.write_text("current", encoding="utf-8")
-            names = ["one", "two", "three", "four", "five"]
-            for index, text in enumerate(names, start=1):
-                (Path(directory) / ("Runtime-old%d.log" % index)).write_text(
-                    text, encoding="utf-8"
-                )
-            self.assertTrue(Rotation.rotate_if_needed(path, force=True))
-            expected = ["current", *names[:4]]
-            for index, text in enumerate(expected, start=1):
+            writer = Files.EventWriter(directory, "gui")
+            try:
+                with patch.object(Files, "LOG_MAX_BYTES", 1):
+                    for seq in range(7):
+                        row = writer.factory.create("INFO", "测试", str(seq))
+                        self.assertTrue(writer.append(row))
+                files = [writer.path] + [
+                    writer.path.with_name(f"{writer.path.stem}-old{i}.jsonl")
+                    for i in range(1, 6)
+                ]
                 self.assertEqual(
-                    (Path(directory) / ("Runtime-old%d.log" % index)).read_text(
-                        encoding="utf-8"
-                    ),
-                    text,
+                    [json.loads(path.read_bytes())["message"] for path in files],
+                    list("654321"),
                 )
-            self.assertFalse((Path(directory) / "Runtime-old6.log").exists())
-
-    def test_backup_paths_are_newest_first(self):
-        paths = [path.name for path in Rotation.backup_paths(Path("Cli.log"))]
-        self.assertEqual(
-            paths,
-            [
-                "Cli-old1.log",
-                "Cli-old2.log",
-                "Cli-old3.log",
-                "Cli-old4.log",
-                "Cli-old5.log",
-            ],
-        )
+                self.assertEqual(len(list(Path(directory).glob("*.jsonl"))), 6)
+            finally:
+                writer.close()
 
 
 if __name__ == "__main__":

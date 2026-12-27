@@ -59,11 +59,6 @@ class LogEntryView:
             ("\n" + self.details) if self.details else "",
         )
 
-    @property
-    def is_current_writer(self):
-        """由 LogStore 在删除时以当前 writer 身份另行校验。"""
-        return bool(self.source == "gui" and self.pid and self.run_id)
-
 
 _SOURCE_LABELS = {
     "gui": "图形界面",
@@ -505,7 +500,9 @@ class LogStore(QObject):
         with self._lock:
             own = [entry for entry in self.entries if self.is_deletable(entry)]
             if persist and self._writer is not None:
-                self._writer.clear()
+                # PID 可能被复用。磁盘修改范围与界面中的本次运行记录保持一致，
+                # 不能按文件名清掉其他运行实例或未显示的备份。
+                self._writer.remove(Events.record_key(entry.record) for entry in own)
                 if self._writer.storage_error:
                     self.storage_error = self._writer.storage_error
                     return

@@ -370,12 +370,6 @@ class LogPage(Page):
             self._reader_thread = None
         self.refresh_button.setEnabled(not self._reader_threads)
 
-    @staticmethod
-    def _record_key(record):
-        from NeoJiYuTrainer.Shared.Logs.Events import record_key
-
-        return record_key(record)
-
     @Slot(object)
     def _replace_external_entries(self, records):
         """替换只读来源并保持统一的最近记录窗口。"""

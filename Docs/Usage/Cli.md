@@ -228,7 +228,7 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `--category NAME` | 全部 | 功能分类，如 `重放攻击`、`课堂防护` |
 | `--grep TEXT` | 无 | 关键词过滤 |
 | `--include-backups` | 关 | 读取匹配来源的轮转备份；默认仅读当前日志文件 |
-| `--file PATH` | 必填 | `logs export` 的输出路径。请选择其他文件；源日志、备份及指向同一文件的链接都不能用作输出 |
+| `--file PATH` | 必填 | `logs export` 的输出路径。请选择其他文件；源日志、备份、锁文件和链接不能用作输出。保存失败时保留原文件 |
 | `--format text/jsonl` | `text` | `logs export` 选择可读文本或结构化 JSONL |
 | `--yes` | 关 | `logs clear` 和 `logs delete` 的必填确认项 |
 

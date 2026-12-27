@@ -4,6 +4,8 @@
 import json
 import os
 import re
+import stat
+import tempfile
 import threading
 from contextlib import suppress
 from pathlib import Path
@@ -25,7 +27,12 @@ SOURCE_STEMS = {
 STEM_SOURCES = {stem: source for source, stem in SOURCE_STEMS.items()}
 _FACTORY_LOCK = threading.Lock()
 _FACTORIES = {}
-_FAMILY_RE = re.compile(r"^(Runtime|Cli|Host|Net|Guard)-(\d+)(?:-old([1-5]))?\.jsonl$")
+# 生产文件名只允许 ASCII 十进制 PID，避免误把相似文件归入自动清理范围。
+FAMILY_RE = re.compile(
+    r"^(%s)-([0-9]{1,10})(?:-old([1-%d]))?\.jsonl$"
+    % ("|".join(SOURCE_STEMS.values()), LOG_BACKUP_COUNT)
+)
+_RESERVED_NAME = re.compile(FAMILY_RE.pattern, re.IGNORECASE)
 
 
 class LogFileLock:
@@ -180,26 +187,20 @@ def _bounded_record(record):
 
 
 def _family_files(path):
-    match = _FAMILY_RE.match(Path(path).name)
+    match = FAMILY_RE.fullmatch(Path(path).name)
     if match is None:
         return [Path(path)]
     stem, process_id, _backup_index = match.groups()
     current = Path(path).with_name("%s-%s.jsonl" % (stem, process_id))
-    return [
-        current,
-        *[
-            current.with_name("%s-%s-old%d.jsonl" % (stem, process_id, i))
-            for i in range(1, 6)
-        ],
+    return [current] + [
+        current.with_name("%s-old%d.jsonl" % (current.stem, index))
+        for index in range(1, LOG_BACKUP_COUNT + 1)
     ]
 
 
 def _rotate(path):
     """在持有家族锁时把当前文件向后轮转一次。"""
     path = Path(path)
-    oldest = path.with_name("%s-old%d.jsonl" % (path.stem, LOG_BACKUP_COUNT))
-    with suppress(OSError):
-        oldest.unlink()
     try:
         for index in range(LOG_BACKUP_COUNT - 1, 0, -1):
             previous = path.with_name("%s-old%d.jsonl" % (path.stem, index))
@@ -214,25 +215,52 @@ def _rotate(path):
 
 
 def _replace_lines(path, lines):
-    path = Path(path)
-    temporary = path.with_name(path.name + ".tmp")
-    try:
-        with temporary.open("wb") as handle:
-            for line in lines:
-                handle.write(line.rstrip(b"\r\n") + b"\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        with suppress(OSError):
-            temporary.unlink()
+    """独占创建同目录临时文件，写入完成前不触碰原件和其他同名文件。"""
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent, prefix=".log-", suffix=".tmp", delete_on_close=False
+    ) as temporary:
+        temporary.writelines(lines)
+        temporary.flush()
+        os.fsync(temporary.fileno())
+        temporary.close()
+        os.replace(temporary.name, path)
+
+
+def save_export(directory, target, text):
+    """导出到独立文件，拒绝覆盖日志、备份、锁、旧报告或它们的链接。"""
+    target = Path(target)
+    # 不把 NTFS 备用数据流当普通文件，避免写入其他文件的附加内容。
+    if os.name == "nt" and any(
+        ":" in part for part in target.parts if part != target.anchor
+    ):
+        raise PermissionError("日志只能导出到普通文件")
+    resolved = target.resolve()
+    if target.is_symlink() or (
+        target.exists() and (not target.is_file() or target.stat().st_nlink > 1)
+    ):
+        raise PermissionError("导出目标不能是源日志或它的备份文件的链接")
+    if directory is not None and resolved.parent == Path(directory).resolve():
+        name = resolved.name.rstrip(" .").casefold()
+        if (
+            _RESERVED_NAME.fullmatch(name)
+            or (name.endswith(".jsonl") and resolved.exists())
+            or name.endswith((".log", ".jsonl.lock"))
+            or (name.startswith("crashinfo-") and name.endswith(".txt"))
+            or name == "pending.txt"
+        ):
+            raise PermissionError("导出目标不能是源日志或它的备份文件")
+    encoded = text.encode("utf-8")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _replace_lines(target, (encoded,))
 
 
 def _remove_from_files(paths, keys):
     key_set = set(keys)
+    if not key_set:
+        return 0
     removed = 0
     for path in paths:
-        if not path.is_file():
+        if not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1:
             continue
         kept = []
         changed = False
@@ -240,10 +268,17 @@ def _remove_from_files(paths, keys):
             for raw in handle:
                 try:
                     record = json.loads(raw.decode("utf-8"))
-                except UnicodeError, ValueError, json.JSONDecodeError:
+                except ValueError, RecursionError:
                     kept.append(raw)
                     continue
-                if isinstance(record, dict) and Events.record_key(record) in key_set:
+                if (
+                    isinstance(record, dict)
+                    and type(record.get("pid")) is int
+                    and type(record.get("seq")) is int
+                    and isinstance(record.get("run_id"), str)
+                    and record["run_id"]
+                    and Events.record_key(record) in key_set
+                ):
                     removed += 1
                     changed = True
                 else:
@@ -256,78 +291,82 @@ def _remove_from_files(paths, keys):
 def _record_count(paths):
     count = 0
     for path in paths:
-        if not path.is_file():
+        if not path.is_file() or path.is_symlink():
             continue
         with suppress(OSError), path.open("rb") as handle:
             count += sum(1 for _line in handle)
     return count
 
 
+def _families(paths, stems=STEM_SOURCES):
+    """只管理本程序命名的文件；备份和当前文件共用一把锁。"""
+    groups = {}
+    for path in paths:
+        match = FAMILY_RE.fullmatch(path.name)
+        if match and match.group(1) in stems and not path.is_symlink():
+            groups[(match.group(1), match.group(2))] = path.with_name(
+                "%s-%s.jsonl" % (match.group(1), match.group(2))
+            )
+    return groups
+
+
 def _enforce_soft_limit(directory, active_path_for_writer):
     """回收最旧的新格式日志，绝不删除有活跃写入者的文件。"""
     root = Path(directory)
-    files = [path for path in root.glob("*.jsonl") if path.is_file()]
-    sizes = {}
+    snapshot = {}
     total = 0
-    for path in files:
+    for path in root.glob("*.jsonl"):
+        if not FAMILY_RE.fullmatch(path.name) or path.is_symlink():
+            continue
         try:
-            sizes[path] = path.stat().st_size
-            total += sizes[path]
+            info = path.stat()
         except OSError:
             continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            continue
+        snapshot[path] = info
+        total += info.st_size
     if total <= LOG_DIRECTORY_MAX_BYTES:
         return
 
-    groups = {}
-    for path in files:
-        match = _FAMILY_RE.match(path.name)
-        if match is None:
-            continue
-        stem, process_id, _backup_index = match.groups()
-        current = path.with_name("%s-%s.jsonl" % (stem, process_id))
-        groups[(stem, process_id)] = current
-
+    groups = _families(snapshot)
     ordered_groups = sorted(
-        groups.items(),
-        key=lambda item: min(
+        groups.values(),
+        key=lambda current: min(
             (
-                path.stat().st_mtime_ns
-                for path in _family_files(item[1])
-                if path in sizes
+                snapshot[path].st_mtime_ns
+                for path in _family_files(current)
+                if path in snapshot
             ),
             default=0,
         ),
     )
-    for (_stem, _process_id), current in ordered_groups:
+    for current in ordered_groups:
         if current == active_path_for_writer:
             continue
-        lock = LogFileLock(current, blocking=False)
-        if not lock.locked:
-            continue
-        try:
-            family = [path for path in _family_files(current) if path in sizes]
-            # Retain active files longer than backups; among backups evict the
-            # oldest data first. The family lock excludes rotation and append.
-            family.sort(
-                key=lambda path: (
-                    path == current,
-                    path.stat().st_mtime_ns if path.exists() else 0,
-                )
-            )
+        with LogFileLock(current, blocking=False) as lock:
+            if not lock.locked:
+                continue
+            # 先回收备份。拿到锁之前可能已经换过文件，不删后来写入的数据。
+            family = [path for path in _family_files(current) if path in snapshot]
+            family.sort(key=lambda path: (path == current, snapshot[path].st_mtime_ns))
             for path in family:
                 if total <= LOG_DIRECTORY_MAX_BYTES:
-                    break
+                    return
                 try:
-                    current_size = path.stat().st_size
+                    info = path.stat(follow_symlinks=False)
+                    original = snapshot[path]
+                    if (
+                        not os.path.samestat(info, original)
+                        or info.st_mtime_ns != original.st_mtime_ns
+                        or info.st_size != original.st_size
+                        or info.st_nlink != 1
+                    ):
+                        continue
                     path.unlink()
                 except OSError:
                     continue
-                total -= current_size
-                sizes.pop(path, None)
-        finally:
-            lock.close()
-        if total <= LOG_DIRECTORY_MAX_BYTES:
-            break
+                total -= info.st_size
 
 
 class EventWriter:
@@ -341,7 +380,6 @@ class EventWriter:
         self.pid = self.factory.pid
         self.run_id = self.factory.run_id
         self.path = active_path(directory, self.source, self.pid)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.storage_error = ""
         self._lock = threading.RLock()
         self._file_lock = LogFileLock(self.path, blocking=False)
@@ -362,6 +400,11 @@ class EventWriter:
                     self.storage_error = "日志写入器未持有文件锁"
                 return False
             try:
+                # 不能沿目录中伪装成 PID 日志的链接向别的文件追加数据。
+                if self.path.is_symlink() or (
+                    self.path.exists() and self.path.stat().st_nlink != 1
+                ):
+                    raise PermissionError("拒绝写入指向其他文件的日志链接")
                 bounded = _bounded_record(record)
                 if bounded.get("source") != self.source:
                     raise ValueError("日志来源与写入器不一致")
@@ -377,7 +420,9 @@ class EventWriter:
                     written = handle.write(encoded)
                     if written != len(encoded):
                         raise OSError("日志记录未完整写入")
-                _enforce_soft_limit(self.path.parent, self.path)
+                # 追加已成功，其他进程恰好轮转或退出不应让调用者重写这一条。
+                with suppress(OSError):
+                    _enforce_soft_limit(self.path.parent, self.path)
                 self.storage_error = ""
                 return True
             except (OSError, TypeError, ValueError) as error:
@@ -386,10 +431,10 @@ class EventWriter:
 
     def remove(self, keys):
         """仅在持有家族锁时删除本 PID 当前文件及轮转备份中的记录。"""
-        if not self._file_lock.locked:
-            self.storage_error = "无法安全删除：日志文件由其他进程使用"
-            return 0
         with self._lock:
+            if not self._file_lock.locked:
+                self.storage_error = "无法安全删除：日志文件由其他进程使用"
+                return 0
             try:
                 removed = _remove_from_files(_family_files(self.path), keys)
                 self.storage_error = ""
@@ -397,24 +442,6 @@ class EventWriter:
             except OSError as error:
                 self.storage_error = "日志删除失败：%s" % error
                 return 0
-
-    def clear(self):
-        """清空本 PID 文件家族；调用者必须持有该家族锁。"""
-        if not self._file_lock.locked:
-            self.storage_error = "无法安全清空：日志文件由其他进程使用"
-            return 0
-        with self._lock:
-            paths = _family_files(self.path)
-            removed = _record_count(paths)
-            try:
-                for path in paths:
-                    with suppress(FileNotFoundError):
-                        path.unlink()
-                self.storage_error = ""
-            except OSError as error:
-                self.storage_error = "日志清空失败：%s" % error
-                return 0
-            return removed
 
     def close(self):
         """释放本进程对当前日志家族的排他锁。"""
@@ -465,22 +492,12 @@ def mutate_group(directory, source, operation, keys=None):
         tuple[int, tuple[str, ...]]: 变更记录数，以及因有活动写入者而跳过的 PID。
     """
     normalized_source = str(source).strip().lower()
-    if normalized_source == "all":
-        stems = set(SOURCE_STEMS.values())
-    elif normalized_source in SOURCE_STEMS:
-        stems = {SOURCE_STEMS[normalized_source]}
-    else:
+    if normalized_source not in SOURCE_STEMS:
         raise ValueError("未知日志来源：%s" % source)
     if operation not in ("clear", "remove"):
         raise ValueError("不支持的日志操作：%s" % operation)
     root = Path(directory)
-    groups = {}
-    for path in root.glob("*.jsonl"):
-        match = _FAMILY_RE.match(path.name)
-        if match and match.group(1) in stems:
-            groups[(match.group(1), match.group(2))] = path.with_name(
-                "%s-%s.jsonl" % (match.group(1), match.group(2))
-            )
+    groups = _families(root.glob("*.jsonl"), {SOURCE_STEMS[normalized_source]})
     changed = 0
     skipped = []
     for (_stem, process_id), current in sorted(groups.items()):
@@ -490,6 +507,13 @@ def mutate_group(directory, source, operation, keys=None):
             continue
         try:
             paths = _family_files(current)
+            if any(
+                path.is_symlink()
+                or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1))
+                for path in paths
+            ):
+                skipped.append(process_id)
+                continue
             if operation == "clear":
                 changed += _record_count(paths)
                 for path in paths:

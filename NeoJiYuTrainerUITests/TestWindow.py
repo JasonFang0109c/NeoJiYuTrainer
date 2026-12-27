@@ -1885,7 +1885,7 @@ class GuiTests(unittest.TestCase):
         self.assertGreater(reloaded.entries[-1].line_number, 0)
         self.assertTrue(reloaded.entries[-1].logger_name.endswith(".GuiTests"))
         self.window.logs.clear()
-        self.assertFalse(log_path.exists())
+        self.assertNotIn("第一行", log_path.read_text(encoding="utf-8"))
 
     def test_target_has_four_ipv4_segments_and_manual_address_still_works(self):
         targets = self.message.targets

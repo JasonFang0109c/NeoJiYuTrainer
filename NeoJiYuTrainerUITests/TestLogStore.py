@@ -111,6 +111,16 @@ class LogStoreTests(unittest.TestCase):
         self.assertNotEqual(store.log_path, legacy_json)
         self.assertEqual(legacy_json.read_bytes(), json_before)
 
+    def test_clear_keeps_previous_run_with_reused_pid(self):
+        store = self.make_store()
+        previous = Events.EventFactory("gui").create("INFO", "测试", "上次运行")
+        store.log_path.write_text(json.dumps(previous) + "\n", encoding="utf-8")
+        current = store.info("测试", "本次运行")
+        self.assertNotEqual(current.run_id, previous["run_id"])
+        store.clear()
+        self.assertEqual(json.loads(store.log_path.read_bytes()), previous)
+        self.assertEqual(len(store.entries), 0)
+
     def test_delete_only_removes_current_writer_entries(self):
         store = self.make_store()
         kept = store.info("测试", "保留")

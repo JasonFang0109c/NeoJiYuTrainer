@@ -34,7 +34,7 @@ NeoJiYuTrainer/
 |   |       `-- Process/{Command,Process,Privileges,Relaunch}.py  # 进程、权限、启动与命令适配
 |   |-- Shared/
 |   |   |-- {HttpServer,Crash,Settings,Paths,Resources,Version,BuildInfo,BuildVariant,NativeLoader,CliUi}.py
-|   |   `-- Logs/{Cli,Events,Files,Levels,Reader,Rotation,Runtime}.py  # 无 Qt JSONL 契约、按 PID 写入、读取与兼容
+|   |   `-- Logs/{Cli,Events,Files,Levels,Reader,Runtime}.py  # 无 Qt JSONL 契约、按 PID 写入、读取与兼容
 |   `-- Resources/
 |       |-- Icons/App.ico、App-{16,20,24,30,32,36,40,48,60,64,72,80,96,128,256,512,1024}.png
 |       `-- Native/                    # 随包 DLL、注入器、许可证与 README.md

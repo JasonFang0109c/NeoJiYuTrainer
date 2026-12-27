@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from NeoJiYuTrainer.Shared.Logs import Events
-from NeoJiYuTrainer.Shared.Logs.Files import SOURCE_STEMS
+from NeoJiYuTrainer.Shared.Logs.Files import FAMILY_RE, MAX_RECORD_BYTES, STEM_SOURCES
 
 _PYTHON_HEADER_RE = re.compile(
     r"^(?P<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) "
@@ -36,8 +36,7 @@ _FATAL_START_RE = re.compile(
     r"run_id=(?P<run_id>[A-Za-z0-9_-]+) =====$"
 )
 _FATAL_LEGACY_START_RE = re.compile(r"(?m)^===== 进程启动 (?P<time>.+?) =====$")
-_JSONL_RE = re.compile(r"^(Runtime|Cli|Host|Net|Guard)-(\d+)(?:-old[1-5])?\.jsonl$")
-_FATAL_JSONL_RE = re.compile(r"^Fatal-(\d+)\.log$")
+_FATAL_LOG_RE = re.compile(r"^Fatal-(\d+)\.log$")
 
 
 def _legacy_run_id(path):
@@ -51,26 +50,22 @@ def _iso_utc(value, path):
     """把记录时间转换到 RFC3339 UTC；旧无时区时间按本地时间解释。"""
     text = str(value or "").strip()
     try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(
+            timezone.utc
+        )
+    except OSError, ValueError, OverflowError:
         try:
             parsed = datetime.fromtimestamp(Path(path).stat().st_mtime, timezone.utc)
-        except OSError:
+        except OSError, ValueError, OverflowError:
             parsed = datetime.now(timezone.utc)
-    if parsed.tzinfo is None:
-        parsed = parsed.astimezone()
-    return (
-        parsed.astimezone(timezone.utc)
-        .isoformat(timespec="milliseconds")
-        .replace("+00:00", "Z")
-    )
+    return parsed.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _source_from_path(path):
     name = Path(path).name
-    match = _JSONL_RE.match(name)
+    match = FAMILY_RE.fullmatch(name)
     if match:
-        return {stem: source for source, stem in SOURCE_STEMS.items()}[match.group(1)]
+        return STEM_SOURCES[match.group(1)]
     if name.startswith("Runtime"):
         return "gui"
     if name.startswith("Cli"):
@@ -87,7 +82,15 @@ def _source_from_path(path):
 def _pid_from_path(path):
     name = Path(path).name
     match = re.search(r"(?:Runtime|Cli|Host|Net|Guard|Fatal)-(\d+)(?:-|\.)", name)
-    return int(match.group(1)) if match else 0
+    return _integer(match.group(1)) if match else 0
+
+
+def _integer(value, default=0):
+    """损坏的数字字段不应中断整个文件的显示和导出。"""
+    try:
+        return int(value or default)
+    except TypeError, ValueError, OverflowError:
+        return default
 
 
 def _normalize_record(record, path, line_number, source=None, fallback_pid=0):
@@ -104,16 +107,9 @@ def _normalize_record(record, path, line_number, source=None, fallback_pid=0):
         level = Events.normalize_level(record.get("level", "INFO"))
     except ValueError:
         return None
-    record_pid = record.get("pid") or fallback_pid
-    try:
-        record_pid = int(record_pid or 0)
-    except TypeError, ValueError:
-        record_pid = 0
+    record_pid = _integer(record.get("pid"), fallback_pid)
     run_id = str(record.get("run_id") or _legacy_run_id(path))
-    try:
-        seq = int(record.get("seq") or line_number)
-    except TypeError, ValueError:
-        seq = line_number
+    seq = _integer(record.get("seq"), line_number)
     message = record.get("message", record.get("body", ""))
     normalized = {
         "v": 1,
@@ -131,8 +127,6 @@ def _normalize_record(record, path, line_number, source=None, fallback_pid=0):
         "category",
         "details",
         "logger_name",
-        "line_number",
-        "thread_id",
         "thread_name",
         "event",
         "attrs",
@@ -143,9 +137,15 @@ def _normalize_record(record, path, line_number, source=None, fallback_pid=0):
             normalized[key] = record[key]
     if "logger_name" not in normalized and record.get("logger"):
         normalized["logger_name"] = str(record["logger"])
-    if "line_number" not in normalized and record.get("line"):
-        with _suppress_value_error():
-            normalized["line_number"] = int(record["line"])
+    if "line_number" in record or "line" in record:
+        normalized["line_number"] = _integer(
+            record.get("line_number") or record.get("line")
+        )
+    if "thread_id" in record:
+        normalized["thread_id"] = _integer(record["thread_id"])
+    for key in ("category", "thread_name", "logger_name", "event", "details"):
+        if key in normalized:
+            normalized[key] = str(normalized[key])
     if "category" not in normalized:
         normalized["category"] = {
             "gui": "应用",
@@ -158,16 +158,6 @@ def _normalize_record(record, path, line_number, source=None, fallback_pid=0):
     return normalized
 
 
-class _suppress_value_error:
-    """避免导入 contextlib 只为一个整数转换兜底。"""
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, error_type, *_args):
-        return error_type is ValueError
-
-
 def _candidate_paths(directory, source, include_backups):
     root = Path(directory)
     if not root.is_dir():
@@ -175,19 +165,17 @@ def _candidate_paths(directory, source, include_backups):
     allowed = set(Events.LOG_SOURCES if source == "all" else (source,))
     paths = set()
     for path in root.iterdir():
-        if not path.is_file():
+        if not path.is_file() or path.is_symlink():
             continue
         name = path.name
-        json_match = _JSONL_RE.match(name)
+        json_match = FAMILY_RE.fullmatch(name)
         if json_match:
-            mapped = {stem: key for key, stem in SOURCE_STEMS.items()}[
-                json_match.group(1)
-            ]
-            is_backup = "-old" in name
+            mapped = STEM_SOURCES[json_match.group(1)]
+            is_backup = json_match.group(3) is not None
             if mapped in allowed and (include_backups or not is_backup):
                 paths.add(path)
             continue
-        fatal_match = _FATAL_JSONL_RE.match(name)
+        fatal_match = _FATAL_LOG_RE.match(name)
         if fatal_match and "fatal" in allowed:
             paths.add(path)
             continue
@@ -222,7 +210,7 @@ def _records_from_jsonl(path, source):
         line_number = 0
         draining_long_line = False
         while True:
-            raw = handle.readline(64 * 1024 + 2)
+            raw = handle.readline(MAX_RECORD_BYTES + 1)
             if not raw:
                 break
             line_number += 1
@@ -230,50 +218,19 @@ def _records_from_jsonl(path, source):
                 if raw.endswith(b"\n"):
                     draining_long_line = False
                 continue
-            if len(raw) > 64 * 1024 + 1 and not raw.endswith(b"\n"):
-                draining_long_line = True
+            if len(raw) > MAX_RECORD_BYTES:
+                draining_long_line = not raw.endswith(b"\n")
                 continue
             try:
                 data = json.loads(raw.decode("utf-8-sig"))
-            except UnicodeError, ValueError, json.JSONDecodeError:
-                # An interrupted final append is not a valid JSONL record.
+            except ValueError, RecursionError:
+                # 进程中断可能留下半条记录，只跳过损坏的这一行。
                 continue
             normalized = _normalize_record(
                 data, path, line_number, source=source, fallback_pid=path_pid
             )
             if normalized is not None:
                 yield normalized
-
-
-def _legacy_blocks(path, source):
-    try:
-        lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-    except OSError:
-        return
-    header_re = {
-        "gui": _PYTHON_HEADER_RE,
-        "cli": _PYTHON_HEADER_RE,
-        "host": _HOST_HEADER_RE,
-        "net": _NET_HEADER_RE,
-        "guard": _GUARD_HEADER_RE,
-    }[source]
-    block = []
-    start_line = 0
-    for line_number, line in enumerate(lines, start=1):
-        match = header_re.match(line)
-        if match:
-            if block:
-                yield start_line, block
-            block = [line]
-            start_line = line_number
-        elif block:
-            block.append(line)
-        elif line.strip():
-            # Keep a nonempty orphan as readable evidence, but do not mislabel it.
-            block = [line]
-            start_line = line_number
-    if block:
-        yield start_line, block
 
 
 def _legacy_text_record(block, path, line_number, source):
@@ -354,7 +311,7 @@ def _records_from_legacy(path, source):
                 yield previous
             try:
                 data = json.loads(line)
-            except ValueError, json.JSONDecodeError:
+            except ValueError, RecursionError:
                 continue
             normalized = _normalize_record(
                 data,
@@ -406,7 +363,7 @@ def _fatal_records(path):
         run_id = _legacy_run_id(path)
         timestamp = ""
         if start:
-            pid = int(start.group("pid"))
+            pid = _integer(start.group("pid"), filename_pid)
             run_id = start.group("run_id")
             timestamp = start.group("time")
         else:

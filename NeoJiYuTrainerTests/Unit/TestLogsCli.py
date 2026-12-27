@@ -247,26 +247,37 @@ class LogsCliTests(unittest.TestCase):
         self.assertIn("开始发送", messages)
         self.assertIn("发送完成", messages)
 
-    def test_redirected_legacy_blocks_preserve_tabs_and_carriage_returns(self):
-        raw = (
-            "2026-01-01 00:00:00.000 [1] [MainThread] INFO    x - "
-            "[文本消息] 带\t制表符\r回车"
-        )
+    def test_export_does_not_create_future_log_or_damage_existing_target(self):
+        reserved = self.log_dir / "Net-5779-old1.jsonl"
+        status, _ = self._run(command="export", file=str(reserved), format="jsonl")
+        self.assertEqual(status, 1)
+        self.assertFalse(reserved.exists())
+        target = self.log_dir / "report.txt"
+        target.write_bytes(b"previous export")
+        with patch("os.replace", side_effect=PermissionError("文件正在使用")):
+            status, _ = self._run(command="export", file=str(target), format="text")
+        self.assertEqual(status, 1)
+        self.assertEqual(target.read_bytes(), b"previous export")
+        self.assertFalse(list(self.log_dir.glob("*.tmp")))
+
+    def test_redirected_records_keep_tabs_and_carriage_returns(self):
+        record = {"level": "INFO", "message": "带\t制表符\r回车"}
         buffer = io.StringIO()
         console = CliUi.make_console(file=buffer)
-        logs_cli._print_blocks([[raw]], console=console)
-        self.assertEqual(buffer.getvalue(), raw + "\n")
+        logs_cli._print_records([record], console=console)
+        self.assertIn(record["message"], buffer.getvalue())
 
-    def test_legacy_blocks_keep_text_and_color_by_level_and_category(self):
+    def test_legacy_records_keep_details_and_color_by_level_and_category(self):
         legacy = self.log_dir / "Runtime.log"
         text = _entry("ERROR", "文本消息", "带详情", "连接失败")
         legacy.write_text(text + "\n", encoding="utf-8")
-        with legacy.open(encoding="utf-8") as handle:
-            blocks = list(logs_cli._iter_blocks(handle))
-        expected = "".join("\n".join(block) + "\n" for block in blocks)
+        records = logs_cli._matching_records("runtime", grep="带详情")
+        self.assertEqual(len(records), 1)
+        expected = logs_cli.render_text(records[0]) + "\n"
+        self.assertIn("连接失败", expected)
         plain = io.StringIO()
         with redirect_stdout(plain):
-            logs_cli._print_blocks(blocks)
+            logs_cli._print_records(records)
         self.assertEqual(plain.getvalue(), expected)
         self.assertNotIn("\x1b[", plain.getvalue())
         buffer = io.StringIO()
@@ -281,7 +292,7 @@ class LogsCliTests(unittest.TestCase):
             legacy_windows=False,
             no_color=False,
         )
-        logs_cli._print_blocks(blocks, console=console)
+        logs_cli._print_records(records, console=console)
         colored = buffer.getvalue()
         self.assertIn("\x1b[", colored)
         stripped = re.sub(r"\x1b\[[0-9;]*m", "", colored)

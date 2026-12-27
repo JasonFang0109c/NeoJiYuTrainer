@@ -145,12 +145,139 @@ class JsonlWriterTests(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(writer.path.is_file())
 
+    def test_remove_preserves_unrelated_temp_and_unreadable_bytes(self):
+        writer = self._writer()
+        self.addCleanup(writer.close)
+        record = writer.factory.create("ERROR", "测试", "选中记录")
+        self.assertTrue(writer.append(record))
+        unrelated = writer.path.with_name(writer.path.name + ".tmp")
+        unrelated.write_bytes(b"do not overwrite")
+        malformed = b'{"pid":"broken"}\r\n\xff\r\n{"partial":'
+        with writer.path.open("ab") as stream:
+            stream.write(malformed)
+        self.assertEqual(writer.remove([Events.record_key(record)]), 1)
+        self.assertEqual(writer.path.read_bytes(), malformed)
+        self.assertEqual(unrelated.read_bytes(), b"do not overwrite")
+
+    def test_unrelated_jsonl_does_not_trigger_log_reclamation(self):
+        inactive = self.directory / "Runtime-12345.jsonl"
+        inactive.write_bytes(b"{}\n")
+        (self.directory / "report.jsonl").write_bytes(b"x" * 4096)
+        writer = self._writer("cli")
+        self.addCleanup(writer.close)
+        with patch.object(Files, "LOG_DIRECTORY_MAX_BYTES", 2048):
+            self.assertTrue(
+                writer.append(writer.factory.create("INFO", "测试", "当前"))
+            )
+        self.assertEqual(inactive.read_bytes(), b"{}\n")
+
+    def test_log_file_alias_does_not_modify_an_unrelated_document(self):
+        writer = self._writer()
+        self.addCleanup(writer.close)
+        other = self.directory / "document.txt"
+        other.write_bytes(b"private document")
+        try:
+            writer.path.hardlink_to(other)
+        except OSError as error:
+            self.skipTest(str(error))
+        row = writer.factory.create("INFO", "测试", "诊断")
+        self.assertFalse(writer.append(row))
+        self.assertEqual(other.read_bytes(), b"private document")
+
+    def test_retention_skips_a_file_replaced_between_scan_and_lock(self):
+        closed = self.directory / "Runtime-123.jsonl"
+        closed.write_bytes(b"original")
+        writer = self._writer("cli")
+        self.addCleanup(writer.close)
+        real_lock = Files.LogFileLock
+
+        def acquire(path, **options):
+            if path == closed:
+                closed.write_bytes(b"new run, not part of the snapshot")
+            return real_lock(path, **options)
+
+        with (
+            patch.object(Files, "LOG_DIRECTORY_MAX_BYTES", 1),
+            patch.object(Files, "LogFileLock", side_effect=acquire),
+        ):
+            self.assertTrue(
+                writer.append(writer.factory.create("INFO", "测试", "当前"))
+            )
+        self.assertEqual(closed.read_bytes(), b"new run, not part of the snapshot")
+
+    def test_invalid_export_text_keeps_existing_file(self):
+        target = self.directory / "report.txt"
+        target.write_bytes(b"prior")
+        with self.assertRaises(UnicodeError):
+            Files.save_export(self.directory, target, "\ud800")
+        self.assertEqual(target.read_bytes(), b"prior")
+
+    def test_export_rejects_protected_names_and_preserves_contents(self):
+        for name in (
+            "Runtime-12.jsonl",
+            "Fatal-12.log",
+            "Cli-9-old1.jsonl",
+            "Net-3.jsonl.lock",
+            "existing.jsonl",
+            "Pending.txt",
+        ):
+            with self.subTest(name=name):
+                target = self.directory / name
+                target.write_bytes(b"unchanged")
+                with self.assertRaises(PermissionError):
+                    Files.save_export(self.directory, target, "new content")
+                self.assertEqual(target.read_bytes(), b"unchanged")
+
+    def test_mutation_rejects_broad_sources_and_preserves_user_files(self):
+        data = self.directory / "Runtime-142.jsonl"
+        data.write_bytes(b"original")
+        for name in ("all", "fatal", "unknown"):
+            with self.subTest(source=name), self.assertRaises(ValueError):
+                Files.mutate_group(self.directory, name, "clear")
+        self.assertEqual(data.read_bytes(), b"original")
+
+    def test_rotation_failure_preserves_oldest_backup_if_previous_is_busy(self):
+        writer = self._writer()
+        self.addCleanup(writer.close)
+        paths = Files._family_files(writer.path)
+        for index, path in enumerate(paths):
+            path.write_bytes(str(index).encode())
+        with (
+            patch.object(Files, "LOG_MAX_BYTES", 1),
+            patch.object(Path, "replace", side_effect=PermissionError),
+        ):
+            self.assertFalse(
+                writer.append(writer.factory.create("INFO", "测试", "不能写"))
+            )
+        self.assertEqual(
+            [p.read_bytes() for p in paths], [str(i).encode() for i in range(6)]
+        )
+
 
 class LogReaderTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
+
+    def test_bad_optional_fields_and_deep_json_do_not_break_other_rows(self):
+        path = self.directory / "Runtime-12.jsonl"
+        path.write_text(
+            '{"thread_id":"bad","line_number":{},"pid":1e500,"message":"脏字段"}\n'
+            + "[" * 2000
+            + "]" * 2000
+            + "\n"
+            + '{"message":"后续有效记录","logger_name":"sample","line_number":32}\n',
+            encoding="utf-8",
+        )
+        records = list(Reader.iter_records(self.directory, "gui"))
+        self.assertEqual(
+            [item["message"] for item in records], ["脏字段", "后续有效记录"]
+        )
+        self.assertEqual(records[0]["thread_id"], 0)
+        self.assertEqual(records[0]["line_number"], 0)
+        self.assertEqual(records[0]["pid"], 12)
+        self.assertIn(":32", Events.render_text(records[1]))
 
     def test_reads_all_legacy_native_sources_and_old_backups_read_only(self):
         sources = {
