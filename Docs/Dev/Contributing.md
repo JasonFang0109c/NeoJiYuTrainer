@@ -6,28 +6,36 @@
 
 ## 验证
 
-按改动选择检查项。涉及多类改动时合并检查，重复项只做一次。
+按改动路径取首个匹配项，目录含子目录，混合改动只检查一次。
 
-| 改动内容 | 需要做 | 不需要做 |
+| 改动路径 | 检查范围 | EXE 构建与冒烟 |
 | --- | --- | --- |
-| 只改 Markdown、注释、Docstring | 核对示例命令、路径和链接。文档链接可用 `NeoJiYuTrainerTests.Integration.TestDocs` 检查 | 全量测试、`compileall`、构建、截图 |
-| 只改测试文件 | 运行被改测试文件 | 全量测试、`compileall`、构建 |
-| 改 `NeoJiYuTrainer/Features/` 非界面业务、`Packets/`、`System/`、`Shared/` | 对应 `NeoJiYuTrainerTests/Unit`、`NeoJiYuTrainerTests/Integration`；跨模块或报文布局改动跑全量 | 截图、构建 |
-| 改命令行启动或 `Features/*/Cli.py` | `NeoJiYuTrainerTests.Unit.TestCliParser` 及对应 `NeoJiYuTrainerTests.Integration.TestCliCommands`、`TestCliLifecycle`、`TestEntry` | 截图、构建 |
-| 改 `NeoJiYuTrainerUI/Gui/` 或 `NeoJiYuTrainerUI/Features/` 的启动、线程、任务、信号 | `NeoJiYuTrainerUITests.TestWindow` 与对应界面、业务测试 | 截图（外观也变时除外） |
-| 改 GUI 外观、布局、文案或交互 | `NeoJiYuTrainerUITests.TestWindow` 与对应界面测试，并截图复核受影响页面 | 全量测试 |
-| 改 `Pack/`、`Scripts/`、依赖清单、构建配置 | 实际执行[构建](Build.md#构建-exe)并用产出 EXE 冒烟 | 全量测试（除非同时改 Python/界面/原生） |
-| 改原生项目逻辑 | 容器内对应 `Build.ps1` 重建并同步 `Resources/Native/`，再构建 EXE 并冒烟 | 全量测试（除非同时改 Python/界面） |
-| 只改 C/C++ 排版或文档注释 | 容器内执行 `clang-format --dry-run --Werror <文件>` 等，完整命令见[格式化命令](Style.md#格式化命令)；纯排版不重建产物 | 全量测试、截图 |
-| 只改 Rust 排版或文档注释 | 容器内执行 `cargo fmt --all -- --check`、`cargo clippy`（Host 带 `--lib --bin neojy_inject32`），完整命令见[格式化命令](Style.md#格式化命令)；纯排版不重建产物 | 全量测试、截图 |
+| `NeoJiYuTrainer/`、`NeoJiYuTrainerUI/`、`NeoJiYuTrainerHost/`、`NeoJiYuTrainerHooks/`、`NeoJiYuTrainerNet/`、`Pack/`、`Scripts/`、`.github/workflows/`、`pyproject.toml`、`uv.lock` 或 `.python-version` | 全量核心测试、界面测试和 `compileall` | [构建四个 EXE](Build.md#构建-exe)并[冒烟](Build.md#构建后检查) |
+| `NeoJiYuTrainerTests/` 或 `NeoJiYuTrainerUITests/`，且未命中上行路径 | 全量核心测试、界面测试和 `compileall` | 跳过 |
+| 其他路径，如 `Docs/`、根目录 Markdown 和 `.gitmessage` | 跳过测试与编译 | 跳过 |
+
+文档改动须核对命令、路径和链接。代码格式检查见[格式化命令](Style.md#格式化命令)。改动原生逻辑或原生构建配置时，先[重建受影响的原生组件](Native.md#原生项目构建)并同步产物。改动 GUI 外观、布局、文案或交互时，截图复核受影响页面。
+
+全量检查依次运行以下命令，失败即停。离屏模式只设在当前 PowerShell 进程中，用于界面测试。
 
 ```powershell
-# 单个测试文件
-.\.venv\Scripts\python.exe -B -m unittest NeoJiYuTrainerTests.Unit.TestCliParser -v
-# 全量（MIT）
 .\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerTests -t . -v
-# 全量（GPL 界面）
-.\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerUITests -t . -v
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$previousQtPlatform = $env:QT_QPA_PLATFORM
+try {
+    $env:QT_QPA_PLATFORM = "offscreen"
+    .\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerUITests -t . -v
+    $uiExitCode = $LASTEXITCODE
+} finally {
+    if ($null -eq $previousQtPlatform) {
+        Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+    } else {
+        $env:QT_QPA_PLATFORM = $previousQtPlatform
+    }
+}
+if ($uiExitCode -ne 0) { exit $uiExitCode }
+.\.venv\Scripts\python.exe -X utf8 -m compileall -q NeoJiYuTrainer NeoJiYuTrainerUI NeoJiYuTrainerTests NeoJiYuTrainerUITests
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
 测试目录、覆盖范围和许可边界见[项目结构](Structure.md#打包与测试)。

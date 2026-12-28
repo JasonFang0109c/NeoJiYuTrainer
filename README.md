@@ -52,7 +52,7 @@
 | nightly | 推送到 `main` 且命中构建路径，或手动运行 | 4 个带版本号的 EXE，显示版本为 `X.Y.Z-<7位提交哈希>` | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
 | 正式版 | 在 Actions 手动运行 `Release` | 4 个固定文件名的 EXE，各附一份带 `vX.Y.Z` 的副本 | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest)（发布后可下载） |
 
-正式版固定文件名和 nightly 命名规则见[版本规范](Docs/Dev/Versioning.md#发布通道)。构建路径和发布条件见[工作流说明](Docs/Dev/Workflows.md)。
+向 `main` 推送纯测试改动只跑离线检查。详见[文件命名](Docs/Dev/Versioning.md#发布通道)和[工作流触发条件](Docs/Dev/Workflows.md)。
 
 ## 文档
 

@@ -1,0 +1,133 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "NeoJiYuTrainerTests/**"
+      - "NeoJiYuTrainerUITests/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - "NeoJiYuTrainer/**"
+      - "NeoJiYuTrainerHost/**"
+      - "NeoJiYuTrainerHooks/**"
+      - "NeoJiYuTrainerNet/**"
+      - "NeoJiYuTrainerUI/**"
+      - "Pack/**"
+      - "Scripts/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".python-version"
+      - ".github/workflows/**"
+      - "NeoJiYuTrainerTests/**"
+      - "NeoJiYuTrainerUITests/**"
+  workflow_call:
+    inputs:
+      for_build:
+        description: 构建流程已选定本次提交，直接执行检查
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  # 混合推送由 Nightly 负责检查。比较两端的差异，避免重复执行测试。
+  changes:
+    if: github.event_name == 'push' && !inputs.for_build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tests_only: ${{ steps.diff.outputs.tests_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for build changes
+        id: diff
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # 强推等情况下可能取不到旧提交，保留检查以免漏测。
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "tests_only=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          build_paths=(
+            NeoJiYuTrainer NeoJiYuTrainerUI NeoJiYuTrainerHost NeoJiYuTrainerHooks NeoJiYuTrainerNet
+            Pack Scripts pyproject.toml uv.lock .python-version .github/workflows
+          )
+          if git diff --quiet --no-renames "$BEFORE" "$GITHUB_SHA" -- "${build_paths[@]}"; then
+            echo "tests_only=true" >> "$GITHUB_OUTPUT"
+          elif [[ $? == 1 ]]; then
+            echo "tests_only=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::无法比较推送前后的文件差异"
+            exit 1
+          fi
+
+  checks:
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (inputs.for_build || github.event_name == 'pull_request' ||
+      needs.changes.outputs.tests_only == 'true') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    concurrency:
+      group: offline-${{ inputs.for_build && github.run_id || github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Checkout repository
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.14.10"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: uv sync --locked --no-dev
+
+      - name: Run core tests
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerTests -t . -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run UI tests
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerUITests -t . -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile Python sources
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -X utf8 -m compileall -q NeoJiYuTrainer NeoJiYuTrainerUI NeoJiYuTrainerTests NeoJiYuTrainerUITests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Summarize offline checks
+        if: always() && steps.checkout.outcome == 'success'
+        shell: pwsh
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $subject = git log -1 --format=%s
+          $sha = git rev-parse HEAD
+          "Checked commit: $sha" >> $env:GITHUB_STEP_SUMMARY
+          "Title: $([System.Net.WebUtility]::HtmlEncode($subject))" >> $env:GITHUB_STEP_SUMMARY
+          if ($env:PR_HEAD) { "PR head: $env:PR_HEAD" >> $env:GITHUB_STEP_SUMMARY }
+          "Checks: ${{ job.status }}" >> $env:GITHUB_STEP_SUMMARY

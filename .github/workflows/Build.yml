@@ -17,14 +17,20 @@ on:
         description: 产物文件名、版本资源与界面显示的版本号，nightly 带 7 位提交哈希
         value: ${{ jobs.build.outputs.display }}
       build_commit:
-        description: nightly 最后一次影响产物的提交；stable 通道为空
+        description: 触发本次检查与打包的提交
         value: ${{ jobs.build.outputs.build_commit }}
 
 permissions:
   contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/Checks.yml
+    with:
+      for_build: true
+
   build:
+    needs: checks
     name: Build Windows EXE
     runs-on: windows-latest
     timeout-minutes: 60
@@ -33,45 +39,13 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       display: ${{ steps.version.outputs.display }}
-      build_commit: ${{ steps.build_commit.outputs.sha }}
+      build_commit: ${{ github.sha }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          # nightly 要在一段提交里找出最后一次真正影响产物的提交，浅克隆看不到历史。
-          fetch-depth: 0
-
-      # 一次推送可能「代码提交 + 文档提交」同时进来，tip 往往是文档那一笔。
-      # nightly 用最后一次改动构建路径的提交来命名与打包，避免四个产物看起来都
-      # 来自文档改动；同时把工作区切到该提交，保证测试与打包内容一致。
-      - name: Select build commit
-        if: ${{ inputs.channel == 'nightly' }}
-        id: build_commit
-        shell: pwsh
-        env:
-          EVENT_BEFORE: ${{ github.event.before }}
-        run: |
-          $before = $env:EVENT_BEFORE
-          $zero = "0" * 40
-          $range = @("-1", $env:GITHUB_SHA)
-          if ($before -and $before -ne $zero) {
-            git cat-file -e "$before^{commit}" 2>$null
-            if ($LASTEXITCODE -eq 0) { $range = @("$before..$env:GITHUB_SHA") }
-          }
-          $patterns = '^(NeoJiYuTrainer/|NeoJiYuTrainerHost/|NeoJiYuTrainerHooks/|NeoJiYuTrainerNet/|NeoJiYuTrainerUI/|Pack/|Scripts/|pyproject\.toml|uv\.lock|\.python-version|\.github/workflows/)'
-          $selected = ""
-          foreach ($sha in (git log --format=%H @range)) {
-            $changed = git show --pretty=format: --name-only $sha
-            if ($changed | Select-String -Pattern $patterns -Quiet) {
-              $selected = $sha
-              break
-            }
-          }
-          if (-not $selected) { $selected = $env:GITHUB_SHA }
-          Write-Host "构建提交：$selected"
-          git checkout --quiet $selected
-          "sha=$selected" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
@@ -90,7 +64,6 @@ jobs:
         shell: pwsh
         env:
           INPUT_CHANNEL: ${{ inputs.channel }}
-          BUILD_COMMIT: ${{ steps.build_commit.outputs.sha }}
         run: |
           $version = (& .\.venv\Scripts\python.exe -X utf8 -c "import NeoJiYuTrainer; print(NeoJiYuTrainer.__version__)").Trim()
           # nightly 在基础版本号后追加提交哈希，得到 0.1.0-1a8ede3 这样的显示版本；
@@ -98,25 +71,13 @@ jobs:
           $commit = ""
           $display = $version
           if ($env:INPUT_CHANNEL -eq "nightly") {
-            $sha = $env:BUILD_COMMIT
-            if (-not $sha) { $sha = $env:GITHUB_SHA }
-            $commit = $sha.Substring(0, 7)
+            $commit = $env:GITHUB_SHA.Substring(0, 7)
             $display = "$version-$commit"
           }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "commit=$commit" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "display=$display" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "打包版本：$display"
-
-      - name: Run offline checks
-        shell: pwsh
-        run: |
-          .\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerTests -t . -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\.venv\Scripts\python.exe -B -m unittest discover -s NeoJiYuTrainerUITests -t . -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\.venv\Scripts\python.exe -X utf8 -m compileall -q NeoJiYuTrainer NeoJiYuTrainerUI NeoJiYuTrainerTests NeoJiYuTrainerUITests
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build EXE
         shell: pwsh

@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: nightly-build
@@ -37,6 +37,8 @@ jobs:
 
   release:
     name: Publish Nightly Build
+    permissions:
+      contents: write
     needs: build
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
@@ -46,8 +48,6 @@ jobs:
       - name: Checkout repository metadata
         uses: actions/checkout@v7
         with:
-          # 发布说明要读「本次构建提交」的说明，它往往不是 tip，浅克隆取不到。
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Download build artifact

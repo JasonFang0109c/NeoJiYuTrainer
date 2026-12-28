@@ -119,7 +119,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 
 ## 构建后检查
 
-验证范围见[开发与验证](Contributing.md#验证)。改动原生项目或打包相关文件后，用生成的 EXE 冒烟：
+按[验证范围](Contributing.md#验证)构建后，用新 EXE 冒烟。
 
 - 完整版与纯 CLI 版：`--version`、`-h`、`remote device -h`、`classroom student --list`；纯 CLI 版额外确认无参数时显示帮助且不依赖 Qt，两种形态都应统一输出版本号。
 - 完整版：使用隔离数据目录（`AutoGuard=FALSE` 避免操作真实学生端）打开一次，确认平台插件、图标与界面正常且不弹控制台；再确认无参数进入 GUI、带参数进入 CLI。

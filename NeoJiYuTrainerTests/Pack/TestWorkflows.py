@@ -12,6 +12,75 @@ def read_workflow(name):
     return (WORKFLOW_DIR / name).read_text(encoding="utf-8")
 
 
+class OfflineChecksWorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.checks = read_workflow("Checks.yml")
+        cls.build = read_workflow("Build.yml")
+        cls.nightly = read_workflow("NightlyBuild.yml")
+
+    def test_checks_cover_test_pushes_and_relevant_pull_requests(self):
+        triggers = self.checks.split("  workflow_call:\n", 1)[0]
+        push, pull_request = triggers.split("  pull_request:\n", 1)
+        test_paths = {"NeoJiYuTrainerTests/**", "NeoJiYuTrainerUITests/**"}
+        build_paths = set(re.findall(r'- "([^"]+)"', self.nightly))
+        for trigger, paths in (
+            (push, test_paths),
+            (pull_request, build_paths | test_paths),
+        ):
+            with self.subTest(paths=paths):
+                self.assertIn("branches: [main]", trigger)
+                self.assertEqual(set(re.findall(r'- "([^"]+)"', trigger)), paths)
+        self.assertIn("permissions:\n  contents: read", self.checks)
+        self.assertNotIn("pull_request_target:", self.checks)
+        self.assertNotIn("contents: write", self.checks)
+
+    def test_mixed_push_skips_duplicate_checks(self):
+        build_paths = set(re.findall(r'- "([^"]+)"', self.nightly))
+        shell_paths = self.checks.split("build_paths=(", 1)[1].split(")", 1)[0]
+        self.assertEqual(
+            set(shell_paths.split()), {path.removesuffix("/**") for path in build_paths}
+        )
+        self.assertIn(
+            'git diff --quiet --no-renames "$BEFORE" "$GITHUB_SHA"', self.checks
+        )
+        self.assertIn("github.event_name == 'push' && !inputs.for_build", self.checks)
+        self.assertIn("needs.changes.outputs.tests_only == 'true'", self.checks)
+        self.assertIn("group: offline-", self.checks)
+        self.assertIn("group: nightly-build", self.nightly)
+
+    def test_packaging_depends_on_shared_checks(self):
+        self.assertIn("uses: ./.github/workflows/Checks.yml", self.build)
+        self.assertIn("for_build: true", self.build)
+        self.assertIn("    needs: checks\n    name: Build Windows EXE", self.build)
+        self.assertNotIn("-m unittest", self.build)
+        self.assertNotIn(r"Pack\Build.ps1", self.checks)
+        self.assertIn("QT_QPA_PLATFORM: offscreen", self.checks)
+        self.assertIn("uv sync --locked --no-dev", self.checks)
+
+    def test_checks_have_separate_steps(self):
+        for name in ("Run core tests", "Run UI tests", "Compile Python sources"):
+            with self.subTest(step=name):
+                self.assertIn(f"- name: {name}\n", self.checks)
+
+    def test_summary_records_checked_commit_and_pr_head(self):
+        self.assertIn("git rev-parse HEAD", self.checks)
+        self.assertIn("git log -1 --format=%s", self.checks)
+        self.assertIn("github.event.pull_request.head.sha", self.checks)
+        self.assertIn("GITHUB_STEP_SUMMARY", self.checks)
+        self.assertIn("job.status", self.checks)
+
+    def test_checks_propagate_each_command_exit_code(self):
+        checks = (
+            r"unittest discover -s NeoJiYuTrainerTests -t \. -v\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}",
+            r"unittest discover -s NeoJiYuTrainerUITests -t \. -v\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}",
+            r"compileall -q NeoJiYuTrainer NeoJiYuTrainerUI NeoJiYuTrainerTests NeoJiYuTrainerUITests\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}",
+        )
+        for check in checks:
+            with self.subTest(check=check):
+                self.assertRegex(self.checks, check)
+
+
 class NightlyWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -84,13 +153,9 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertIn("version=$version", self.build)
 
     def test_shared_build_appends_commit_hash_to_test_versions(self):
-        # 测试版在基础版本号后追加提交哈希，正式版保持纯版本号；
-        # 哈希优先取 nightly 选出的构建提交，取不到时回退到 GITHUB_SHA。
         self.assertNotIn("$base = $version", self.build)
         self.assertIn('$commit = ""', self.build)
-        self.assertIn("$sha = $env:BUILD_COMMIT", self.build)
-        self.assertIn("if (-not $sha) { $sha = $env:GITHUB_SHA }", self.build)
-        self.assertIn("$commit = $sha.Substring(0, 7)", self.build)
+        self.assertIn("$commit = $env:GITHUB_SHA.Substring(0, 7)", self.build)
         self.assertIn('$display = "$version-$commit"', self.build)
         self.assertNotIn("base=$base", self.build)
         self.assertIn("commit=$commit", self.build)
@@ -98,7 +163,7 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertIn("value: ${{ jobs.build.outputs.display }}", self.build)
         # 构建提交单独作为 build_commit 输出，发布页用它指向同一个提交。
         self.assertIn("value: ${{ jobs.build.outputs.build_commit }}", self.build)
-        self.assertIn("build_commit: ${{ steps.build_commit.outputs.sha }}", self.build)
+        self.assertIn("build_commit: ${{ github.sha }}", self.build)
         self.assertIn('-Commit "${{ steps.version.outputs.commit }}"', self.build)
         self.assertIn("VERSION: ${{ steps.version.outputs.display }}", self.build)
         self.assertIn('-Version "${{ steps.version.outputs.version }}"', self.build)
@@ -151,14 +216,9 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertNotIn("git log -1 --pretty=%B", self.workflow)
         self.assertNotIn("## 更新日志", self.workflow)
 
-    def test_workflow_lists_commits_in_push_range(self):
-        # 路径过滤按整个推送判定，tip 是文档也可能包含代码提交；
-        # 构建流程在 push 范围内逐个回查，发布说明只列选中的那一行提交。
-        self.assertIn("EVENT_BEFORE: ${{ github.event.before }}", self.build)
-        self.assertIn('$range = @("$before..$env:GITHUB_SHA")', self.build)
+    def test_workflow_lists_build_commit_after_checksums(self):
         self.assertIn("## Commits", self.workflow)
         self.assertIn("${commit_list}", self.workflow)
-        self.assertIn("fetch-depth: 0", self.workflow)
         self.assertGreater(
             self.workflow.index("## Commits"),
             self.workflow.index("## SHA256"),
@@ -175,16 +235,6 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertNotIn("python -m venv", self.build)
         self.assertNotIn("requirements.txt", self.build)
 
-    def test_shared_build_fails_when_an_offline_check_fails(self):
-        checks = (
-            r"unittest discover -s NeoJiYuTrainerTests -t \. -v\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}",
-            r"unittest discover -s NeoJiYuTrainerUITests -t \. -v\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}",
-            r"compileall -q NeoJiYuTrainer NeoJiYuTrainerUI NeoJiYuTrainerTests NeoJiYuTrainerUITests\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}",
-        )
-        for check in checks:
-            with self.subTest(check=check):
-                self.assertRegex(self.build, check)
-
     def test_workflow_links_each_commit(self):
         # 提交行把缩写哈希链到 commit 页面，方便从发布说明直接看改动。
         self.assertIn("/commit/%H", self.workflow)
@@ -192,47 +242,9 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertNotIn("--pretty=format:'- `%h` %s'", self.workflow)
 
     def test_workflow_records_single_build_commit(self):
-        # tip 可能只是文档提交，构建流程取范围内最新一个影响构建的提交，
-        # 把它写进 build_commit 输出，并作为发布页的 target_commitish。
-        self.assertNotIn("## Message", self.workflow)
-        self.assertNotIn("commit-messages.md", self.workflow)
-        self.assertNotIn("git log -1 --pretty=%B", self.workflow)
-
-        self.assertIn("name: Select build commit", self.build)
-        self.assertIn("if: ${{ inputs.channel == 'nightly' }}", self.build)
-        self.assertIn("fetch-depth: 0", self.build)
-        self.assertIn("$patterns = ", self.build)
-        expression = re.search(r"\$patterns = '([^']+)'", self.build).group(1)
-        pattern = re.compile(expression)
-        for path in (
-            "NeoJiYuTrainer/Start/Service.py",
-            "NeoJiYuTrainer/Resources/Icons/App.ico",
-            "NeoJiYuTrainerHost/Build.ps1",
-            "NeoJiYuTrainerHooks/Build.ps1",
-            "NeoJiYuTrainerNet/Build.ps1",
-            "Pack/Build.ps1",
-            "Scripts/RunGui.ps1",
-            "pyproject.toml",
-            "uv.lock",
-            ".python-version",
-            ".github/workflows/Build.yml",
-        ):
-            with self.subTest(path=path):
-                self.assertIsNotNone(pattern.match(path))
-        for path in (
-            "Docs/Dev/Build.md",
-            "NeoJiYuTrainerTests/Integration/TestEntry.py",
-            "NeoJiYuTrainerUITests/TestWindow.py",
-        ):
-            with self.subTest(path=path):
-                self.assertIsNone(pattern.match(path))
-
-        self.assertIn("foreach ($sha in (git log --format=%H @range)) {", self.build)
-        self.assertIn("--name-only", self.build)
-        self.assertIn("git checkout --quiet $selected", self.build)
-        self.assertIn('"sha=$selected" | Out-File', self.build)
-        self.assertIn("if (-not $selected) { $selected = $env:GITHUB_SHA }", self.build)
-        self.assertIn("BUILD_COMMIT: ${{ steps.build_commit.outputs.sha }}", self.build)
+        self.assertNotIn("Select build commit", self.build)
+        self.assertNotIn("git checkout", self.build)
+        self.assertIn("build_commit: ${{ github.sha }}", self.build)
         self.assertIn(
             "target_commitish: ${{ needs.build.outputs.build_commit }}", self.workflow
         )
