@@ -1,8 +1,7 @@
 # Header：<type>(<scope>): <中文描述>
 # 示例：feat(cli): 支持多行文本消息
 # type：feat fix docs style refactor perf test build ci chore revert
-# type 与 scope 使用小写英文；scope 默认填写，尽可能要有标注scope
-# 确实没有合适 scope 时可省略：type: 中文描述；不设硬性校验
+# type 与 scope 使用小写英文，所有类型（包括 test）都必须填写一个 scope
 # scope 多词用 - 连接；按主功能选最具体范围，跨模块取共同职责或 repo
 # 只填一个 scope，不用逗号、斜杠或空格并列多个；feat(classroom,host,ci) 不合格
 # scope 取值与职责见 Docs/Dev/Commits.md 的“项目作用域”表
