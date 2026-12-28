@@ -46,10 +46,15 @@ class DebugProcessTests(unittest.TestCase):
 
     def test_kill_reports_failure(self):
         outcome = {"success": False, "output": "拒绝访问"}
-        with patch.object(debug.process, "nt_terminate_process", return_value=outcome):
+        with (
+            patch.object(debug.process, "nt_terminate_process", return_value=outcome),
+            patch.object(debug.process, "is_process_alive", return_value=False),
+            patch.object(debug.process, "remote_exit_process") as remote,
+        ):
             result = debug.run_command("kill 1234")
         self.assertFalse(result["ok"])
         self.assertIn("拒绝访问", result["message"])
+        remote.assert_not_called()
 
     def test_kill_rejects_removed_extra_arguments(self):
         with patch.object(debug.process, "nt_terminate_process") as native:

@@ -36,7 +36,7 @@ from PySide6.QtCore import (
     QThread,
     QTimer,
 )
-from PySide6.QtGui import QColor, QFontDatabase, QFontInfo, QImage, QMouseEvent
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -290,12 +290,14 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(families[0], "Segoe UI Variable")
         self.assertEqual(qconfig.get(qconfig.fontFamilies), families)
         self.assertEqual(self.application.font().families(), families)
-        self.assertEqual(StrongBodyLabel().font().families(), families)
+        strong_font = StrongBodyLabel().font()
+        self.assertEqual(strong_font.families(), families)
         self.assertEqual(self.application.font().pixelSize(), 14)
         self.assertEqual(CaptionLabel().font().pixelSize(), 12)
         self.assertEqual(BodyLabel().font().pixelSize(), 14)
-        self.assertEqual(StrongBodyLabel().font().pixelSize(), 14)
-        self.assertEqual(int(QFontInfo(StrongBodyLabel().font()).weight()), 600)
+        self.assertEqual(strong_font.pixelSize(), 14)
+        # QFontInfo 的实际字重取决于系统匹配的字体，离线测试校验请求字重。
+        self.assertEqual(strong_font.weight(), QFont.Weight.DemiBold)
         self.assertEqual(theme.monospace_font().pixelSize(), 14)
         self.assertEqual(QToolTip.font().pixelSize(), 12)
         self.assertEqual(QToolTip.font().families(), families)
