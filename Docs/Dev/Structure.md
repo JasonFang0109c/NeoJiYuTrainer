@@ -10,7 +10,7 @@
 
 ```text
 NeoJiYuTrainer/
-|-- .github/workflows/{Checks,Build,NightlyBuild,Release}.yml   # 检查、构建、发布（Workflows.md）
+|-- .github/workflows/{Checks,Build,CanaryBuild,Release}.yml   # 检查、构建、发布（Workflows.md）
 |-- README.md / AGENTS.md / TODO.md / LICENSE / .gitmessage
 |-- pyproject.toml / uv.lock / .python-version
 |-- compose.yaml / .dockerignore / .clang-format

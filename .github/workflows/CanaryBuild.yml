@@ -1,4 +1,4 @@
-name: Nightly Build
+name: Canary Build
 
 # 推送到 main 时，仅当改动会影响 EXE 产物才触发；
 # 纯文档、测试等改动不重新编译。也可在 Actions 页面手动运行。
@@ -24,19 +24,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: nightly-build
+  group: canary-build
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build Nightly
+    name: Build Canary
     uses: ./.github/workflows/Build.yml
     with:
-      channel: nightly
+      channel: canary
       # 完整版、纯 CLI 版各自包含正常版与调试版，共四个产物一起发。
 
   release:
-    name: Publish Nightly Build
+    name: Publish Canary Build
     permissions:
       contents: write
     needs: build
@@ -83,7 +83,7 @@ jobs:
           short_sha="${BUILD_COMMIT::7}"
           commit_list="$(git log -1 --pretty=format:"- [\`%h\`](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s" "${BUILD_COMMIT}")"
           cat > release-notes.md <<EOF
-          # Nightly Build v${VERSION}
+          # Canary Build v${VERSION}
 
           - **Version:** \`v${DISPLAY}\`
           - **Built at:** \`${built_at}\`
@@ -120,8 +120,8 @@ jobs:
 
       # 同一天只更新同一个预发布，跨天才删除重建：删除重建会触发一次新的
       # release 事件，仓库关注者的动态会被每日一次而不是每次推送刷屏。
-      - name: Decide whether to reuse today's nightly release
-        id: nightly_state
+      - name: Decide whether to reuse today's canary release
+        id: canary_state
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -130,37 +130,37 @@ jobs:
           today="$(date -u '+%Y-%m-%d')"
           existing=""
           created=""
-          if gh release view nightly >/dev/null 2>&1; then
-            existing="$(gh release view nightly --json name --jq '.name')"
-            created="$(gh release view nightly --json createdAt --jq '.createdAt')"
+          if gh release view canary >/dev/null 2>&1; then
+            existing="$(gh release view canary --json name --jq '.name')"
+            created="$(gh release view canary --json createdAt --jq '.createdAt')"
           fi
           if [[ "${created:0:10}" == "${today}" ]]; then
             echo "reuse=true" >> "${GITHUB_OUTPUT}"
             echo "当天已有 ${existing}，原地更新资产与说明，不产生新的发布通知"
           else
             echo "reuse=false" >> "${GITHUB_OUTPUT}"
-            echo "当天还没有 nightly 预发布（现有：${existing:-无}），删除旧的再重新发布"
+            echo "当天还没有 canary 预发布（现有：${existing:-无}），删除旧的再重新发布"
           fi
 
-      - name: Remove previous nightly release
-        if: ${{ steps.nightly_state.outputs.reuse != 'true' }}
+      - name: Remove previous canary release
+        if: ${{ steps.canary_state.outputs.reuse != 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if ! gh release view nightly >/dev/null 2>&1; then
-            echo "nightly 预发布尚不存在，无需清理"
+          if ! gh release view canary >/dev/null 2>&1; then
+            echo "canary 预发布尚不存在，无需清理"
             exit 0
           fi
-          gh release delete nightly --yes --cleanup-tag
-          echo "已删除旧的 nightly 预发布与标签"
+          gh release delete canary --yes --cleanup-tag
+          echo "已删除旧的 canary 预发布与标签"
 
-      - name: Publish Nightly Build pre-release
+      - name: Publish Canary Build pre-release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: nightly
-          name: Nightly Build v${{ needs.build.outputs.version }}
+          tag_name: canary
+          name: Canary Build v${{ needs.build.outputs.version }}
           body_path: release-notes.md
           draft: false
           prerelease: true
@@ -180,7 +180,7 @@ jobs:
       # 资产名带提交哈希，每次构建都是新名字；一旦有旧运行留下的资产或并发
       # 运行补传，发布页会同时出现多个提交、多个版本的 EXE。这里只保留本次
       # 构建的四个产物，其余一律删除。
-      - name: Prune unexpected nightly assets
+      - name: Prune unexpected canary assets
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -193,7 +193,7 @@ jobs:
             "NeoJiYuTrainer_Cli-v${DISPLAY}.exe"
             "NeoJiYuTrainer_Cli-v${DISPLAY}_debug.exe"
           )
-          for asset in $(gh release view nightly --json assets --jq '.assets[].name'); do
+          for asset in $(gh release view canary --json assets --jq '.assets[].name'); do
             keep=false
             for expected in "${expected_names[@]}"; do
               if [[ "${asset}" == "${expected}" ]]; then
@@ -202,15 +202,15 @@ jobs:
               fi
             done
             if [[ "${keep}" != "true" ]]; then
-              gh release delete-asset nightly "${asset}" --yes
+              gh release delete-asset canary "${asset}" --yes
               echo "已删除多余资产：${asset}"
             fi
           done
 
       # 复用当天的预发布时是原地更新，标签仍停在当天第一次构建的提交上，
-      # 这里把它挪到本次构建的提交，保证 nightly 标签与资产始终对应。
-      - name: Point nightly tag at this build
-        if: ${{ steps.nightly_state.outputs.reuse == 'true' }}
+      # 这里把它挪到本次构建的提交，保证 canary 标签与资产始终对应。
+      - name: Point canary tag at this build
+        if: ${{ steps.canary_state.outputs.reuse == 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -218,9 +218,9 @@ jobs:
         run: |
           set -euo pipefail
           if gh api --method PATCH \
-            "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly" \
+            "repos/${GITHUB_REPOSITORY}/git/refs/tags/canary" \
             -f sha="${BUILD_COMMIT}" -F force=true >/dev/null; then
-            echo "nightly 标签已指向 ${BUILD_COMMIT}"
+            echo "canary 标签已指向 ${BUILD_COMMIT}"
           else
-            echo "::warning::nightly 标签未能移动，资产已是本次构建"
+            echo "::warning::canary 标签未能移动，资产已是本次构建"
           fi

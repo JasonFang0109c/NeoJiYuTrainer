@@ -4,7 +4,7 @@
 <p>
    <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer"><img alt="GitHub stars" src="https://img.shields.io/github/stars/JasonFang0109c/NeoJiYuTrainer?style=flat&color=orange"></a>
    <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/JasonFang0109c/NeoJiYuTrainer?style=flat&color=green&include_prereleases"></a>
-   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly"><img alt="Nightly Build" src="https://img.shields.io/badge/Nightly-Build-purple?style=flat"></a>
+   <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/canary"><img alt="Canary Build" src="https://img.shields.io/badge/Canary-Build-purple?style=flat"></a>
    <a href="https://github.com/JasonFang0109c/NeoJiYuTrainer/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/JasonFang0109c/NeoJiYuTrainer?style=flat&color=red"></a>
 </p>
 <p>极域电子教室辅助工具：自动将全屏广播切换为窗口，处理黑屏并支持课堂防护</p>
@@ -49,7 +49,7 @@
 
 | 通道 | 触发 | 资产与版本 | 下载 |
 | --- | --- | --- | --- |
-| nightly | 推送到 `main` 且命中构建路径，或手动运行 | 4 个带版本号的 EXE，显示版本为 `X.Y.Z-<7位提交哈希>` | [Nightly Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly) |
+| canary | 推送到 `main` 且命中构建路径，或手动运行 | 4 个带版本号的 EXE，显示版本为 `X.Y.Z-<7位提交哈希>` | [Canary Build](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/canary) |
 | 正式版 | 在 Actions 手动运行 `Release` | 4 个固定文件名的 EXE，各附一份带 `vX.Y.Z` 的副本 | [最新正式版](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/latest)（发布后可下载） |
 
 向 `main` 推送纯测试改动只跑离线检查。详见[文件命名](Docs/Dev/Versioning.md#发布通道)和[工作流触发条件](Docs/Dev/Workflows.md)。

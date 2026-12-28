@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""校验 nightly 与发布工作流的触发条件、产物与版本号来源。"""
+"""校验 canary 与发布工作流的触发条件、产物与版本号来源。"""
 
 import re
 import unittest
@@ -17,13 +17,13 @@ class OfflineChecksWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.checks = read_workflow("Checks.yml")
         cls.build = read_workflow("Build.yml")
-        cls.nightly = read_workflow("NightlyBuild.yml")
+        cls.canary = read_workflow("CanaryBuild.yml")
 
     def test_checks_cover_test_pushes_and_relevant_pull_requests(self):
         triggers = self.checks.split("  workflow_call:\n", 1)[0]
         push, pull_request = triggers.split("  pull_request:\n", 1)
         test_paths = {"NeoJiYuTrainerTests/**", "NeoJiYuTrainerUITests/**"}
-        build_paths = set(re.findall(r'- "([^"]+)"', self.nightly))
+        build_paths = set(re.findall(r'- "([^"]+)"', self.canary))
         for trigger, paths in (
             (push, test_paths),
             (pull_request, build_paths | test_paths),
@@ -36,7 +36,7 @@ class OfflineChecksWorkflowTests(unittest.TestCase):
         self.assertNotIn("contents: write", self.checks)
 
     def test_mixed_push_skips_duplicate_checks(self):
-        build_paths = set(re.findall(r'- "([^"]+)"', self.nightly))
+        build_paths = set(re.findall(r'- "([^"]+)"', self.canary))
         shell_paths = self.checks.split("build_paths=(", 1)[1].split(")", 1)[0]
         self.assertEqual(
             set(shell_paths.split()), {path.removesuffix("/**") for path in build_paths}
@@ -47,7 +47,7 @@ class OfflineChecksWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push' && !inputs.for_build", self.checks)
         self.assertIn("needs.changes.outputs.tests_only == 'true'", self.checks)
         self.assertIn("group: offline-", self.checks)
-        self.assertIn("group: nightly-build", self.nightly)
+        self.assertIn("group: canary-build", self.canary)
 
     def test_packaging_depends_on_shared_checks(self):
         self.assertIn("uses: ./.github/workflows/Checks.yml", self.build)
@@ -81,14 +81,14 @@ class OfflineChecksWorkflowTests(unittest.TestCase):
                 self.assertRegex(self.checks, check)
 
 
-class NightlyWorkflowTests(unittest.TestCase):
+class CanaryWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.workflow = read_workflow("NightlyBuild.yml")
+        cls.workflow = read_workflow("CanaryBuild.yml")
         cls.build = read_workflow("Build.yml")
 
     def test_workflow_has_name_and_triggers(self):
-        self.assertIn("name: Nightly Build", self.workflow)
+        self.assertIn("name: Canary Build", self.workflow)
         self.assertIn("push:", self.workflow)
         self.assertIn("- main", self.workflow)
         self.assertIn("workflow_dispatch:", self.workflow)
@@ -115,9 +115,9 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertNotIn('"NeoJiYuTrainerUITests/**"', self.workflow)
         self.assertNotIn('"**/*.md"', self.workflow)
 
-    def test_workflow_reuses_shared_build_with_nightly_channel(self):
+    def test_workflow_reuses_shared_build_with_canary_channel(self):
         self.assertIn("uses: ./.github/workflows/Build.yml", self.workflow)
-        self.assertIn("channel: nightly", self.workflow)
+        self.assertIn("channel: canary", self.workflow)
         self.assertNotIn("Build.ps1", self.workflow)
 
     def test_shared_build_produces_four_editions(self):
@@ -144,10 +144,10 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertNotIn("cli\\main.py", self.build)
         self.assertNotIn("NeoJiYuTrainer-cli", self.build)
 
-    def test_shared_build_keeps_base_version_without_nightly_date_suffix(self):
+    def test_shared_build_keeps_base_version_without_canary_date_suffix(self):
         self.assertNotIn("ToString('yyyyMMdd')", self.build)
-        self.assertNotIn("-nightly.", self.build)
-        self.assertIn('$env:INPUT_CHANNEL -eq "nightly"', self.build)
+        self.assertNotIn("-canary.", self.build)
+        self.assertIn('$env:INPUT_CHANNEL -eq "canary"', self.build)
         self.assertIn("$display = $version", self.build)
         self.assertIn('$display = "$version-$commit"', self.build)
         self.assertIn("version=$version", self.build)
@@ -173,10 +173,10 @@ class NightlyWorkflowTests(unittest.TestCase):
         # 标题用基础版本号的 v 前缀，Version 行用带提交哈希的显示版本。
         self.assertIn("VERSION: ${{ needs.build.outputs.version }}", self.workflow)
         self.assertIn("DISPLAY: ${{ needs.build.outputs.display }}", self.workflow)
-        self.assertIn("# Nightly Build v${VERSION}", self.workflow)
+        self.assertIn("# Canary Build v${VERSION}", self.workflow)
         self.assertIn("- **Version:** \\`v${DISPLAY}\\`", self.workflow)
         self.assertIn(
-            "name: Nightly Build v${{ needs.build.outputs.version }}",
+            "name: Canary Build v${{ needs.build.outputs.version }}",
             self.workflow,
         )
         self.assertNotIn(
@@ -286,29 +286,29 @@ class NightlyWorkflowTests(unittest.TestCase):
     def test_workflow_reuses_same_day_release_and_deletes_on_new_day(self):
         # 同一天只在原预发布上更新资产与说明，跨天才删除重建：
         # 每次删除重建都会推一条 release 事件，关注者的动态会被刷屏。
-        self.assertIn("Decide whether to reuse today's nightly release", self.workflow)
+        self.assertIn("Decide whether to reuse today's canary release", self.workflow)
         self.assertIn('echo "reuse=true" >> "${GITHUB_OUTPUT}"', self.workflow)
         self.assertIn('echo "reuse=false" >> "${GITHUB_OUTPUT}"', self.workflow)
-        state = self.workflow.index("Decide whether to reuse today's nightly release")
-        self.assertLess(state, self.workflow.index("Remove previous nightly release"))
+        state = self.workflow.index("Decide whether to reuse today's canary release")
+        self.assertLess(state, self.workflow.index("Remove previous canary release"))
         self.assertLess(
-            self.workflow.index("Remove previous nightly release"),
-            self.workflow.index("Publish Nightly Build pre-release"),
+            self.workflow.index("Remove previous canary release"),
+            self.workflow.index("Publish Canary Build pre-release"),
         )
 
     def test_workflow_skips_removal_when_today_release_exists(self):
         # 删除步骤只在新的一天执行，同一天走 overwrite_files 原地替换。
         self.assertIn(
-            "if: ${{ steps.nightly_state.outputs.reuse != 'true' }}",
+            "if: ${{ steps.canary_state.outputs.reuse != 'true' }}",
             self.workflow,
         )
-        self.assertIn("gh release delete nightly --yes --cleanup-tag", self.workflow)
+        self.assertIn("gh release delete canary --yes --cleanup-tag", self.workflow)
         self.assertIn("overwrite_files: true", self.workflow)
 
     def test_workflow_clears_stale_assets_before_reusing(self):
         # 资产名带提交哈希，复用当天预发布时旧名字的资产不会被覆盖，
         # 发布后统一清理，只保留本次构建的 EXE。
-        self.assertIn("name: Prune unexpected nightly assets", self.workflow)
+        self.assertIn("name: Prune unexpected canary assets", self.workflow)
         self.assertIn("expected_names=(", self.workflow)
         for name in ("NeoJiYuTrainer", "NeoJiYuTrainer_Cli"):
             for suffix in ("", "_debug"):
@@ -317,44 +317,44 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertNotIn("NeoJiYuTrainer_Gui", self.workflow)
         self.assertNotIn("_Debug", self.workflow)
         self.assertIn(
-            "gh release view nightly --json assets --jq '.assets[].name'",
+            "gh release view canary --json assets --jq '.assets[].name'",
             self.workflow,
         )
-        self.assertIn("gh release delete-asset nightly", self.workflow)
+        self.assertIn("gh release delete-asset canary", self.workflow)
         self.assertIn('if [[ "${keep}" != "true" ]]; then', self.workflow)
         self.assertGreater(
-            self.workflow.index("Prune unexpected nightly assets"),
-            self.workflow.index("Publish Nightly Build pre-release"),
+            self.workflow.index("Prune unexpected canary assets"),
+            self.workflow.index("Publish Canary Build pre-release"),
         )
 
     def test_workflow_compares_release_creation_date_in_utc(self):
         # 发布标题不再带日期，按现有预发布在 GitHub 的 UTC 创建日期判断是否同日复用。
         self.assertIn("today=\"$(date -u '+%Y-%m-%d')\"", self.workflow)
         self.assertIn(
-            "created=\"$(gh release view nightly --json createdAt --jq '.createdAt')\"",
+            "created=\"$(gh release view canary --json createdAt --jq '.createdAt')\"",
             self.workflow,
         )
         self.assertIn('if [[ "${created:0:10}" == "${today}" ]]; then', self.workflow)
-        self.assertIn("gh release view nightly --json name", self.workflow)
-        self.assertNotIn('stamp="${VERSION##*-nightly.}"', self.workflow)
+        self.assertIn("gh release view canary --json name", self.workflow)
+        self.assertNotIn('stamp="${VERSION##*-canary.}"', self.workflow)
 
-    def test_workflow_moves_nightly_tag_only_when_reusing(self):
+    def test_workflow_moves_canary_tag_only_when_reusing(self):
         # 复用当天的预发布时是原地更新，标签要挪到本次提交。
-        self.assertIn("Point nightly tag at this build", self.workflow)
+        self.assertIn("Point canary tag at this build", self.workflow)
         self.assertIn(
-            "if: ${{ steps.nightly_state.outputs.reuse == 'true' }}",
+            "if: ${{ steps.canary_state.outputs.reuse == 'true' }}",
             self.workflow,
         )
         self.assertIn(
-            '"repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly"', self.workflow
+            '"repos/${GITHUB_REPOSITORY}/git/refs/tags/canary"', self.workflow
         )
         self.assertGreater(
-            self.workflow.index("Point nightly tag at this build"),
-            self.workflow.index("Publish Nightly Build pre-release"),
+            self.workflow.index("Point canary tag at this build"),
+            self.workflow.index("Publish Canary Build pre-release"),
         )
 
-    def test_workflow_replaces_prerelease_with_nightly_tag(self):
-        self.assertIn("tag_name: nightly", self.workflow)
+    def test_workflow_replaces_prerelease_with_canary_tag(self):
+        self.assertIn("tag_name: canary", self.workflow)
         self.assertIn("prerelease: true", self.workflow)
         self.assertIn("make_latest: false", self.workflow)
 

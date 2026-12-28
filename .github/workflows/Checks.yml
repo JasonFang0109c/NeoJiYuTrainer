@@ -33,7 +33,7 @@ permissions:
   contents: read
 
 jobs:
-  # 混合推送由 Nightly 负责检查。比较两端的差异，避免重复执行测试。
+  # 混合推送由 Canary 负责检查。比较两端的差异，避免重复执行测试。
   changes:
     if: github.event_name == 'push' && !inputs.for_build
     runs-on: ubuntu-latest

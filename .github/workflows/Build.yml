@@ -1,11 +1,11 @@
 name: Build
 
-# 可复用构建流程：nightly 与正式版发布共用，避免两处重复维护打包步骤。
+# 可复用构建流程：canary 与正式版发布共用，避免两处重复维护打包步骤。
 on:
   workflow_call:
     inputs:
       channel:
-        description: 构建通道，nightly 的显示版本会追加 7 位提交哈希
+        description: 构建通道，canary 的显示版本会追加 7 位提交哈希
         type: string
         required: false
         default: stable
@@ -14,7 +14,7 @@ on:
         description: 本次打包使用的基础版本号，不含提交哈希
         value: ${{ jobs.build.outputs.version }}
       display:
-        description: 产物文件名、版本资源与界面显示的版本号，nightly 带 7 位提交哈希
+        description: 产物文件名、版本资源与界面显示的版本号，canary 带 7 位提交哈希
         value: ${{ jobs.build.outputs.display }}
       build_commit:
         description: 触发本次检查与打包的提交
@@ -66,11 +66,11 @@ jobs:
           INPUT_CHANNEL: ${{ inputs.channel }}
         run: |
           $version = (& .\.venv\Scripts\python.exe -X utf8 -c "import NeoJiYuTrainer; print(NeoJiYuTrainer.__version__)").Trim()
-          # nightly 在基础版本号后追加提交哈希，得到 0.1.0-1a8ede3 这样的显示版本；
+          # canary 在基础版本号后追加提交哈希，得到 0.1.0-1a8ede3 这样的显示版本；
           # 正式版保持纯基础版本号。文件名再统一加 v 前缀，调试版追加 _debug 后缀。
           $commit = ""
           $display = $version
-          if ($env:INPUT_CHANNEL -eq "nightly") {
+          if ($env:INPUT_CHANNEL -eq "canary") {
             $commit = $env:GITHUB_SHA.Substring(0, 7)
             $display = "$version-$commit"
           }

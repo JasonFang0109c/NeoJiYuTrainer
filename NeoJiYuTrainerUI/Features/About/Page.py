@@ -338,7 +338,7 @@ class AboutPage(Page):
             "version",
             "版本",
             version_text(),
-            tooltip="版本号遵循语义化版本，nightly 构建可能带预发布后缀",
+            tooltip="版本号遵循语义化版本，canary 构建可能带预发布后缀",
         )
         self.version_value.setObjectName("aboutVersion")
         self.build_time_value = self.version_card.add_row(

@@ -8,10 +8,10 @@
 
 ```text
 主版本号.次版本号.修订号                 正式版，例如 0.1.0
-主版本号.次版本号.修订号-<7位提交哈希>    nightly 显示版本，例如 0.1.0-1a8ede3
+主版本号.次版本号.修订号-<7位提交哈希>    canary 显示版本，例如 0.1.0-1a8ede3
 ```
 
-- 正式版使用基础版本号。nightly 追加实际构建提交哈希的前 7 位，示例中的 `1a8ede3` 用来定位对应源码。
+- 正式版使用基础版本号。canary 追加实际构建提交哈希的前 7 位，示例中的 `1a8ede3` 用来定位对应源码。
 - EXE 版本资源和 `--version` 显示版本本身。文件名、正式版标签和发布标题另加 `v` 前缀。
 
 ### 递增规则
@@ -48,12 +48,12 @@
 | 通道 | 触发方式 | 标签 | Release 属性 | 资产文件名 |
 | --- | --- | --- | --- | --- |
 | 正式版 | Actions 手动运行 `Release` | `vX.Y.Z` | 正式版，`make_latest: true` | 4 个固定名 EXE 及对应的 4 个带版本号的副本 |
-| nightly | 推送到 `main` 且命中[构建路径](Workflows.md#nightlybuild)，或手动运行 | `nightly` | 预发布，`make_latest: false` | 4 个带版本号的 EXE |
+| canary | 推送到 `main` 且命中[构建路径](Workflows.md#canarybuild)，或手动运行 | `canary` | 预发布，`make_latest: false` | 4 个带版本号的 EXE |
 
 - 完整版固定名为 `NeoJiYuTrainer.exe` 和 `NeoJiYuTrainer_debug.exe`，包含 GUI 和 CLI。
 - 纯 CLI 版固定名为 `NeoJiYuTrainer_Cli.exe` 和 `NeoJiYuTrainer_Cli_debug.exe`，不含 Qt。
 - 带版本号的文件用 `<名称>-v<显示版本>[_debug].exe`。同一形态的正常版与调试版共用代码，区别见[日志等级](Contributing.md#运行日志)。
-- nightly 按 UTC 日期同日更新、跨日重建。[预发布入口](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/nightly)固定，具体文件名随构建提交变化。
+- canary 按 UTC 日期同日更新、跨日重建。[预发布入口](https://github.com/JasonFang0109c/NeoJiYuTrainer/releases/tag/canary)固定，具体文件名随构建提交变化。
 
 ## 发布正式版
 
