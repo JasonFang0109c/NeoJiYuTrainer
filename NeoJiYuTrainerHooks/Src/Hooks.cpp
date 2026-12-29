@@ -139,9 +139,9 @@ namespace
 
     bool GenerateAuthToken(unsigned char* token)
     {
-        // 原生钩子可能在 DllMain 的加载器锁内初始化令牌，不能在这里
-        // LoadLibrary 新模块；advapi32（转发到 cryptbase）已随 DLL 导入表
-        // 在 DllMain 之前加载，可直接取系统随机源。
+        // 令牌首次创建可能发生在安装线程或任意消息处理线程；advapi32（转发
+        // 到 cryptbase）已随导入表加载，这里直接调用系统随机源，避免在
+        // 运行时再 LoadLibrary 查询入口。
         if (SystemFunction036(token, 32))
             return true;
         LARGE_INTEGER counter = {};
@@ -646,55 +646,6 @@ namespace
         return SendHostMessageWithSender(text, sender);
     }
 
-    struct RejectNotifyArgs
-    {
-        std::wstring text;
-    };
-
-    DWORD WINAPI RejectNotifyThread(LPVOID parameter)
-    {
-        // 自检拒绝发生在 DllMain 加载器锁内，状态窗线程此时无法建窗；
-        // 由独立线程等锁释放后创建临时发送窗，把拒绝消息带有效来源补发给宿主。
-        RejectNotifyArgs* args = static_cast<RejectNotifyArgs*>(parameter);
-        if (args == nullptr)
-        {
-            return 0;
-        }
-        WNDCLASSEXW windowClass = {};
-        windowClass.cbSize = sizeof(windowClass);
-        windowClass.lpfnWndProc = DefWindowProcW;
-        windowClass.hInstance = g_module;
-        windowClass.lpszClassName = kGuardSenderClass;
-        const ATOM atom = RegisterClassExW(&windowClass);
-        if (atom == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-        {
-            delete args;
-            return 0;
-        }
-        HWND sender = nullptr;
-        for (int attempt = 0; attempt < 100 && sender == nullptr; ++attempt)
-        {
-            sender = CreateWindowExW(0, kGuardSenderClass, kGuardSenderTitle, 0, 0, 0,
-                                     0, 0, nullptr, nullptr, g_module, nullptr);
-            if (sender == nullptr)
-                Sleep(20);
-        }
-        if (sender != nullptr)
-        {
-            // 宿主等待注入结果时可能暂时阻塞在同步消息里；带超时重试，
-            // 避免拒绝通知在宿主未处理消息期间丢失。
-            for (int attempt = 0; attempt < 10; ++attempt)
-            {
-                if (SendHostMessageWithSender(args->text.c_str(), sender))
-                    break;
-                Sleep(100);
-            }
-            DestroyWindow(sender);
-        }
-        delete args;
-        return 0;
-    }
-
     void NotifyHostInstalled()
     {
         if (g_guard_hwnd != nullptr && IsWindow(g_guard_hwnd))
@@ -703,7 +654,7 @@ namespace
             SendHostMessage(L"hkb:succ");
             return;
         }
-        // 状态窗线程还没建好（常见于 DllMain 安装路径），由
+        // 状态窗线程还没建好时（安装先于窗口就绪返回），由
         // GuardWindowThread 建窗后补发，避免用空来源窗口骗过宿主。
         InterlockedExchange(&g_host_succ_pending, 1);
     }
@@ -716,18 +667,34 @@ namespace
             SendHostMessage(text.c_str());
             return;
         }
-        RejectNotifyArgs* args = new (std::nothrow) RejectNotifyArgs{text};
-        if (args == nullptr)
+        // 自检拒绝时状态窗尚未创建，在当前安装线程临时创建发送方窗口，
+        // 让宿主校验来源后收到拒绝通知。安装已不在加载器锁内，可以同步
+        // 建窗并发送，返回前销毁，避免留下线程与模块卸载竞争。
+        WNDCLASSEXW windowClass = {};
+        windowClass.cbSize = sizeof(windowClass);
+        windowClass.lpfnWndProc = DefWindowProcW;
+        windowClass.hInstance = g_module;
+        windowClass.lpszClassName = kGuardSenderClass;
+        const ATOM atom = RegisterClassExW(&windowClass);
+        if (atom == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        {
             return;
-        HANDLE thread = CreateThread(nullptr, 0, RejectNotifyThread, args, 0, nullptr);
-        if (thread != nullptr)
-        {
-            CloseHandle(thread);
         }
-        else
+        HWND sender = CreateWindowExW(0, kGuardSenderClass, kGuardSenderTitle, 0, 0, 0,
+                                      0, 0, nullptr, nullptr, g_module, nullptr);
+        if (sender == nullptr)
         {
-            delete args;
+            return;
         }
+        // 宿主等待注入结果时可能暂时阻塞在同步消息里；带超时重试，避免
+        // 拒绝通知在宿主未处理消息期间丢失。
+        for (int attempt = 0; attempt < 10; ++attempt)
+        {
+            if (SendHostMessageWithSender(text.c_str(), sender))
+                break;
+            Sleep(100);
+        }
+        DestroyWindow(sender);
     }
 
     void HandleHostMessage(const std::wstring& text)
@@ -3731,9 +3698,9 @@ namespace
             g_guard_thread_id = 0;
             return false;
         }
-        // 不在这里等窗口就绪：注入路径的安装通常发生在 DllMain/加载器锁
-        // 内，窗口线程要等 DllMain 返回才能建窗口；等待只会白耗 3 秒并把
-        // “稍后创建成功”误报成失败。钩子不依赖伪桌面，晚几百毫秒无影响。
+        // 不在这里等窗口就绪：状态窗由独立线程异步创建，安装流程和钩子
+        // 都不依赖它；等待会拖慢安装并可能把“稍后创建成功”误报成失败，
+        // 伪桌面稍晚几百毫秒创建不影响防护。
         return true;
     }
 
@@ -6584,9 +6551,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)
         // 模块身份标记要在自检之前建立：自检失败时安装会放弃，但模块
         // 仍是本项目代码，桌面端需要能安全地调用它的导出。
         EnsureGuardIdentityChannel();
-        // 与上游 dllmain.cpp 的 VLoad 一致：加载后立即安装；宿主和 Python
-        // 都可能负责注入，Install 本身是幂等的。
-        JiyuGuardInstall();
+        // 不在加载器锁内安装：安装会 LoadLibraryW 加载组件并创建线程、
+        // 窗口和钩子，必须由调用方在 LoadLibrary 返回后调用
+        // JiyuGuardInstall；本仓库的宿主与 Python 注入路径都显式调用它。
     }
     else if (reason == DLL_PROCESS_DETACH)
     {

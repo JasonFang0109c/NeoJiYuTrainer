@@ -2307,6 +2307,8 @@ impl TrainerWorker {
                 continue;
             }
             let hooker = app::part_path(PART_HOOKER);
+            // DllMain 只做最小初始化，不自动安装；新加载后同样显式调用
+            // JiyuGuardInstall，让安装与状态写入在远程调用返回前完成。
             let loaded = if is_wow64_target(pid) {
                 let dll = join_wide(&directory_of(&hooker), "GuardX86.dll");
                 let module_name = to_wide("GuardX86.dll");
@@ -2319,6 +2321,12 @@ impl TrainerWorker {
                     )
                 } else {
                     run_inject32_process(pid, &hooker)
+                        && run_call_export32_process(
+                            pid,
+                            &dll,
+                            "GuardX86.dll",
+                            "JiyuGuardInstall",
+                        )
                 }
             } else {
                 let module_name = hooker_module_name(pid);
@@ -2326,6 +2334,7 @@ impl TrainerWorker {
                     call_guard_install_x64(pid, &hooker, &module_name)
                 } else {
                     inject_dll(pid, &hooker)
+                        && call_guard_install_x64(pid, &hooker, &module_name)
                 }
             };
             if loaded && wait_for_guard_status(pid) {
@@ -2460,8 +2469,9 @@ impl TrainerWorker {
         );
         self.state_mut().policy_mapping = mapping;
         let hooker = app::part_path(PART_HOOKER);
-        // 停止防护后模块映射仍保留在学生端，再次 LoadLibrary 不会重新执行
-        // DllMain；必须识别已加载模块并远程调用 JiyuGuardInstall。
+        // DllMain 不再安装；停止防护后模块映射仍保留在学生端，再次
+        // LoadLibrary 不会重新执行 DllMain。两条分支都在模块就绪后显式
+        // 调用 JiyuGuardInstall，由该调用同步完成钩子安装与状态写入。
         let loaded = if is_wow64_target(pid) {
             let dll = join_wide(&directory_of(&hooker), "GuardX86.dll");
             let module_name = to_wide("GuardX86.dll");
@@ -2472,6 +2482,12 @@ impl TrainerWorker {
                 run_call_export32_process(pid, &dll, "GuardX86.dll", "JiyuGuardInstall")
             } else {
                 run_inject32_process(pid, &hooker)
+                    && run_call_export32_process(
+                        pid,
+                        &dll,
+                        "GuardX86.dll",
+                        "JiyuGuardInstall",
+                    )
             }
         } else {
             let module_name = path_helper::get_file_name(&hooker);
@@ -2483,6 +2499,7 @@ impl TrainerWorker {
                 call_guard_install_x64(pid, &hooker, &module_name)
             } else {
                 inject_dll(pid, &hooker)
+                    && call_guard_install_x64(pid, &hooker, &module_name)
             }
         };
         self.finish_injection_check(pid, loaded)

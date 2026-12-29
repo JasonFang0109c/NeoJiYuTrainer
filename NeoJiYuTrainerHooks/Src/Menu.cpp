@@ -5,7 +5,11 @@
 // 菜单勾选状态。
 #include <windows.h>
 
+#include <atomic>
 #include <cwchar>
+#include <memory>
+#include <mutex>
+#include <new>
 
 #include "Menu.h"
 #include "NeoJiYuTrainerHooks.h"
@@ -20,6 +24,7 @@ namespace
     constexpr UINT kMenuClose = 25603;
 
     constexpr int kMaxMenuWindows = 64;
+    const wchar_t kMenuRecordProp[] = L"NeoJiYuTrainer.BroadcastMenu.Record";
 
     enum StudentVersion
     {
@@ -30,18 +35,23 @@ namespace
 
     struct MenuWindow
     {
-        HWND hwnd;
-        WNDPROC original;
-        bool fullscreen;
-        bool topmost;
-        bool system_menu_added;
+        HWND hwnd = nullptr;
+        WNDPROC original = nullptr;
+        std::atomic<UINT_PTR> initialization_id{0};
+        // 窗口销毁后属性随之移除，窗口属性与 token 不符说明 HWND 已被复用。
+        UINT_PTR token = 0;
+        std::atomic<bool> active{false};
+        bool destroying = false;
+        bool fullscreen = false;
+        bool topmost = false;
     };
 
-    MenuWindow g_menu_windows[kMaxMenuWindows] = {};
-    CRITICAL_SECTION g_menu_lock;
-    bool g_menu_lock_ready = false;
+    std::shared_ptr<MenuWindow> g_menu_windows[kMaxMenuWindows];
+    std::mutex g_menu_lock;
+    bool g_menu_running = false;
+    UINT_PTR g_next_initialization_id = 0;
 
-    StudentVersion g_student_version = kStudentVersionAuto;
+    std::atomic<StudentVersion> g_student_version{kStudentVersionAuto};
     HWND g_tddesk_wnd = nullptr;
     HWND g_tddesk_tool_wnd = nullptr;
     int g_tddesk_tool_height = 0;
@@ -67,17 +77,12 @@ namespace
 
     bool ReadWindowTitle(HWND hwnd, wchar_t* title, int capacity)
     {
-        if (title == nullptr || capacity <= 0)
-        {
-            return false;
-        }
-        title[0] = L'\0';
-        // 菜单窗口都在本进程内，直接读标题；上游 JiYuWndProc 也这样做。
-        // 这里不能在 g_menu_lock 内做跨线程消息等待，否则拖动窗口时
-        // 窗口过程会卡在锁上。
-        const int length = GetWindowTextW(hwnd, title, capacity);
-        title[capacity - 1] = L'\0';
-        return length > 0;
+        using ReadCaption = int(WINAPI*)(HWND, LPWSTR, int);
+        // 读取系统保存的标题，避免 GetWindowTextW 向同进程窗口发送 WM_GETTEXT。
+        // 此入口为可选项，系统缺少它时跳过菜单登记。
+        static const auto read_caption = reinterpret_cast<ReadCaption>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "InternalGetWindowText"));
+        return read_caption != nullptr && read_caption(hwnd, title, capacity) > 0;
     }
 
     // 上游 VGetExeInfo：读 EXE 版本资源里的字符串字段。
@@ -130,26 +135,27 @@ namespace
         return found;
     }
 
-    void DetectStudentVersion()
+    StudentVersion DetectStudentVersion()
     {
         wchar_t path[MAX_PATH] = {};
         if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0)
         {
-            return;
+            return kStudentVersionAuto;
         }
         wchar_t version[64] = {};
         if (!GetExeInfo(path, L"ProductVersion", version, 64))
         {
-            return;
+            return kStudentVersionAuto;
         }
         if (wcscmp(version, L"5.01 Baseline") == 0)
         {
-            g_student_version = kStudentVersion2010;
+            return kStudentVersion2010;
         }
-        else if (wcscmp(version, L"2.07 CMPC") == 0)
+        if (wcscmp(version, L"2.07 CMPC") == 0)
         {
-            g_student_version = kStudentVersion2016HH;
+            return kStudentVersion2016HH;
         }
+        return kStudentVersionAuto;
     }
 
     LRESULT CALLBACK TdDeskWndProc(HWND hwnd, UINT message, WPARAM wparam,
@@ -159,51 +165,73 @@ namespace
     {
         RECT client = {};
         GetClientRect(parent, &client);
-        if (g_tddesk_wnd == nullptr || !IsWindow(g_tddesk_wnd) ||
-            GetParent(g_tddesk_wnd) != parent)
+        HWND desktop = nullptr;
+        int tool_height = 0;
         {
-            g_tddesk_wnd =
-                FindWindowExW(parent, nullptr, nullptr, L"TDDesk Render Window");
-            if (g_tddesk_wnd == nullptr)
+            const std::lock_guard<std::mutex> lock(g_menu_lock);
+            if (!g_menu_running)
             {
                 return;
             }
-            g_tddesk_tool_wnd = nullptr;
-            g_tddesk_tool_height = 0;
-            if (g_student_version == kStudentVersion2016HH)
+            if (g_tddesk_wnd == nullptr || !IsWindow(g_tddesk_wnd) ||
+                GetParent(g_tddesk_wnd) != parent)
             {
-                g_tddesk_tool_wnd = FindWindowExW(parent, g_tddesk_wnd, nullptr, L"");
-                if (g_tddesk_tool_wnd != nullptr)
+                g_tddesk_wnd =
+                    FindWindowExW(parent, nullptr, nullptr, L"TDDesk Render Window");
+                if (g_tddesk_wnd == nullptr)
                 {
-                    RECT tool = {};
-                    GetClientRect(g_tddesk_tool_wnd, &tool);
-                    g_tddesk_tool_height = tool.bottom - tool.top;
+                    g_tddesk_tool_wnd = nullptr;
+                    g_tddesk_tool_height = 0;
+                    return;
+                }
+                g_tddesk_tool_wnd = nullptr;
+                g_tddesk_tool_height = 0;
+                if (g_student_version == kStudentVersion2016HH)
+                {
+                    g_tddesk_tool_wnd =
+                        FindWindowExW(parent, g_tddesk_wnd, nullptr, L"");
+                    if (g_tddesk_tool_wnd != nullptr)
+                    {
+                        RECT tool = {};
+                        GetClientRect(g_tddesk_tool_wnd, &tool);
+                        g_tddesk_tool_height = tool.bottom - tool.top;
+                    }
+                }
+                WNDPROC original = reinterpret_cast<WNDPROC>(
+                    GetWindowLongPtrW(g_tddesk_wnd, GWLP_WNDPROC));
+                if (original != TdDeskWndProc)
+                {
+                    g_tddesk_original = original;
+                    GuardTrueSetWindowLongPtr(
+                        g_tddesk_wnd, GWLP_WNDPROC,
+                        reinterpret_cast<LONG_PTR>(TdDeskWndProc));
                 }
             }
-            WNDPROC original = reinterpret_cast<WNDPROC>(
-                GetWindowLongPtrW(g_tddesk_wnd, GWLP_WNDPROC));
-            if (original != TdDeskWndProc)
+            if (!IsWindow(g_tddesk_wnd) || GetParent(g_tddesk_wnd) != parent)
             {
-                g_tddesk_original = original;
-                GuardTrueSetWindowLongPtr(g_tddesk_wnd, GWLP_WNDPROC,
-                                          reinterpret_cast<LONG_PTR>(TdDeskWndProc));
+                g_tddesk_wnd = nullptr;
+                return;
             }
+            desktop = g_tddesk_wnd;
+            tool_height = g_tddesk_tool_height;
         }
-        if (!IsWindow(g_tddesk_wnd) || GetParent(g_tddesk_wnd) != parent)
-        {
-            g_tddesk_wnd = nullptr;
-            return;
-        }
-        ShowWindow(g_tddesk_wnd, SW_SHOW);
-        const int top = GuardIsLocked() ? 0 : g_tddesk_tool_height;
+        ShowWindow(desktop, SW_SHOW);
+        const int top = GuardIsLocked() ? 0 : tool_height;
         const int width = client.right - client.left;
         const int height = client.bottom - client.top - top;
-        GuardTrueMoveWindow(g_tddesk_wnd, 0, top, width, height, TRUE);
+        GuardTrueMoveWindow(desktop, 0, top, width, height, TRUE);
     }
 
     LRESULT CALLBACK TdDeskWndProc(HWND hwnd, UINT message, WPARAM wparam,
                                    LPARAM lparam)
     {
+        int tool_height = 0;
+        WNDPROC original = nullptr;
+        {
+            const std::lock_guard<std::mutex> lock(g_menu_lock);
+            tool_height = g_tddesk_tool_height;
+            original = g_tddesk_original;
+        }
         if (message == WM_SIZE)
         {
             HWND parent = GetParent(hwnd);
@@ -212,21 +240,22 @@ namespace
             const int width = LOWORD(lparam);
             const int height = HIWORD(lparam);
             const int expected_width = rc_parent.right - rc_parent.left;
-            const int expected_height = rc_parent.bottom - rc_parent.top -
-                                        (GuardIsLocked() ? 0 : g_tddesk_tool_height);
+            const bool locked = GuardIsLocked();
+            const int top = locked ? 0 : tool_height;
+            const int expected_height = rc_parent.bottom - rc_parent.top - top;
             if (width != expected_width || height != expected_height)
             {
-                GuardTrueMoveWindow(hwnd, 0, GuardIsLocked() ? 0 : g_tddesk_tool_height,
-                                    expected_width, expected_height, TRUE);
+                GuardTrueMoveWindow(hwnd, 0, top, expected_width, expected_height,
+                                    TRUE);
             }
         }
         else if (message == WM_RBUTTONUP || message == WM_KEYUP)
         {
             SendMessageW(GetParent(hwnd), message, wparam, lparam);
         }
-        if (g_tddesk_original != nullptr)
+        if (original != nullptr)
         {
-            return CallWindowProcW(g_tddesk_original, hwnd, message, wparam, lparam);
+            return CallWindowProcW(original, hwnd, message, wparam, lparam);
         }
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
@@ -238,7 +267,7 @@ namespace
 
     void SyncMenuChecks(MenuWindow* item)
     {
-        if (item == nullptr || !IsWindow(item->hwnd))
+        if (!item->active || !IsWindow(item->hwnd))
         {
             return;
         }
@@ -253,7 +282,7 @@ namespace
 
     void ToggleFullscreen(MenuWindow* item)
     {
-        if (item == nullptr || !IsWindow(item->hwnd))
+        if (!item->active || !IsWindow(item->hwnd))
         {
             return;
         }
@@ -265,7 +294,7 @@ namespace
 
     void ToggleTopmost(MenuWindow* item)
     {
-        if (item == nullptr || !IsWindow(item->hwnd))
+        if (!item->active || !IsWindow(item->hwnd))
         {
             return;
         }
@@ -289,7 +318,7 @@ namespace
 
     void AddSystemMenu(MenuWindow* item)
     {
-        if (item == nullptr || item->system_menu_added || !IsWindow(item->hwnd))
+        if (!item->active || !IsWindow(item->hwnd))
         {
             return;
         }
@@ -298,16 +327,28 @@ namespace
         {
             return;
         }
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, kMenuFull, L"广播窗口全屏");
-        AppendMenuW(menu, MF_STRING, kMenuTopmost, L"广播窗口置顶");
-        item->system_menu_added = true;
+        const bool missing_full =
+            GetMenuState(menu, kMenuFull, MF_BYCOMMAND) == UINT(-1);
+        const bool missing_topmost =
+            GetMenuState(menu, kMenuTopmost, MF_BYCOMMAND) == UINT(-1);
+        if (missing_full && missing_topmost)
+        {
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        }
+        if (missing_full)
+        {
+            AppendMenuW(menu, MF_STRING, kMenuFull, L"广播窗口全屏");
+        }
+        if (missing_topmost)
+        {
+            AppendMenuW(menu, MF_STRING, kMenuTopmost, L"广播窗口置顶");
+        }
         SyncMenuChecks(item);
     }
 
     void ShowContextMenu(MenuWindow* item, HWND hwnd)
     {
-        if (item == nullptr || !IsWindow(item->hwnd))
+        if (!item->active || !IsWindow(item->hwnd))
         {
             return;
         }
@@ -332,7 +373,7 @@ namespace
             TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
                            point.x + 10, point.y + 10, 0, hwnd, nullptr);
         DestroyMenu(menu);
-        if (command != 0)
+        if (command != 0 && item->active)
         {
             SendMessageW(hwnd, WM_COMMAND, command, 0);
         }
@@ -356,7 +397,8 @@ namespace
             break;
         case kMenuClose:
             if (MessageBoxW(hwnd, L"您真的要关闭广播窗口吗？", L"NeoJiYuTrainer - 提示",
-                            MB_YESNO | MB_ICONEXCLAMATION) == IDYES)
+                            MB_YESNO | MB_ICONEXCLAMATION) == IDYES &&
+                item->active)
             {
                 CloseWindow(hwnd);
                 DestroyWindow(hwnd);
@@ -369,46 +411,41 @@ namespace
 
     LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 
-    MenuWindow* FindMenuWindow(HWND hwnd)
+    UINT MenuInitializationMessage()
     {
-        for (int index = 0; index < kMaxMenuWindows; ++index)
+        static const UINT message =
+            RegisterWindowMessageW(L"NeoJiYuTrainer.BroadcastMenu.Initialize");
+        return message;
+    }
+
+    // 调用方持有 g_menu_lock。
+    std::shared_ptr<MenuWindow> FindMenuWindow(HWND hwnd)
+    {
+        for (const auto& slot : g_menu_windows)
         {
-            if (g_menu_windows[index].hwnd == hwnd)
+            if (slot && slot->hwnd == hwnd)
             {
-                return &g_menu_windows[index];
+                return slot;
             }
         }
-        return nullptr;
+        return {};
     }
 
-    void RestoreWindow(MenuWindow* item)
+    bool RestoreWindow(const MenuWindow& item)
     {
-        if (item->original != nullptr && IsWindow(item->hwnd))
+        if (!IsWindow(item.hwnd))
         {
-            GuardTrueSetWindowLongPtr(item->hwnd, GWLP_WNDPROC,
-                                      reinterpret_cast<LONG_PTR>(item->original));
+            return true;
         }
-        item->original = nullptr;
-    }
-
-    void RemoveWindowAt(int index)
-    {
-        RestoreWindow(&g_menu_windows[index]);
-        // 只清空槽位，不搬动其它元素：窗口过程可能拿着指向槽位的指针，
-        // 交换槽位会让它读到另一个窗口的原窗口过程。
-        g_menu_windows[index] = {};
-    }
-
-    void RemoveWindowNoRestore(HWND hwnd)
-    {
-        for (int index = 0; index < kMaxMenuWindows; ++index)
+        // 上层子类仍可能调用本过程，停用菜单并保留转发记录到窗口销毁。
+        if (GetWindowLongPtrW(item.hwnd, GWLP_WNDPROC) !=
+            reinterpret_cast<LONG_PTR>(MenuWndProc))
         {
-            if (g_menu_windows[index].hwnd == hwnd)
-            {
-                g_menu_windows[index] = {};
-                return;
-            }
+            return false;
         }
+        return GuardTrueSetWindowLongPtr(item.hwnd, GWLP_WNDPROC,
+                                         reinterpret_cast<LONG_PTR>(item.original)) !=
+               0;
     }
 
     void AddWindow(HWND hwnd)
@@ -418,63 +455,148 @@ namespace
             return;
         }
         wchar_t title[50] = {};
-        if (!ReadWindowTitle(hwnd, title, 50) || !IsBroadcastTitle(title))
+        const UINT initialize = MenuInitializationMessage();
+        if (initialize == 0 || !ReadWindowTitle(hwnd, title, 50) ||
+            !IsBroadcastTitle(title))
         {
             return;
         }
-        bool added = false;
-        EnterCriticalSection(&g_menu_lock);
-        if (FindMenuWindow(hwnd) == nullptr)
+        const std::lock_guard<std::mutex> lock(g_menu_lock);
+        if (!g_menu_running || !IsCurrentProcessWindow(hwnd))
         {
-            MenuWindow* slot = nullptr;
-            for (int index = 0; index < kMaxMenuWindows; ++index)
+            return;
+        }
+        std::shared_ptr<MenuWindow>* empty_slot = nullptr;
+        for (auto& slot : g_menu_windows)
+        {
+            if (slot && slot->hwnd == hwnd)
             {
-                if (g_menu_windows[index].hwnd == nullptr)
+                if (slot->token != 0 && GetPropW(hwnd, kMenuRecordProp) !=
+                                            reinterpret_cast<HANDLE>(slot->token))
                 {
-                    slot = &g_menu_windows[index];
-                    break;
+                    // 窗口已销毁并被复用：回收旧槽位，按新窗口重新子类化。
+                    slot.reset();
+                }
+                else
+                {
+                    if (slot->active || slot->destroying)
+                    {
+                        return;
+                    }
+                    slot->initialization_id = ++g_next_initialization_id;
+                    slot->active =
+                        PostMessageW(hwnd, initialize, slot->initialization_id.load(),
+                                     0) != FALSE;
+                    return;
                 }
             }
-            if (slot != nullptr)
+            if (!slot && empty_slot == nullptr)
             {
-                if (g_student_version == kStudentVersionAuto)
-                {
-                    DetectStudentVersion();
-                }
-                ZeroMemory(slot, sizeof(*slot));
-                slot->hwnd = hwnd;
-                slot->original =
-                    reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC));
-                slot->topmost =
-                    (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-                // 不能直接 SetWindowLongPtrW：x86 下它会被本模块自己的
-                // SetWindowLongW 钩子拦截，导致子类化静默失败。
-                GuardTrueSetWindowLongPtr(hwnd, GWLP_WNDPROC,
-                                          reinterpret_cast<LONG_PTR>(MenuWndProc));
-                AddSystemMenu(slot);
-                added = true;
+                empty_slot = &slot;
             }
         }
-        LeaveCriticalSection(&g_menu_lock);
-        if (added)
+        if (empty_slot == nullptr)
         {
-            // 上游 VFixGuangBoWindow：接管窗口过程后立即触发一次
-            // WM_SHOWWINDOW，让窗口先回到 3/4 × 4/5 的窗口化尺寸。
-            // 必须在锁外发送，窗口过程会再次进入 g_menu_lock。
-            SendMessageW(hwnd, WM_SHOWWINDOW, TRUE, FALSE);
+            return;
         }
+        std::shared_ptr<MenuWindow> item;
+        try
+        {
+            item = std::make_shared<MenuWindow>();
+        }
+        catch (const std::bad_alloc&)
+        {
+            return;
+        }
+        item->hwnd = hwnd;
+        item->initialization_id = ++g_next_initialization_id;
+        // 使用实际换下的窗口过程，避免先读后换期间覆盖其他子类。
+        item->original = reinterpret_cast<WNDPROC>(GuardTrueSetWindowLongPtr(
+            hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(MenuWndProc)));
+        if (item->original == nullptr)
+        {
+            return;
+        }
+        item->token = ++g_next_initialization_id;
+        if (!SetPropW(hwnd, kMenuRecordProp, reinterpret_cast<HANDLE>(item->token)))
+        {
+            item->token = 0;
+        }
+        *empty_slot = item;
+        item->active =
+            PostMessageW(hwnd, initialize, item->initialization_id.load(), 0) != FALSE;
+        if (!item->active && RestoreWindow(*item))
+        {
+            empty_slot->reset();
+        }
+    }
+
+    LRESULT ForwardMenuMessage(WNDPROC original, HWND hwnd, UINT message, WPARAM wparam,
+                               LPARAM lparam)
+    {
+        if (original != nullptr && original != MenuWndProc)
+        {
+            return CallWindowProcW(original, hwnd, message, wparam, lparam);
+        }
+        return DefWindowProcW(hwnd, message, wparam, lparam);
     }
 
     LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     {
-        MenuWindow* item = nullptr;
-        EnterCriticalSection(&g_menu_lock);
-        item = FindMenuWindow(hwnd);
-        LeaveCriticalSection(&g_menu_lock);
-        if (item == nullptr)
+        std::shared_ptr<MenuWindow> record;
+        WNDPROC original = nullptr;
         {
-            return DefWindowProcW(hwnd, message, wparam, lparam);
+            const std::lock_guard<std::mutex> lock(g_menu_lock);
+            record = FindMenuWindow(hwnd);
+            if (record)
+            {
+                original = record->original;
+                if (message == WM_NCDESTROY)
+                {
+                    record->destroying = true;
+                    record->active = false;
+                }
+            }
+            else
+            {
+                // 此次调用可能在窗口过程恢复之前已进入。
+                original =
+                    reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC));
+            }
         }
+        if (record && message == WM_NCDESTROY)
+        {
+            // 原窗口过程可能同步发回消息，转发链须保留到销毁消息处理结束。
+            const LRESULT result =
+                ForwardMenuMessage(original, hwnd, message, wparam, lparam);
+            const std::lock_guard<std::mutex> lock(g_menu_lock);
+            for (auto& slot : g_menu_windows)
+            {
+                if (slot == record)
+                {
+                    slot.reset();
+                    break;
+                }
+            }
+            return result;
+        }
+        if (message == MenuInitializationMessage())
+        {
+            if (record && record->active && wparam == record->initialization_id.load())
+            {
+                record->topmost =
+                    (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+                AddSystemMenu(record.get());
+                // 在窗口所属线程完成初始窗口化，登记线程无需等待。
+                SendMessageW(hwnd, WM_SHOWWINDOW, TRUE, FALSE);
+            }
+            return 0;
+        }
+        if (!record || !record->active)
+        {
+            return ForwardMenuMessage(original, hwnd, message, wparam, lparam);
+        }
+        MenuWindow* const item = record.get();
 
         switch (message)
         {
@@ -539,6 +661,12 @@ namespace
                 }
             }
             HandleCommand(item, hwnd, LOWORD(wparam));
+            // 关闭命令或帮助框期间窗口可能已销毁，原窗口过程已收到销毁
+            // 消息，不再把当前命令转发给已销毁的 HWND。
+            if (!IsWindow(hwnd))
+            {
+                return 0;
+            }
             break;
         case WM_SYSCOMMAND:
             if ((wparam & 0xFFF0) == SC_CLOSE)
@@ -580,85 +708,63 @@ namespace
             // 原窗口过程，不会让原窗口漏掉自己的销毁清理。
             break;
         }
-        case WM_NCDESTROY:
-        {
-            WNDPROC original = item->original;
-            EnterCriticalSection(&g_menu_lock);
-            RemoveWindowNoRestore(hwnd);
-            LeaveCriticalSection(&g_menu_lock);
-            if (g_tddesk_wnd == hwnd)
-            {
-                g_tddesk_wnd = nullptr;
-                g_tddesk_tool_wnd = nullptr;
-                g_tddesk_tool_height = 0;
-            }
-            if (original != nullptr)
-            {
-                return CallWindowProcW(original, hwnd, message, wparam, lparam);
-            }
-            return DefWindowProcW(hwnd, message, wparam, lparam);
-        }
         default:
             break;
         }
 
-        if (item->original != nullptr)
-        {
-            return CallWindowProcW(item->original, hwnd, message, wparam, lparam);
-        }
-        return DefWindowProcW(hwnd, message, wparam, lparam);
+        return ForwardMenuMessage(original, hwnd, message, wparam, lparam);
     }
 
 }
 
 void AddGuardMenuWindow(HWND hwnd)
 {
-    if (!g_menu_lock_ready)
-    {
-        return;
-    }
     AddWindow(hwnd);
 }
 
 void StartGuardMenu()
 {
-    if (!g_menu_lock_ready)
-    {
-        InitializeCriticalSection(&g_menu_lock);
-        g_menu_lock_ready = true;
-    }
-    g_student_version = kStudentVersionAuto;
-    DetectStudentVersion();
+    const StudentVersion version = DetectStudentVersion();
+    const std::lock_guard<std::mutex> lock(g_menu_lock);
+    g_student_version = version;
+    g_menu_running = true;
 }
 
 void StopGuardMenu()
 {
-    if (g_menu_lock_ready)
+    HWND tddesk_wnd = nullptr;
+    WNDPROC tddesk_original = nullptr;
     {
-        EnterCriticalSection(&g_menu_lock);
-        for (int index = 0; index < kMaxMenuWindows; ++index)
+        const std::lock_guard<std::mutex> lock(g_menu_lock);
+        g_menu_running = false;
+        for (auto& item : g_menu_windows)
         {
-            if (g_menu_windows[index].hwnd != nullptr)
+            if (item)
             {
-                RemoveWindowAt(index);
+                item->active = false;
+                if (!item->destroying && RestoreWindow(*item))
+                {
+                    item.reset();
+                }
             }
         }
-        LeaveCriticalSection(&g_menu_lock);
+        tddesk_wnd = g_tddesk_wnd;
+        tddesk_original = g_tddesk_original;
+        g_tddesk_wnd = nullptr;
+        g_tddesk_tool_wnd = nullptr;
+        g_tddesk_tool_height = 0;
+        g_tddesk_original = nullptr;
     }
     // TDDesk 子窗口不在菜单窗口数组里，必须单独换回原窗口过程；否则 DLL
     // 卸载后它再收到消息会跳到已经释放的代码。
-    if (g_tddesk_wnd != nullptr && IsWindow(g_tddesk_wnd))
+    if (tddesk_wnd != nullptr && IsWindow(tddesk_wnd))
     {
         WNDPROC current =
-            reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_tddesk_wnd, GWLP_WNDPROC));
-        if (current == TdDeskWndProc && g_tddesk_original != nullptr)
+            reinterpret_cast<WNDPROC>(GetWindowLongPtrW(tddesk_wnd, GWLP_WNDPROC));
+        if (current == TdDeskWndProc && tddesk_original != nullptr)
         {
-            GuardTrueSetWindowLongPtr(g_tddesk_wnd, GWLP_WNDPROC,
-                                      reinterpret_cast<LONG_PTR>(g_tddesk_original));
+            GuardTrueSetWindowLongPtr(tddesk_wnd, GWLP_WNDPROC,
+                                      reinterpret_cast<LONG_PTR>(tddesk_original));
         }
     }
-    g_tddesk_wnd = nullptr;
-    g_tddesk_tool_wnd = nullptr;
-    g_tddesk_tool_height = 0;
-    g_tddesk_original = nullptr;
 }

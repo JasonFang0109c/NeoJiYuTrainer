@@ -15,6 +15,8 @@
 
 策略优先读取 `NeoJiYuTrainer.ini` 的 `[JTSettings]`（与上游 `VInitSettings` 同一组键），读不到时才使用命名共享内存 `Local\JiyuGuardPolicy_<pid>`；`Src/Status.h` 另外定义 `Local\JiyuGuardStatus_<pid>`，记录钩子安装位图与生效策略来源，Python 侧见 `NeoJiYuTrainer/System/Windows/Guard.py`。DLL 不安装驱动、不写注册表、不改系统设置。
 
+`DllMain` 只做最小初始化（模块句柄、锁与模块身份共享内存），不在加载器锁内加载组件或安装钩子。调用方必须在 `LoadLibrary` 返回后显式调用 `JiyuGuardInstall`；本仓库的宿主和 Python 注入路径都按此顺序执行，自检拒绝由该调用返回 `-2`，拒绝通知在调用线程同步发出，不留下与模块卸载竞争的后台线程。
+
 卸载时 `JiyuGuardUninstall` 逐位调用 `Mhook_Unhook`，只有确认撤掉的位才从安装位图清除；全部钩子撤掉、状态窗与确认线程退出、输入钩子撤掉后才关闭共享内存/设备等资源、发送卸载完成事件并返回 `1`。任何一项不完整都会清掉已安装标记让残留回调立即旁路，同时保留策略位、实例锁与共享资源，避免残留线程访问已释放映射，下一次安装会先重试卸载。正常卸载**不调用 `FreeLibrary`**：钩子/窗口回调可能仍在学生端其它线程的栈上，释放映射会让返回地址落到已解除的代码；模块留到学生端进程退出时随进程回收，再次启用时 `JiyuGuardInstall` 复用同一实例。只有目标自检失败（返回 `-2`、从未安装钩子）的模块由宿主释放；一次性命令行注入退出前可发送 `hk:hostbye` 解除托管，保留钩子但不再触发宿主失联处理。
 
 同一进程可能加载多个本项目防护副本。DLL 用命名互斥量 `Local\JiyuGuardInstance_<pid>` 选出唯一活动实例，后来的副本保持惰性、不装第二套钩子；身份共享内存 `Local\JiyuGuardModule_<pid>` 记录第一个活动副本的实际加载基址，桌面端只认这个基址对应的模块，避免把其它模块误当成本项目防护并按 Guard 导出地址调用。
@@ -23,7 +25,7 @@
 
 ## 注入目标与模式
 
-- 允许的宿主映像名：`StudentMain.exe`、`StudentMain64.exe`、`MasterHelper.exe`、`ProcHelper64.exe`。四者都要求可执行文件同目录存在 `LibTDMaster.dll`；学生端还要求该模块已经加载（与上游 DllMain 一致），否则安装返回 `-2`，宿主会延后卸载被拒绝目标里的 DLL。
+- 允许的宿主映像名：`StudentMain.exe`、`StudentMain64.exe`、`MasterHelper.exe`、`ProcHelper64.exe`。四者都要求可执行文件同目录存在 `LibTDMaster.dll`；学生端还要求该模块已经加载（与上游 DllMain 的判定一致），否则 `JiyuGuardInstall` 返回 `-2`，宿主会延后卸载被拒绝目标里的 DLL。
 - 学生端模式安装完整防护、状态窗、右键菜单、看门狗与窗口扫描；助手模式只安装上游 `VirusModeMaster` 对应的关机、进程启动与输入钩子子集，不创建状态窗、菜单、看门狗或伪桌面。状态窗提供最小化（任务栏恢复）、隐藏、备用杀死与 `ukt` 手动解锁键鼠。
 - 助手模式卸载时不发送 `hkb:quit`，`JiyuGuardBoom` 返回 0，避免杀掉教师的 `MasterHelper.exe`/`ProcHelper64.exe`。
 - 修改本目录源码后必须重新编译 x86/x64 并同步到 `NeoJiYuTrainer/Resources/Native/`；只改 Python 不会让助手模式生效。
