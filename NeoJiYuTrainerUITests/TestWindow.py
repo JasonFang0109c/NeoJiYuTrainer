@@ -3388,6 +3388,44 @@ class GuiTests(unittest.TestCase):
         )
         logs.debug.assert_not_called()
 
+    def test_acrylic_is_unavailable_on_windows_10(self):
+        for build, expected in (
+            (17763, False),
+            (19045, False),
+            (22000, True),
+            (22631, True),
+        ):
+            with (
+                self.subTest(build=build),
+                patch.object(settings_data, "_windows_build", return_value=build),
+            ):
+                self.assertEqual(settings_data.acrylic_available(), expected)
+                self.assertEqual(
+                    settings_data.window_material_available(
+                        settings_data.MATERIAL_ACRYLIC
+                    ),
+                    expected,
+                )
+
+    def test_saved_acrylic_material_falls_back_on_windows_10(self):
+        from NeoJiYuTrainerUI.Gui.Window.Service import WindowService
+
+        logs = Mock()
+        settings = Mock()
+
+        def value(key, default=None):
+            if key == settings_data.WINDOW_MATERIAL_SETTINGS_KEY:
+                return settings_data.MATERIAL_ACRYLIC
+            return default
+
+        settings.value.side_effect = value
+        service = WindowService(SimpleNamespace(settings=settings, logs=logs))
+        with patch.object(settings_data, "_windows_build", return_value=19045):
+            material = service._load_window_material()
+        self.assertEqual(material, settings_data.MATERIAL_SOLID)
+        logs.warning.assert_called_once()
+        logs.debug.assert_not_called()
+
     def test_theme_accent_label_is_recognized_without_warning(self):
         from NeoJiYuTrainerUI.Gui.Window.Service import WindowService
 

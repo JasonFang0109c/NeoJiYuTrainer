@@ -132,8 +132,7 @@
 
 - **颜色模式**可选浅色、深色或跟随系统。每次启动都从浅色开始。
 - **窗口材质**默认使用 Mica（云母），背景随壁纸变化。Acrylic（亚克力）会模糊窗口背后的内容。不可用的选项会置灰，应用材质失败时回退到纯色。
-  - 云母需要 Windows 11 内部版本 22000 或以上。
-  - 亚克力需要 Windows 10 内部版本 17763 或以上。纯色始终可选。
+  - 云母和亚克力需要 Windows 11 内部版本 22000 或以上；Windows 10 上两项会置灰并回退纯色。纯色始终可选。
 - **主题色**默认为橙色，也可选蓝色或跟随系统。选择跟随系统后，窗口重新激活时会同步 Windows 强调色，读取失败时使用蓝色。
 
 参阅[云母材质](https://learn.microsoft.com/en-us/windows/apps/design/style/mica)、[窗口背景材质](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type)与[兼容性说明](../Dev/Compatibility.md)。

@@ -140,7 +140,7 @@ class WindowService:
         if window_material_available(material):
             return material
         if raw is None and legacy_raw is None:
-            # 空配置沿用默认材质；Windows 10 没有云母时静默回退纯色，
+            # 空配置沿用默认材质；Windows 10 没有云母与亚克力时静默回退纯色，
             # 不算配置错误，避免每次启动都报“已保存材质不受支持”。
             window.logs.debug(
                 "设置",

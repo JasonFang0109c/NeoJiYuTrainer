@@ -245,13 +245,14 @@ def mica_available():
 def acrylic_available():
     """判断当前系统能否给窗口加上亚克力材质。
 
-    亚克力由 DWM 实时模糊窗口下方的内容，从 Windows 10 1809（build 17763）
-    开始提供，比云母的适用范围更宽。
+    亚克力在 Windows 10 上依赖未公开的 ``SetWindowCompositionAttribute``，
+    会出现窗口表面不透明和拖动卡顿问题，因此只在 Windows 11（build 22000）
+    及以上提供。
 
     Returns:
         bool: 系统支持亚克力时为 ``True``。
     """
-    return _windows_build() >= 17763
+    return _windows_build() >= 22000
 
 
 def window_material_available(material):

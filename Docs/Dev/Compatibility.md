@@ -15,6 +15,7 @@
 
 - PySide6 和 Fluent Widgets 的版本见 [`uv.lock`](../../uv.lock)。发布前在 26H2 实机检查启动、各页面、深浅主题、最大化与还原、多显示器及 150% 缩放。
 - 分别检查云母、亚克力和纯色。`Gui/WindowEffect.py` 通过 qframelesswindow 的 `setMicaEffect` 和 `setAcrylicEffect` 应用材质。
+- 云母和亚克力仅在 Windows 11（build 22000+）提供；Windows 10 上两项置灰并回退纯色。亚克力在 Windows 10 依赖未公开的 `SetWindowCompositionAttribute`，存在窗口表面不透明和拖动卡顿问题，不再启用。
 - 系统不支持的选项会置灰。运行时应用失败返回 `False` 时，`WindowService` 记录 `WARNING`，清除材质并恢复不透明底色。
 
 ## 验证命令

@@ -246,7 +246,7 @@ cmd /d /c '.\NeoJiYuTrainer.exe --licenses > licenses.txt'
 | `settings set --inject-mode auto/remote/nt/apc` | 不改 | 连接已有防护会话时的调用方式，学生端防护的首次加载方式保持固定 |
 | `settings set --auto-guard/--disable-watchdog/--auto-force-kill/--user-self-protect on/off` | 不改 | 对应高级配置与调试开关，`--user-self-protect` 开启用户态自保护与看门狗 |
 | `settings appearance --accent system/orange/blue` | 不改 | 主题色，默认橙色 |
-| `settings appearance --material mica/acrylic/solid` | 不改 | 窗口材质 |
+| `settings appearance --material mica/acrylic/solid` | 不改 | 窗口材质；Windows 10 上仅纯色可用 |
 | `settings appearance --close-behavior tray/quit` | 不改 | 关闭窗口行为 |
 | `settings appearance --top-most on/off` | 不改 | 主窗口置顶 |
 | `settings hotkey --show-hide TEXT` / `--fake-full TEXT` | 不改 | 设置全局热键，传空字符串禁用 |
