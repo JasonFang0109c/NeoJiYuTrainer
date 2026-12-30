@@ -25,7 +25,7 @@ from NeoJiYuTrainer.Features.Classroom.Data import (
     SETTINGS_GUARD_FLAGS,
     SETTINGS_HIDE_CONTROL_WINDOW,
 )
-from NeoJiYuTrainer.Shared.Resources import resource_path
+from NeoJiYuTrainer.Shared.Resources import persistent_resource_path
 from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import (
     ProbeBridge,
@@ -527,7 +527,9 @@ class ClassroomService:
             return False
         written = classroom.write_host_ini(self.window.data_dir)
         name = "GuardX86.dll" if ctypes.sizeof(ctypes.c_void_p) == 4 else "GuardX64.dll"
-        hooker = resource_path("Native", name)
+        # 宿主会把 Guard DLL 映射到学生端和助手进程，必须使用打包后可长期
+        # 存活的缓存副本；指向 _MEI 临时目录会让退出时无法清理解包目录。
+        hooker = persistent_resource_path("Native", name)
         if not classroom.Native.watch(self.window.data_dir, hooker=hooker):
             self.window.logs.warning(
                 CATEGORY,

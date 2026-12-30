@@ -169,6 +169,21 @@ class GuiTests(unittest.TestCase):
         student_pid = patch.object(gui, "student_pid", return_value=0)
         student_pid.start()
         self.addCleanup(student_pid.stop)
+        # MAC 覆盖状态读取的是本机 ProgramData，测试不依赖当前机器是否已开启。
+        mac_override_status = patch.object(
+            gui.mac_override,
+            "status",
+            return_value={
+                "supported": True,
+                "enabled": False,
+                "mac": "",
+                "adapter": "",
+                "install_dir": "",
+                "message": "",
+            },
+        )
+        mac_override_status.start()
+        self.addCleanup(mac_override_status.stop)
         self.window = gui.MainWindow(
             alias_store=self.alias_store, data_dir=self.data_dir, enable_tray=False
         )

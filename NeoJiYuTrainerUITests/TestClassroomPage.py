@@ -537,6 +537,39 @@ class HostGuardNoticeTests(unittest.TestCase):
         self.assertEqual(service.window.notices, [])
         self.assertEqual(service.window.logs.entries, [])
 
+    def test_start_classroom_host_uses_persistent_guard_path(self):
+        service = object.__new__(classroom_ui_service.ClassroomService)
+        service.window = SimpleNamespace(data_dir="D:/Data", logs=self._Logs())
+        service._notice_callback = None
+        hooker = classroom_ui_service.persistent_resource_path(
+            "Native", "GuardX64.dll" if sys.maxsize > 2**32 else "GuardX86.dll"
+        )
+        with (
+            patch.object(
+                classroom_ui_service.classroom.Native, "available", return_value=True
+            ),
+            patch.object(
+                classroom_ui_service.classroom, "write_host_ini", return_value=True
+            ),
+            patch.object(
+                classroom_ui_service,
+                "persistent_resource_path",
+                return_value=hooker,
+            ) as persistent,
+            patch.object(
+                classroom_ui_service.classroom.Native, "watch", return_value=True
+            ) as watch,
+            patch.object(
+                classroom_ui_service.classroom,
+                "sync_repair_interval",
+                return_value=True,
+            ),
+        ):
+            self.assertTrue(service._start_classroom_host())
+        persistent.assert_called_once()
+        watch.assert_called_once_with("D:/Data", hooker=hooker)
+        self.assertNotIn("_MEI", str(watch.call_args.kwargs["hooker"]))
+
     def test_pid_probe_failure_is_reported_once(self):
         class _Runner:
             def __init__(self):

@@ -942,19 +942,24 @@ struct HelperGuard {
     policy_mapping: HANDLE,
 }
 
+/// 直接远程调用已加载防护模块的卸载导出。
+fn call_guard_uninstall_export(pid: u32) -> bool {
+    let hooker = app::part_path(PART_HOOKER);
+    let module_name = hooker_module_name(pid);
+    if is_wow64_target(pid) {
+        let dll = join_wide(&directory_of(&hooker), "GuardX86.dll");
+        run_call_export32_process(pid, &dll, "GuardX86.dll", "JiyuGuardUninstall")
+    } else {
+        call_guard_export_x64(pid, &hooker, &module_name, "JiyuGuardUninstall")
+    }
+}
+
 /// 卸载指定助手进程里的自保护防护；进程已退出或未加载状态区视为已清理。
 fn uninstall_helper_guard(pid: u32) -> bool {
     if !process_hlp::is_process_alive(pid, None) || !is_guard_status_present(pid) {
         return true;
     }
-    let hooker = app::part_path(PART_HOOKER);
-    let module_name = hooker_module_name(pid);
-    let uninstalled = if is_wow64_target(pid) {
-        let dll = join_wide(&directory_of(&hooker), "GuardX86.dll");
-        run_call_export32_process(pid, &dll, "GuardX86.dll", "JiyuGuardUninstall")
-    } else {
-        call_guard_export_x64(pid, &hooker, &module_name, "JiyuGuardUninstall")
-    };
+    let uninstalled = call_guard_uninstall_export(pid);
     if uninstalled {
         logger::text(format!("用户态自保护已从助手进程 [{pid}] 卸载"));
     } else {
@@ -2281,6 +2286,21 @@ impl TrainerWorker {
             {
                 continue;
             }
+            // 非管理员运行时无法打开 SYSTEM 权限的助手进程，重复注入只会
+            // 每轮刷错误日志；本进程运行期间跳过，重启后由新宿主重新判断。
+            match nt_hlp::open_process_nt(pid) {
+                Ok(handle) => crate::win_hlp::close_handle(handle),
+                Err(status)
+                    if status == windows::Win32::Foundation::STATUS_ACCESS_DENIED =>
+                {
+                    logger::warn(format!(
+                        "用户态自保护跳过助手进程 [{pid}]：权限不足，无法注入"
+                    ));
+                    self.state_mut().helper_failed.push((pid, u64::MAX));
+                    continue;
+                }
+                Err(_) => {}
+            }
             let settings = {
                 let state = self.state();
                 (
@@ -2599,12 +2619,34 @@ impl TrainerWorker {
         let send_result = self.send_message_to_virus_result(&to_wide("hk:ckend"));
         if send_result != msg_center::VIRUS_SEND_OK {
             if send_result == msg_center::VIRUS_SEND_REJECTED {
-                // 注入端明确拒绝卸载命令，说明状态窗线程仍在运行且没有执行
-                // 卸载，不再等 3 秒兜底，避免退出流程被系统判定为无响应。
+                // 注入端明确拒绝状态窗卸载消息（例如复用旧模块后认证路径
+                // 不一致），改为直接调用卸载导出，避免把钩子和状态窗留在
+                // 学生端触发失联弹窗。
+                logger::warn(format!(
+                    "注入端拒绝状态窗卸载消息，直接调用卸载导出（PID {pid}）"
+                ));
+                let uninstalled = call_guard_uninstall_export(pid);
                 crate::win_hlp::close_handle(guard_thread);
                 crate::win_hlp::close_handle(done);
-                logger::error("注入端拒绝卸载请求，保留 DLL");
-                return false;
+                if !uninstalled {
+                    logger::error("注入端拒绝卸载请求，直接卸载失败，保留 DLL");
+                    return false;
+                }
+                for _ in 0..50 {
+                    if !find_guard_window_for_process(pid).is_invalid() {
+                        crate::win_hlp::sleep_ms(20);
+                    } else {
+                        break;
+                    }
+                }
+                if is_guard_status_present(pid)
+                    || !find_guard_window_for_process(pid).is_invalid()
+                {
+                    logger::error("直接卸载后仍有防护残留，保留 DLL 等待重试");
+                    return false;
+                }
+                self.clear_controlled_target(pid);
+                return true;
             }
             let exited = crate::win_hlp::wait_for_single_object(guard_thread, 3000)
                 == WAIT_OBJECT_0;
