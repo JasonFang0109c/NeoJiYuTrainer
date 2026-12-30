@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""设置页：界面主题、窗口材质、日志等级、关闭行为与数据清理。"""
+"""设置页：界面主题、窗口材质、日志等级、关闭行为、调试选项与数据清理。"""
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtWidgets import (
@@ -51,6 +51,59 @@ from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
 HOTKEY_EDIT_WIDTH = 180
 
+MAC_OVERRIDE_HINT = (
+    "解决换电脑后连不上教师端的问题；"
+    "开启后每次开机自动使用当前联网网卡的物理地址（MAC），"
+    "需要管理员权限，重启极域后生效"
+)
+
+MAC_OVERRIDE_TOOLTIP = (
+    "Windows To Go 更换电脑或存在虚拟网卡时，极域可能误报网卡地址。"
+    "开启后注册开机任务，每次开机按当前联网物理网卡更新极域使用的 MAC；"
+    "关闭时恢复极域配置并清理任务、脚本和注册表项，"
+    "已有其他 VMTDMAC 配置时拒绝覆盖"
+)
+
+# 可见说明保持一句话，较长的限制条件放在悬停提示里。
+SETTING_TOOLTIPS = {
+    "auto_force_kill": (
+        "开启后与课堂防护断开时直接重启本软件并退出防护；"
+        "关闭时弹窗选择重启本软件、结束极域学生端或暂不处理，7 秒后默认重启"
+    ),
+    "user_self_protect": (
+        "在已开启课堂防护的极域学生端及辅助程序中，阻止它们用常见方式结束本软件；"
+        "本软件异常退出后会自动重启。驱动级结束、管理员直接操作、直接系统调用"
+        "或未受防护的进程仍可能结束本软件"
+    ),
+    "inject_master_helper": (
+        "命令行连接课堂防护会话时，一并处理已加载防护的 MasterHelper 进程；"
+        "需同目录有 LibTDMaster.dll；启用用户态自保护时也会自动处理该辅助进程"
+    ),
+    "inject_proc_helper": (
+        "命令行连接课堂防护会话时，一并处理已加载防护的 64 位 ProcHelper64 进程；"
+        "校验与处理方式同 MasterHelper，启用用户态自保护时也会自动处理"
+    ),
+    "disable_watchdog": (
+        "关闭后不再定时发心跳，防护端也不再检测与本软件的联系；"
+        "失联时不会按“失联时自动重启主程序”处理"
+    ),
+    "auto_guard": (
+        "程序启动后自动为运行中的极域学生端开启防护；关闭后仍自动修复课堂窗口，"
+        "需要时可在课堂防护页手动开启"
+    ),
+}
+
+COMBO_TOOLTIPS = {
+    "kill_mode": (
+        "默认会尝试多种方式结束进程；“温和”模式先使用常规方式。"
+        "两者失败后都会尝试让目标自行退出，关键系统进程会被拒绝"
+    ),
+    "inject_mode": (
+        "只在连接已有防护会话时生效；极域学生端首次加载防护的方式保持固定。"
+        "可选自动、远程线程、原生线程等方式"
+    ),
+}
+
 
 def setting_label(text, parent):
     """返回设置行左侧的 Body 14px Regular 标签。"""
@@ -86,6 +139,7 @@ class SettingsPage(Page):
     uninstallRequested = Signal()
     hotkeyRequested = Signal(str, str)
     advancedRequested = Signal(str, object)
+    macOverrideRequested = Signal(bool)
 
     def __init__(
         self,
@@ -133,7 +187,7 @@ class SettingsPage(Page):
             themes.index(current) if current in themes else 2
         )
         self.theme_box.setMinimumWidth(180)
-        self.theme_box.setToolTip("颜色模式仅本次运行有效，重启后恢复浅色")
+        self.theme_box.setToolTip("仅本次运行有效，重启后恢复浅色。")
         self.theme_box.currentIndexChanged.connect(self._select_theme)
         theme_row.addWidget(self.theme_box)
         theme_card.body.addLayout(theme_row)
@@ -156,9 +210,7 @@ class SettingsPage(Page):
             self.material_box.setItemEnabled(index, self.supported_materials[material])
         self.material_box.setCurrentIndex(WINDOW_MATERIALS.index(current_material))
         self.material_box.setMinimumWidth(180)
-        self.material_box.setToolTip(
-            "Mica 由系统按桌面壁纸采样；Acrylic 实时模糊窗口下方的内容，包括其他应用窗口"
-        )
+        self.material_box.setToolTip("云母按桌面壁纸取色；亚克力会模糊窗口后方的内容。")
         self.material_box.currentIndexChanged.connect(self._select_material)
         material_row.addWidget(self.material_box)
         theme_card.body.addLayout(material_row)
@@ -173,9 +225,7 @@ class SettingsPage(Page):
             THEME_ACCENTS.index(normalize_theme_accent(theme_accent))
         )
         self.accent_box.setMinimumWidth(180)
-        self.accent_box.setToolTip(
-            "默认使用橙色；跟随系统时使用 Windows 设置里的强调色，切换系统强调色后回到窗口即同步"
-        )
+        self.accent_box.setToolTip("默认橙色；跟随系统时使用 Windows 的强调色。")
         self.accent_box.currentIndexChanged.connect(self._select_accent)
         accent_row.addWidget(self.accent_box)
         theme_card.body.addLayout(accent_row)
@@ -186,7 +236,7 @@ class SettingsPage(Page):
         card_heading(
             settings_card,
             "程序配置",
-            "设置关闭窗口后的行为和日志记录等级。",
+            "调整关闭窗口的方式和日志详细程度。",
             self,
         )
         close_row = QHBoxLayout()
@@ -195,7 +245,7 @@ class SettingsPage(Page):
         self.close_behavior_switch = SwitchButton(self)
         self.close_behavior_switch.setAccessibleName("关闭时最小化到系统托盘")
         self.close_behavior_switch.setToolTip(
-            "开启：关闭窗口后保留在系统托盘；关闭：直接退出应用"
+            "开启后关闭窗口只在右下角托盘保留；关闭则直接退出本软件。"
         )
         self.close_behavior_switch.setOnText("")
         self.close_behavior_switch.setOffText("")
@@ -217,12 +267,11 @@ class SettingsPage(Page):
             levels.index(current) if current in levels else 0
         )
         self.log_level_box.setMinimumWidth(160)
+        self.log_level_box.setToolTip("记录越详细，日志文件越大；一般保持默认即可。")
         if FORCED_LEVEL:
             # 调试版本固定记录全部等级，下拉框留着只会让人以为能改。
             self.log_level_box.setEnabled(False)
-            self.log_level_box.setToolTip(
-                "调试版本固定记录 DEBUG 及以上的全部日志，无法调整"
-            )
+            self.log_level_box.setToolTip("调试版本固定记录全部日志，无法调整。")
         self.log_level_box.currentIndexChanged.connect(self._select_log_level)
         log_row.addWidget(self.log_level_box)
         settings_card.body.addLayout(log_row)
@@ -235,7 +284,7 @@ class SettingsPage(Page):
         card_heading(
             hotkey_card,
             "快捷键",
-            "留空可禁用快捷键；修改后立即生效。",
+            "留空即禁用对应快捷键，修改后立即生效。",
             hotkey_card,
         )
         self.fake_full_hotkey_edit = LineEdit(hotkey_card)
@@ -278,7 +327,7 @@ class SettingsPage(Page):
         card_heading(
             data_card,
             "本地数据",
-            "清除操作会删除设备备注、设置和运行日志。",
+            "清除会删除已保存的地址、设置和日志，无法恢复。",
             data_card,
         )
         data_row = QHBoxLayout()
@@ -307,19 +356,19 @@ class SettingsPage(Page):
         (
             "auto_force_kill",
             "失联时自动重启主程序",
-            "开启后失联直接重启主程序并退出注入端；关闭时弹三选一对话框",
+            "开启后，防护连接断开时自动重启本软件；关闭时弹窗询问怎么处理。",
         ),
         (
             "show_tray_icon",
             "显示系统托盘图标",
-            "关掉后托盘里不显示图标，仍可用快捷键唤出窗口",
+            "关闭后右下角不再显示托盘图标，仍可用快捷键呼出窗口。",
         ),
-        ("top_most", "本窗口置顶", "主窗口始终压在最前面，不会被其他窗口盖住"),
+        ("top_most", "本窗口置顶", "让本窗口始终显示在其他窗口上方。"),
         (
             "user_self_protect",
             "启用用户态自保护（可选）",
-            "在已注入防护的极域学生端/助手进程中拦截对本程序的结束操作，并由独立看门狗在异常退出后重启；"
-            "防不了驱动级结束、管理员直接操作、直接系统调用或未被注入的进程",
+            "开启课堂防护后，阻止极域结束本软件，异常退出后自动重启；"
+            "管理员强制结束等少数情况除外。",
         ),
     )
 
@@ -327,24 +376,24 @@ class SettingsPage(Page):
         (
             "inject_master_helper",
             "同时处理 MasterHelper 会话",
-            "命令行连接课堂防护会话时一并处理已加载防护的 MasterHelper 进程；"
-            "需同目录有 LibTDMaster.dll；启用用户态自保护时宿主也会自动注入助手进程",
+            "用命令行连接已开启的课堂防护时，同时处理极域的 MasterHelper 辅助进程；"
+            "一般无需开启。",
         ),
         (
             "inject_proc_helper",
             "同时处理 ProcHelper64 会话",
-            "命令行连接课堂防护会话时一并处理已加载防护的 64 位助手进程；"
-            "校验与处理方式同上；启用用户态自保护时宿主也会自动注入助手进程",
+            "用命令行连接已开启的课堂防护时，同时处理 64 位 ProcHelper64 辅助进程；"
+            "一般无需开启。",
         ),
         (
             "disable_watchdog",
             "禁用看门狗",
-            "不再定时发心跳，注入端也不再检测与主程序的联系",
+            "停止本软件与课堂防护之间的定时连接检查；一般无需开启。",
         ),
         (
             "auto_guard",
             "启动时自动启用控制器",
-            "程序启动后自动建立防护；关闭后仍修复课堂窗口，但不再自动注入学生端",
+            "启动本软件后自动开启课堂防护；关闭后仍修复课堂窗口，但需手动开启防护。",
         ),
     )
 
@@ -360,11 +409,13 @@ class SettingsPage(Page):
             # Caption 12 Regular 且可换行；不要用 StrongBodyLabel 加粗设置项。
             title_label = setting_label(title, parent)
             title_label.setObjectName("settingLabel_" + key)
-            title_label.setToolTip(tip)
-            title_label.setAccessibleDescription(tip)
+            details = SETTING_TOOLTIPS.get(key, tip)
+            title_label.setToolTip(details)
+            title_label.setAccessibleDescription(details)
             detail_label = CaptionLabel(tip, parent)
             detail_label.setObjectName("settingDescription_" + key)
             detail_label.setWordWrap(True)
+            detail_label.setToolTip(details)
             apply_text_color(detail_label, "secondary")
             description.addWidget(title_label)
             description.addWidget(detail_label)
@@ -393,12 +444,16 @@ class SettingsPage(Page):
         title_label.setObjectName("settingLabel_" + signal_name)
         description.addWidget(title_label)
         hint = {
-            "kill_mode": "默认尝试多种方式结束进程；温和模式会先使用常规方式。",
-            "inject_mode": "选择连接已有防护会话时的调用方式。首次加载方式保持固定。",
+            "kill_mode": "选择结束目标程序时使用的方式；一般保持默认即可。",
+            "inject_mode": "选择加载防护时使用的方式；一般保持默认即可。",
         }[signal_name]
+        details = COMBO_TOOLTIPS.get(signal_name, hint)
+        title_label.setToolTip(details)
+        title_label.setAccessibleDescription(details)
         detail_label = CaptionLabel(hint, parent)
         detail_label.setObjectName("settingDescription_" + signal_name)
         detail_label.setWordWrap(True)
+        detail_label.setToolTip(details)
         apply_text_color(detail_label, "secondary")
         description.addWidget(detail_label)
         row.addLayout(description, 1)
@@ -406,6 +461,7 @@ class SettingsPage(Page):
         box.addItems(labels)
         box.setCurrentIndex(index)
         box.setMinimumWidth(240)
+        box.setToolTip(details)
         box.currentIndexChanged.connect(
             lambda selected: self.advancedRequested.emit(signal_name, values[selected])
         )
@@ -428,7 +484,7 @@ class SettingsPage(Page):
         card_heading(
             debug_card,
             "调试",
-            "用于调整已有会话与进程操作的高级选项。",
+            "排查异常时使用的进程和兼容选项，一般保持默认即可。",
             debug_card,
         )
         debug_layout = QVBoxLayout()
@@ -454,8 +510,65 @@ class SettingsPage(Page):
             INJECT_MODES,
         )
         self._add_switch_rows(debug_layout, self.DEBUG_SWITCHES, debug_card)
+        mac_row = QHBoxLayout()
+        mac_row.setSpacing(20)
+        mac_description = QVBoxLayout()
+        mac_description.setContentsMargins(0, 0, 0, 0)
+        mac_description.setSpacing(3)
+        self.mac_override_title = setting_label("自动上报物理网卡 MAC", debug_card)
+        self.mac_override_title.setObjectName("settingLabel_mac_override")
+        self.mac_override_title.setToolTip(MAC_OVERRIDE_TOOLTIP)
+        self.mac_override_title.setAccessibleDescription(MAC_OVERRIDE_TOOLTIP)
+        self.mac_override_description = CaptionLabel(MAC_OVERRIDE_HINT, debug_card)
+        self.mac_override_description.setObjectName("settingDescription_mac_override")
+        self.mac_override_description.setWordWrap(True)
+        self.mac_override_description.setToolTip(MAC_OVERRIDE_TOOLTIP)
+        apply_text_color(self.mac_override_description, "secondary")
+        mac_description.addWidget(self.mac_override_title)
+        mac_description.addWidget(self.mac_override_description)
+        mac_row.addLayout(mac_description, 1)
+        self.mac_override_switch = SwitchButton(debug_card)
+        self.mac_override_switch.setAccessibleName("自动上报物理网卡 MAC")
+        self.mac_override_switch.setToolTip(MAC_OVERRIDE_TOOLTIP)
+        self.mac_override_switch.setOnText("")
+        self.mac_override_switch.setOffText("")
+        self.mac_override_switch.setSpacing(0)
+        self.mac_override_switch.label.hide()
+        self.mac_override_switch.checkedChanged.connect(self._mac_override_toggled)
+        mac_row.addWidget(self.mac_override_switch, 0, Qt.AlignVCenter)
+        debug_layout.addLayout(mac_row)
         debug_card.body.addLayout(debug_layout)
         return advanced_card, debug_card
+
+    def _mac_override_toggled(self, checked):
+        self.macOverrideRequested.emit(bool(checked))
+
+    def set_mac_override_status(self, enabled, mac="", adapter=""):
+        """同步自动上报物理网卡 MAC 开关与当前状态说明。
+
+        Args:
+            enabled: 极域配置里是否已写入本功能的覆盖项。
+            mac: 当前写入的物理网卡 MAC，未知时为空字符串。
+            adapter: 最近一次选中的网卡名称，未知时为空字符串。
+        """
+        enabled = bool(enabled)
+        mac = str(mac or "").strip()
+        adapter = str(adapter or "").strip()
+        if enabled:
+            if mac:
+                text = "已开启，当前使用网卡地址：%s；每次开机自动更新" % mac
+            else:
+                text = "已开启，等待开机时写入当前网卡地址"
+            if adapter:
+                text += "（%s）" % adapter
+        else:
+            text = MAC_OVERRIDE_HINT
+        with QSignalBlocker(self.mac_override_switch):
+            self.mac_override_switch.setChecked(enabled)
+        self.mac_override_description.setText(text)
+        self.mac_override_title.setToolTip(MAC_OVERRIDE_TOOLTIP)
+        self.mac_override_description.setToolTip(MAC_OVERRIDE_TOOLTIP)
+        self.mac_override_switch.setToolTip(MAC_OVERRIDE_TOOLTIP)
 
     def set_advanced(self, options):
         """同步高级配置控件，供设置被外部改动后刷新界面。
@@ -529,9 +642,9 @@ class SettingsPage(Page):
                 self.close_behavior_switch.setChecked(False)
         self.close_behavior_switch.setEnabled(available)
         self.close_behavior_switch.setToolTip(
-            "开启：关闭窗口后保留在系统托盘；关闭：直接退出应用"
+            "开启后关闭窗口只在右下角托盘保留；关闭则直接退出本软件。"
             if available
-            else "托盘图标未启用或系统托盘不可用，关闭窗口将直接退出"
+            else "系统托盘不可用，关闭窗口将直接退出本软件。"
         )
         if tray_supported is not None:
             switch = self.advanced_switches.get("show_tray_icon")
@@ -540,10 +653,12 @@ class SettingsPage(Page):
                     with QSignalBlocker(switch):
                         switch.setChecked(False)
                     switch.setEnabled(False)
-                    switch.setToolTip("当前系统托盘不可用，无法显示托盘图标")
+                    switch.setToolTip("当前系统托盘不可用，无法显示托盘图标。")
                 else:
                     switch.setEnabled(True)
-                    switch.setToolTip("关掉后托盘里不显示图标，仍可用快捷键唤出窗口")
+                    switch.setToolTip(
+                        "关闭后右下角不再显示托盘图标，仍可用快捷键呼出窗口。"
+                    )
 
     def _select_log_level(self, index):
         if 0 <= index < len(LOG_LEVELS):

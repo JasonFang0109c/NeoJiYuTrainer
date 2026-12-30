@@ -3295,6 +3295,64 @@ class GuiTests(unittest.TestCase):
         )
         self.assertFalse(hasattr(self.window.pages["about"], "clear_data_button"))
 
+    def test_mac_override_switch_is_last_debug_row_and_handles_result(self):
+        settings_page = self.window.pages["settings"]
+        debug_layout = settings_page.debug_card.body.itemAt(1).layout()
+        last_row = debug_layout.itemAt(debug_layout.count() - 1).layout()
+        title = last_row.itemAt(0).itemAt(0).widget()
+        self.assertEqual(title.text(), "自动上报物理网卡 MAC")
+        self.assertFalse(settings_page.mac_override_switch.isChecked())
+
+        enabled_status = {
+            "supported": True,
+            "enabled": True,
+            "mac": "CC-28-AA-3A-0A-FD",
+            "adapter": "以太网 / Realtek",
+            "install_dir": "C:/Program Files (x86)/Mythware",
+            "message": "",
+        }
+        disabled_status = {
+            "supported": True,
+            "enabled": False,
+            "mac": "",
+            "adapter": "",
+            "install_dir": "",
+            "message": "",
+        }
+        with (
+            patch.object(
+                gui.mac_override,
+                "enable_override",
+                return_value={"ok": False, "message": "需要管理员权限"},
+            ),
+            patch.object(gui.mac_override, "status", return_value=disabled_status),
+        ):
+            settings_page.mac_override_switch.setChecked(True)
+        self.assertFalse(settings_page.mac_override_switch.isChecked())
+        self.assertTrue(
+            any("管理员" in str(call.args[1]) for call in self.notify.call_args_list)
+        )
+
+        with (
+            patch.object(
+                gui.mac_override,
+                "enable_override",
+                return_value={
+                    "ok": True,
+                    "mac": "CC-28-AA-3A-0A-FD",
+                    "adapter": "以太网 / Realtek",
+                    "install_dir": "C:/Program Files (x86)/Mythware",
+                },
+            ) as enable,
+            patch.object(gui.mac_override, "status", return_value=enabled_status),
+        ):
+            settings_page.mac_override_switch.setChecked(True)
+        enable.assert_called_once_with()
+        self.assertTrue(settings_page.mac_override_switch.isChecked())
+        self.assertIn(
+            "CC-28-AA-3A-0A-FD", settings_page.mac_override_description.text()
+        )
+
     def test_window_material_reflects_support_and_persists(self):
         settings_page = self.window.pages["settings"]
         self.assertEqual(settings_page.theme_card.objectName(), "settingsThemeCard")

@@ -57,6 +57,7 @@ from NeoJiYuTrainer.Features.Settings.Service import (
     advanced_options,
     portable_settings,
 )
+from NeoJiYuTrainer.Features.Student import MacOverride as mac_override
 from NeoJiYuTrainer.Shared import Crash
 from NeoJiYuTrainer.Shared.Paths import (
     clear_data_dir,
@@ -337,6 +338,7 @@ class MainWindow(FluentWindow):
         ]
         self._build_navigation()
         self._connect_actions()
+        self._refresh_mac_override_status()
         self._register_hotkeys()
         self._tune_scroll_bars()
         self.logs.info(
@@ -734,6 +736,51 @@ class MainWindow(FluentWindow):
             else:
                 self._auto_guard_timer.stop()
 
+    def _refresh_mac_override_status(self):
+        """读取极域 MAC 覆盖状态并同步设置页调试卡片。"""
+        info = mac_override.status()
+        self.pages["settings"].set_mac_override_status(
+            bool(info.get("enabled")),
+            info.get("mac") or "",
+            info.get("adapter") or "",
+        )
+        return info
+
+    def _change_mac_override(self, enabled):
+        """启用或关闭自动上报物理网卡 MAC，并提示结果。"""
+        result = (
+            mac_override.enable_override()
+            if enabled
+            else mac_override.disable_override()
+        )
+        info = self._refresh_mac_override_status()
+        if not result.get("ok"):
+            message = str(result.get("message") or "操作失败")
+            self.logs.warning("设置", "自动上报物理网卡 MAC 操作失败", message)
+            self._notify("自动上报物理网卡 MAC", message, "警告")
+            return
+        if enabled:
+            mac = result.get("mac") or info.get("mac") or ""
+            adapter = result.get("adapter") or info.get("adapter") or ""
+            details = "MAC：%s；网卡：%s；极域目录：%s" % (
+                mac or "未知",
+                adapter or "未知",
+                result.get("install_dir") or info.get("install_dir") or "未知",
+            )
+            self.logs.info("设置", "已启用自动上报物理网卡 MAC", details)
+            self._notify(
+                "已启用自动上报物理网卡 MAC",
+                "每次开机自动更新；请重启极域学生端生效",
+                "成功",
+            )
+            return
+        self.logs.info("设置", "已关闭自动上报物理网卡 MAC")
+        self._notify(
+            "已关闭自动上报物理网卡 MAC",
+            "已移除开机任务和极域覆盖配置，重启学生端后生效",
+            "成功",
+        )
+
     def _apply_advanced_state(self):
         """把高级配置里立即生效的项应用到当前窗口。
 
@@ -904,6 +951,7 @@ class MainWindow(FluentWindow):
         self.pages["settings"].uninstallRequested.connect(self.uninstall_app)
         self.pages["settings"].hotkeyRequested.connect(self._set_hotkey)
         self.pages["settings"].advancedRequested.connect(self._change_advanced_option)
+        self.pages["settings"].macOverrideRequested.connect(self._change_mac_override)
         self.pages["debug"].commandRequested.connect(self._debug_service.execute)
         self.pages["debug"].quickCommandRequested.connect(
             lambda command: self._debug_service.execute(command, quick=True)
@@ -1277,6 +1325,7 @@ class MainWindow(FluentWindow):
         self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
         self.pages["settings"].set_advanced(self.advanced)
         self._apply_advanced_state()
+        self._refresh_mac_override_status()
         if self.enable_tray:
             self.close_behavior = DEFAULT_CLOSE_BEHAVIOR
             self.pages["settings"].set_close_behavior(self.close_behavior)

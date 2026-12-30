@@ -20,7 +20,7 @@ NeoJiYuTrainer/
 |   |-- Start/{Parser,Cli,Console,Licenses}.py              # 命令解析、分发、终端与许可输出
 |   |-- Features/                      # 按功能划分，不依赖 Qt，每个功能按需含 Data/Service/Cli/Native
 |   |   |-- Classroom/                 # 窗口修复、课堂防护、密码（Native.py 调宿主）
-|   |   |-- Student/                   # 本机学生端查找与启停
+|   |   |-- Student/                   # 本机学生端查找、启停与动态上报物理网卡 MAC
 |   |   |-- Send/                      # 发送公共参数、校验、报文准备与协调
 |   |   |-- Message/、Command/、Device/、Files/、Shell/、Scan/、Names/
 |   |   |-- Logs/                      # 日志分类、查看、导出、删除与清空
@@ -89,7 +89,7 @@ NeoJiYuTrainer/
 | `Features/<功能>/Service.py`、`Data.py` | 与界面无关的流程、数据约定、设置键与默认值；不导入 Qt。界面侧信号适配放界面项目对应目录。 |
 | `Features/Send/` | 发送公共参数与 `SendOptions`、参数校验、报文准备和发送协调；消息、命令、设备操作与 CLI 复用，`Service.py` 与 `Cli.py` 对范围目标复用 `Features/Scan` 的 ARP 预扫描筛选在线主机后再发送。 |
 | `Features/Settings/` | 设置键、默认值与读写；`settings show/set` 面向受支持的 `core` 键，外观、快捷键、日志等级由子命令开放。 |
-| `Features/Classroom/`、`Features/Student/` | 课堂助手和本机学生端管理。窗口枚举与修复由原生宿主负责。两个功能各自注册 `classroom` 下的子命令 |
+| `Features/Classroom/`、`Features/Student/` | 课堂助手和本机学生端管理（含动态上报物理网卡 MAC）。窗口枚举与修复由原生宿主负责。两个功能各自注册 `classroom` 下的子命令 |
 | `Features/Files/`、`Scan/`、`Shell/` | 文件传送、局域网扫描和终端会话。原生组件的职责见[各项目要点](Native.md#各项目要点) |
 | `Features/Names/`、`Logs/`、`Debug/` | 设备备注、日志管理和调试命令。`Cli.py` 处理终端输入输出 |
 | `Packets/` | 报文常量、命令表与容量上限；构造、编码与分片；蓝屏与提权载荷脚本。版本号不放在这里。 |
