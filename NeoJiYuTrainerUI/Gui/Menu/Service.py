@@ -41,26 +41,48 @@ class NavigationService:
         window.navigationInterface.setMinimumExpandWidth(WINDOW_MIN_WIDTH)
         # 首页没有“返回”目标，先隐藏；切到其它页面时再按需显示。
         window.navigationInterface.setReturnButtonVisible(False)
-        window.addSubInterface(window.pages["home"], FIF.HOME, "首页")
+        # 组件库默认给 StackedWidget 铺 50% 白底并描边；覆盖窗口材质后这层
+        # 白底会把云母和实色底提亮，卡片填充与背景的对比随之变弱。内容区
+        # 保持透明，直接露出主窗口的云母或纯色底。
+        window.addSubInterface(
+            window.pages["home"], FIF.HOME, "首页", isTransparent=True
+        )
         window.navigationInterface.addSeparator(NavigationItemPosition.SCROLL)
         for key, icon, title in NAVIGATION_ITEMS:
             window.addSubInterface(
-                window.pages[key], icon, title, NavigationItemPosition.SCROLL
+                window.pages[key],
+                icon,
+                title,
+                NavigationItemPosition.SCROLL,
+                isTransparent=True,
             )
         window.addSubInterface(
-            window.pages["logs"], FIF.HISTORY, "运行日志", NavigationItemPosition.BOTTOM
+            window.pages["logs"],
+            FIF.HISTORY,
+            "运行日志",
+            NavigationItemPosition.BOTTOM,
+            isTransparent=True,
         )
         window.addSubInterface(
-            window.pages["settings"], FIF.SETTING, "设置", NavigationItemPosition.BOTTOM
+            window.pages["settings"],
+            FIF.SETTING,
+            "设置",
+            NavigationItemPosition.BOTTOM,
+            isTransparent=True,
         )
         window.addSubInterface(
             window.pages["debug"],
             FIF.DEVELOPER_TOOLS,
             "调试",
             NavigationItemPosition.BOTTOM,
+            isTransparent=True,
         )
         window.addSubInterface(
-            window.pages["about"], FIF.INFO, "关于", NavigationItemPosition.BOTTOM
+            window.pages["about"],
+            FIF.INFO,
+            "关于",
+            NavigationItemPosition.BOTTOM,
+            isTransparent=True,
         )
         panel.expandedChanged.connect(window._save_navigation_expanded)
         panel.layoutSettled.connect(window._refresh_navigation)

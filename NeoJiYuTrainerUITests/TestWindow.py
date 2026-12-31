@@ -3,6 +3,7 @@
 
 import base64
 import io
+import itertools
 import json
 import os
 import re
@@ -52,19 +53,28 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
+    CardGroupWidget,
+    ComboBoxSettingCard,
     Dialog,
     FluentIcon,
     FluentWindow,
+    GroupHeaderCardWidget,
     HyperlinkButton,
     LineEdit,
     NavigationDisplayMode,
     NavigationItemHeader,
     Pivot,
     PushButton,
+    PushSettingCard,
+    SettingCard,
+    SettingCardGroup,
+    SimpleCardWidget,
     SmoothScrollArea,
     StrongBodyLabel,
     SubtitleLabel,
+    SwitchSettingCard,
     Theme,
+    TitleLabel,
     ToolTip,
     qconfig,
     setTheme,
@@ -89,6 +99,7 @@ import NeoJiYuTrainerUI.Gui.Window.Data as gui_data
 from NeoJiYuTrainer.Shared.BuildInfo import version_text
 from NeoJiYuTrainer.Shared.Logs import Levels as levels
 from NeoJiYuTrainerUI.Features.Files import Service as files_service
+from NeoJiYuTrainerUI.Features.Settings.Page import SettingsSection
 from NeoJiYuTrainerUI.Gui import Application as startup
 from NeoJiYuTrainerUI.Gui import Resources as gui_resources
 from NeoJiYuTrainerUI.Gui import Service as gui_service
@@ -345,68 +356,68 @@ class GuiTests(unittest.TestCase):
         self.assertIn("https://github.com/JasonFang0109c/NeoJiYuTrainer", links)
         self.assertIn("https://github.com/imengyu/JiYuTrainer", links)
         self.assertIn("https://github.com/ht0Ruial/Jiyu_udp_attack", links)
-        self.assertNotIn(
-            "https://github.com/JasonFang0109c",
-            [button.text() for button in about.findChildren(HyperlinkButton)],
-        )
-        self.assertIn(
-            "JasonFang0109c",
-            [button.text() for button in about.findChildren(HyperlinkButton)],
-        )
-        self.assertEqual(about.project_card.objectName(), "aboutInfoCard")
+        self.assertIsInstance(about.project_card, GroupHeaderCardWidget)
+        self.assertEqual(about.project_card.objectName(), "aboutProjectCard")
         self.assertEqual(about.project_card.borderRadius, theme.SURFACE_CORNER_RADIUS)
         self.assertEqual(
-            about.project_card.detail.text(),
+            about.project_link.getUrl().toString(),
             "https://github.com/JasonFang0109c/NeoJiYuTrainer",
         )
-        self.assertEqual(about.developer_card.objectName(), "aboutInfoCard")
-        self.assertEqual(about.developer_card.borderRadius, theme.SURFACE_CORNER_RADIUS)
-        self.assertEqual(about.developer_card.detail.text(), "JasonFang0109c")
-        labels = [label.text() for label in about.findChildren(BodyLabel)]
-        self.assertIn("项目仓库", labels)
-        self.assertIn("开发者", labels)
-        self.assertNotIn("作者", labels)
+        self.assertEqual(
+            about.developer_link.getUrl().toString(),
+            "https://github.com/JasonFang0109c",
+        )
+        self.assertEqual(about.developer_link.text(), "JasonFang0109c")
+        self.assertIsInstance(about.project_card.groupWidgets[0], CardGroupWidget)
+        titles = [group.titleLabel.text() for group in about.project_card.groupWidgets]
+        self.assertEqual(titles, ["项目仓库", "开发者"])
+        self.assertNotIn("作者", titles)
         hero = about.findChild(QWidget, "aboutHero")
-        self.assertIsInstance(hero, components.SectionCard)
+        self.assertIsInstance(hero, SimpleCardWidget)
         self.assertEqual(hero.borderRadius, theme.SURFACE_CORNER_RADIUS)
 
-    def test_about_project_card_sits_above_developer_card(self):
+    def test_about_project_group_keeps_project_above_developer(self):
         about = self.show_about_page()
-        self.assertLess(
-            about.project_card.geometry().top(),
-            about.developer_card.geometry().top(),
+        groups = about.project_card.groupWidgets
+        self.assertEqual(
+            [group.titleLabel.text() for group in groups],
+            ["项目仓库", "开发者"],
         )
+        self.assertLess(groups[0].geometry().top(), groups[1].geometry().top())
 
     def test_about_page_groups_version_and_repository_info(self):
         from NeoJiYuTrainer.Shared import BuildInfo as build_info
 
         about = self.window.pages["about"]
-        # 版本与构建时间合并到“版本信息”，组件版本改名为“组件信息”。
-        self.assertEqual(about.version_card.heading.text(), "版本信息")
-        self.assertEqual(about.version_card.objectName(), "aboutDetailCard")
+        self.assertIsInstance(about.version_card, GroupHeaderCardWidget)
+        self.assertEqual(about.version_card.title, "版本信息")
+        self.assertEqual(about.version_card.objectName(), "aboutVersionCard")
         self.assertEqual(about.version_card.borderRadius, theme.SURFACE_CORNER_RADIUS)
         self.assertEqual(about.version_value.text(), build_info.version_text())
         self.assertEqual(about.version_value.objectName(), "aboutVersion")
         self.assertEqual(about.build_time_value.text(), "源码运行")
         self.assertEqual(about.build_time_value.objectName(), "aboutBuildTime")
         self.assertEqual(
-            [label.text() for label in about.version_card.findChildren(CaptionLabel)][
-                ::2
-            ],
+            [group.titleLabel.text() for group in about.version_card.groupWidgets],
             ["版本", "构建时间"],
         )
-        self.assertEqual(about.component_card.heading.text(), "组件信息")
-        self.assertEqual(about.component_card.objectName(), "aboutDetailCard")
-        self.assertIn("PySide6", about.component_card.rows)
-        self.assertIn("PySide6-Fluent-Widgets", about.component_card.rows)
-        self.assertEqual(about.license_card.heading.text(), "许可信息")
+        self.assertIsInstance(about.component_card, GroupHeaderCardWidget)
+        self.assertEqual(about.component_card.title, "组件信息")
+        self.assertEqual(about.component_card.objectName(), "aboutComponentCard")
+        self.assertIn("PySide6", about.component_values)
+        self.assertIn("PySide6-Fluent-Widgets", about.component_values)
         self.assertEqual(
-            about.license_card.rows["license"].text(),
-            "GNU General Public License v3.0",
+            [group.titleLabel.text() for group in about.component_card.groupWidgets],
+            ["PySide6", "Fluent Widgets"],
+        )
+        self.assertEqual(about.license_card.title, "许可信息")
+        self.assertEqual(about.license_link.text(), "GNU General Public License v3.0")
+        self.assertEqual(
+            about.license_link.getUrl().toString(),
+            "https://www.gnu.org/licenses/gpl-3.0.html",
         )
         self.assertEqual(
-            about.license_card.rows["license"].getUrl().toString(),
-            "https://www.gnu.org/licenses/gpl-3.0.html",
+            about.copyright_value.text(), "Copyright (C) 2026 JasonFang0109c"
         )
         self.assertNotIn(
             "组件版本", [label.text() for label in about.findChildren(BodyLabel)]
@@ -419,51 +430,58 @@ class GuiTests(unittest.TestCase):
         self.application.processEvents()
         return self.window.pages["about"]
 
-    def test_about_detail_rows_share_uniform_height(self):
+    def test_about_group_rows_keep_order_and_text_visible(self):
         about = self.show_about_page()
         cards = (
+            about.project_card,
             about.repository_card,
             about.version_card,
             about.component_card,
             about.license_card,
         )
-        row_height = about.repository_card.row_height()
         for card in cards:
-            heights = {widget.height() for widget in card.rows.values()}
-            self.assertEqual(heights, {row_height}, card.heading.text())
-            offsets = [widget.geometry().top() for widget in card.rows.values()]
+            groups = card.groupWidgets
+            self.assertTrue(groups, card.title)
+            offsets = [group.geometry().top() for group in groups]
             self.assertEqual(offsets, sorted(offsets))
-        # 行数与行高都一致的卡片，总高应完全相同；项目来源和第三方仓库
-        # 行数更多，高度自然比另外三张更高。
-        two_row = (about.version_card, about.component_card, about.license_card)
-        self.assertEqual(len({card.height() for card in two_row}), 1)
+            for group in groups:
+                self.assertGreaterEqual(
+                    group.height(),
+                    group.titleLabel.height() + group.contentLabel.height(),
+                    group.titleLabel.text(),
+                )
+                self.assertGreaterEqual(
+                    group.contentLabel.height(),
+                    group.contentLabel.sizeHint().height(),
+                    group.titleLabel.text(),
+                )
 
     def test_about_links_are_not_clipped(self):
         about = self.show_about_page()
         for card in (
+            about.project_card,
             about.repository_card,
-            about.version_card,
             about.component_card,
             about.license_card,
         ):
-            for widget in card.rows.values():
+            for button in card.findChildren(HyperlinkButton):
                 # 下划线位于按钮下缘，高度小于 sizeHint 就会被裁掉。
                 self.assertGreaterEqual(
-                    widget.height(),
-                    widget.sizeHint().height(),
-                    widget.text() if hasattr(widget, "text") else "",
+                    button.height(), button.sizeHint().height(), button.text()
                 )
 
-    def test_about_heading_sits_further_from_rows_than_rows_do(self):
+    def test_about_group_header_sits_above_rows(self):
         about = self.show_about_page()
         card = about.repository_card
-        rows = list(card.rows.values())
-        heading_bottom = card.heading.geometry().bottom()
-        row_gap = rows[1].geometry().top() - rows[0].geometry().bottom()
-        heading_gap = rows[0].geometry().top() - heading_bottom
-        # 标题与首行的间距应明显大于行间距，形成分组层次。
-        self.assertGreater(heading_gap, row_gap)
-        self.assertGreaterEqual(heading_gap, row_gap + card.HEADING_GAP - 1)
+        self.assertGreater(card.headerLabel.width(), 0)
+        self.assertGreaterEqual(
+            card.view.geometry().top(), card.headerView.geometry().bottom()
+        )
+        first_row = card.groupWidgets[0]
+        self.assertLess(
+            card.headerLabel.mapTo(card, card.headerLabel.rect().bottomLeft()).y(),
+            first_row.mapTo(card, first_row.rect().topLeft()).y(),
+        )
 
     def test_about_page_scrolls_when_window_is_short(self):
         about = self.show_about_page()
@@ -472,13 +490,15 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(scroll.widgetResizable())
         # 内容高于视口时可通过滚动查看，而不是压缩布局。
         self.assertGreater(scroll.widget().sizeHint().height(), 0)
+        self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
 
-    def test_about_detail_plain_row_reserves_link_inset(self):
+    def test_about_value_labels_align_right(self):
         about = self.window.pages["about"]
-        card = about.license_card
-        row = card.body.itemAt(card.body.count() - 1).layout()
-        # 纯文字行末尾留出与超链接内边距等宽的占位，右端才能与链接行对齐。
-        self.assertIsNone(row.itemAt(row.count() - 1).widget())
+        for label in (about.version_value, about.build_time_value):
+            self.assertTrue(label.alignment() & Qt.AlignmentFlag.AlignRight)
+        for label in about.component_values.values():
+            self.assertTrue(label.alignment() & Qt.AlignmentFlag.AlignRight)
+        self.assertTrue(about.copyright_value.alignment() & Qt.AlignmentFlag.AlignRight)
 
     def test_about_hero_subtitle_matches_readme(self):
         about = self.window.pages["about"]
@@ -498,33 +518,11 @@ class GuiTests(unittest.TestCase):
 
     def test_about_page_matches_readme_repository_links(self):
         about = self.window.pages["about"]
-        self.assertEqual(about.repository_card.heading.text(), "项目来源和第三方仓库")
-        self.assertEqual(about.repository_card.objectName(), "aboutDetailCard")
+        self.assertEqual(about.repository_card.title, "项目来源和第三方仓库")
+        self.assertEqual(about.repository_card.objectName(), "aboutRepositoryCard")
+        self.assertIsInstance(about.repository_card, GroupHeaderCardWidget)
         self.assertEqual(
-            list(about.repository_card.sections), ["sources", "third_party"]
-        )
-        self.assertEqual(
-            [header.text() for header in about.repository_card.sections.values()],
-            ["项目来源", "第三方仓库"],
-        )
-        self.assertTrue(
-            all(
-                isinstance(header, CaptionLabel)
-                for header in about.repository_card.sections.values()
-            )
-        )
-        section_header = about.repository_card.sections["sources"]
-        row_label = next(
-            label
-            for label in about.repository_card.findChildren(CaptionLabel)
-            if label.text() == "JiYuTrainer"
-        )
-        self.assertEqual(
-            section_header.font().pixelSize(), row_label.font().pixelSize()
-        )
-        self.assertEqual(section_header.font().weight(), row_label.font().weight())
-        self.assertEqual(
-            list(about.repository_card.rows),
+            list(about.repository_links),
             [
                 "jiyutrainer",
                 "jiyu_udp_attack",
@@ -533,6 +531,21 @@ class GuiTests(unittest.TestCase):
                 "rich",
                 "mhook",
                 "disasm_lib",
+                "windows",
+                "parking_lot",
+                "httparse",
+            ],
+        )
+        self.assertEqual(
+            [group.titleLabel.text() for group in about.repository_card.groupWidgets],
+            [
+                "JiYuTrainer",
+                "Jiyu_udp_attack",
+                "PySide6-Fluent-Widgets",
+                "curl",
+                "Rich",
+                "mhook",
+                "DisasmLib",
                 "windows",
                 "parking_lot",
                 "httparse",
@@ -552,34 +565,19 @@ class GuiTests(unittest.TestCase):
             for url in re.findall(r"https?://[^\s)]+", section)
             if url not in transitive_urls
         ]
-        ui_urls = [
-            row.getUrl().toString() for row in about.repository_card.rows.values()
-        ]
+        ui_urls = [link.getUrl().toString() for link in about.repository_links.values()]
         self.assertEqual(ui_urls, readme_urls)
-        self.assertNotIn("repository", about.repository_card.rows)
+        self.assertNotIn("repository", about.repository_links)
         self.assertEqual(
-            about.project_card.detail.getUrl().toString(),
+            about.project_link.getUrl().toString(),
             "https://github.com/JasonFang0109c/NeoJiYuTrainer",
         )
-        self.assertEqual(
-            [
-                label.text()
-                for label in about.repository_card.findChildren(CaptionLabel)
-            ],
-            [
-                "项目来源",
-                "JiYuTrainer",
-                "Jiyu_udp_attack",
-                "第三方仓库",
-                "PySide6-Fluent-Widgets",
-                "curl",
-                "Rich",
-                "mhook",
-                "DisasmLib",
-                "windows",
-                "parking_lot",
-                "httparse",
-            ],
+        self.assertTrue(
+            all(
+                link.text() in ("打开", "JasonFang0109c")
+                for link in about.findChildren(HyperlinkButton)
+                if link.getUrl().toString().startswith("https://github.com/")
+            )
         )
         self.assertNotIn(
             "GitHub 仓库", [label.text() for label in about.findChildren(BodyLabel)]
@@ -623,7 +621,12 @@ class GuiTests(unittest.TestCase):
         for key, page in self.window.pages.items():
             if key == "home":
                 continue
-            cards = page.findChildren(components.SectionCard)
+            if key == "settings":
+                cards = page.findChildren(SettingCard)
+            elif key == "about":
+                cards = page.findChildren(SimpleCardWidget)
+            else:
+                cards = page.findChildren(components.SectionCard)
             self.assertGreaterEqual(len(cards), 1, page.objectName())
             self.assertTrue(
                 all(card.borderRadius == theme.SURFACE_CORNER_RADIUS for card in cards)
@@ -895,7 +898,11 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(remote.stack.currentIndex(), 0)
         # 指示条沿用 WinUI 选中条的 16×3，导航项字号与卡片正文一致。
         self.assertEqual(remote.pivot.indicatorLength(), 16)
-        title_font = remote.findChild(SubtitleLabel).font()
+        title_label = remote.findChild(TitleLabel)
+        title_font = title_label.font()
+        self.assertEqual(title_font.pixelSize(), 24)
+        self.assertEqual(title_font.weight(), QFont.Weight.DemiBold)
+        self.assertEqual(title_label.height(), 31)
         body_pixels = BodyLabel().font().pixelSize()
         for item in remote.pivot.items.values():
             self.assertEqual(item.font().pixelSize(), page_widgets.NAV_ITEM_PIXELS)
@@ -908,10 +915,10 @@ class GuiTests(unittest.TestCase):
         # 导航栏只占自身宽度，不能被行内的多余空间撑开。
         self.assertEqual(remote.pivot.width(), remote.pivot.sizeHint().width())
         # 组标题的顶部留白与普通页一致，换页时标题不会上下跳。
-        title = remote.findChild(SubtitleLabel)
+        title = remote.findChild(TitleLabel)
         self.window.show_page("logs")
         self.application.processEvents()
-        plain = self.window.pages["logs"].findChild(SubtitleLabel)
+        plain = self.window.pages["logs"].findChild(TitleLabel)
         self.assertEqual(
             title.mapTo(self.window, title.rect().topLeft()).y(),
             plain.mapTo(self.window, plain.rect().topLeft()).y(),
@@ -1637,6 +1644,10 @@ class GuiTests(unittest.TestCase):
         return bytes(buffer.data())
 
     def test_home_page_lists_shortcuts_and_function_cards(self):
+        self.window.show_page("home")
+        self.window.show()
+        self.application.processEvents()
+        QTest.qWait(20)
         home = self.window.pages["home"]
         self.assertEqual(home.objectName(), "home")
         self.assertEqual(
@@ -1664,6 +1675,32 @@ class GuiTests(unittest.TestCase):
         self.assertNotIn("logs", home.cards)
         self.assertEqual(home.cards["aliases"].objectName(), "homeCard_aliases")
         self.assertEqual(home.cards["message"].objectName(), "homeCard_message")
+        headings = sorted(
+            home.findChildren(SubtitleLabel),
+            key=lambda label: label.mapTo(home, QPoint(0, 0)).y(),
+        )
+        for label in headings:
+            self.assertEqual(label.font().pixelSize(), 17, label.text())
+            self.assertEqual(label.height(), 24, label.text())
+            heading_bottom = label.mapTo(home, QPoint(0, label.height())).y()
+            card_tops = [
+                card.mapTo(home, QPoint(0, 0)).y()
+                for card in home.cards.values()
+                if card.mapTo(home, QPoint(0, 0)).y() >= heading_bottom
+            ]
+            self.assertEqual(min(card_tops) - heading_bottom, 12, label.text())
+        for previous, current in itertools.pairwise(headings):
+            previous_top = previous.mapTo(home, QPoint(0, 0)).y()
+            current_top = current.mapTo(home, QPoint(0, 0)).y()
+            group_bottoms = [
+                card.mapTo(home, QPoint(0, 0)).y() + card.height()
+                for card in home.cards.values()
+                if previous_top <= card.mapTo(home, QPoint(0, 0)).y() < current_top
+            ]
+            self.assertTrue(group_bottoms, previous.text())
+            self.assertEqual(
+                current_top - max(group_bottoms), 24, (previous.text(), current.text())
+            )
         for card in home.shortcuts.values():
             self.assertTrue(card.description_label.alignment() & Qt.AlignTop)
             self.assertTrue(card.description_label.alignment() & Qt.AlignLeft)
@@ -3242,42 +3279,87 @@ class GuiTests(unittest.TestCase):
         self.assertAlmostEqual(pixmaps[0].devicePixelRatio(), ratio, places=2)
 
     def test_settings_show_close_behavior_above_log_level(self):
+        self.window.show_page("settings")
+        self.window.show()
+        self.application.processEvents()
         settings_page = self.window.pages["settings"]
         self.assertFalse(hasattr(settings_page, "reset_button"))
-        theme_layout = settings_page.theme_card.body
-        self.assertEqual(theme_layout.itemAt(0).widget().text(), "界面主题")
-        labels = []
-        for index in range(1, theme_layout.count()):
-            row = theme_layout.itemAt(index).layout()
-            if row is not None:
-                label = row.itemAt(0).widget()
-                if isinstance(label, BodyLabel):
-                    labels.append(label.text())
-        self.assertEqual(labels, ["颜色模式", "窗口材质", "主题色"])
-        behavior_layout = settings_page.findChild(
-            components.SectionCard, "settingsBehaviorCard"
-        ).body
-        labels = []
-        for index in range(behavior_layout.count()):
-            row = behavior_layout.itemAt(index).layout()
-            if row is not None:
-                label = row.itemAt(0).widget()
-                if isinstance(label, BodyLabel):
-                    labels.append(label.text())
-        self.assertEqual(labels, ["关闭时最小化到托盘", "运行日志等级"])
+        self.assertFalse(settings_page.findChildren(components.SectionCard))
+        self.assertFalse(settings_page.findChildren(SettingCardGroup))
+        groups = (
+            settings_page.theme_group,
+            settings_page.behavior_group,
+            settings_page.hotkey_group,
+            settings_page.advanced_group,
+            settings_page.debug_group,
+            settings_page.data_group,
+        )
+        self.assertEqual(
+            [group.objectName() for group in groups],
+            [
+                "settingsThemeGroup",
+                "settingsBehaviorGroup",
+                "settingsHotkeyGroup",
+                "settingsAdvancedGroup",
+                "settingsDebugGroup",
+                "settingsDataGroup",
+            ],
+        )
+        self.assertEqual(
+            [group.titleLabel.text() for group in groups],
+            ["界面主题", "程序配置", "快捷键", "高级配置", "调试", "本地数据"],
+        )
+        for index, group in enumerate(groups):
+            self.assertIsInstance(group, SettingsSection)
+            self.assertEqual(
+                group.layout().contentsMargins().top(),
+                30 if index == 0 else 22,
+                group.objectName(),
+            )
+            self.assertEqual(group.title_row.height(), 28)
+            self.assertEqual(group.card_layout.spacing(), 4)
+            self.assertEqual(group.titleLabel.font().pixelSize(), 17)
+            self.assertEqual(group.titleLabel.height(), 24)
+            self.assertEqual(int(group.titleLabel.font().weight()), 600)
+            self.assertIn(
+                theme.TEXT_FILL_COLORS["primary"][0].lower(),
+                group.titleLabel.styleSheet().lower(),
+            )
+        theme_cards = (
+            settings_page.theme_card,
+            settings_page.material_card,
+            settings_page.accent_card,
+        )
+        self.assertEqual(
+            [card.titleLabel.text() for card in theme_cards],
+            ["颜色模式", "窗口材质", "主题色"],
+        )
+        for card in theme_cards:
+            self.assertIsInstance(card, ComboBoxSettingCard)
+            self.assertEqual(card.borderRadius, theme.SURFACE_CORNER_RADIUS)
+        self.assertEqual(
+            [
+                settings_page.close_card.titleLabel.text(),
+                settings_page.log_card.titleLabel.text(),
+            ],
+            ["关闭时最小化到托盘", "运行日志等级"],
+        )
+        self.assertIsInstance(settings_page.close_card, SwitchSettingCard)
+        self.assertIsInstance(settings_page.log_card, ComboBoxSettingCard)
         self.assertTrue(settings_page.close_behavior_switch.label.isHidden())
         self.assertEqual(settings_page.close_behavior_switch.label.text(), "")
-        self.assertEqual(settings_page.data_card.objectName(), "settingsDataCard")
+        self.assertIsInstance(settings_page.fake_full_card, SettingCard)
+        self.assertIsInstance(settings_page.show_hide_card, SettingCard)
+        self.assertIsInstance(settings_page.uninstall_card, PushSettingCard)
+        self.assertIsInstance(settings_page.clear_data_card, PushSettingCard)
+        self.assertEqual(settings_page.data_group.objectName(), "settingsDataGroup")
         self.assertTrue(settings_page.clear_data_button.isVisibleTo(settings_page))
-        self.assertEqual(
-            settings_page.advanced_card.objectName(), "settingsAdvancedCard"
-        )
-        self.assertEqual(settings_page.debug_card.objectName(), "settingsDebugCard")
-        self.assertIsNot(settings_page.advanced_card, settings_page.debug_card)
+        self.assertTrue(settings_page.uninstall_button.isVisibleTo(settings_page))
+        self.assertIsNot(settings_page.advanced_group, settings_page.debug_group)
         self.assertIsNone(settings_page.findChild(QWidget, "settingsOptionsPivot"))
         for key, title, _ in settings_page.ADVANCED_SWITCHES:
-            label = settings_page.advanced_card.findChild(
-                BodyLabel, "settingLabel_" + key
+            label = settings_page.advanced_group.findChild(
+                QLabel, "settingLabel_" + key
             )
             self.assertIsNotNone(label)
             self.assertEqual(label.text(), title)
@@ -3287,17 +3369,15 @@ class GuiTests(unittest.TestCase):
                 theme.TEXT_FILL_COLORS["primary"][0].lower(),
                 label.styleSheet().lower(),
             )
-        theme_label = next(
-            label
-            for label in settings_page.theme_card.findChildren(BodyLabel)
-            if label.text() == "颜色模式"
-        )
+            self.assertIsInstance(settings_page.advanced_cards[key], SwitchSettingCard)
+        theme_label = settings_page.theme_card.titleLabel
+        self.assertEqual(theme_label.text(), "颜色模式")
         self.assertIn(
             theme.TEXT_FILL_COLORS["primary"][0].lower(),
             theme_label.styleSheet().lower(),
         )
-        description = settings_page.debug_card.findChild(
-            CaptionLabel, "settingDescription_kill_mode"
+        description = settings_page.debug_group.findChild(
+            QLabel, "settingDescription_kill_mode"
         )
         self.assertTrue(description.text())
         self.assertTrue(description.wordWrap())
@@ -3308,14 +3388,185 @@ class GuiTests(unittest.TestCase):
                 for color in theme.TEXT_FILL_COLORS["secondary"]
             )
         )
+        mac_description = settings_page.mac_override_description
+        self.assertGreaterEqual(
+            mac_description.height(),
+            mac_description.heightForWidth(mac_description.width()),
+        )
         self.assertFalse(hasattr(self.window.pages["about"], "clear_data_button"))
+
+    def test_settings_cards_use_uniform_winui_height(self):
+        self.window.show_page("settings")
+        self.window.show()
+        self.application.processEvents()
+        QTest.qWait(20)
+        settings_page = self.window.pages["settings"]
+        cards = settings_page.findChildren(SettingCard)
+        self.assertGreaterEqual(len(cards), 20)
+        standard_heights = set()
+        for card in cards:
+            title = card.titleLabel.text()
+            self.assertGreaterEqual(card.height(), 70, title)
+            margins = card.hBoxLayout.contentsMargins()
+            self.assertEqual(margins.top(), 16, title)
+            self.assertEqual(margins.bottom(), 16, title)
+            self.assertEqual(margins.left(), 16, title)
+            self.assertEqual(margins.right(), 16, title)
+            description = card.contentLabel
+            if not description.text() or (
+                description.heightForWidth(description.width())
+                <= description.fontMetrics().height()
+            ):
+                standard_heights.add(card.height())
+        # 无说明或单行说明的卡片统一为 70 像素（对齐 Windows 设置应用实测高度），
+        # 多行说明只按实际行高增长，不再出现 50/70 两档。
+        self.assertEqual(standard_heights, {70})
+        # WinUI Gallery 设置页卡片间距 4 像素；标题行到首张卡片 10 像素，
+        # 加上 28 像素标题行中 24 像素标题的底部 2 像素，标题文字到卡片共 12 像素。
+        groups = (
+            settings_page.theme_group,
+            settings_page.behavior_group,
+            settings_page.hotkey_group,
+            settings_page.advanced_group,
+            settings_page.debug_group,
+            settings_page.data_group,
+        )
+        for group in groups:
+            group_cards = [card for card in cards if card.parent() is group]
+            self.assertTrue(group_cards, group.objectName())
+            top = group_cards[0].mapTo(group, QPoint(0, 0)).y()
+            heading_bottom = group.title_row.y() + group.title_row.height()
+            self.assertEqual(top - heading_bottom, 10, group.objectName())
+            label_bottom = group.titleLabel.mapTo(
+                group, QPoint(0, group.titleLabel.height())
+            ).y()
+            self.assertEqual(top - label_bottom, 12, group.objectName())
+            for previous, current in itertools.pairwise(group_cards):
+                gap = current.mapTo(group, QPoint(0, 0)).y() - (
+                    previous.mapTo(group, QPoint(0, 0)).y() + previous.height()
+                )
+                self.assertEqual(gap, 4, group.objectName())
+        for previous, current in itertools.pairwise(groups):
+            previous_cards = [card for card in cards if card.parent() is previous]
+            previous_bottom = max(
+                card.mapTo(settings_page, QPoint(0, card.height())).y()
+                for card in previous_cards
+            )
+            current_top = current.titleLabel.mapTo(settings_page, QPoint(0, 0)).y()
+            self.assertEqual(current_top - previous_bottom, 24, current.objectName())
+
+    def test_settings_card_height_shrinks_when_description_shortens(self):
+        self.window.show_page("settings")
+        self.window.show()
+        self.application.processEvents()
+        settings_page = self.window.pages["settings"]
+        settings_page.set_mac_override_status(
+            True, "CC-28-AA-3A-0A-FD", "很长的网卡名称" * 20
+        )
+        self.application.processEvents()
+        QTest.qWait(20)
+        card = settings_page.mac_override_card
+        description = settings_page.mac_override_description
+        self.assertGreater(card.height(), 70)
+        self.assertLessEqual(
+            description.mapTo(card, description.rect().bottomLeft()).y(),
+            card.height(),
+        )
+        settings_page.set_mac_override_status(True, "CC-28-AA-3A-0A-FD", "")
+        self.application.processEvents()
+        QTest.qWait(20)
+        self.assertEqual(card.height(), 70)
+
+    def test_about_group_headers_use_body_typography(self):
+        about = self.window.pages["about"]
+        for card in (
+            about.project_card,
+            about.repository_card,
+            about.version_card,
+            about.component_card,
+            about.license_card,
+        ):
+            label = card.headerLabel
+            self.assertEqual(label.font().pixelSize(), 14, card.title)
+            self.assertEqual(int(label.font().weight()), 400, card.title)
+            self.assertIn(
+                theme.TEXT_FILL_COLORS["primary"][0].lower(),
+                label.styleSheet().lower(),
+                card.title,
+            )
+
+    def test_settings_and_about_text_tokens_follow_theme(self):
+        self.window.show_page("settings")
+        self.window.show()
+        self.application.processEvents()
+        settings_page = self.window.pages["settings"]
+        about = self.window.pages["about"]
+        primary = theme.TEXT_FILL_COLORS["primary"]
+        secondary = theme.TEXT_FILL_COLORS["secondary"]
+        primary_widgets = (
+            settings_page.theme_group.titleLabel,
+            settings_page.advanced_cards["auto_force_kill"].titleLabel,
+            about.repository_card.headerLabel,
+        )
+        secondary_widgets = (
+            settings_page.advanced_cards["auto_force_kill"].contentLabel,
+            settings_page.mac_override_description,
+        )
+        for widget in primary_widgets:
+            self.assertIn(primary[0].lower(), widget.styleSheet().lower())
+        for widget in secondary_widgets:
+            self.assertIn(secondary[0].lower(), widget.styleSheet().lower())
+        setTheme(Theme.DARK)
+        self.application.processEvents()
+        for widget in primary_widgets:
+            self.assertIn(primary[1].lower(), widget.styleSheet().lower())
+        for widget in secondary_widgets:
+            self.assertIn(secondary[1].lower(), widget.styleSheet().lower())
+        setTheme(Theme.LIGHT)
+        self.application.processEvents()
+
+    def test_card_fill_composites_to_windows_settings_colors(self):
+        """浅色卡片压出 #F9F9F9，与内置 Windows 设置卡片一致。"""
+        specs = (
+            (theme.CARD_FILL_LIGHT, theme.WINDOW_BACKGROUND_LIGHT, (249, 249, 249)),
+            (theme.CARD_FILL_DARK, theme.WINDOW_BACKGROUND_DARK, (43, 43, 43)),
+        )
+        for fill_text, base_text, expected in specs:
+            fill = QColor(fill_text)
+            base = QColor(base_text)
+            alpha = fill.alphaF()
+            composite = tuple(
+                round(over * alpha + under * (1 - alpha))
+                for over, under in (
+                    (fill.red(), base.red()),
+                    (fill.green(), base.green()),
+                    (fill.blue(), base.blue()),
+                )
+            )
+            self.assertEqual(composite, expected, fill_text)
+
+    def test_stacked_content_is_transparent_over_window_material(self):
+        """内容区不铺组件库的 50% 白底，否则云母和卡片对比会被冲淡。"""
+        stacked = self.window.stackedWidget
+        self.assertGreaterEqual(stacked.count(), 1)
+        for index in range(stacked.count()):
+            page = stacked.widget(index)
+            self.assertIs(
+                page.property("isStackedTransparent"), True, page.objectName()
+            )
+        self.assertIs(stacked.property("isTransparent"), True)
+        for name in ("settings", "about", "home"):
+            self.window.show_page(name)
+            self.application.processEvents()
+            self.assertIs(self.window.stackedWidget.property("isTransparent"), True)
 
     def test_mac_override_switch_is_last_debug_row_and_handles_result(self):
         settings_page = self.window.pages["settings"]
-        debug_layout = settings_page.debug_card.body.itemAt(1).layout()
-        last_row = debug_layout.itemAt(debug_layout.count() - 1).layout()
-        title = last_row.itemAt(0).itemAt(0).widget()
-        self.assertEqual(title.text(), "自动上报物理网卡 MAC")
+        self.assertIs(settings_page.debug_cards[-1], settings_page.mac_override_card)
+        self.assertIsInstance(settings_page.mac_override_card, SwitchSettingCard)
+        self.assertEqual(
+            settings_page.mac_override_title.text(), "自动上报物理网卡 MAC"
+        )
         self.assertFalse(settings_page.mac_override_switch.isChecked())
 
         enabled_status = {
@@ -3370,7 +3621,9 @@ class GuiTests(unittest.TestCase):
 
     def test_window_material_reflects_support_and_persists(self):
         settings_page = self.window.pages["settings"]
-        self.assertEqual(settings_page.theme_card.objectName(), "settingsThemeCard")
+        self.assertEqual(settings_page.theme_group.objectName(), "settingsThemeGroup")
+        self.assertIsInstance(settings_page.theme_group, SettingsSection)
+        self.assertNotIsInstance(settings_page.theme_group, SettingCardGroup)
         self.assertEqual(
             settings_page.theme_card.borderRadius, theme.SURFACE_CORNER_RADIUS
         )
@@ -3647,7 +3900,11 @@ class GuiTests(unittest.TestCase):
         # 卡片是大容器，圆角比控件大一档；控件与列表底衬仍是 4 像素
         self.assertEqual(theme.SURFACE_CORNER_RADIUS, 8)
         self.assertEqual(
-            settings_page.data_card.borderRadius, theme.SURFACE_CORNER_RADIUS
+            settings_page.clear_data_card.borderRadius, theme.SURFACE_CORNER_RADIUS
+        )
+        self.assertEqual(
+            self.window.pages["about"].project_card.borderRadius,
+            theme.SURFACE_CORNER_RADIUS,
         )
         # 设备备注页的表格铺满卡片，圆角跟卡片同值，避免里外两条弧线
         aliases_page = self.window.pages["aliases"]

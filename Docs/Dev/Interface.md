@@ -27,12 +27,13 @@
 | WinUI 样式 | 字重 | 字号 / 行高 | `qfluentwidgets` 类 | 本项目用途 |
 | --- | --- | --- | --- | --- |
 | Caption | Regular | 12 / 16 | `CaptionLabel` | 说明、辅助信息、设置项说明 |
-| Body | Regular | 14 / 20 | `BodyLabel` | 正文、卡片标题、设置项名称 |
-| Body Strong | Semibold | 14 / 20 | `StrongBodyLabel` | 需要强调的短标题（不用于设置项名称） |
-| Body Large | Regular | 18 / 24 | 无对应标签 | 需要时用 `getFont(18)` 或改用 20px `SubtitleLabel` |
+| Body | Regular | 14 / 20 | `BodyLabel` | 正文、卡片标题、设置项名称、关于页卡片分组标题 |
+| Body Strong | Semibold | 14 / 20 | `StrongBodyLabel` | 需要强调的短标题（不用于设置项名称与关于页卡片标题） |
+| Body Large | Regular | 18 / 24 | 无对应标签 | 需要时用 `getFont(18)` 或改用二级标题样式 |
 | Body Large Strong | Semibold | 18 / 24 | 无对应标签 | 同上 |
-| Subtitle | Semibold | 20 / 28 | `SubtitleLabel` | 页面标题、组标题 |
+| Subtitle（二级标题） | Semibold | 17 / 24（由 20 / 28 折算） | `SubtitleLabel` 覆盖 | 首页功能分组、设置页分区标题 |
 | Title | Semibold | 28 / 36 | `TitleLabel` | 关于页大标题 |
+| Title（一级标题） | Semibold | 24 / 31（由 28 / 36 折算） | `TitleLabel` 覆盖 | 页面一级标题、顶部导航容器页组标题 |
 | Title Large | Semibold | 40 / 52 | `LargeTitleLabel` | 首页大标题 |
 | Display | Semibold | 68 / 92 | `DisplayLabel` | 预留 |
 
@@ -40,11 +41,12 @@
 
 - `Gui/Application.py` 的 `font_families()` 按 `Segoe UI Variable → Segoe UI → Microsoft YaHei UI → Microsoft YaHei → PingFang SC` 组装字体栈；`configure_application()` 同时写入 `QApplication`（默认 14px Body）与 `qconfig.fontFamilies`。Qt 必须首选基础族 `Segoe UI Variable`；专用的 `Segoe UI Variable Text` 会把 DemiBold（600）解析成 Bold（700）。
 - `qfluentwidgets` 的标签已按上表提供字号与 DemiBold（600）；它的表格、树委托与表头默认使用 13px 且表头居中，项目通过 `BodyTableItemDelegate`（`table_widget()`）、`CompactTreeItemDelegate` 与 `ResizableHeader` 统一为 14px Body、主文字色和左对齐表头。
-- 组件内部与 WinUI 不一致的固定样式在项目封装层修正：`FluentDialog` 把标题设为 20px Semibold、正文使用 14px Regular 与主文字色并允许换行、取消按钮使用主文字色，并隐藏组件库额外的 12px 窗口标题条，对应 WinUI `ContentDialog`；`GuiService._notify` 把 `InfoBar` 标题设为 14px Semibold、正文设为 14px Regular 与主文字色，对应 WinUI `InfoBar`；`WindowService.refresh_title_bar` 把标题栏标题从组件库 QSS 覆盖的 13px 改回 12px Caption 主文字色，并在主题切换后重新应用；`configure_application` 把未安装 `ToolTipFilter` 的控件所使用的 Qt 原生提示气泡字体设为 12px Caption。组件库内部与 WinUI 一致的样式继续沿用：`ToolTip` 12px、菜单主项 14px 与快捷键提示 12px（Caption）、对话框正文 14px。
+- 组件内部与 WinUI 不一致的固定样式在项目封装层修正：`FluentDialog` 把标题设为 20px Semibold、正文使用 14px Regular 与主文字色并允许换行、取消按钮使用主文字色，并隐藏组件库额外的 12px 窗口标题条，对应 WinUI `ContentDialog`；`GuiService._notify` 把 `InfoBar` 标题设为 14px Semibold、正文设为 14px Regular 与主文字色，对应 WinUI `InfoBar`；`WindowService.refresh_title_bar` 把标题栏标题从组件库 QSS 覆盖的 13px 改回 12px Caption 主文字色，并在主题切换后重新应用；`configure_application` 把未安装 `ToolTipFilter` 的控件所使用的 Qt 原生提示气泡字体设为 12px Caption。设置页与关于页的组件库卡片由页面封装层统一：`SettingCard` 最小高 70、内边距 16、圆角 8px，用卡片填充/描边；关于页 `SimpleCardWidget`、`GroupHeaderCardWidget` 复用同令牌，分组标题 Body 14px Regular 主文字色（中文回退无 Semibold，600 解析为 Bold）。组件库内部与 WinUI 一致的样式继续沿用：`ToolTip` 12px、菜单主项 14px 与快捷键提示 12px（Caption）、对话框正文 14px。
+- 一、二级标题按 WinUI 阶梯同以 24 / 28 缩放：Title 28 / 36 → **24 / 31**（行高 `36 × 24 ÷ 28 ≈ 30.9` 取 31）；Subtitle 20 / 28 → **17 / 24**（`20 × 24 ÷ 28 ≈ 17.1` 取 17，行高 `28 × 24 ÷ 28 = 24`），单位 px。`page_title_label()` 生成 24 / 31 Semibold 主文字色一级标题，供 `page_heading()` 与顶部导航容器页组标题共用；首页分组与设置分区标题用 17 / 24 Semibold 主文字色。
 - 启动遮罩使用 `TitleLabel`（28px Semibold）显示应用名，版本号与状态提示使用 `CaptionLabel`（12px Regular）并分别应用主文字色与次要文字色。
 - 命令输入（远程命令与调试命令输入）、反弹终端与调试输出使用 `Theme.monospace_font()`（Cascadia Mono → Consolas → Courier New，14px）。
-- `Theme.py` 的 `CAPTION_FONT_PIXELS`、`BODY_FONT_PIXELS` 供直接设置字体的代码引用；其余优先使用 Fluent 标签类，不写零散字号。
-- 设置页按 [SettingsCard 模板](https://github.com/CommunityToolkit/Windows/blob/main/components/SettingsControls/src/SettingsCard/SettingsCard.xaml) 排版：Header 使用 `BodyLabel`（Body 14 Regular），Description 使用可换行的 `CaptionLabel`（Caption 12 Regular），并以次要文本色显示；不要用 `StrongBodyLabel` 或 Bold 加粗设置项名称。
+- `Theme.py` 的 `CAPTION_FONT_PIXELS`、`BODY_FONT_PIXELS`、`PAGE_TITLE_FONT_PIXELS`、`PAGE_TITLE_LINE_HEIGHT`、`SUBTITLE_FONT_PIXELS`、`SUBTITLE_LINE_HEIGHT` 供直接设置字体的代码引用；其余优先使用 Fluent 标签类，不写零散字号。
+- 设置页基于 `SettingCard` 按 [SettingsCard 模板](https://github.com/CommunityToolkit/Windows/blob/main/components/SettingsControls/src/SettingsCard/SettingsCard.xaml) 排版：标题 Body 14 Regular 主文字色，可换行说明 Caption 12 Regular 次要文字色（内部 `QLabel` 由封装统一字号/颜色）。
 
 ### 文本颜色
 
@@ -93,7 +95,7 @@
 
 | 项 | 值 | 说明 |
 | --- | --- | --- |
-| 导航项字号 | 14（`NAV_ITEM_PIXELS`） | 与卡片正文 `BodyLabel` 同号，比组标题 `SubtitleLabel` 的 20 小一档 |
+| 导航项字号 | 14（`NAV_ITEM_PIXELS`） | 与卡片正文 `BodyLabel` 同号，比页面标题的 24 小 |
 | 选中指示条 | 16×3，下缘留 4 | `PivotHeaderItem` 模板的 `SelectedPipe`（`setIndicatorLength(16)`） |
 | 导航栏宽度 | 自身 `sizeHint` | `addWidget(pivot, 0, Qt.AlignLeft)`；不另加 `addStretch()` 平分多余宽度 |
 
@@ -118,15 +120,15 @@
 
 ### 设置行与首页入口
 
-- 设置页按用途分成互不切换的卡片。高级配置和调试各有自己的卡片，两个区域同时可见，不用在卡片内部翻页寻找选项。
-- 设置行沿用 Windows 设置卡片的信息层级：左侧放名称和可选说明，右侧放开关或选项框。名称使用 `BodyLabel`（Body 14 Regular），说明用支持换行的 `CaptionLabel`（Caption 12 Regular）并以 `TextFillColorSecondary` 显示；设置项名称不使用 `StrongBodyLabel` 或 Bold。开关保留组件库本身的外观；不用统一的自定义控件替代已有输入控件。
-- 当前 PySide6 组件库的 `SettingCard` 把自身固定为 50 或 70 像素高，适合短标题和单行内容。选项说明有中文换行需求时，复用项目的 `SectionCard` 与 Fluent 子控件承载可展开的行高，避免正文被固定卡片高度截断。
-- 说明提供理解当前选项所需的信息。详细条件和安全限制继续留在悬停提示中，避免把连续几行设置撑成密集段落。
-- 只有上层用途不同的设置才分成多个卡片。卡片间距用页面级 20 像素，卡片内的设置行组间距用 16 像素，文字与操作控件之间保留 20 像素缓冲。窄窗口下由整页滚动区承载，不缩小开关与输入控件。
-- 首页的发布、文档、仓库和反馈快捷入口使用纵向卡片。上方放 40 像素图标，下方依次放标题和最多两行的说明，外链箭头位于右下角。卡片内边距统一为 26 像素。功能入口按用途分组并两列排列，说明支持换行。
-- 关于页的品牌标识与文字放进普通页面卡片，不以超大居中标识挤占信息卡片的首屏空间。项目名先读后续介绍，链接继续使用标准超链接控件。
+- 设置页分六个互不切换的分区：界面主题、程序配置、快捷键、高级配置、调试、本地数据，同时可见。分区标题按 Subtitle 折算为 17px / 24px Semibold 主文字色（WinUI 原为 Body Strong 14px Semibold，随页面标题 24px 同比例放大）；标题行高 28px 对齐右端信息按钮。不用 `SettingCardGroup`，分区只含标题行与直排设置卡。
+- 设置项沿用 Windows 设置卡层级：左名称与可选说明，右控件；名称 Body 14 Regular（不用 `StrongBodyLabel` 或 Bold），说明可换行 Caption 12 Regular、次要色。开关 `SwitchSettingCard`、选项 `ComboBoxSettingCard`、快捷键 `SettingCard` 加输入框、卸载与清除数据 `PushSettingCard`。
+- 卡片最小高 70 像素、内边距 16 像素，不再用组件库按有无说明固定的 50/70 像素；无说明/单行说明统一 70 像素，仅换行说明按实际行高增高。封装移除文字列前固定弹簧，使文字列占满剩余宽度并为换行说明预留高度，避免中文裁切。
+- 说明只写理解选项所需信息；详细条件与安全限制放悬停提示。
+- 设置页间距（px）：卡片间 4；首分区距页面标题 30；相邻分区间 24（末张卡片到下一分区标题文字）；标题行到首张卡片 10、标题文字到卡片共 12（WinUI 内容区间距）；文字与控件间 20。窄窗口整页滚动，不缩小开关与输入控件。
+- 首页快捷入口（发布、文档、仓库、反馈）用纵向卡片：上 40 像素图标、下标题与最多两行说明、右下外链箭头，内边距 26 像素。功能入口按用途分组、两列排布，说明可换行；二级标题到首行卡片 12 像素，分区间 24 像素（WinUI 间距阶梯大间隔，为组内两倍）。
+- 关于页品牌标识与文字放 `SimpleCardWidget`；项目、项目来源与第三方仓库、版本、组件与许可分放 `GroupHeaderCardWidget`，标题 Body 14px Regular 主文字色，行以 `CardGroupWidget` 承载图标、标题、说明及右侧值或超链接按钮。不用超大居中标识挤占首屏；项目名先读后续介绍，链接用标准超链接控件。
 
-设置行层级依据 [Microsoft app settings guidelines](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings) 和 Windows Community Toolkit 的 [SettingsCard](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/windows/settingscontrols/settingscard)。入口卡片与分组借鉴组件库 [CardWidget](https://qfluentwidgets.com/pages/components/cardwidget) 的承载方式；实际控件以项目锁定的 PySide6 组件实现为准。
+设置行依据 [应用设置指南](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings)、[WinUI Gallery 设置页](https://github.com/microsoft/WinUI-Gallery/blob/main/WinUIGallery/Pages/SettingsPage.xaml)、[内容布局和间距](https://learn.microsoft.com/en-us/windows/apps/design/basics/content-basics) 与 Community Toolkit [SettingsCard](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/windows/settingscontrols/settingscard)：分区标题 17px / 24px（官方示例为 Body Strong 14px 标题配 6 + 4 像素间距，项目随二级标题同步放大）；卡片间距 `SettingsCardSpacing` 4、内边距 `SettingsCardPadding` 16；高度取内置 Windows 设置实测 70 像素（Toolkit `SettingsCardMinHeight` 68）；浅色填充取内置设置实测 50% 白 `#80FFFFFF`（Toolkit `CardBackgroundFillColorDefault` `#B3FFFFFF` 会压出 `#FBFBFB`）。入口卡片与关于页分组用组件库 [CardWidget](https://qfluentwidgets.com/pages/components/cardwidget) 与 [设置卡](https://qfluentwidgets.com/zh/pages/components/settingcard)，控件以锁定的 PySide6 实现为准。
 
 ### 侧边导航
 
@@ -151,7 +153,7 @@
 
 | 令牌 | 浅色 | 深色 | 用在哪 |
 | --- | --- | --- | --- |
-| `CardBackgroundFillColorDefault` | `#B3FFFFFF` | `#0DFFFFFF` | 卡片填充 |
+| 卡片填充 | `#80FFFFFF` | `#0DFFFFFF` | 浅色为内置 Windows 设置卡片实测 50% 白（同 `LayerFillColorDefault`），`#F3F3F3` 上呈 `#F9F9F9` |
 | `CardStrokeColorDefault` | `#0F000000` | `#19000000` | 卡片描边 |
 | `SolidBackgroundFillColorBase` | `#F3F3F3` | `#202020` | 窗口底色（实色材质） |
 | 语义色 ok | `#107C10` | `#6CCB5F` | 状态行、成功提示 |
@@ -163,11 +165,12 @@
 | 强调色 blue | `#0067c0` | 同左 | 可选主题色 |
 | 强调色 system | 读系统强调色 | 同左 | “跟随系统”时使用，取不到回落 `#0078d4` |
 
-浅色卡片为 70% 白压在灰底上，描边 6% 黑负责收边；深色填充几乎透明，靠 10% 黑描边分层。语义色只用于文字与图标，不给背景上色。
+浅色卡片为 50% 白压灰底（`#F3F3F3` → `#F9F9F9`），6% 黑描边；深色近透明，靠 10% 黑描边分层。语义色只用于文字与图标，不着背景。WinUI `SettingsCard` 无投影，层次靠 1 像素 `CardStrokeColorDefault` 描边，不加阴影。
 
 ### 落点
 
-- `Gui/Theme.py` 提供 `card_fill()`、`card_stroke()`、`window_background(dark=None)`、`text_color(role)`、`qss_text_color(role, dark=None)`、`qss_color(color)`、`apply_text_color(widget, role)`、`tone_color(tone)` 和 `scroll_colors()`。
+- `Gui/Theme.py` 提供 `card_fill()`、`card_stroke()`、`window_background(dark=None)`、`text_color(role)`、`qss_text_color(role, dark=None)`、`qss_color(color)`、`apply_text_color(widget, role)`、`tone_color(tone)` 和 `scroll_colors()`。设置页与关于页卡片由页面封装层复用令牌，不用组件库默认 6/5 像素圆角与固定黑字；页面与滚动区透明，露出主窗口云母或纯色底。
+- 主窗口注册页面传入 `isTransparent=True`，去掉 `StackedWidget` 默认 50% 白底与左上描边。白底抬亮云母与浅色窗口底，叠加卡片后对比变弱（浅色纯底背景 `#F3F3F3`→`#F9F9F9`、卡片 `#F9F9F9`→`#FCFCFC`，差值 6→3），故内容区统一透明，不单独绘图层。
 - `Gui/Widgets/Common.py` 的 `FluentCard` 统一设置 `SURFACE_CORNER_RADIUS`，在 `paintEvent` 绘制填充与描边。`SectionCard`、`ShortcutCard`、`ActionCard` 继承它。对话框用 `FluentDialog`，统一按 WinUI `ContentDialog` 设置标题字重、正文换行、取消按钮文字色与隐藏重复的窗口标题条；组件库构造时按父窗口宽度预插的正文换行会先清回原文，再交给 `wordWrap` 按对话框正文区宽度排布。
 - 浮出层圆角覆盖到 `OVERLAY_CORNER_RADIUS`：菜单用 `round_menu()` 把 9 像素改成 8（`FluentComboBox`、托盘菜单创建后调用）；对话框沿用组件库默认样式。`ToolTip` 保留组件库 4 像素；描边与阴影仍由组件库绘制。
 - `table_widget()` 安装 `ResizableHeader`，列边界两侧各 6 像素均可拖动，表头字号、文字色与左对齐由 `ResizableHeader` 统一为 14px Body 主文字色，左内边距 16px 与单元格对齐；`FileTreeHeader` 另行按树缩进为首列左侧全选框预留文字内边距。数据列避免使用 `Stretch`，文件树首列除外。默认让末列填满剩余宽度，日志表改由内容列填满。

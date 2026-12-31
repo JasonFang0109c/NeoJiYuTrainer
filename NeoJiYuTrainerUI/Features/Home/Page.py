@@ -2,6 +2,7 @@
 """首页：仿 Fluent Gallery 的快捷入口与按功能分组的功能卡片。"""
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel,
@@ -10,13 +11,22 @@ from qfluentwidgets import (
     SmoothScrollArea,
     StrongBodyLabel,
     SubtitleLabel,
+    getFont,
 )
 from qfluentwidgets import FluentIcon as FIF
 
 from NeoJiYuTrainer.Shared.BuildInfo import version_text
-from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
+from NeoJiYuTrainerUI.Gui.Theme import (
+    SUBTITLE_FONT_PIXELS,
+    SUBTITLE_LINE_HEIGHT,
+    apply_text_color,
+)
 from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentCard
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
+
+SECTION_HEADING_GAP = 12
+# 分组之间留 24 像素，取 WinUI 间距阶梯的大间隔，为组内间距的两倍。
+SECTION_GROUP_GAP = 24
 
 
 class ShortcutCard(FluentCard):
@@ -231,11 +241,25 @@ class HomePage(Page):
         content.addLayout(shortcuts)
         content.addSpacing(8)
 
+        sections_layout = QVBoxLayout()
+        sections_layout.setContentsMargins(0, 0, 0, 0)
+        sections_layout.setSpacing(SECTION_GROUP_GAP)
         self.cards = {}
         for section, entries in SECTIONS:
-            # 分组标题与各页顶部的页标题同样使用 SubtitleLabel，
-            # 免得首页看起来比功能页的标题层级更高。
-            content.addWidget(apply_text_color(SubtitleLabel(section, host), "primary"))
+            # 二级标题按 WinUI Subtitle 折算为 17px / 24px，与页面一级标题
+            # 的 24px / 31px 保持同一缩放比例。
+            heading = apply_text_color(SubtitleLabel(section, host), "primary")
+            heading.setFont(getFont(SUBTITLE_FONT_PIXELS, QFont.Weight.DemiBold))
+            heading.setAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            )
+            heading.setFixedHeight(SUBTITLE_LINE_HEIGHT)
+            # 标题与卡片组共用子布局，使标题到首张卡片为 12 像素；
+            # 各分组由 sections_layout 以 24 像素分隔。
+            section_layout = QVBoxLayout()
+            section_layout.setContentsMargins(0, 0, 0, 0)
+            section_layout.setSpacing(SECTION_HEADING_GAP)
+            section_layout.addWidget(heading)
             # 两列排布与官方 Gallery 一致，单卡宽度足够放下说明文字。
             grid = QGridLayout()
             grid.setSpacing(12)
@@ -245,7 +269,9 @@ class HomePage(Page):
                 card.clicked.connect(lambda page=key: self.emit_page(page))
                 grid.addWidget(card, index // 2, index % 2)
                 self.cards[key] = card
-            content.addLayout(grid)
+            section_layout.addLayout(grid)
+            sections_layout.addLayout(section_layout)
+        content.addLayout(sections_layout)
         content.addStretch()
         scroll.setWidget(host)
         # 透明背景要同时作用于滚动区域与内容宿主，否则会留下默认灰底。

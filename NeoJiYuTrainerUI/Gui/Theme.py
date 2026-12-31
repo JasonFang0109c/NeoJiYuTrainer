@@ -8,8 +8,10 @@
   卡片这类大容器取 8 像素（WinUI 对大尺寸组件的圆角放大一档，Windows 11
   设置里的卡片实测 8 像素、按钮 4 像素）；``OverlayCornerRadius`` 8 像素
   用于对话框、菜单这类覆盖在内容之上的容器，``ToolTip`` 例外仍用 4 像素。
-- 卡片填充：``CardBackgroundFillColorDefault``，浅色 ``#B3FFFFFF``、
-  深色 ``#0DFFFFFF``。
+- 卡片填充：浅色取内置 Windows 设置卡片实测的 50% 白 ``#80FFFFFF``
+  （与 ``LayerFillColorDefault`` 同值），压在 ``#F3F3F3`` 上合成为 ``#F9F9F9``；
+  深色 ``#0DFFFFFF``。CommunityToolkit 的 ``CardBackgroundFillColorDefault``
+  浅色为 ``#B3FFFFFF``，会合成为 ``#FBFBFB``，比内置设置偏亮一档。
 - 卡片描边：``CardStrokeColorDefault``，浅色 ``#0F000000``、
   深色 ``#19000000``。
 - 窗口底色：``SolidBackgroundFillColorBase``，浅色 ``#F3F3F3``、
@@ -46,6 +48,14 @@ OVERLAY_CORNER_RADIUS = 8
 # 字体时从这里的常用字号取值。
 CAPTION_FONT_PIXELS = 12
 BODY_FONT_PIXELS = 14
+# 页面一级标题按 WinUI Title 28 / 36 等比缩放到 24px：
+# 行高 36 × 24 ÷ 28 ≈ 30.9，取 31px。
+PAGE_TITLE_FONT_PIXELS = 24
+PAGE_TITLE_LINE_HEIGHT = 31
+# 二级标题取 WinUI Subtitle，按同一 24 / 28 比例折算：
+# 字号 20 × 24 ÷ 28 ≈ 17.1 取 17px，行高 28 × 24 ÷ 28 = 24px。
+SUBTITLE_FONT_PIXELS = 17
+SUBTITLE_LINE_HEIGHT = 24
 MONOSPACE_FONT_FAMILIES = ("Cascadia Mono", "Consolas", "Courier New")
 
 
@@ -59,7 +69,7 @@ def monospace_font(pixel_size=BODY_FONT_PIXELS):
     return font
 
 
-CARD_FILL_LIGHT = "#B3FFFFFF"
+CARD_FILL_LIGHT = "#80FFFFFF"
 CARD_FILL_DARK = "#0DFFFFFF"
 CARD_STROKE_LIGHT = "#0F000000"
 CARD_STROKE_DARK = "#19000000"

@@ -15,6 +15,7 @@ from PySide6.QtCore import (
     Slot,
 )
 from PySide6.QtGui import (
+    QFont,
     QIntValidator,
     QPainter,
     QRegularExpressionValidator,
@@ -36,10 +37,11 @@ from qfluentwidgets import (
     ScrollBarHandleDisplayMode,
     SimpleCardWidget,
     SpinBox,
-    SubtitleLabel,
+    TitleLabel,
     ToolButton,
     ToolTipFilter,
     ToolTipPosition,
+    getFont,
     qconfig,
     setCustomStyleSheet,
 )
@@ -47,6 +49,8 @@ from qfluentwidgets import (
 import NeoJiYuTrainer.System.Net.Targets as system_net_targets
 from NeoJiYuTrainerUI.Gui.Theme import (
     OVERLAY_CORNER_RADIUS,
+    PAGE_TITLE_FONT_PIXELS,
+    PAGE_TITLE_LINE_HEIGHT,
     SURFACE_CORNER_RADIUS,
     apply_text_color,
     apply_tone,
@@ -235,6 +239,18 @@ def center_dialog(dialog):
     dialog.move(target)
 
 
+def page_title_label(title, parent=None):
+    """创建页面一级标题：24px Semibold 主文字色，行高 31px。
+
+    按 WinUI Title 28 / 36 等比折算，行高取 36 × 24 ÷ 28 的整数结果。
+    """
+    label = apply_text_color(TitleLabel(title, parent), "primary")
+    label.setFont(getFont(PAGE_TITLE_FONT_PIXELS, QFont.Weight.DemiBold))
+    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    label.setFixedHeight(PAGE_TITLE_LINE_HEIGHT)
+    return label
+
+
 def page_heading(layout, title, action=None):
     """在页面顶部插入“标题 + 右侧操作区”的一行。
 
@@ -247,7 +263,7 @@ def page_heading(layout, title, action=None):
     row = QHBoxLayout(row_widget)
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(12)
-    label = apply_text_color(SubtitleLabel(title, row_widget), "primary")
+    label = page_title_label(title, row_widget)
     label.setObjectName("pageTitle")
     row.addWidget(label)
     row.addStretch()

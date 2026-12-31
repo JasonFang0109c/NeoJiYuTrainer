@@ -17,7 +17,6 @@ from qfluentwidgets import (
     CheckBox,
     Pivot,
     SmoothScrollArea,
-    SubtitleLabel,
     TableItemDelegate,
     TableWidget,
     TreeItemDelegate,
@@ -33,7 +32,6 @@ from qfluentwidgets.components.widgets.check_box import CheckBoxIcon
 from NeoJiYuTrainerUI.Gui.Theme import (
     BODY_FONT_PIXELS,
     CONTROL_CORNER_RADIUS,
-    apply_text_color,
     qss_text_color,
     text_color,
 )
@@ -43,6 +41,7 @@ from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     TaskFooter,
     clear_scroll_background,
     page_heading,
+    page_title_label,
 )
 
 
@@ -473,15 +472,15 @@ class Page(QWidget):
 
 
 NAV_ITEM_PIXELS = BODY_FONT_PIXELS
-"""导航项字体的像素大小，与卡片里的 ``BodyLabel`` 一致，比组标题的 20 小一档。"""
+"""导航项字体的像素大小，与卡片里的 ``BodyLabel`` 一致，比页面标题的 24 小。"""
 
 
 class TabbedPage(Page):
     """用顶部导航栏承载多个子页面的容器页。
 
     侧边栏只保留一个入口，组内的页面通过组标题下方的 ``Pivot`` 切换。
-    导航栏左缘与页面内容对齐 28 像素，导航项文字与卡片正文同号（比组标题小
-    一档），选中项由组件库在文字下方画出 16×3 的主题色指示条并在切换时滑动
+    导航栏左缘与页面内容对齐 28 像素，导航项文字与卡片正文同号（比页面标题的 24
+    小），选中项由组件库在文字下方画出 16×3 的主题色指示条并在切换时滑动
     过去，其余项只有文字。
     子页面原来的页标题会隐藏，避免与导航文字重复。
 
@@ -501,9 +500,7 @@ class TabbedPage(Page):
         title_layout = QHBoxLayout(title_row)
         # 顶部留白与普通页的 24 像素一致，组标签页的标题才和“启停学生端”对齐。
         title_layout.setContentsMargins(28, 24, 28, 0)
-        title_layout.addWidget(
-            apply_text_color(SubtitleLabel(title, title_row), "primary")
-        )
+        title_layout.addWidget(page_title_label(title, title_row))
         title_layout.addStretch()
         self.vbox.addWidget(title_row)
         self.pivot = Pivot(self)

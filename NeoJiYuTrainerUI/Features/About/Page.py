@@ -4,7 +4,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QFontMetrics
+from PySide6.QtGui import QFont, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -16,16 +16,28 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
+    GroupHeaderCardWidget,
     HyperlinkButton,
+    SimpleCardWidget,
     SmoothScrollArea,
     TitleLabel,
+    qconfig,
 )
 from qfluentwidgets import FluentIcon as FIF
+from qfluentwidgets.common.font import getFont
+from qfluentwidgets.common.style_sheet import setCustomStyleSheet
 
 from NeoJiYuTrainer.Shared.BuildInfo import build_time_text, version_text
 from NeoJiYuTrainerUI.Gui.Resources import app_icon
-from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
-from NeoJiYuTrainerUI.Gui.Widgets.Common import SectionCard, page_heading
+from NeoJiYuTrainerUI.Gui.Theme import (
+    SURFACE_CORNER_RADIUS,
+    TEXT_FILL_COLORS,
+    apply_text_color,
+    card_fill,
+    card_stroke,
+    qss_text_color,
+)
+from NeoJiYuTrainerUI.Gui.Widgets.Common import page_heading
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
 # 与 README 的“项目来源和第三方仓库”保持一致；改动文档清单时同步这里。
@@ -106,56 +118,80 @@ THIRD_PARTY_REPOSITORIES = (
 )
 
 
-class _ValueInsetMixin:
-    """为纯文字行计算与超链接内边距等宽的右侧留白。"""
-
-    # 超链接按钮左右各有内边距，文字并不贴住按钮边缘；纯文字行按同样的
-    # 留白往回缩，两类行的右端才会落在同一条竖线上。
-    LINK_TEXT_GAP = 4
-
-    def value_inset(self):
-        """超链接文字距按钮右缘的留白，纯文字行据此对齐右端。"""
-        if getattr(self, "_value_inset", None) is None:
-            probe = HyperlinkButton(
-                "https://example.invalid", "示例", self, icon=FIF.LINK
-            )
-            # 探针只量尺寸，留在界面上会在卡片标题上叠一行“示例”。
-            probe.hide()
-            metrics = QFontMetrics(probe.font())
-            spare = (
-                probe.sizeHint().width()
-                - metrics.horizontalAdvance("示例")
-                - probe.iconSize().width()
-                - self.LINK_TEXT_GAP
-            )
-            self._value_inset = max(0, spare // 2)
-            probe.deleteLater()
-        return self._value_inset
+def _style_plain_label(
+    label, role="primary", pixels=14, weight=QFont.Normal, selector="QLabel"
+):
+    """按项目文字令牌设置组件库内置的普通 QLabel。"""
+    light, dark = TEXT_FILL_COLORS.get(role, TEXT_FILL_COLORS["primary"])
+    label.setFont(getFont(pixels, weight))
+    rule = selector + " { color: %s; font-size: %dpx; font-weight: %d; }"
+    setCustomStyleSheet(
+        label,
+        rule % (light, pixels, int(weight)),
+        rule % (dark, pixels, int(weight)),
+    )
+    label.setStyleSheet(rule % (qss_text_color(role), pixels, int(weight)))
 
 
-class AboutInfoCard(_ValueInsetMixin, SectionCard):
-    """关于页中每一项独立的信息卡片。"""
+class _AboutCardSurfaceMixin:
+    """让组件库卡片使用项目统一的填充、描边和圆角。"""
 
-    def __init__(self, label, value, parent=None, url=None, icon=None):
-        super().__init__(parent, spacing=0, margins=(18, 12, 18, 12))
-        self.setObjectName("aboutInfoCard")
-        row = QHBoxLayout()
-        row.setSpacing(16)
-        row.addWidget(apply_text_color(BodyLabel(label, self), "primary"))
-        row.addStretch()
-        if url is None:
-            detail = apply_text_color(BodyLabel(value, self), "primary")
-            detail.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            row.addWidget(detail)
-        else:
-            detail = HyperlinkButton(url, value, self, icon=icon)
-            detail.setMaximumWidth(detail.sizeHint().width())
-            row.addWidget(detail)
-        if url is None:
-            # 纯文字行留出与超链接内边距等宽的空白，右端才对得齐。
-            row.addSpacing(self.value_inset())
-        self.body.addLayout(row)
-        self.detail = detail
+    def _init_about_surface(self):
+        self.setBorderRadius(SURFACE_CORNER_RADIUS)
+        qconfig.themeChanged.connect(self._refresh_about_surface)
+
+    def _refresh_about_surface(self, *_theme):
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(card_fill())
+        painter.setPen(card_stroke())
+        painter.drawRoundedRect(
+            self.rect().adjusted(1, 1, -1, -1),
+            SURFACE_CORNER_RADIUS,
+            SURFACE_CORNER_RADIUS,
+        )
+
+
+class AboutHeroCard(_AboutCardSurfaceMixin, SimpleCardWidget):
+    """关于页顶部品牌卡片。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("aboutHero")
+        self._init_about_surface()
+
+
+class AboutGroupCard(_AboutCardSurfaceMixin, GroupHeaderCardWidget):
+    """以分组标题卡片盛放关于页的信息行。"""
+
+    def __init__(self, title, parent=None, object_name=None):
+        super().__init__(parent)
+        self.setTitle(title)
+        if object_name:
+            self.setObjectName(object_name)
+        self._init_about_surface()
+        self._style_header()
+        qconfig.themeChanged.connect(self._style_header)
+
+    def _style_header(self, *_theme):
+        # 卡片内分组标题对齐 WinUI SettingsCard 的 Body 14 Regular；
+        # 中文回退字体没有 Semibold，600 会被 Qt 解析为 Bold。
+        _style_plain_label(
+            self.headerLabel,
+            "primary",
+            14,
+            selector="QLabel#headerLabel",
+        )
+
+    def add_info_group(self, icon, title, content, widget):
+        """追加一行带图标、标题和说明的信息组，并统一文字层级。"""
+        group = self.addGroup(icon, title, content, widget)
+        apply_text_color(group.titleLabel, "primary")
+        apply_text_color(group.contentLabel, "secondary")
+        return group
 
 
 def package_version(package):
@@ -174,73 +210,19 @@ def package_version(package):
         return "未知"
 
 
-class AboutDetailCard(_ValueInsetMixin, SectionCard):
-    """关于页中带标题的多行信息卡片，行样式与组件信息一致。"""
+def _value_label(text, parent, object_name=None):
+    label = apply_text_color(CaptionLabel(text, parent), "secondary")
+    label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    if object_name:
+        label.setObjectName(object_name)
+    return label
 
-    # 标题与内容行之间额外留白，比行与行之间更大，形成分组层次。
-    HEADING_GAP = 6
 
-    def __init__(self, heading, parent=None):
-        super().__init__(parent, spacing=8, margins=(18, 12, 18, 12))
-        self.setObjectName("aboutDetailCard")
-        self.heading = apply_text_color(BodyLabel(heading, self), "primary")
-        self.body.addWidget(self.heading)
-        self.body.addSpacing(self.HEADING_GAP)
-        self.rows = {}
-        self.sections = {}
-        self._row_height = None
-        self._value_inset = None
-
-    def row_height(self):
-        """超链接按钮的自然高度；文字行据此对齐。
-
-        用最小高度而非固定高度：固定值会随 DPI 变化裁掉按钮下缘的下划线，
-        最小高度只保证等高，不会限制按钮自身绘制。
-        """
-        if self._row_height is None:
-            probe = HyperlinkButton("https://example.invalid", "参考", self)
-            # 探针只用来量高度，必须藏起来：否则会在卡片左上角画出“参考”两字。
-            probe.hide()
-            self._row_height = probe.sizeHint().height()
-            probe.deleteLater()
-        return self._row_height
-
-    def add_section(self, key, label):
-        """追加一行分组标题，后续添加的行归属于该分组。"""
-        if self.sections:
-            self.body.addSpacing(self.HEADING_GAP)
-        header = apply_text_color(CaptionLabel(label, self), "secondary")
-        header.setMinimumHeight(self.row_height())
-        header.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.body.addWidget(header)
-        self.sections[key] = header
-        return header
-
-    def add_row(self, key, label, value, url=None, icon=None, tooltip=None):
-        """追加一行“名称 + 值”，值可以是纯文本或超链接。"""
-        row = QHBoxLayout()
-        row.setSpacing(16)
-        name = apply_text_color(CaptionLabel(label, self), "secondary")
-        name.setMinimumHeight(self.row_height())
-        name.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        row.addWidget(name)
-        row.addStretch()
-        if url is None:
-            detail = apply_text_color(CaptionLabel(value, self), "secondary")
-            detail.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            detail.setMinimumHeight(self.row_height())
-        else:
-            detail = HyperlinkButton(url, value, self, icon=icon)
-            detail.setMaximumWidth(detail.sizeHint().width())
-        if tooltip:
-            detail.setToolTip(tooltip)
-        row.addWidget(detail)
-        if url is None:
-            # 纯文字行留出与超链接内边距等宽的空白，右端才对得齐。
-            row.addSpacing(self.value_inset())
-        self.body.addLayout(row)
-        self.rows[key] = detail
-        return detail
+def _link_button(url, text, icon, parent):
+    button = HyperlinkButton(url, text, parent, icon=icon)
+    button.setMaximumWidth(button.sizeHint().width())
+    button.setToolTip(url)
+    return button
 
 
 class AboutPage(Page):
@@ -262,14 +244,12 @@ class AboutPage(Page):
         content = QVBoxLayout(content_host)
         # 右侧只让出滚动条宽度，卡片与滚动条之间保留页面常规留白。
         content.setContentsMargins(28, 24, 28 + bar_width, 24)
-        content.setSpacing(12)
+        content.setSpacing(20)
         page_heading(content, "关于")
-        content.addSpacing(8)
 
-        hero = SectionCard(content_host, spacing=0, margins=(20, 18, 20, 18))
-        hero.setObjectName("aboutHero")
-        hero_body = QHBoxLayout()
-        hero_body.setContentsMargins(0, 0, 0, 0)
+        hero = AboutHeroCard(content_host)
+        hero_body = QHBoxLayout(hero)
+        hero_body.setContentsMargins(20, 18, 20, 18)
         hero_body.setSpacing(20)
         icon = QApplication.windowIcon()
         if icon.isNull():
@@ -299,79 +279,120 @@ class AboutPage(Page):
             subtitle.setWordWrap(True)
             hero_text.addWidget(subtitle)
         hero_body.addLayout(hero_text, 1)
-        hero.body.addLayout(hero_body)
         content.addWidget(hero)
 
-        self.project_card = AboutInfoCard(
-            "项目仓库",
+        self.project_card = AboutGroupCard(
+            "项目", content_host, object_name="aboutProjectCard"
+        )
+        self.project_link = _link_button(
             "https://github.com/JasonFang0109c/NeoJiYuTrainer",
-            content_host,
-            url="https://github.com/JasonFang0109c/NeoJiYuTrainer",
-            icon=FIF.GITHUB,
+            "打开",
+            FIF.GITHUB,
+            self.project_card,
+        )
+        self.project_card.add_info_group(
+            FIF.GITHUB,
+            "项目仓库",
+            "项目主页与源代码",
+            self.project_link,
+        )
+        self.developer_link = _link_button(
+            "https://github.com/JasonFang0109c",
+            "JasonFang0109c",
+            FIF.GITHUB,
+            self.project_card,
+        )
+        self.project_card.add_info_group(
+            FIF.PEOPLE,
+            "开发者",
+            "GitHub 主页",
+            self.developer_link,
         )
         content.addWidget(self.project_card)
 
-        self.developer_card = AboutInfoCard(
-            "开发者",
-            "JasonFang0109c",
+        self.repository_card = AboutGroupCard(
+            "项目来源和第三方仓库",
             content_host,
-            url="https://github.com/JasonFang0109c",
-            icon=FIF.GITHUB,
+            object_name="aboutRepositoryCard",
         )
-        content.addWidget(self.developer_card)
-
-        self.repository_card = AboutDetailCard("项目来源和第三方仓库", content_host)
-        self.repository_card.add_section("sources", "项目来源")
-        for key, label, url, icon, tooltip in PROJECT_SOURCES:
-            self.repository_card.add_row(
-                key, label, url, url=url, icon=icon, tooltip=tooltip
-            )
-        self.repository_card.add_section("third_party", "第三方仓库")
-        for key, label, url, icon, tooltip in THIRD_PARTY_REPOSITORIES:
-            self.repository_card.add_row(
-                key, label, url, url=url, icon=icon, tooltip=tooltip
-            )
+        self.repository_groups = {}
+        self.repository_links = {}
+        for key, label, url, icon, tooltip in (
+            *PROJECT_SOURCES,
+            *THIRD_PARTY_REPOSITORIES,
+        ):
+            link = _link_button(url, "打开", icon, self.repository_card)
+            link.setAccessibleName("打开 " + label)
+            group = self.repository_card.add_info_group(icon, label, tooltip, link)
+            group.setToolTip(tooltip)
+            self.repository_groups[key] = group
+            self.repository_links[key] = link
         content.addWidget(self.repository_card)
 
-        self.version_card = AboutDetailCard("版本信息", content_host)
-        self.version_value = self.version_card.add_row(
-            "version",
-            "版本",
-            version_text(),
-            tooltip="版本号遵循语义化版本，canary 构建可能带预发布后缀",
+        self.version_card = AboutGroupCard(
+            "版本信息", content_host, object_name="aboutVersionCard"
         )
-        self.version_value.setObjectName("aboutVersion")
-        self.build_time_value = self.version_card.add_row(
-            "build_time",
-            "构建时间",
-            build_time_text(),
-            tooltip="打包 EXE 的时间；源码运行时不会生成构建时间",
+        self.version_value = _value_label(
+            version_text(), self.version_card, "aboutVersion"
         )
-        self.build_time_value.setObjectName("aboutBuildTime")
+        self.version_value.setToolTip(
+            "版本号遵循语义化版本，canary 构建可能带预发布后缀"
+        )
+        self.version_card.add_info_group(
+            FIF.INFO, "版本", "当前运行版本", self.version_value
+        )
+        self.build_time_value = _value_label(
+            build_time_text(), self.version_card, "aboutBuildTime"
+        )
+        self.build_time_value.setToolTip("打包 EXE 的时间；源码运行时不会生成构建时间")
+        self.version_card.add_info_group(
+            FIF.DATE_TIME, "构建时间", "打包生成时间", self.build_time_value
+        )
         content.addWidget(self.version_card)
 
-        self.component_card = AboutDetailCard("组件信息", content_host)
-        for title_text, package in [
-            ("PySide6", "PySide6"),
-            ("Fluent Widgets", "PySide6-Fluent-Widgets"),
-        ]:
-            self.component_card.add_row(package, title_text, package_version(package))
+        self.component_card = AboutGroupCard(
+            "组件信息", content_host, object_name="aboutComponentCard"
+        )
+        self.component_values = {}
+        for title_text, package, description, icon in (
+            ("PySide6", "PySide6", "图形界面框架", FIF.CODE),
+            (
+                "Fluent Widgets",
+                "PySide6-Fluent-Widgets",
+                "界面组件库",
+                FIF.BRUSH,
+            ),
+        ):
+            value_label = _value_label(package_version(package), self.component_card)
+            self.component_values[package] = value_label
+            self.component_card.add_info_group(
+                icon, title_text, description, value_label
+            )
         content.addWidget(self.component_card)
 
-        self.license_card = AboutDetailCard("许可信息", content_host)
-        self.license_card.add_row(
-            "license",
-            "许可证",
-            "GNU General Public License v3.0",
-            url="https://www.gnu.org/licenses/gpl-3.0.html",
-            icon=FIF.LINK,
+        self.license_card = AboutGroupCard(
+            "许可信息", content_host, object_name="aboutLicenseCard"
         )
-        self.license_card.add_row(
-            "copyright",
-            "版权所有",
-            "Copyright (C) 2026 JasonFang0109c",
+        self.license_link = _link_button(
+            "https://www.gnu.org/licenses/gpl-3.0.html",
+            "GNU General Public License v3.0",
+            FIF.LINK,
+            self.license_card,
+        )
+        self.license_card.add_info_group(
+            FIF.CERTIFICATE,
+            "许可证",
+            "允许自由使用、修改和分发",
+            self.license_link,
+        )
+        self.copyright_value = _value_label(
+            "Copyright (C) 2026 JasonFang0109c", self.license_card
+        )
+        self.license_card.add_info_group(
+            FIF.PEOPLE, "版权所有", "许可证归属", self.copyright_value
         )
         content.addWidget(self.license_card)
+
         content.addStretch()
         scroll.setWidget(content_host)
         # 必须在 setWidget 之后调用：transparent 背景要同时作用于滚动区域
