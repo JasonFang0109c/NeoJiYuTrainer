@@ -65,6 +65,11 @@ from NeoJiYuTrainerUI.Gui.Theme import (
 SCROLL_BAR_FADE_MS = 900
 # 滑块宽度固定成 2 像素，组件库默认会随悬停动画涨到 6 像素。
 SCROLL_BAR_HANDLE_SIZE = 2
+# WinUI ComboBox 默认 MinWidth=64，宽度随内容，左侧文字边距 12 像素。
+COMBO_BOX_MIN_WIDTH = 64
+# 组件库 QSS 默认左右内边距 11 / 31（含 1 像素边框即 12 / 32）；
+# 右内边距改为 33 后，文字到箭头间距 12 像素，与左侧边距一致。
+COMBO_BOX_PADDING_QSS = "ComboBox { padding: 5px 33px 6px 11px; }"
 
 
 def _overlay_radius_qss(selector):
@@ -104,7 +109,22 @@ def round_menu(menu):
 
 
 class FluentComboBox(ComboBox):
-    """下拉框：弹出的菜单跟着浮出层圆角走。"""
+    """下拉框：宽度贴合当前文字，弹出菜单跟随浮出层圆角。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        setCustomStyleSheet(self, COMBO_BOX_PADDING_QSS, COMBO_BOX_PADDING_QSS)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self):
+        """按当前文字宽度计算，至少 64 像素。"""
+        hint = super().sizeHint()
+        return QSize(max(COMBO_BOX_MIN_WIDTH, hint.width()), hint.height())
+
+    def setText(self, text):
+        """更新文字后同步收缩或展开宽度。"""
+        super().setText(text)
+        self.adjustSize()
 
     def _createComboMenu(self):
         menu = super()._createComboMenu()
@@ -677,7 +697,6 @@ class TargetControls(QWidget):
         dialog = FluentDialog("选择设备", "选择一个设备备注作为当前目标：", self)
         dialog.setFixedSize(420, 236)
         selector = FluentComboBox(dialog)
-        selector.setMinimumWidth(340)
         for name, address in self.state.aliases.items():
             selector.addItem("%s  ·  %s" % (name, address), userData=name)
         current = self.state.aliases.match(self.state.values["target"])
@@ -685,7 +704,7 @@ class TargetControls(QWidget):
             index = selector.findData(current[0])
             if index >= 0:
                 selector.setCurrentIndex(index)
-        dialog.textLayout.addWidget(selector)
+        dialog.textLayout.addWidget(selector, 0, Qt.AlignmentFlag.AlignLeft)
         dialog.yesButton.setText("选择")
         dialog.cancelButton.setText("取消")
         center_dialog(dialog)

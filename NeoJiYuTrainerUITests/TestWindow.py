@@ -37,7 +37,7 @@ from PySide6.QtCore import (
     QThread,
     QTimer,
 )
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QMouseEvent
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QMouseEvent, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -78,6 +78,11 @@ from qfluentwidgets import (
     ToolTip,
     qconfig,
     setTheme,
+)
+from qframelesswindow.titlebar.title_bar_buttons import (
+    CloseButton,
+    MaximizeButton,
+    MinimizeButton,
 )
 
 import NeoJiYuTrainer.Features.Classroom.Data as classroom_data
@@ -658,6 +663,59 @@ class GuiTests(unittest.TestCase):
         for button in (bar.minBtn, bar.maxBtn, bar.closeBtn):
             point = button.mapTo(bar, button.rect().center()).y()
             self.assertLessEqual(abs(point - center), 1)
+
+    def test_caption_buttons_fill_title_bar_height(self):
+        self.window.show()
+        self.application.processEvents()
+        bar = self.window.titleBar
+        margins = bar.buttonLayout.contentsMargins()
+        self.assertEqual((margins.top(), margins.bottom()), (0, 0))
+        for button in (bar.minBtn, bar.maxBtn, bar.closeBtn):
+            top = button.mapTo(bar, button.rect().topLeft()).y()
+            self.assertEqual(button.width(), 46)
+            self.assertEqual(button.height(), bar.height())
+            self.assertEqual(top, 0)
+
+    def test_caption_button_icons_keep_size_and_vertical_center(self):
+        def icon_bounds(button):
+            image = QImage(button.size(), QImage.Format.Format_ARGB32)
+            image.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(image)
+            button.render(
+                painter, QPoint(), button.rect(), QWidget.RenderFlag.DrawChildren
+            )
+            painter.end()
+            points = [
+                (x, y)
+                for y in range(image.height())
+                for x in range(image.width())
+                if image.pixelColor(x, y).alpha()
+            ]
+            xs = [x for x, _y in points]
+            ys = [y for _x, y in points]
+            return min(xs), min(ys), max(xs), max(ys)
+
+        self.window.show()
+        self.application.processEvents()
+        bar = self.window.titleBar
+        pairs = (
+            (bar.minBtn, MinimizeButton),
+            (bar.maxBtn, MaximizeButton),
+            (bar.closeBtn, CloseButton),
+        )
+        for button, reference_class in pairs:
+            reference = reference_class()
+            self.addCleanup(reference.deleteLater)
+            reference.setFixedSize(46, 32)
+            actual = icon_bounds(button)
+            expected = icon_bounds(reference)
+            self.assertEqual(
+                (actual[2] - actual[0] + 1, actual[3] - actual[1] + 1),
+                (expected[2] - expected[0] + 1, expected[3] - expected[1] + 1),
+            )
+            self.assertLessEqual(
+                abs((actual[1] + actual[3]) / 2 - button.height() / 2), 0.5
+            )
 
     def _chrome_snapshot(self):
         """取标题栏与顶部按钮的窗口坐标，用于判断是否发生位移。"""
@@ -4176,6 +4234,16 @@ class GuiTests(unittest.TestCase):
         encoded = target.read_bytes()
         self.assertFalse(encoded.startswith(b"\xef\xbb\xbf"))
         self.assertTrue(encoded.endswith(b"\n"))
+
+    def test_hotkey_edit_width_fits_typical_longest_shortcut(self):
+        settings_page = self.window.pages["settings"]
+        for edit in (
+            settings_page.fake_full_hotkey_edit,
+            settings_page.show_hide_hotkey_edit,
+        ):
+            self.assertEqual(edit.width(), 152)
+            self.assertEqual(edit.minimumWidth(), 152)
+            self.assertEqual(edit.maximumWidth(), 152)
 
     def test_invalid_hotkey_restores_editor_without_saving(self):
         settings_page = self.window.pages["settings"]

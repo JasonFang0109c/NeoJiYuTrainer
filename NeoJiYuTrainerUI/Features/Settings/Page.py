@@ -64,7 +64,12 @@ from NeoJiYuTrainerUI.Gui.Widgets.Common import (
 )
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
-HOTKEY_EDIT_WIDTH = 180
+# WinUI 不规定输入框固定宽度：默认最小宽 64、宽度随内容，
+# 官方指南要求单行输入框略宽于预期最长输入并取 4 像素网格。
+# 快捷键按常规最长组合 Ctrl+Alt+Shift+F24（14px 下约 121 像素）计算，
+# 加组件库 LineEdit 左右内边距与边框 22 像素合计 143 像素；
+# 取 4 像素网格并留少量余量定为 152，更长组合在框内横向滚动。
+HOTKEY_EDIT_WIDTH = 152
 # WinUI Gallery 设置页使用 SettingsCardSpacing=4，首个分区标题上边距 30。
 # 24 像素标题垂直居中于 28 像素标题行，上下各留 2 像素；
 # 组内标题行后再留 10 像素，使标题文字到首张卡片合计 12 像素（WinUI 内容区间距）。
@@ -546,7 +551,6 @@ class SettingsPage(Page):
         self.theme_box.setCurrentIndex(
             themes.index(current) if current in themes else 2
         )
-        self.theme_box.setMinimumWidth(180)
         theme_tip = "仅本次运行有效，重启后恢复浅色。"
         _set_card_tooltip(self.theme_card, theme_tip)
         self.theme_box.setToolTip(theme_tip)
@@ -573,7 +577,6 @@ class SettingsPage(Page):
         for index, material in enumerate(WINDOW_MATERIALS):
             self.material_box.setItemEnabled(index, self.supported_materials[material])
         self.material_box.setCurrentIndex(WINDOW_MATERIALS.index(current_material))
-        self.material_box.setMinimumWidth(180)
         material_tip = "云母按桌面壁纸取色；亚克力会模糊窗口后方的内容。"
         _set_card_tooltip(self.material_card, material_tip)
         self.material_box.setToolTip(material_tip)
@@ -592,7 +595,6 @@ class SettingsPage(Page):
         self.accent_box.setCurrentIndex(
             THEME_ACCENTS.index(normalize_theme_accent(theme_accent))
         )
-        self.accent_box.setMinimumWidth(180)
         accent_tip = "默认橙色；跟随系统时使用 Windows 的强调色。"
         _set_card_tooltip(self.accent_card, accent_tip)
         self.accent_box.setToolTip(accent_tip)
@@ -628,7 +630,6 @@ class SettingsPage(Page):
         self.log_level_box.setCurrentIndex(
             levels.index(current) if current in levels else 0
         )
-        self.log_level_box.setMinimumWidth(160)
         log_tip = "记录越详细，日志文件越大；一般保持默认即可。"
         if FORCED_LEVEL:
             # 调试版本固定记录全部等级，下拉框留着只会让人以为能改。
@@ -699,7 +700,6 @@ class SettingsPage(Page):
         box = card.comboBox
         box.addItems(labels)
         box.setCurrentIndex(index)
-        box.setMinimumWidth(240)
         details = COMBO_TOOLTIPS.get(signal_name, hint)
         _set_card_tooltip(card, details, accessible=True)
         box.setToolTip(details)

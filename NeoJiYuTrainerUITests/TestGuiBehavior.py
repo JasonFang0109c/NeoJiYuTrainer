@@ -19,6 +19,7 @@ from PySide6.QtGui import QFont, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QLabel,
+    QSizePolicy,
     QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
@@ -44,7 +45,11 @@ from NeoJiYuTrainerUI.Features.Logs.Page import LogPage
 from NeoJiYuTrainerUI.Features.Names.Page import AliasPage
 from NeoJiYuTrainerUI.Features.Scan.Page import ScanPage
 from NeoJiYuTrainerUI.Gui.Service import GuiService
-from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentDialog, TaskFooter
+from NeoJiYuTrainerUI.Gui.Widgets.Common import (
+    FluentComboBox,
+    FluentDialog,
+    TaskFooter,
+)
 from NeoJiYuTrainerUI.Gui.Widgets.Page import (
     BodyTableItemDelegate,
     CompactTreeItemDelegate,
@@ -281,6 +286,38 @@ class ComponentTypographyTests(_QtCase):
         self.assertNotEqual(expected_light[0], expected_dark[0])
         page.clear_button.click()
         self.assertEqual(page.output.toPlainText(), "")
+
+
+class ComboBoxWidthTests(_QtCase):
+    def test_width_fits_current_text_with_equal_margins(self):
+        combo = FluentComboBox()
+        self.addCleanup(self.dispose, combo)
+        combo.addItems(["浅色", "跟随系统", "默认（橙色）"])
+        combo.setCurrentIndex(0)
+        short_width = combo.width()
+        text_width = combo.fontMetrics().horizontalAdvance(combo.text())
+        self.assertEqual(combo.width(), combo.sizeHint().width())
+        self.assertEqual(combo.width(), max(64, text_width + 46))
+        # 左边距 12，文字与右侧箭头间距也为 12。
+        self.assertEqual(combo.width() - 34 - text_width, 12)
+        combo.setCurrentIndex(1)
+        self.assertGreater(combo.width(), short_width)
+        self.assertEqual(combo.width(), combo.sizeHint().width())
+        self.assertEqual(
+            combo.width(), combo.fontMetrics().horizontalAdvance("跟随系统") + 46
+        )
+        combo.setCurrentIndex(0)
+        self.assertEqual(combo.width(), short_width)
+        combo.addItem("A")
+        combo.setCurrentIndex(combo.count() - 1)
+        self.assertEqual(combo.width(), 64)
+        self.assertEqual(
+            combo.sizePolicy().horizontalPolicy(), QSizePolicy.Policy.Fixed
+        )
+        qss = (combo.property("lightCustomQss") or "") + (
+            combo.property("darkCustomQss") or ""
+        )
+        self.assertEqual(qss.count("padding: 5px 33px 6px 11px"), 2)
 
 
 class UsageNoticeDataDirTests(_QtCase):

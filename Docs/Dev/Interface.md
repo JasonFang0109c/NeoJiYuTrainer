@@ -122,13 +122,14 @@
 
 - 设置页分六个互不切换的分区：界面主题、程序配置、快捷键、高级配置、调试、本地数据，同时可见。分区标题按 Subtitle 折算为 17px / 24px Semibold 主文字色（WinUI 原为 Body Strong 14px Semibold，随页面标题 24px 同比例放大）；标题行高 28px 对齐右端信息按钮。不用 `SettingCardGroup`，分区只含标题行与直排设置卡。
 - 设置项沿用 Windows 设置卡层级：左名称与可选说明，右控件；名称 Body 14 Regular（不用 `StrongBodyLabel` 或 Bold），说明可换行 Caption 12 Regular、次要色。开关 `SwitchSettingCard`、选项 `ComboBoxSettingCard`、快捷键 `SettingCard` 加输入框、卸载与清除数据 `PushSettingCard`。
+- 快捷键输入框固定宽 152 像素：WinUI `TextBox` 默认最小 64、随内容，指南要求单行框略宽于预期最长输入并取 4 像素网格，Community Toolkit SettingsCard 内 `TextBox` 最小宽 120。常规最长组合 `Ctrl+Alt+Shift+F24` 14px 下约 121 像素，加组件库左右内边距与边框 22 像素共 143 像素，取 152 留余量；四修饰键或长键名在框内横向滚动。
 - 卡片最小高 70 像素、内边距 16 像素，不再用组件库按有无说明固定的 50/70 像素；无说明/单行说明统一 70 像素，仅换行说明按实际行高增高。封装移除文字列前固定弹簧，使文字列占满剩余宽度并为换行说明预留高度，避免中文裁切。
 - 说明只写理解选项所需信息；详细条件与安全限制放悬停提示。
 - 设置页间距（px）：卡片间 4；首分区距页面标题 30；相邻分区间 24（末张卡片到下一分区标题文字）；标题行到首张卡片 10、标题文字到卡片共 12（WinUI 内容区间距）；文字与控件间 20。窄窗口整页滚动，不缩小开关与输入控件。
 - 首页快捷入口（发布、文档、仓库、反馈）用纵向卡片：上 40 像素图标、下标题与最多两行说明、右下外链箭头，内边距 26 像素。功能入口按用途分组、两列排布，说明可换行；二级标题到首行卡片 12 像素，分区间 24 像素（WinUI 间距阶梯大间隔，为组内两倍）。
 - 关于页品牌标识与文字放 `SimpleCardWidget`；项目、项目来源与第三方仓库、版本、组件与许可分放 `GroupHeaderCardWidget`，标题 Body 14px Regular 主文字色，行以 `CardGroupWidget` 承载图标、标题、说明及右侧值或超链接按钮。不用超大居中标识挤占首屏；项目名先读后续介绍，链接用标准超链接控件。
 
-设置行依据 [应用设置指南](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings)、[WinUI Gallery 设置页](https://github.com/microsoft/WinUI-Gallery/blob/main/WinUIGallery/Pages/SettingsPage.xaml)、[内容布局和间距](https://learn.microsoft.com/en-us/windows/apps/design/basics/content-basics) 与 Community Toolkit [SettingsCard](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/windows/settingscontrols/settingscard)：分区标题 17px / 24px（官方示例为 Body Strong 14px 标题配 6 + 4 像素间距，项目随二级标题同步放大）；卡片间距 `SettingsCardSpacing` 4、内边距 `SettingsCardPadding` 16；高度取内置 Windows 设置实测 70 像素（Toolkit `SettingsCardMinHeight` 68）；浅色填充取内置设置实测 50% 白 `#80FFFFFF`（Toolkit `CardBackgroundFillColorDefault` `#B3FFFFFF` 会压出 `#FBFBFB`）。入口卡片与关于页分组用组件库 [CardWidget](https://qfluentwidgets.com/pages/components/cardwidget) 与 [设置卡](https://qfluentwidgets.com/zh/pages/components/settingcard)，控件以锁定的 PySide6 实现为准。
+设置行依据 [应用设置指南](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings)、[WinUI Gallery 设置页](https://github.com/microsoft/WinUI-Gallery/blob/main/WinUIGallery/Pages/SettingsPage.xaml)、[WinUI TextBox](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/text-box)、[4 像素网格](https://learn.microsoft.com/en-us/windows/apps/design/layout/alignment-margin-padding)、[内容布局和间距](https://learn.microsoft.com/en-us/windows/apps/design/basics/content-basics) 与 Community Toolkit [SettingsCard](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/windows/settingscontrols/settingscard)：分区标题 17px / 24px（官方示例为 Body Strong 14px 标题配 6 + 4 像素间距，项目随二级标题同步放大）；卡片间距 `SettingsCardSpacing` 4、内边距 `SettingsCardPadding` 16；高度取内置 Windows 设置实测 70 像素（Toolkit `SettingsCardMinHeight` 68）；浅色填充取内置设置实测 50% 白 `#80FFFFFF`（Toolkit `CardBackgroundFillColorDefault` `#B3FFFFFF` 会压出 `#FBFBFB`）。入口卡片与关于页分组用组件库 [CardWidget](https://qfluentwidgets.com/pages/components/cardwidget) 与 [设置卡](https://qfluentwidgets.com/zh/pages/components/settingcard)，控件以锁定的 PySide6 实现为准。
 
 ### 侧边导航
 
@@ -142,9 +143,11 @@
 | 顶部按钮位置 | 面板左上角 (5, 6)（`SIDEBAR_BUTTON_INSET`、`SIDEBAR_BUTTON_TOP`） | 与 WinUI 面板头部工具按钮内缩一致 |
 | 顶部按钮 | 40×36（`SIDEBAR_BUTTON_WIDTH`、`SIDEBAR_BUTTON_HEIGHT`） | 返回与菜单各占一格：首页只显示菜单占左槽；子页面显示返回并把菜单移到右槽 |
 | 标题栏左缘 | 46（`TITLE_BAR_OFFSET`） | 组件库固定值，项目不改 |
+| 标题栏按钮 | 46×48（最小化、最大化、关闭） | 宽度沿用组件库 46；48 像素高标题栏配 `TitleBarHeightOption.Tall` 使按钮与标题栏同高（[Title bar](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/title-bar)） |
 | 图标与标题左缘 | 首页 52、子页面 92 | 标题栏留出按钮右侧 6 像素；子页面显示返回后，菜单与标题栏内容一起右移一个按钮宽 |
 
 - `SidebarPanel._install_tools` 把两个按钮放在窗口顶层。`showEvent` 和 `hideEvent` 同步显隐，窗口布局变化后要保证按钮仍在最上层。
+- `WindowService.configure_title_bar()` 改用自定义按钮：仅悬浮/按压背景铺满高度，图标仍按原 46×32 垂直居中，不拉伸、不上移。
 - 窗口宽度低于 `minimumExpandWidth` 时，侧边栏以 `MENU` 模式浮出，布局只占 48 像素。达到阈值后可贴边展开（`EXPAND`）。
 - 组件库只在 `EXPAND` 和 `COMPACT` 间自动切换。窗口变宽时，`SidebarPanel.eventFilter` 在本轮尺寸事件后调用 `expand(useAni=False)`，让浮层转为贴边显示。
 - 首项偏移由 `topLayout` 上边距控制，数值统一改 `Gui/Window/Data.py`。
@@ -173,6 +176,7 @@
 - 主窗口注册页面传入 `isTransparent=True`，去掉 `StackedWidget` 默认 50% 白底与左上描边。白底抬亮云母与浅色窗口底，叠加卡片后对比变弱（浅色纯底背景 `#F3F3F3`→`#F9F9F9`、卡片 `#F9F9F9`→`#FCFCFC`，差值 6→3），故内容区统一透明，不单独绘图层。
 - `Gui/Widgets/Common.py` 的 `FluentCard` 统一设置 `SURFACE_CORNER_RADIUS`，在 `paintEvent` 绘制填充与描边。`SectionCard`、`ShortcutCard`、`ActionCard` 继承它。对话框用 `FluentDialog`，统一按 WinUI `ContentDialog` 设置标题字重、正文换行、取消按钮文字色与隐藏重复的窗口标题条；组件库构造时按父窗口宽度预插的正文换行会先清回原文，再交给 `wordWrap` 按对话框正文区宽度排布。
 - 浮出层圆角覆盖到 `OVERLAY_CORNER_RADIUS`：菜单用 `round_menu()` 把 9 像素改成 8（`FluentComboBox`、托盘菜单创建后调用）；对话框沿用组件库默认样式。`ToolTip` 保留组件库 4 像素；描边与阴影仍由组件库绘制。
+- 下拉框统一用 `FluentComboBox`，宽度随当前选中文字、最小 64 像素（同 WinUI `ComboBox` 默认 `MinWidth`，随内容；WinUI Gallery 设置页不设固定宽）；左侧文字边距 12、文字到右箭头 12（`COMBO_BOX_PADDING_QSS` 右/左内边距 33/11，含 1 像素边框），文字左对齐，切换时同步收放。
 - `table_widget()` 安装 `ResizableHeader`，列边界两侧各 6 像素均可拖动，表头字号、文字色与左对齐由 `ResizableHeader` 统一为 14px Body 主文字色，左内边距 16px 与单元格对齐；`FileTreeHeader` 另行按树缩进为首列左侧全选框预留文字内边距。数据列避免使用 `Stretch`，文件树首列除外。默认让末列填满剩余宽度，日志表改由内容列填满。
 - 标题栏标题由 `WindowService.refresh_title_bar()` 统一为 12px Caption 主文字色，主窗口主题切换完成后重新应用；原生 Qt 提示气泡字体由 `configure_application()` 统一设为 12px。调试输出在主题切换后按已记录内容重绘语义色，清空按钮同步清空记录。
 - 状态文字颜色走 `tone_color()`，滚动条走 `scroll_colors()`，不写 `#c42b1c` 等字面量；状态圆点与文字使用同一 `tone`。

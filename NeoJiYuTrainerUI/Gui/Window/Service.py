@@ -7,8 +7,12 @@ import struct
 
 from PySide6.QtCore import (
     QByteArray,
+    QPointF,
+    QRectF,
+    Qt,
 )
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import (
     fontStyleSheet,
@@ -18,6 +22,12 @@ from qfluentwidgets import (
     setTheme,
     setThemeColor,
 )
+from qframelesswindow.titlebar.title_bar_buttons import (
+    CloseButton,
+    MaximizeButton,
+    MinimizeButton,
+)
+from qframelesswindow.utils import toggleMaxState
 
 from NeoJiYuTrainer.Features.Settings.Data import (
     ACCENT_SYSTEM,
@@ -47,8 +57,88 @@ from NeoJiYuTrainerUI.Gui.Theme import (
     qss_text_color,
     window_background,
 )
-from NeoJiYuTrainerUI.Gui.Window.Data import CAPTION_BUTTON_MARGIN
 from NeoJiYuTrainerUI.Gui.WindowEffect import apply_acrylic, apply_mica, clear_material
+
+# 组件库标题栏按钮按 46×32 绘制图标；标题栏高 48 时只把背景铺满，
+# 图标仍按 32 像素高在按钮内垂直居中绘制，不能拉伸或顶到上方。
+_CAPTION_ICON_HEIGHT = 32
+
+
+def _draw_caption_background(painter, button):
+    """按按钮当前状态把标题栏按钮背景铺满整个按钮矩形。"""
+    _, background = button._getColors()
+    painter.setBrush(background)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawRect(button.rect())
+
+
+class _CaptionMinimizeButton(MinimizeButton):
+    """最小化按钮：背景铺满标题栏，图标按原 32 像素高居中。"""
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        color, _ = self._getColors()
+        _draw_caption_background(painter, self)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        pen = QPen(color, 1)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        x = (self.width() - 10) // 2
+        y = (self.height() - _CAPTION_ICON_HEIGHT) // 2 + 16
+        painter.drawLine(x, y, x + 10, y)
+
+
+class _CaptionMaximizeButton(MaximizeButton):
+    """最大化按钮：背景铺满标题栏，图标按原 32 像素高居中。"""
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        color, _ = self._getColors()
+        _draw_caption_background(painter, self)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        pen = QPen(color, 1)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        ratio = self.devicePixelRatioF()
+        offset = (self.height() - _CAPTION_ICON_HEIGHT) / 2
+        painter.scale(1 / ratio, 1 / ratio)
+        if not self._isMax:
+            painter.drawRect(
+                int(18 * ratio),
+                int((11 + offset) * ratio),
+                int(10 * ratio),
+                int(10 * ratio),
+            )
+        else:
+            y0 = (13 + offset) * ratio
+            painter.drawRect(int(18 * ratio), int(y0), int(8 * ratio), int(8 * ratio))
+            x0 = int(18 * ratio) + int(2 * ratio)
+            dw = int(2 * ratio)
+            path = QPainterPath(QPointF(x0, y0))
+            path.lineTo(x0, y0 - dw)
+            path.lineTo(x0 + 8 * ratio, y0 - dw)
+            path.lineTo(x0 + 8 * ratio, y0 - dw + 8 * ratio)
+            path.lineTo(x0 + 8 * ratio - dw, y0 - dw + 8 * ratio)
+            painter.drawPath(path)
+
+
+class _CaptionCloseButton(CloseButton):
+    """关闭按钮：背景铺满标题栏，关闭图标按原 46×32 区域居中。"""
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        color, _ = self._getColors()
+        _draw_caption_background(painter, self)
+        stroke_color = color.name()
+        path_nodes = self._svgDom.elementsByTagName("path")
+        for index in range(path_nodes.length()):
+            path_nodes.at(index).toElement().setAttribute("stroke", stroke_color)
+        renderer = QSvgRenderer(self._svgDom.toByteArray())
+        offset = (self.height() - _CAPTION_ICON_HEIGHT) / 2
+        renderer.render(painter, QRectF(0, offset, self.width(), _CAPTION_ICON_HEIGHT))
 
 
 class WindowService:
@@ -59,12 +149,32 @@ class WindowService:
         self._watched_screen = None
 
     def configure_title_bar(self):
-        """垂直居中标题栏的最小化、最大化和关闭按钮，并修正标题文字样式。"""
-        layout = self.window.titleBar.buttonLayout
-        layout.setContentsMargins(0, CAPTION_BUTTON_MARGIN, 0, CAPTION_BUTTON_MARGIN)
+        """让标题栏按钮背景铺满高度、图标保持居中，并修正标题文字样式。"""
+        bar = self.window.titleBar
+        self._install_caption_buttons(bar)
+        bar.buttonLayout.setContentsMargins(0, 0, 0, 0)
         # 组件库标题栏的 QSS 把 CaptionLabel 覆盖成 13px，需要用自己的样式
         # 拉回 WinUI Caption 12px 与主文字色；主题切换后由主窗口重新应用。
         self.refresh_title_bar()
+
+    def _install_caption_buttons(self, bar):
+        """把组件库按钮换成只扩展背景高度、图标不拉伸的标题栏按钮。"""
+        window = self.window
+        for old in (bar.minBtn, bar.maxBtn, bar.closeBtn):
+            bar.buttonLayout.removeWidget(old)
+            old.hide()
+            old.setParent(None)
+            old.deleteLater()
+        bar.minBtn = _CaptionMinimizeButton(bar)
+        bar.maxBtn = _CaptionMaximizeButton(bar)
+        bar.closeBtn = _CaptionCloseButton(bar)
+        bar.minBtn.clicked.connect(window.showMinimized)
+        bar.maxBtn.clicked.connect(lambda _checked=False: toggleMaxState(window))
+        bar.closeBtn.clicked.connect(window.close)
+        bar.maxBtn.setMaxState(window.isMaximized())
+        for button in (bar.minBtn, bar.maxBtn, bar.closeBtn):
+            button.setFixedHeight(bar.height())
+            bar.buttonLayout.addWidget(button)
 
     def refresh_title_bar(self):
         """按当前主题写入标题栏标题的 12px Caption 字体与主文字色。"""

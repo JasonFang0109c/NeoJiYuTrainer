@@ -35,7 +35,6 @@ class DevicePage(NetworkPage):
         self.action_box = FluentComboBox(self.content_card)
         for key, text, icon in DEVICE_ACTIONS:
             self.action_box.addItem(text, icon=icon, userData=key)
-        self.action_box.setMinimumWidth(180)
         row.addWidget(self.action_box)
         row.addStretch()
         self.body.addLayout(row)

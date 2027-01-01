@@ -31,9 +31,6 @@ AUTO_GUARD_RETRY_SECONDS = 10.0
 # 自动看护请求注入失败后的最大重试次数；宿主自身还会按 2 秒间隔重试。
 AUTO_GUARD_MAX_RETRIES = 3
 
-# 标题栏三个窗口按钮高 32、标题栏高 48，补齐上下的等分留白才能居中。
-CAPTION_BUTTON_MARGIN = 8
-
 # 默认窗口参考 WinUI 3 空白模板的默认尺寸 1024×768（4:3），比 16:9 更窄；
 # 最小尺寸沿用现有布局能完整容纳的 960×640，见 Docs/Dev/Interface.md 的“窗口尺寸”。
 WINDOW_DEFAULT_WIDTH = 1024
