@@ -36,9 +36,10 @@ from NeoJiYuTrainerUI.Gui.Window.Data import (
 
 
 class SidebarTreeWidget(NavigationTreeWidget):
-    """保留分组选择，同时在图标模式下彻底隐藏后代节点。"""
+    """保留分组选择，同时在图标模式下彻底隐藏后代节点。
 
-    expansionChanged = Signal(bool)
+    当前导航为扁平一级入口，树形子项方法保留用于兼容组件库接口。
+    """
 
     # 与组件库的导航项同尺寸：收起时正方形图标块，展开时撑满面板。
     ITEM_HEIGHT = 36
@@ -54,7 +55,6 @@ class SidebarTreeWidget(NavigationTreeWidget):
         self.itemWidget.setExpanded(isExpanded)
         self._layout_tree()
         if changed:
-            self.expansionChanged.emit(isExpanded)
             self.expanded.emit()
 
     def setCompacted(self, isCompacted):

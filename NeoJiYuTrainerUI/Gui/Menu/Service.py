@@ -17,7 +17,7 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     normalize_switch,
 )
 from NeoJiYuTrainerUI.Gui.Menu.Sidebar import install_sidebar
-from NeoJiYuTrainerUI.Gui.Widgets.Common import soften_scroll_bars
+from NeoJiYuTrainerUI.Gui.Widgets.Common import ContentPanel, soften_scroll_bars
 from NeoJiYuTrainerUI.Gui.Widgets.Page import TabbedPage
 from NeoJiYuTrainerUI.Gui.Window.Data import (
     HOME_LINKS,
@@ -25,6 +25,21 @@ from NeoJiYuTrainerUI.Gui.Window.Data import (
     PAGE_TABS,
     WINDOW_MIN_WIDTH,
 )
+
+
+def _install_content_panel(window):
+    """把组件库的透明内容容器换成自绘 WinUI 内容层，保留原动画设置。"""
+    old = window.stackedWidget
+    layout = window.widgetLayout
+    layout.removeWidget(old)
+    old.hide()
+    old.setParent(None)
+    old.deleteLater()
+    panel = ContentPanel(window)
+    panel.setAnimationEnabled(old.isAnimationEnabled())
+    window.stackedWidget = panel
+    layout.addWidget(panel)
+    return panel
 
 
 class NavigationService:
@@ -36,14 +51,14 @@ class NavigationService:
     def _build_navigation(self):
         """装配一级导航，底部放日志、设置与关于。"""
         window = self.window
+        _install_content_panel(window)
         panel = install_sidebar(window.navigationInterface)
         window.navigationInterface.setExpandWidth(200)
         window.navigationInterface.setMinimumExpandWidth(WINDOW_MIN_WIDTH)
         # 首页没有“返回”目标，先隐藏；切到其它页面时再按需显示。
         window.navigationInterface.setReturnButtonVisible(False)
-        # 组件库默认给 StackedWidget 铺 50% 白底并描边；覆盖窗口材质后这层
-        # 白底会把云母和实色底提亮，卡片填充与背景的对比随之变弱。内容区
-        # 保持透明，直接露出主窗口的云母或纯色底。
+        # 页面保持透明，右侧内容层由 ContentPanel 绘制浅色 #F3F3F3
+        # （深色沿用 LayerFillColorDefault）、左上圆角与上/左描边。
         window.addSubInterface(
             window.pages["home"], FIF.HOME, "首页", isTransparent=True
         )

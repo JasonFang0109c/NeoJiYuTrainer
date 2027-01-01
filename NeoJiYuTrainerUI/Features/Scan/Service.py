@@ -7,10 +7,10 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 import NeoJiYuTrainer.System.Net.Scanner as net_scanner
 from NeoJiYuTrainer.Features.Scan import Service as scan_service
-from NeoJiYuTrainerUI.Gui.Workers.Tasks import TaskWorker
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import TaskWorker, start_worker
 
 CATEGORY = "局域网扫描"
-# 一个 /24 有 254 个地址，每 8 台报一次进度，界面上看到的是连续走动而不是刷屏。
+# 一个 /24 有 254 个地址，每扫描 8 个地址报一次进度，界面上看到的是连续走动而不是刷屏。
 PROGRESS_STEP = 8
 
 
@@ -59,6 +59,7 @@ class ScanService(QObject):
         page.cancelRequested.connect(self.cancel_scan)
         page.targetRequested.connect(self.use_as_target)
         page.localRangeRequested.connect(self.fill_local_range)
+        page.footer.viewLogs.connect(lambda: self.window.show_page("logs"))
         self.hostFound.connect(page.add_host, Qt.QueuedConnection)
         self.fill_local_range()
 
@@ -127,8 +128,7 @@ class ScanService(QObject):
         worker.finished.connect(lambda w=worker: self._worker_finished(w))
         worker.finished.connect(worker.deleteLater)
         self._worker = worker
-        worker.start()
-        if not (worker.isRunning() or worker.isFinished()):
+        if not start_worker(worker):
             self._worker = None
             self._cancel = None
             worker.deleteLater()
@@ -144,6 +144,7 @@ class ScanService(QObject):
         self.window.logs.info(CATEGORY, "已请求停止扫描", "")
         if self.page is not None:
             self.page.set_status("正在停止…")
+            self.page.footer.cancel_button.setEnabled(False)
 
     @Slot(str)
     def use_as_target(self, host):

@@ -287,6 +287,13 @@ def install(directory, source="gui"):
     return target
 
 
+def rebind_exception_logging(store, relaunch=None):
+    """恢复内存异常日志存储与重启回调，不重新创建硬崩溃日志文件。"""
+    global _relaunch
+    set_log_store(store)
+    _relaunch = relaunch
+
+
 def close():
     """关闭硬崩溃兜底文件并解除日志存储绑定，供清除数据时使用。"""
     global _install_dir, _relaunch

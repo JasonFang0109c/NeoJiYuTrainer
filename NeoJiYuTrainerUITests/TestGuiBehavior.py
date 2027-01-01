@@ -16,6 +16,7 @@ os.environ.setdefault(
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QFont, QPalette
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QLabel,
@@ -653,6 +654,135 @@ class LogBehaviorTests(_QtCase):
             reader.wait(5000)
         self.dispose(page)
 
+    def test_external_read_error_uses_separate_signal_and_keeps_storage_error(self):
+        store = LogStore(log_directory=self.log_directory, minimum_level="INFO")
+        self.addCleanup(store.close)
+        page = LogPage(store)
+        self.addCleanup(self._dispose_page, page)
+        errors = []
+        page.readError.connect(errors.append)
+        store.storage_error = "磁盘写入失败"
+        page._reader_generation = 3
+        page._on_external_records([], "读取失败", 3)
+        self.assertEqual(errors, ["日志读取失败：读取失败"])
+        self.assertEqual(store.storage_error, "磁盘写入失败")
+        page._on_external_records([], "", 3)
+        self.assertEqual(errors, ["日志读取失败：读取失败"])
+        self.assertEqual(store.storage_error, "磁盘写入失败")
+
+    def test_clear_persist_keeps_read_only_backup_rows(self):
+        old = LogStore(log_directory=self.log_directory, minimum_level="INFO")
+        old.info("应用", "备份记录内容足够长用于超过阈值")
+        path = old.log_path
+        old.close()
+        size = path.stat().st_size
+        with patch.object(log_files, "LOG_MAX_BYTES", max(1, size - 1)):
+            store = LogStore(log_directory=self.log_directory, minimum_level="INFO")
+            self.addCleanup(store.close)
+            store.info("应用", "当前记录")
+        page = LogPage(store)
+        self.addCleanup(self._dispose_page, page)
+        page.include_backups.setChecked(True)
+        deadline = 3000
+        while deadline > 0 and (page._reader_threads or not page._external_loaded):
+            self.application.processEvents()
+            QTest.qWait(5)
+            deadline -= 5
+        self.application.processEvents()
+        messages = [
+            page.table.item(row, 5).text()
+            for row in range(page.table.rowCount())
+            if not page.table.isRowHidden(row)
+        ]
+        self.assertTrue(any("备份记录" in text for text in messages), messages)
+        store.clear(persist=True)
+        self.application.processEvents()
+        messages = [
+            page.table.item(row, 5).text() for row in range(page.table.rowCount())
+        ]
+        self.assertTrue(any("备份记录" in text for text in messages), messages)
+        store.clear(persist=False)
+        self.application.processEvents()
+        self.assertEqual(page.table.rowCount(), 0)
+
+    def test_log_path_restore_resynchronizes_page_uids(self):
+        store = LogStore(log_directory=self.log_directory, minimum_level="INFO")
+        self.addCleanup(store.close)
+        page = LogPage(store)
+        self.addCleanup(self._dispose_page, page)
+        store.info("应用", "恢复前记录")
+        original = store.log_path
+        store.log_path = None
+        store.log_path = original
+        self.application.processEvents()
+        self.assertEqual(
+            page._uid_by_row,
+            [entry.uid for entry in store.snapshot_entries()],
+        )
+        uid = page._uid_by_row[0]
+        self.assertTrue(store.remove_entries([uid]))
+        self.application.processEvents()
+        self.assertEqual(page.table.rowCount(), 0)
+
+    def test_remove_failure_keeps_rows_and_reports_unchanged(self):
+        from NeoJiYuTrainer.Features.Logs import Data as logs_data
+        from NeoJiYuTrainerUI.Features.Logs.Service import LogService
+
+        store = LogStore(log_directory=self.log_directory, minimum_level="INFO")
+        self.addCleanup(store.close)
+        entry = store.info("应用", "保留记录")
+        page = LogPage(store)
+        self.addCleanup(self._dispose_page, page)
+        window = SimpleNamespace(
+            logs=store,
+            pages={"logs": page},
+            _confirm=Mock(return_value=True),
+            _notify=Mock(),
+        )
+        with patch.object(store.writer, "remove", return_value=0):
+            LogService(window).delete_selected_logs([entry.uid])
+        messages = [
+            page.table.item(row, 5).text() for row in range(page.table.rowCount())
+        ]
+        self.assertIn("保留记录", messages)
+        self.assertIn("界面记录未改动", window._notify.call_args.args[1])
+        self.assertNotIn("已从界面删除", window._notify.call_args.args[1])
+        self.assertEqual(store.snapshot_entries()[0].message, "保留记录")
+        self.assertEqual(store.entries[-1].level, logs_data.LogLevel.ERROR)
+
+    def test_entry_text_uses_local_time_while_jsonl_keeps_utc(self):
+        from NeoJiYuTrainer.Shared.Logs.Events import EventFactory
+        from NeoJiYuTrainerUI.Features.Logs.Data import entry_from_record
+
+        record = EventFactory("net").create(
+            "INFO", "网络", "连接成功", event="net.connected"
+        )
+        entry = entry_from_record(record, 1)
+        self.assertTrue(entry.as_text().startswith(entry.time))
+        if record.get("ts") and record["ts"] != entry.time:
+            self.assertNotIn(record["ts"], entry.as_text())
+
+    def test_non_gui_source_ignores_live_gui_entries(self):
+        from NeoJiYuTrainer.Shared.Logs.Events import EventFactory
+
+        store = LogStore(minimum_level="INFO")
+        self.addCleanup(store.close)
+        page = LogPage(store)
+        self.addCleanup(self._dispose_page, page)
+        page.source_filter.setCurrentIndex(page.source_filter.findData("cli"))
+        external = EventFactory("cli").create(
+            "INFO", "命令行", "命令行记录", event="cli.run"
+        )
+        store.replace_external([external])
+        self.assertEqual(page.table.rowCount(), 1)
+        store.info("应用", "实时 GUI 记录")
+        self.assertEqual(page.table.rowCount(), 1)
+        self.assertEqual(page.table.item(0, 5).text(), "命令行记录")
+        self.assertEqual(page.table.item(0, 3).text(), "命令行")
+        page.source_filter.setCurrentIndex(page.source_filter.findData("gui"))
+        self.assertEqual(page.table.rowCount(), 1)
+        self.assertEqual(page.table.item(0, 5).text(), "实时 GUI 记录")
+
 
 class ClassroomBehaviorTests(_QtCase):
     def test_action_failure_restores_guard_monitoring(self):
@@ -718,6 +848,163 @@ class ClassroomBehaviorTests(_QtCase):
         self.assertTrue(result["guard_stopped"])
         self.assertEqual(stopped, [None])
         unload.assert_not_called()
+
+    def test_debug_command_blocks_classroom_actions(self):
+        from NeoJiYuTrainerUI.Features.Classroom.Service import ClassroomService
+
+        service = object.__new__(ClassroomService)
+        service._quit = False
+        service._action = None
+        service._password_probe = None
+        service._guard = None
+        service._guard_sessions = []
+        service.options = {}
+        service.page = SimpleNamespace(
+            set_busy=Mock(), set_guard_state=Mock(), set_action_status=Mock()
+        )
+        service.window = SimpleNamespace(
+            logs=Mock(),
+            _notify=Mock(),
+            advanced={},
+            data_dir="D:/Data",
+            _debug_service=SimpleNamespace(busy=lambda: True),
+        )
+        self.assertFalse(service.apply_guard(5))
+        service._guard = SimpleNamespace(pid=1)
+        self.assertFalse(service._run_action(Mock()))
+        service.read_password()
+        service.stop_guard()
+        self.assertIsNone(service._action)
+        self.assertIsNone(service._password_probe)
+        self.assertTrue(service._guard is not None)
+        self.assertTrue(service.window._notify.called)
+
+    def test_password_probe_blocks_classroom_actions(self):
+        from NeoJiYuTrainerUI.Features.Classroom.Service import ClassroomService
+
+        service = object.__new__(ClassroomService)
+        service._quit = False
+        service._action = None
+        service._password_probe = object()
+        service._guard = SimpleNamespace(pid=2)
+        service._guard_sessions = [service._guard]
+        service.options = {"guard_flags": 3}
+        service.page = SimpleNamespace(
+            set_busy=Mock(), set_guard_state=Mock(), set_action_status=Mock()
+        )
+        service.window = SimpleNamespace(
+            logs=Mock(), _notify=Mock(), advanced={}, data_dir="D:/Data"
+        )
+        self.assertFalse(service._run_action(Mock()))
+        self.assertFalse(service.apply_guard(5))
+        service.stop_guard()
+        self.assertTrue(service.window._notify.called)
+
+    def test_failed_action_start_clears_guard_cancel(self):
+        from NeoJiYuTrainerUI.Features.Classroom.Service import ClassroomService
+
+        class Worker:
+            def __init__(self):
+                self.progress = _Signal()
+                self.completed = _Signal()
+                self.failed = _Signal()
+                self.finished = _Signal()
+                self.deleted = False
+
+            def setObjectName(self, _name):
+                pass
+
+            def start(self):
+                pass
+
+            def isRunning(self):
+                return False
+
+            def isFinished(self):
+                return False
+
+            def deleteLater(self):
+                self.deleted = True
+
+        service = object.__new__(ClassroomService)
+        service._quit = False
+        service._action = None
+        service._password_probe = None
+        service._guard_cancel = object()
+        service.page = SimpleNamespace(set_busy=Mock())
+        service.window = SimpleNamespace(
+            logs=Mock(), _notify=Mock(), advanced={}, data_dir="D:/Data"
+        )
+        worker = Worker()
+        self.assertFalse(service._run_action(worker, cancellable=True))
+        self.assertIsNone(service._guard_cancel)
+        self.assertEqual(
+            [call.args for call in service.page.set_busy.call_args_list],
+            [(True, True), (False,)],
+        )
+        self.assertTrue(worker.deleted)
+
+    def test_gui_service_failure_uses_cancelled_tone_and_elapsed_details(self):
+        service = GuiService(SimpleNamespace())
+        log = Mock()
+        footer = Mock()
+        window = SimpleNamespace(
+            active_kind="message",
+            active_started_at=0.0,
+            logs=log,
+            pages={"message": SimpleNamespace(footer=footer)},
+            _notify=Mock(),
+        )
+        service.window = window
+        window._report_failure = service._report_failure
+        service._send_failed("管理员授权已取消", "详情")
+        footer.set_result.assert_called_once_with("管理员授权已取消", "neutral")
+        self.assertEqual(window._notify.call_args.args[2], "信息")
+        self.assertTrue(log.info.called)
+        service._local_failed("操作已取消")
+        footer.set_status.assert_called_once_with("操作已取消", "neutral")
+
+    def test_action_failed_and_guard_failed_render_guard_state(self):
+        from NeoJiYuTrainerUI.Features.Classroom.Service import ClassroomService
+
+        def make_service(guard):
+            service = object.__new__(ClassroomService)
+            service._quit = False
+            service.page = SimpleNamespace(
+                set_busy=Mock(),
+                set_guard_state=Mock(),
+                set_action_status=Mock(),
+            )
+            service.window = SimpleNamespace(
+                logs=Mock(), _notify=Mock(), advanced={}, data_dir="D:/Data"
+            )
+            service.options = {"guard_flags": 7}
+            service._guard = guard
+            service._guard_pid_timer = Mock()
+            service._sync_remote_timer = Mock()
+            return service
+
+        service = make_service(SimpleNamespace(pid=17600))
+        service._action_failed("停止失败", "详情")
+        service.page.set_guard_state.assert_called_once_with(True, 7)
+        service = make_service(None)
+        service._guard_failed("注入失败", "详情")
+        service.page.set_guard_state.assert_called_once_with(False)
+
+    def test_log_level_save_failure_rolls_back_through_public_setter(self):
+        from NeoJiYuTrainerUI.Features.Logs.Service import LogService
+
+        settings_page = SimpleNamespace(set_log_level=Mock())
+        window = SimpleNamespace(
+            logs=Mock(minimum_level="INFO"),
+            settings=Mock(message="磁盘错误"),
+            pages={"settings": settings_page},
+        )
+        window.settings.status.return_value = 1
+        LogService(window).set_log_level("DEBUG")
+        settings_page.set_log_level.assert_called_once_with("INFO")
+        self.assertTrue(window.logs.error.called)
+        window.logs.set_level.assert_not_called()
 
 
 class TaskFooterStatusTests(_QtCase):
@@ -978,6 +1265,106 @@ class TaskServiceFailureTests(_QtCase):
         self.assertIn((False, "file"), busy_calls)
         self.assertTrue(worker.deleted)
         self.assertTrue(window.notifications)
+
+    def test_file_progress_aggregates_multiple_targets(self):
+        records = []
+
+        class Page:
+            def set_progress(self, percent, label=None):
+                records.append((percent, label))
+
+        window = SimpleNamespace(pages={"file": Page()})
+        service = workers_service.TaskService(window)
+        service._update_file_progress("目标 2/2（192.168.1.2）正在下载文件：50%")
+        service._update_file_progress("目标 1/2（192.168.1.1）正在下载文件：100%")
+        self.assertEqual(records[0], (25, "目标 2/2（192.168.1.2）：50%"))
+        self.assertEqual(records[1], (75, "目标 1/2（192.168.1.1）：100%"))
+        service._update_file_progress("目标正在下载文件：100%")
+        self.assertEqual(records[-1], (100, None))
+
+    def test_failed_start_reschedules_existing_queue(self):
+        window = SimpleNamespace(
+            thread=None,
+            active_kind="",
+            active_cancel=None,
+            active_started_at=None,
+            close_after_task=False,
+            _task_queue=[("file", object(), None, None)],
+            _task_dispatch_timer=Mock(),
+            logs=Mock(),
+            network_pages=[],
+            pages={
+                "file": SimpleNamespace(
+                    reset_progress=Mock(), set_busy=Mock(), footer=Mock()
+                ),
+                "settings": SimpleNamespace(clear_data_button=Mock()),
+                "logs": SimpleNamespace(cancel_button=Mock()),
+            },
+            _set_busy=Mock(),
+            _notify=Mock(),
+            _task_progress=Mock(),
+            _thread_finished=Mock(),
+        )
+
+        class _FailingWorker:
+            def setParent(self, _parent):
+                pass
+
+            def start(self):
+                pass
+
+            def isRunning(self):
+                return False
+
+            def isFinished(self):
+                return False
+
+            def deleteLater(self):
+                pass
+
+        service = workers_service.TaskService(window)
+        # _begin_task 需要连接信号，改用最简单的信号替身。
+        worker = _FailingWorker()
+        for name in ("progress", "completed", "failed", "finished"):
+            setattr(worker, name, _Signal())
+        service._begin_task("file", worker, lambda *_: None, lambda *_: None)
+        window._task_dispatch_timer.start.assert_called_once_with(0)
+        self.assertEqual(window.active_kind, "")
+        self.assertIsNone(window.thread)
+
+    def test_claim_task_rejects_when_only_queue_exists(self):
+        window = SimpleNamespace(
+            thread=None,
+            active_kind="",
+            _task_queue=[("file", object(), None, None)],
+            logs=Mock(),
+        )
+        self.assertFalse(
+            workers_service.TaskService(window)._claim_task("课堂助手", "启停学生端")
+        )
+
+    def test_cancel_task_only_updates_queued_pages(self):
+        footers = {
+            key: SimpleNamespace(
+                set_status=Mock(),
+                cancel_button=Mock(),
+            )
+            for key in ("file", "message", "command")
+        }
+        pages = {key: SimpleNamespace(footer=footer) for key, footer in footers.items()}
+        window = SimpleNamespace(
+            active_kind="message",
+            active_cancel=None,
+            active_started_at=None,
+            _task_queue=[("file", object(), None, None)],
+            pages=pages,
+            task_pages=[],
+            logs=Mock(),
+        )
+        workers_service.TaskService(window).cancel_task()
+        footers["file"].set_status.assert_called_once_with("排队任务已取消")
+        footers["command"].set_status.assert_not_called()
+        footers["message"].set_status.assert_not_called()
 
 
 if __name__ == "__main__":

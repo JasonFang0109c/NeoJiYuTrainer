@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """TaskService 的界面协调逻辑。"""
 
+import re
 import time
 
 from PySide6.QtCore import (
@@ -8,6 +9,9 @@ from PySide6.QtCore import (
 )
 
 from NeoJiYuTrainerUI.Gui.Window.Data import CATEGORIES
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import start_worker
+
+_FILE_TARGET = re.compile(r"目标\s+(\d+)/(\d+)（([^）]*)）")
 
 
 class TaskService:
@@ -15,16 +19,18 @@ class TaskService:
 
     def __init__(self, window):
         self.window = window
+        self._file_progress = {}
 
     def _claim_task(self, category, action):
         """确认当前没有任务在跑；已有任务时记一条 warning 并返回 False。"""
         window = self.window
-        if window.thread is None:
+        if window.thread is None and not getattr(window, "_task_queue", ()):
             return True
         window.logs.warning(
             category,
             "已有任务在运行，%s未开始" % action,
-            "当前任务：%s" % (window.active_kind or "无"),
+            "当前任务：%s；排队：%d"
+            % (window.active_kind or "无", len(getattr(window, "_task_queue", ()))),
         )
         return False
 
@@ -47,13 +53,13 @@ class TaskService:
         window.active_kind = kind
         window.active_started_at = time.monotonic()
         window.thread = worker
-        window.worker = worker
         options = getattr(worker, "options", None)
         cancel_event = getattr(options, "cancel_event", None)
         if cancel_event is None:
             cancel_event = getattr(worker, "kwargs", {}).get("cancel_event")
         window.active_cancel = cancel_event
         if kind == "file":
+            self._file_progress.clear()
             window.pages["file"].reset_progress()
         # 线程内日志在此注入：线程对象由各页面创建，统一在启动时补上分类与存储。
         worker.logs = window.logs
@@ -65,10 +71,8 @@ class TaskService:
         worker.finished.connect(window._thread_finished, Qt.QueuedConnection)
         worker.finished.connect(worker.deleteLater)
         window._set_busy(True)
-        worker.start()
-        if not (worker.isRunning() or worker.isFinished()):
+        if not start_worker(worker):
             window.thread = None
-            window.worker = None
             window.active_cancel = None
             window.active_started_at = None
             window.logs.error(
@@ -81,6 +85,8 @@ class TaskService:
             window.active_kind = ""
             window._notify("任务启动失败", "后台线程未能创建", "错误")
             worker.deleteLater()
+            if getattr(window, "_task_queue", ()) and not window.close_after_task:
+                window._task_dispatch_timer.start(0)
             return
         window.logs.debug(
             CATEGORIES[kind],
@@ -122,28 +128,48 @@ class TaskService:
         active = window.pages[window.active_kind]
         if getattr(active, "footer", None) is not None:
             active.footer.set_status(message)
-        if window.active_kind == "file" and "文件传送服务已启动" in message:
-            window.pages["file"].reset_progress()
-        if window.active_kind == "file" and "下载文件：" in message:
-            try:
-                percent = int(message.rsplit("：", 1)[1].rstrip("%"))
-            except ValueError:
-                return
-            window.pages["file"].set_progress(percent)
+        if window.active_kind == "file":
+            self._update_file_progress(message)
+
+    def _update_file_progress(self, message):
+        """解析目标下载进度：单目标直接显示，多目标按目标序号汇总。"""
+        if "下载文件：" not in message:
+            return
+        prefix, separator, tail = message.rpartition("：")
+        if not separator:
+            return
+        try:
+            percent = int(tail.rstrip("%"))
+        except ValueError:
+            return
+        match = _FILE_TARGET.search(prefix)
+        page = self.window.pages["file"]
+        if match is None:
+            page.set_progress(percent)
+            return
+        index, total, host = (
+            int(match.group(1)),
+            max(1, int(match.group(2))),
+            match.group(3),
+        )
+        self._file_progress[index] = max(0, min(100, percent))
+        overall = sum(self._file_progress.values()) / total
+        page.set_progress(
+            overall,
+            "目标 %d/%d（%s）：%d%%" % (index, total, host, max(0, min(100, percent))),
+        )
 
     def cancel_task(self):
         """清空排队任务，并给正在运行的任务置位取消信号。"""
         window = self.window
         if window._task_queue:
             queued = len(window._task_queue)
+            queued_kinds = {item[0] for item in window._task_queue}
             window._task_queue.clear()
-            for key, page in window.pages.items():
+            for key in queued_kinds:
+                page = window.pages.get(key)
                 footer = getattr(page, "footer", None)
-                if (
-                    footer is not None
-                    and key in CATEGORIES
-                    and key != window.active_kind
-                ):
+                if footer is not None and key != window.active_kind:
                     footer.set_status("排队任务已取消")
             window.logs.info(
                 CATEGORIES.get(window.active_kind, "任务"),
@@ -172,9 +198,10 @@ class TaskService:
         finished_kind = window.active_kind
         started_at = window.active_started_at
         window.thread = None
-        window.worker = None
         window.active_cancel = None
         window.active_started_at = None
+        # 无论是否正在退出都复位忙碌状态：取消退出后页面不能残留进度环。
+        window._set_busy(False)
         if window.close_after_task:
             dropped = len(window._task_queue)
             window._task_queue.clear()
@@ -183,8 +210,6 @@ class TaskService:
                     "应用", "退出时丢弃未开始的排队任务", "数量：%d" % dropped
                 )
             window._task_dispatch_timer.start(0)
-        else:
-            window._set_busy(False)
         window.active_kind = ""
         if finished_kind:
             elapsed = time.monotonic() - started_at if started_at is not None else 0.0

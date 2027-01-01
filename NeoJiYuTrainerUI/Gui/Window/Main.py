@@ -167,7 +167,6 @@ class MainWindow(FluentWindow):
         if alias_store is None:
             alias_store = DeviceAliasStore(settings=self.settings)
         self.thread = None
-        self.worker = None
         self._task_queue = []
         self.active_cancel = None
         self.active_kind = ""
@@ -394,12 +393,18 @@ class MainWindow(FluentWindow):
 
     @Slot(str)
     def _log_storage_changed(self, message):
-        """运行日志写盘异常或恢复时提示并记录状态变化。"""
+        """运行日志存储异常或恢复时提示并记录状态变化。"""
         if message:
-            self.logs.warning("运行日志", "运行日志文件写入异常", message)
+            self.logs.warning("运行日志", "运行日志存储异常", message)
             self._notify("运行日志", message, "警告")
         else:
-            self.logs.info("运行日志", "运行日志文件写入已恢复")
+            self.logs.info("运行日志", "运行日志存储已恢复")
+
+    @Slot(str)
+    def _external_log_read_failed(self, message):
+        """读取外部来源日志失败时提示并写日志，不影响当前进程写盘状态。"""
+        self.logs.warning("运行日志", "读取外部日志失败", message)
+        self._notify("运行日志", message, "警告")
 
     def _poll_failed(self, key, category, message, details=""):
         """轮询失败按状态转换记录：首次 WARNING 带堆栈，重复失败降为 DEBUG。"""
@@ -445,7 +450,7 @@ class MainWindow(FluentWindow):
         if self._classroom_service.guard_active:
             self._auto_guard_timer.stop()
             return
-        if self._classroom_service.busy():
+        if self._classroom_service.busy() or self._debug_service.busy():
             return
         if self._auto_guard_probe is not None:
             return
@@ -490,6 +495,10 @@ class MainWindow(FluentWindow):
             return
         if not self.advanced.get("auto_guard"):
             self._auto_guard_timer.stop()
+            return
+        if self._classroom_service.busy() or self._debug_service.busy():
+            # 密码读取或调试命令正在占用原生会话时先不启用，避免误计失败冷却。
+            self._auto_guard_timer.start()
             return
         pid = int(pid)
         # 同一学生端刚失败过时不立即重试；保留定时器继续探测新 PID，
@@ -540,15 +549,12 @@ class MainWindow(FluentWindow):
         self._auto_guard_retry_at = 0.0
         self._auto_guard_retry_count = 0
 
-    @Slot()
-    def _auto_guard_probe_finished(self, worker=None):
+    def _auto_guard_probe_finished(self, worker):
         """释放探针句柄；下一次定时器拍点会重新检查。"""
-        if worker is None:
-            worker = self.sender()
         if self._auto_guard_probe is worker:
             self._auto_guard_probe = None
         if self._quit_requested:
-            QTimer.singleShot(0, self, self.close)
+            QTimer.singleShot(0, self.close)
 
     def _stop_auto_guard_runner(self):
         """停止常驻自动防护查询线程；窗口关闭前调用。"""
@@ -667,7 +673,7 @@ class MainWindow(FluentWindow):
         self._register_hotkeys()
         self.pages["settings"].set_hotkeys(self.show_hide_hotkey, self.fake_full_hotkey)
 
-    def _apply_tray_setting(self, enabled):
+    def _apply_tray_setting(self, enabled, persist=True):
         """运行中切换系统托盘图标，并同步关闭行为与开关可用性。"""
         tray_supported = QSystemTrayIcon.isSystemTrayAvailable()
         self.enable_tray = bool(enabled)
@@ -681,9 +687,17 @@ class MainWindow(FluentWindow):
             )
             if not self.enable_tray:
                 self.close_behavior = CLOSE_BEHAVIOR_QUIT
-                self.pages["settings"].set_close_behavior(CLOSE_BEHAVIOR_QUIT)
+            else:
+                # 托盘恢复可用时按已保存偏好恢复关闭行为；清除数据后设置文件
+                # 已重建，读取到的就是默认托盘模式。
+                self.close_behavior = self._load_close_behavior()
+            self.pages["settings"].set_close_behavior(self.close_behavior)
             return
         self._remove_tray()
+        if persist:
+            # 用户主动关闭托盘图标时持久化直接退出，保证设置页、内存与重启后一致。
+            self.set_close_behavior(CLOSE_BEHAVIOR_QUIT)
+        # 无论写盘是否成功，运行时都必须退回直接退出，避免没有托盘入口。
         self.close_behavior = CLOSE_BEHAVIOR_QUIT
         self.pages["settings"].set_close_behavior(CLOSE_BEHAVIOR_QUIT)
         self.pages["settings"].set_tray_available(False, tray_supported)
@@ -719,7 +733,7 @@ class MainWindow(FluentWindow):
         self.advanced[key] = value
         self.logs.info("设置", "高级配置已更新", "%s：%s" % (settings_key, value))
         if key == "show_tray_icon":
-            self._apply_tray_setting(bool(value))
+            self._apply_tray_setting(bool(value), persist=True)
         if key == "top_most":
             self.setWindowFlag(Qt.WindowStaysOnTopHint, bool(value))
             self.show()
@@ -796,7 +810,9 @@ class MainWindow(FluentWindow):
             self._start_auto_guard()
         else:
             self._auto_guard_timer.stop()
-        self._apply_tray_setting(bool(self.advanced.get("show_tray_icon")))
+        self._apply_tray_setting(
+            bool(self.advanced.get("show_tray_icon")), persist=False
+        )
         self._apply_self_protect_setting()
 
     def _load_first_close_prompt_shown(self):
@@ -942,6 +958,7 @@ class MainWindow(FluentWindow):
         self.pages["logs"].exportSelectedRequested.connect(self.export_selected_logs)
         self.pages["logs"].deleteSelectedRequested.connect(self.delete_selected_logs)
         self.pages["logs"].cancelRequested.connect(self.cancel_task)
+        self.pages["logs"].readError.connect(self._external_log_read_failed)
         self.pages["settings"].themeRequested.connect(self.set_theme)
         self.pages["settings"].themeColorRequested.connect(self.set_theme_accent)
         self.pages["settings"].materialRequested.connect(self.set_window_material)
@@ -1285,7 +1302,7 @@ class MainWindow(FluentWindow):
             self.logs.log_path = log_path
             try:
                 Crash.install(self.data_dir)
-                Crash.set_log_store(self.logs)
+                Crash.rebind_exception_logging(self.logs, self.restart_after_crash)
             except Exception as crash_error:
                 self.logs.warning(
                     "崩溃诊断",
@@ -1304,7 +1321,9 @@ class MainWindow(FluentWindow):
             )
             self._notify("清除数据失败", str(error), "错误")
             return
-        # 删除成功后本次运行不再写入旧日志文件，避免重新创建数据目录。
+        # 删除成功后本次运行不再写入旧日志文件，避免重新创建数据目录；
+        # 但未捕获异常仍要进入内存日志并保留崩溃自动重启。
+        Crash.rebind_exception_logging(self.logs, self.restart_after_crash)
         self.logs.log_path = None
         self.alias_store.clear(persist=False)
         self.connection_state.reset()
@@ -1442,6 +1461,10 @@ class MainWindow(FluentWindow):
 
     def closeEvent(self, event):
         """按关闭行为决定隐藏到托盘还是退出；有任务时先取消再退出。"""
+        # 清理只执行一次：退出完成后再 close()（例如测试或托盘回调）直接放行。
+        if self._quit_finished:
+            event.accept()
+            return
         # 退出提示是嵌套事件循环；Alt+F4 或托盘菜单等路径可能再次进来，
         # 这里直接忽略，避免叠出第二个提示并重复执行清理。
         if self._first_close_dialog_open:
@@ -1481,12 +1504,11 @@ class MainWindow(FluentWindow):
                 # 界面入口，否则后台回调全部提前返回、窗口也无处找回。
                 self._exit_student_choice = None
                 self.close_after_task = False
-                if not self._relaunching and not self._uninstalling:
-                    self._quit_requested = False
-                    if self.tray_icon is not None and not self.tray_icon.isVisible():
-                        self.tray_icon.show()
-                    if not self.isVisible() and self.enable_tray:
-                        self.show_from_tray()
+                self._quit_requested = False
+                if self.tray_icon is not None and not self.tray_icon.isVisible():
+                    self.tray_icon.show()
+                if not self.isVisible() and self.enable_tray:
+                    self.show_from_tray()
                 event.ignore()
                 return
             if self._exit_student_choice == "restart":
@@ -1529,6 +1551,10 @@ class MainWindow(FluentWindow):
         if not self._scan_service.shutdown():
             # 扫描线程还在收尾，等它结束再关窗口，避免销毁运行中的 QThread。
             self.logs.warning("应用", "扫描线程仍在运行，延后退出", "")
+            event.ignore()
+            return
+        if not self.pages["logs"].shutdown():
+            self.logs.warning("应用", "日志读取线程仍在运行，延后退出", "")
             event.ignore()
             return
         if self._classroom_service.busy():

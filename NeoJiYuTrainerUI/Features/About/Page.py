@@ -4,14 +4,11 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QFont, QPainter
 from PySide6.QtWidgets import (
     QApplication,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QVBoxLayout,
-    QWidget,
 )
 from qfluentwidgets import (
     BodyLabel,
@@ -19,25 +16,23 @@ from qfluentwidgets import (
     GroupHeaderCardWidget,
     HyperlinkButton,
     SimpleCardWidget,
-    SmoothScrollArea,
     TitleLabel,
     qconfig,
 )
 from qfluentwidgets import FluentIcon as FIF
-from qfluentwidgets.common.font import getFont
-from qfluentwidgets.common.style_sheet import setCustomStyleSheet
 
 from NeoJiYuTrainer.Shared.BuildInfo import build_time_text, version_text
 from NeoJiYuTrainerUI.Gui.Resources import app_icon
 from NeoJiYuTrainerUI.Gui.Theme import (
     SURFACE_CORNER_RADIUS,
-    TEXT_FILL_COLORS,
     apply_text_color,
-    card_fill,
-    card_stroke,
-    qss_text_color,
 )
-from NeoJiYuTrainerUI.Gui.Widgets.Common import page_heading
+from NeoJiYuTrainerUI.Gui.Widgets.Common import (
+    page_heading,
+    paint_card_surface,
+    scroll_page,
+    style_plain_label,
+)
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
 # 与 README 的“项目来源和第三方仓库”保持一致；改动文档清单时同步这里。
@@ -118,41 +113,16 @@ THIRD_PARTY_REPOSITORIES = (
 )
 
 
-def _style_plain_label(
-    label, role="primary", pixels=14, weight=QFont.Normal, selector="QLabel"
-):
-    """按项目文字令牌设置组件库内置的普通 QLabel。"""
-    light, dark = TEXT_FILL_COLORS.get(role, TEXT_FILL_COLORS["primary"])
-    label.setFont(getFont(pixels, weight))
-    rule = selector + " { color: %s; font-size: %dpx; font-weight: %d; }"
-    setCustomStyleSheet(
-        label,
-        rule % (light, pixels, int(weight)),
-        rule % (dark, pixels, int(weight)),
-    )
-    label.setStyleSheet(rule % (qss_text_color(role), pixels, int(weight)))
-
-
 class _AboutCardSurfaceMixin:
     """让组件库卡片使用项目统一的填充、描边和圆角。"""
 
-    def _init_about_surface(self):
-        self.setBorderRadius(SURFACE_CORNER_RADIUS)
-        qconfig.themeChanged.connect(self._refresh_about_surface)
+    RADIUS = SURFACE_CORNER_RADIUS
 
-    def _refresh_about_surface(self, *_theme):
-        self.update()
+    def _init_about_surface(self):
+        self.setBorderRadius(self.RADIUS)
 
     def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setBrush(card_fill())
-        painter.setPen(card_stroke())
-        painter.drawRoundedRect(
-            self.rect().adjusted(1, 1, -1, -1),
-            SURFACE_CORNER_RADIUS,
-            SURFACE_CORNER_RADIUS,
-        )
+        paint_card_surface(self, radius=self.RADIUS)
 
 
 class AboutHeroCard(_AboutCardSurfaceMixin, SimpleCardWidget):
@@ -179,7 +149,7 @@ class AboutGroupCard(_AboutCardSurfaceMixin, GroupHeaderCardWidget):
     def _style_header(self, *_theme):
         # 卡片内分组标题对齐 WinUI SettingsCard 的 Body 14 Regular；
         # 中文回退字体没有 Semibold，600 会被 Qt 解析为 Bold。
-        _style_plain_label(
+        style_plain_label(
             self.headerLabel,
             "primary",
             14,
@@ -233,18 +203,17 @@ class AboutPage(Page):
         # 滚动区域铺满整页：滚动条因此贴住窗口右缘并从页面顶部贯通到底部。
         self.vbox.setContentsMargins(0, 0, 0, 0)
         self.vbox.setSpacing(0)
-        scroll = SmoothScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll, content_host, content = scroll_page(
+            self,
+            (28, 24, 28, 24),
+            20,
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded,
+        )
         scroll.setObjectName("aboutScroll")
-        bar_width = scroll.verticalScrollBar().sizeHint().width()
-        content_host = QWidget(scroll)
         content_host.setObjectName("aboutContent")
-        content = QVBoxLayout(content_host)
         # 右侧只让出滚动条宽度，卡片与滚动条之间保留页面常规留白。
+        bar_width = scroll.verticalScrollBar().sizeHint().width()
         content.setContentsMargins(28, 24, 28 + bar_width, 24)
-        content.setSpacing(20)
         page_heading(content, "关于")
 
         hero = AboutHeroCard(content_host)
@@ -315,7 +284,6 @@ class AboutPage(Page):
             content_host,
             object_name="aboutRepositoryCard",
         )
-        self.repository_groups = {}
         self.repository_links = {}
         for key, label, url, icon, tooltip in (
             *PROJECT_SOURCES,
@@ -325,7 +293,6 @@ class AboutPage(Page):
             link.setAccessibleName("打开 " + label)
             group = self.repository_card.add_info_group(icon, label, tooltip, link)
             group.setToolTip(tooltip)
-            self.repository_groups[key] = group
             self.repository_links[key] = link
         content.addWidget(self.repository_card)
 
@@ -394,10 +361,6 @@ class AboutPage(Page):
         content.addWidget(self.license_card)
 
         content.addStretch()
-        scroll.setWidget(content_host)
-        # 必须在 setWidget 之后调用：transparent 背景要同时作用于滚动区域
-        # 与内容宿主，调用时机不对会漏掉后者，留下默认灰底。
-        scroll.enableTransparentBackground()
         self.vbox.addWidget(scroll)
 
     def showEvent(self, event):

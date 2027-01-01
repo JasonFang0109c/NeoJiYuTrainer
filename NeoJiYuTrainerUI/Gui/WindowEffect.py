@@ -35,7 +35,8 @@ def acrylic_color(dark_theme, alpha=ACRYLIC_ALPHA):
 
     Args:
         dark_theme: ``True`` 表示深色主题。
-        alpha: 染色不透明度，越大越不透明。默认值与库的默认染色一致。
+        alpha: 染色不透明度，越大越不透明；默认与项目自选染色配套，
+            与组件库默认的 ``F2F2F299`` 不同。
 
     Returns:
         str: 形如 ``RRGGBBAA`` 的十六进制字符串。

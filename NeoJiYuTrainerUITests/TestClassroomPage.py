@@ -121,7 +121,7 @@ class ClassroomPageTests(unittest.TestCase):
         self.password_page._request_password_copy()
         self.assertEqual(copies, [])
         self.password_page.set_password(
-            {"password": "secret", "source": "plain", "error": ""}
+            {"password": "secret", "source": "auto", "error": ""}
         )
         self.password_page._request_password_copy()
         self.assertEqual(copies, ["secret"])
@@ -204,7 +204,7 @@ class ClassroomPageTests(unittest.TestCase):
         self.views.set_guard_state(True, 3, 17600)
         self.assertTrue(self.guard_page.guard_enabled)
         self.assertIn("17600", self.guard_page.guard_status.text())
-        self.views.set_password({"password": "123456", "source": "plain", "error": ""})
+        self.views.set_password({"password": "123456", "source": "auto", "error": ""})
         self.assertEqual(self.password_page.password_label.text(), "123456")
 
     def test_views_guard_state_keeps_pid_and_detail_when_omitted(self):
@@ -363,6 +363,40 @@ class GuardTaskTests(unittest.TestCase):
         service._guard_pid_job_completed(job, 1)
         self.assertIsNone(service._guard_pid_probe)
         self.assertEqual(checked, [1])
+
+    def test_stop_task_cancel_between_sessions_detaches_only_stopped(self):
+        event = threading.Event()
+        stop_args = []
+
+        class Session:
+            def __init__(self, trigger=False):
+                self.trigger = trigger
+                self.detached = 0
+
+            def stop(self, cancel_event=None):
+                stop_args.append(cancel_event)
+                if self.trigger:
+                    event.set()
+
+            def detach(self):
+                self.detached += 1
+
+        sessions = [Session(trigger=True), Session(), Session()]
+        with (
+            patch.object(
+                classroom_ui_service.classroom.Native, "available", return_value=True
+            ),
+            patch.object(
+                classroom_ui_service.classroom.Native, "running", return_value=False
+            ),
+        ):
+            result = classroom_ui_service._guard_stop_task(sessions, cancel_event=event)
+        self.assertFalse(result["guard_stopped"])
+        self.assertTrue(result["cancelled"])
+        self.assertEqual(result["done"], 1)
+        self.assertEqual(result["remaining"], sessions[1:])
+        self.assertEqual(stop_args, [None])
+        self.assertEqual([item.detached for item in sessions], [1, 0, 0])
 
 
 class HostGuardNoticeTests(unittest.TestCase):

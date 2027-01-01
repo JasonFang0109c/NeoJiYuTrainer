@@ -174,6 +174,7 @@ class StudentProcessPage(Page):
             self.detail.setText(detail)
             self.detail.show()
         else:
+            self.detail.setText("")
             self.detail.hide()
 
     def _refresh_theme_tones(self):
@@ -192,7 +193,7 @@ class StudentProcessPage(Page):
                 ``exe_path``、``port`` 与 ``port_owner``。
         """
         snapshot = snapshot or {}
-        self.set_processes(
+        return self.set_processes(
             snapshot.get("processes") or [],
             port_owner=snapshot.get("port_owner", 0),
             exe_path=snapshot.get("exe_path") or "",
@@ -229,8 +230,11 @@ class StudentProcessPage(Page):
             }
         )
         if getattr(self, "_process_signature", None) == signature:
-            return
+            return False
         self._process_signature = signature
+        # 进程签名变化说明当前展示的已是另一批进程，旧探测结果不再对应当前状态。
+        self.port_probe = {}
+        self.port_probe_checked = False
         self.table.setRowCount(len(self.processes))
         for row, item in enumerate(self.processes):
             ports = "、".join(str(port) for port in item.get("ports") or []) or "-"
@@ -251,7 +255,8 @@ class StudentProcessPage(Page):
                     cell.setData(Qt.UserRole, True)
                 self.table.setItem(row, column, cell)
             self.table.setRowHeight(row, 38)
-        self._refresh_status(exe_path)
+        self._refresh_status()
+        return True
 
     def _port_probe_summary(self):
         """把回环监听端口的检测结果拼成一行补充说明。"""
@@ -277,9 +282,9 @@ class StudentProcessPage(Page):
         """
         self.port_probe = dict(ports_by_pid or {})
         self.port_probe_checked = bool(checked)
-        self._refresh_status(self.exe_path)
+        self._refresh_status()
 
-    def _refresh_status(self, exe_path=""):
+    def _refresh_status(self):
         """按进程、端口与路径三样事实写状态说明。"""
         count = len(self.processes)
         if not count:
@@ -313,7 +318,7 @@ class StudentProcessPage(Page):
                     "；其中 %d 个目录里没有 LibTDMaster.dll，可能不是极域学生端"
                     % len(decoys)
                 )
-            path = exe_path or next(
+            path = self.exe_path or next(
                 (item.get("path") for item in self.processes if item.get("path")), ""
             )
             if path:

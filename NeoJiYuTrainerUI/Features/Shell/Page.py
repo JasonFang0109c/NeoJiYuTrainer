@@ -93,8 +93,7 @@ class ShellPage(Page):
         self.console.setMinimumHeight(CONSOLE_MIN_HEIGHT)
         self.console.setFont(monospace_font())
         # 长时间会话/递归列目录时限制回滚行数，避免内存与重绘无限增长。
-        if hasattr(self.console, "setMaximumBlockCount"):
-            self.console.setMaximumBlockCount(5000)
+        self.console.setMaximumBlockCount(5000)
         self.terminal_card.body.addWidget(self.console, 1)
 
         command_row = QHBoxLayout()
@@ -294,7 +293,7 @@ class ShellPage(Page):
                     "反弹终端", "目标已连回", "来源：%s" % self.server.address
                 )
                 # 只在连接状态从无到有且页面可见时聚焦一次；轮询不能每 120ms
-                # 抢回焦点，否则用户无法编辑目标/端口/轮数或输入中文。
+                # 抢回焦点，否则用户无法编辑目标/端口或输入中文。
                 if self.isVisible():
                     self.command_input.setFocus(Qt.FocusReason.OtherFocusReason)
             else:

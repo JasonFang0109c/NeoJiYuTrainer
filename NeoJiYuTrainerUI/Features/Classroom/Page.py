@@ -130,6 +130,13 @@ class ClassroomPane(Page):
         """任务执行期间禁用本页按钮，子类按需覆盖。"""
 
 
+# 核心读取密码只返回 auto（注册表明文或自动回退）与 knock（强制 Knock1）。
+PASSWORD_SOURCE_LABELS = {
+    "auto": "注册表（明文或 Knock1 自动）",
+    "knock": "Knock1 解密",
+}
+
+
 class ClassroomGuardPage(ClassroomPane):
     """课堂防护：把只读策略注入学生端进程。"""
 
@@ -228,7 +235,7 @@ class ClassroomGuardPage(ClassroomPane):
         recovery.setSpacing(8)
         self.guard_cancel_button.setMinimumHeight(34)
         self.guard_cancel_button.setToolTip(
-            "当前会话结束后停止处理剩余会话；已经发往目标的调用会等待自身超时"
+            "仅在向宿主发出卸载请求前可取消；卸载开始后需等待宿主确认"
         )
         self.guard_cancel_button.hide()
         self.guard_cancel_button.clicked.connect(self.guardCancelRequested.emit)
@@ -467,13 +474,7 @@ class ClassroomPasswordPage(ClassroomPane):
         if password:
             self.password_label.setText(password)
             apply_tone(self.password_label, self._password_tone)
-            source = (
-                "注册表明文"
-                if result.get("source") == "plain"
-                else "注册表（明文或 Knock1 自动）"
-                if result.get("source") == "auto"
-                else "Knock1 解密"
-            )
+            source = PASSWORD_SOURCE_LABELS.get(result.get("source"), "未知来源")
             self.password_detail.setText("来源：%s；只读，不修改注册表。" % source)
             self.copy_password_button.setEnabled(True)
         else:

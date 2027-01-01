@@ -38,10 +38,10 @@ from NeoJiYuTrainerUI.Gui.Theme import (
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     SectionCard,
     TargetControls,
-    TaskFooter,
     clear_scroll_background,
     page_heading,
     page_title_label,
+    task_footer_card,
 )
 
 
@@ -345,11 +345,8 @@ class CompactHeaderCheckBox(StickySizeCheckBox):
         self._paint_indicator(painter, rect)
 
 
-class CompactTreeItemDelegate(TreeItemDelegate):
-    """复用 Fluent 树委托的状态样式，使用 WinUI Body 14px 并缩小选择框。"""
-
-    CHECKBOX_SIZE = 16
-    DEFAULT_CHECKBOX_SIZE = 19
+class _BodyItemDelegateMixin:
+    """按 WinUI Body 14px 与主文字色设置表格、树条目的默认字体和文字色。"""
 
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
@@ -359,6 +356,13 @@ class CompactTreeItemDelegate(TreeItemDelegate):
             color = text_color("primary")
             option.palette.setColor(QPalette.ColorRole.Text, color)
             option.palette.setColor(QPalette.ColorRole.HighlightedText, color)
+
+
+class CompactTreeItemDelegate(_BodyItemDelegateMixin, TreeItemDelegate):
+    """复用 Fluent 树委托的状态样式，使用 WinUI Body 14px 并缩小选择框。"""
+
+    CHECKBOX_SIZE = 16
+    DEFAULT_CHECKBOX_SIZE = 19
 
     def _drawCheckBox(self, painter, option, index):
         scale = self.CHECKBOX_SIZE / self.DEFAULT_CHECKBOX_SIZE
@@ -399,31 +403,23 @@ class FileTreeWidget(TreeWidget):
 
 
 class LogTableWidget(TableWidget):
-    """日志表固定元数据列，内容列按剩余宽度自适应。"""
+    """日志表固定元数据列，第 5 列“功能”按剩余宽度自适应。"""
 
-    FIXED_COLUMNS = (0, 1, 2, 3, 5, 6)
-    MIN_CONTENT_WIDTH = 120
+    FLEX_COLUMN = 4
+    FIXED_COLUMNS = (0, 1, 2, 3, 5, 6, 7)
+    MIN_FLEX_WIDTH = 120
 
     def resizeEvent(self, event):
-        """窗口宽度变化时重新计算日志内容列宽。"""
+        """窗口宽度变化时重新计算日志“功能”列宽。"""
         super().resizeEvent(event)
         reserved = sum(self.columnWidth(column) for column in self.FIXED_COLUMNS)
-        width = max(self.MIN_CONTENT_WIDTH, self.viewport().width() - reserved)
-        if width != self.columnWidth(4):
-            self.setColumnWidth(4, width)
+        width = max(self.MIN_FLEX_WIDTH, self.viewport().width() - reserved)
+        if width != self.columnWidth(self.FLEX_COLUMN):
+            self.setColumnWidth(self.FLEX_COLUMN, width)
 
 
-class BodyTableItemDelegate(TableItemDelegate):
+class BodyTableItemDelegate(_BodyItemDelegateMixin, TableItemDelegate):
     """把表格条目字体与文字色对齐 WinUI Body 14px 主文字色。"""
-
-    def initStyleOption(self, option, index):
-        super().initStyleOption(option, index)
-        if index.data(Qt.ItemDataRole.FontRole) is None:
-            option.font = getFont(BODY_FONT_PIXELS)
-        if index.data(Qt.ItemDataRole.ForegroundRole) is None:
-            color = text_color("primary")
-            option.palette.setColor(QPalette.ColorRole.Text, color)
-            option.palette.setColor(QPalette.ColorRole.HighlightedText, color)
 
 
 def table_widget(
@@ -454,9 +450,7 @@ def table_widget(
     table.setBorderRadius(radius)
     table.setHorizontalHeader(ResizableHeader(Qt.Orientation.Horizontal, table))
     table.horizontalHeader().setStretchLastSection(stretch_last)
-    delegate = BodyTableItemDelegate(table)
-    table.delegate = delegate
-    table.setItemDelegate(delegate)
+    table.setItemDelegate(BodyTableItemDelegate(table))
     return table
 
 
@@ -604,9 +598,7 @@ class NetworkPage(Page):
         self.content_card = SectionCard(self, spacing=10)
         self.body = self.content_card.body
         self.vbox.addWidget(self.content_card, 1)
-        self.footer_card = SectionCard(self, spacing=0, margins=(8, 8, 8, 8))
-        self.footer = TaskFooter(button_text, self.footer_card)
-        self.footer_card.body.addWidget(self.footer)
+        self.footer_card, self.footer = task_footer_card(self, button_text)
         self.vbox.addWidget(self.footer_card)
 
     def set_busy(self, busy, cancellable=False, queueable=False):

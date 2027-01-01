@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """GuiService 的界面协调逻辑。"""
 
+import re
 import time
 from pathlib import Path
 from threading import Event
@@ -20,11 +21,29 @@ import NeoJiYuTrainer.Features.Send.Service as send_service
 import NeoJiYuTrainer.Packets.BlueScreen as packets_blue_screen
 import NeoJiYuTrainer.Packets.Constants as packets_constants
 import NeoJiYuTrainer.System.Net.Targets as system_net_targets
+from NeoJiYuTrainer.Features.Send.Data import DEVICE_ACTION_NAMES
 from NeoJiYuTrainer.Packets import Elevated as packets_elevated
 from NeoJiYuTrainerUI.Gui.Theme import qss_text_color
-from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentDialog, center_dialog
+from NeoJiYuTrainerUI.Gui.Widgets.Common import (
+    FluentDialog,
+    center_dialog,
+    fit_dialog,
+)
 from NeoJiYuTrainerUI.Gui.Window.Data import CATEGORIES, TRAY_MESSAGE_ICONS
-from NeoJiYuTrainerUI.Gui.Workers.Tasks import SendWorker
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import SendWorker, is_cancelled_message
+
+_LONG_TOKEN = re.compile(r"\S{32,}")
+
+
+def _break_long_tokens(text):
+    """给超长无空格片段插入零宽空格，让自动换行在对话框宽度内生效。"""
+    return _LONG_TOKEN.sub(
+        lambda match: "\u200b".join(
+            match.group(0)[index : index + 24]
+            for index in range(0, len(match.group(0)), 24)
+        ),
+        str(text),
+    )
 
 
 class _NoticeThemeKeeper(QObject):
@@ -92,7 +111,7 @@ class GuiService:
             _style_info_bar(bar)
 
     def _dialog(self, title, content, confirm_text=None):
-        """创建统一尺寸、居中显示的确认对话框。
+        """创建按正文自适应高度、居中显示的确认对话框。
 
         Args:
             title: 对话框标题。
@@ -104,7 +123,10 @@ class GuiService:
         """
         window = self.window
         dialog = FluentDialog(title, content, window)
-        dialog.setFixedSize(520, 280)
+        display = _break_long_tokens(content)
+        if display != content:
+            dialog.contentLabel.setText(display)
+        fit_dialog(dialog, 520, min_height=280)
         if confirm_text is not None:
             dialog.yesButton.setText(confirm_text)
         dialog.cancelButton.setText("取消")
@@ -164,7 +186,7 @@ class GuiService:
         )
         range_line = "范围处理：先扫描在线主机，只向在线主机发送\n" if is_range else ""
         if kind == "device":
-            action = {"r": "重启", "s": "关机", "l": "注销", "b": "蓝屏"}[options.extra]
+            action = DEVICE_ACTION_NAMES[options.extra]
             commands = {
                 "l": packets_constants.LOGOFF_COMMAND,
                 "b": "取回并执行 NtRaiseHardError 蓝屏脚本",
@@ -285,7 +307,7 @@ class GuiService:
             titles: 提示标题，依次为已取消与失败两种。
         """
         window = self.window
-        cancelled = message == "操作已取消" or message.startswith("管理员授权已取消")
+        cancelled = is_cancelled_message(message)
         if cancelled:
             window.logs.info(category, message, details)
         else:
@@ -329,33 +351,31 @@ class GuiService:
             "成功" if not failed else "错误",
         )
 
-    def _send_failed(self, message, details=""):
+    def _task_failed(self, message, details, titles, *, keep_result=False):
+        """任务失败的统一收尾：按是否取消更新页脚、写日志并提示。"""
         window = self.window
-        cancelled = message == "操作已取消" or message.startswith("管理员授权已取消")
-        window.pages[window.active_kind].footer.set_result(
-            message, "neutral" if cancelled else "error"
-        )
+        active = window.pages[window.active_kind]
+        cancelled = is_cancelled_message(message)
+        tone = "neutral" if cancelled else "error"
+        if keep_result:
+            active.footer.set_result(message, tone)
+        elif getattr(active, "footer", None) is not None:
+            active.footer.set_status(message, tone)
         window._report_failure(
             CATEGORIES[window.active_kind],
             message,
             "耗时：%.3f 秒；%s"
             % (time.monotonic() - window.active_started_at, details or "无异常堆栈"),
-            ("发送已取消", "发送失败"),
+            titles,
+        )
+
+    def _send_failed(self, message, details=""):
+        self._task_failed(
+            message, details, ("发送已取消", "发送失败"), keep_result=True
         )
 
     def _local_failed(self, message, details=""):
-        window = self.window
-        active = window.pages[window.active_kind]
-        cancelled = message == "操作已取消" or message.startswith("管理员授权已取消")
-        if getattr(active, "footer", None) is not None:
-            active.footer.set_status(message, "neutral" if cancelled else "error")
-        window._report_failure(
-            CATEGORIES[window.active_kind],
-            message,
-            "耗时：%.3f 秒；%s"
-            % (time.monotonic() - window.active_started_at, details or "无异常堆栈"),
-            ("操作已取消", "操作失败"),
-        )
+        self._task_failed(message, details, ("操作已取消", "操作失败"))
 
     def _save_text(self, filename, text):
         """写出文本；JSONL 使用标准 UTF-8 无 BOM，其他文本带 BOM。

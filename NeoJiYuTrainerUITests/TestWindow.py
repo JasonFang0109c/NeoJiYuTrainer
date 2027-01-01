@@ -614,12 +614,18 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(build_info.version_text(), "9.9.9")
 
     def test_every_page_uses_rounded_section_cards(self):
-        # 首页用整块横幅与入口卡片组织内容，没有分区卡片，单独断言卡片圆角。
         home = self.window.pages["home"]
-        self.assertTrue(home.cards)
+        self.assertTrue(home.shortcuts)
         self.assertTrue(
             all(
                 card.borderRadius == theme.SURFACE_CORNER_RADIUS
+                for card in home.shortcuts.values()
+            )
+        )
+        self.assertTrue(home.cards)
+        self.assertTrue(
+            all(
+                card.borderRadius == theme.CONTROL_CORNER_RADIUS
                 for card in home.cards.values()
             )
         )
@@ -633,9 +639,12 @@ class GuiTests(unittest.TestCase):
             else:
                 cards = page.findChildren(components.SectionCard)
             self.assertGreaterEqual(len(cards), 1, page.objectName())
-            self.assertTrue(
-                all(card.borderRadius == theme.SURFACE_CORNER_RADIUS for card in cards)
+            expected = (
+                theme.CONTROL_CORNER_RADIUS
+                if key == "settings"
+                else theme.SURFACE_CORNER_RADIUS
             )
+            self.assertTrue(all(card.borderRadius == expected for card in cards))
 
     def test_title_bar_keeps_icon_and_title(self):
         self.assertFalse(self.window.titleBar.iconLabel.isHidden())
@@ -1708,6 +1717,29 @@ class GuiTests(unittest.TestCase):
         QTest.qWait(20)
         home = self.window.pages["home"]
         self.assertEqual(home.objectName(), "home")
+        families = qconfig.get(qconfig.fontFamilies)
+
+        def assert_font(label, pixel_size, weight, height, role):
+            self.assertEqual(label.font().pixelSize(), pixel_size, label.text())
+            self.assertEqual(int(label.font().weight()), weight, label.text())
+            self.assertEqual(label.font().families(), families, label.text())
+            if height is not None:
+                self.assertEqual(label.height(), height, label.text())
+            self.assertTrue(
+                any(
+                    color.lower() in label.styleSheet().lower()
+                    for color in theme.TEXT_FILL_COLORS[role]
+                ),
+                label.text(),
+            )
+
+        self.assertEqual(home.title_label.text(), "NeoJiYuTrainer")
+        assert_font(home.title_label, 40, 600, 52, "primary")
+        self.assertEqual(
+            home.subtitle_label.text(),
+            "对抗极域电子教室的课堂工具 · 版本 %s" % version_text(),
+        )
+        assert_font(home.subtitle_label, 12, 400, 16, "secondary")
         self.assertEqual(
             list(home.shortcuts),
             ["release", "document", "repository", "feedback"],
@@ -1738,8 +1770,7 @@ class GuiTests(unittest.TestCase):
             key=lambda label: label.mapTo(home, QPoint(0, 0)).y(),
         )
         for label in headings:
-            self.assertEqual(label.font().pixelSize(), 17, label.text())
-            self.assertEqual(label.height(), 24, label.text())
+            assert_font(label, 17, 600, 24, "primary")
             heading_bottom = label.mapTo(home, QPoint(0, label.height())).y()
             card_tops = [
                 card.mapTo(home, QPoint(0, 0)).y()
@@ -1760,10 +1791,129 @@ class GuiTests(unittest.TestCase):
                 current_top - max(group_bottoms), 24, (previous.text(), current.text())
             )
         for card in home.shortcuts.values():
+            self.assertEqual(card.height(), 220)
+            self.assertTrue(160 <= card.width() <= 198)
+            self.assertEqual(card.borderRadius, theme.SURFACE_CORNER_RADIUS)
+            self.assertEqual(
+                (card.icon_widget.width(), card.icon_widget.height()), (48, 48)
+            )
+            self.assertEqual(card.icon_widget.mapTo(card, QPoint(0, 0)), QPoint(24, 24))
+            title_pos = card.title_label.mapTo(card, QPoint(0, 0))
+            self.assertEqual(title_pos.y(), 24 + 48 + 20)
+            self.assertEqual(
+                card.description_label.mapTo(card, QPoint(0, 0)).y(),
+                title_pos.y() + card.title_label.height() + 12,
+            )
+            assert_font(card.title_label, 18, 600, 24, "primary")
+            assert_font(card.description_label, 12, 400, None, "secondary")
+            self.assertGreaterEqual(card.description_label.height(), 16)
+            self.assertGreaterEqual(
+                card.description_label.height(),
+                card.description_label.heightForWidth(card.description_label.width()),
+            )
             self.assertTrue(card.description_label.alignment() & Qt.AlignTop)
             self.assertTrue(card.description_label.alignment() & Qt.AlignLeft)
+            arrow_pos = card.arrow.mapTo(card, QPoint(0, 0))
+            self.assertEqual((arrow_pos.x(), arrow_pos.y()), (card.width() - 28, 192))
+            self.assertEqual((card.arrow.width(), card.arrow.height()), (16, 16))
+        shortcut_positions = [
+            card.mapTo(home, QPoint(0, 0)) for card in home.shortcuts.values()
+        ]
+        self.assertTrue(
+            all(pos.y() == shortcut_positions[0].y() for pos in shortcut_positions)
+        )
+        for previous, current in itertools.pairwise(shortcut_positions):
+            self.assertEqual(
+                current.x() - previous.x(), home.shortcuts["release"].width() + 12
+            )
+        last = home.shortcuts["feedback"]
+        self.assertLessEqual(
+            last.mapTo(home, QPoint(last.width(), 0)).x(), home.banner.width()
+        )
+        self.assertEqual(home.banner.height(), 336)
+        banner_width = home.banner.width()
+        icon_size, icon_center_x, icon_center_y = home.banner._app_icon_geometry(
+            banner_width
+        )
+        self.assertAlmostEqual(
+            icon_size, max(189.0, min(270.0, banner_width * 0.27)), places=4
+        )
+        self.assertAlmostEqual(icon_center_x, banner_width - icon_size * 0.58, places=4)
+        self.assertAlmostEqual(icon_center_y, icon_size * 0.27, places=4)
+        for card in home.cards.values():
+            self.assertEqual((card.width(), card.height()), (360, 84))
+            self.assertEqual(card.borderRadius, theme.CONTROL_CORNER_RADIUS)
+            margins = card.layout().contentsMargins()
+            self.assertEqual(
+                (margins.left(), margins.top(), margins.right(), margins.bottom()),
+                (20, 0, 16, 0),
+            )
+            self.assertEqual(card.layout().spacing(), 24)
+            icon_pos = card.icon_widget.mapTo(card, QPoint(0, 0))
+            self.assertEqual(icon_pos.x(), 20)
+            self.assertLessEqual(abs(icon_pos.y() + 16 - 42), 1)
+            self.assertEqual(
+                (card.icon_widget.width(), card.icon_widget.height()), (32, 32)
+            )
+            self.assertEqual(card.title_label.mapTo(card, QPoint(0, 0)).x(), 76)
+            self.assertEqual(card.title_label.width(), 268)
+            self.assertEqual(card.description_label.width(), 268)
+            assert_font(card.title_label, 14, 600, 20, "primary")
+            assert_font(card.description_label, 12, 400, None, "secondary")
+            self.assertGreaterEqual(card.description_label.height(), 16)
+            self.assertGreaterEqual(
+                card.description_label.height(),
+                card.description_label.heightForWidth(268),
+            )
+            text_bottom = (
+                card.description_label.mapTo(card, QPoint(0, 0)).y()
+                + card.description_label.height()
+            )
+            text_top = card.title_label.mapTo(card, QPoint(0, 0)).y()
+            self.assertLessEqual(abs((text_top + text_bottom) / 2 - 42), 1)
+        first = home.cards["studentproc"].mapTo(home, QPoint(0, 0))
+        second = home.cards["classroomguard"].mapTo(home, QPoint(0, 0))
+        third = home.cards["classroomwindow"].mapTo(home, QPoint(0, 0))
+        self.assertEqual(second.y(), first.y())
+        self.assertEqual(second.x() - first.x() - 360, 12)
+        self.assertEqual(third.x(), first.x())
+        self.assertEqual(third.y() - first.y() - 84, 12)
         home.cards["aliases"].clicked.emit()
         self.assertEqual(self.window.current_page(), "aliases")
+
+    def test_home_section_spacing_stays_fixed_in_large_window(self):
+        """大窗口下首页横幅、分组与卡片间距仍保持规范值，不被纵向拉伸。"""
+        self.window.show_page("home")
+        self.window.resize(2600, 1400)
+        self.window.show()
+        self.application.processEvents()
+        QTest.qWait(20)
+        home = self.window.pages["home"]
+        headings = sorted(
+            home.findChildren(SubtitleLabel),
+            key=lambda label: label.mapTo(home, QPoint(0, 0)).y(),
+        )
+        self.assertEqual(len(headings), 3)
+        banner_bottom = home.banner.mapTo(home, QPoint(0, home.banner.height())).y()
+        self.assertEqual(
+            headings[0].mapTo(home, QPoint(0, 0)).y() - banner_bottom,
+            24,
+            headings[0].text(),
+        )
+        for previous, current in itertools.pairwise(headings):
+            previous_top = previous.mapTo(home, QPoint(0, 0)).y()
+            current_top = current.mapTo(home, QPoint(0, 0)).y()
+            group_bottoms = [
+                card.mapTo(home, QPoint(0, 0)).y() + card.height()
+                for card in home.cards.values()
+                if previous_top <= card.mapTo(home, QPoint(0, 0)).y() < current_top
+            ]
+            self.assertTrue(group_bottoms, previous.text())
+            self.assertEqual(
+                current_top - max(group_bottoms),
+                24,
+                (previous.text(), current.text()),
+            )
 
     def test_debug_page_has_console_and_moved_actions(self):
         page = self.window.pages["debug"]
@@ -2429,7 +2579,14 @@ class GuiTests(unittest.TestCase):
                     return
                 timer.stop()
                 timer.deleteLater()
-                dialogs.append((dialog, modal is dialog))
+                dialogs.append(
+                    (
+                        dialog,
+                        modal is dialog,
+                        dialog.yesButton.text(),
+                        dialog.cancelButton.text(),
+                    )
+                )
                 QTest.mouseClick(getattr(dialog, button_name), Qt.LeftButton)
 
             timer.timeout.connect(attempt)
@@ -2472,11 +2629,11 @@ class GuiTests(unittest.TestCase):
         finally:
             self.confirm_patcher.start()
         self.assertEqual(len(dialogs), 2)
-        for dialog, active in dialogs:
+        for dialog, active, yes_text, cancel_text in dialogs:
             self.assertIsNotNone(dialog)
             self.assertTrue(active)
-            self.assertEqual(dialog.yesButton.text(), "确认执行")
-            self.assertEqual(dialog.cancelButton.text(), "取消")
+            self.assertEqual(yes_text, "确认执行")
+            self.assertEqual(cancel_text, "取消")
         self.assertIn("文件已传送到目标桌面", page.footer.status.text())
 
     def test_file_page_shows_tree_with_checkboxes_and_select_all(self):
@@ -3394,7 +3551,7 @@ class GuiTests(unittest.TestCase):
         )
         for card in theme_cards:
             self.assertIsInstance(card, ComboBoxSettingCard)
-            self.assertEqual(card.borderRadius, theme.SURFACE_CORNER_RADIUS)
+            self.assertEqual(card.borderRadius, theme.CONTROL_CORNER_RADIUS)
         self.assertEqual(
             [
                 settings_page.close_card.titleLabel.text(),
@@ -3583,40 +3740,140 @@ class GuiTests(unittest.TestCase):
         setTheme(Theme.LIGHT)
         self.application.processEvents()
 
-    def test_card_fill_composites_to_windows_settings_colors(self):
-        """浅色卡片压出 #F9F9F9，与内置 Windows 设置卡片一致。"""
-        specs = (
-            (theme.CARD_FILL_LIGHT, theme.WINDOW_BACKGROUND_LIGHT, (249, 249, 249)),
-            (theme.CARD_FILL_DARK, theme.WINDOW_BACKGROUND_DARK, (43, 43, 43)),
-        )
-        for fill_text, base_text, expected in specs:
-            fill = QColor(fill_text)
-            base = QColor(base_text)
-            alpha = fill.alphaF()
-            composite = tuple(
-                round(over * alpha + under * (1 - alpha))
-                for over, under in (
-                    (fill.red(), base.red()),
-                    (fill.green(), base.green()),
-                    (fill.blue(), base.blue()),
+    def test_card_and_layer_fill_composite_to_expected_colors(self):
+        """卡片压在内容层上，实色底浅色约 #F9F9F9、深色约 #333333。"""
+
+        def composite(over_text, under):
+            over = QColor(over_text)
+            alpha = over.alphaF()
+            return tuple(
+                round(channel * alpha + under_channel * (1 - alpha))
+                for channel, under_channel in (
+                    (over.red(), under[0]),
+                    (over.green(), under[1]),
+                    (over.blue(), under[2]),
                 )
             )
-            self.assertEqual(composite, expected, fill_text)
 
-    def test_stacked_content_is_transparent_over_window_material(self):
-        """内容区不铺组件库的 50% 白底，否则云母和卡片对比会被冲淡。"""
+        specs = (
+            (
+                theme.CARD_FILL_LIGHT,
+                theme.LAYER_FILL_LIGHT,
+                theme.WINDOW_BACKGROUND_LIGHT,
+                (249, 249, 249),
+            ),
+            (
+                theme.CARD_FILL_DARK,
+                theme.LAYER_FILL_DARK,
+                theme.WINDOW_BACKGROUND_DARK,
+                (51, 51, 51),
+            ),
+        )
+        for card_text, layer_text, base_text, expected in specs:
+            base = QColor(base_text)
+            layer = composite(layer_text, (base.red(), base.green(), base.blue()))
+            self.assertEqual(composite(card_text, layer), expected, card_text)
+
+    def test_home_banner_and_link_card_tokens(self):
+        """首页横幅使用暖色底色，链接卡沿用上游 Fluent Pro Gallery 配色。"""
+        self.addCleanup(setTheme, Theme.LIGHT)
+        argb = QColor.NameFormat.HexArgb
+        rgb = QColor.NameFormat.HexRgb
+        setTheme(Theme.LIGHT)
+        self.assertEqual(theme.link_card_fill().name(argb).lower(), "#f2f9f9f9")
+        self.assertEqual(theme.link_card_stroke().name(rgb).lower(), "#eaeaea")
+        self.assertEqual(theme.banner_background().name(rgb).lower(), "#f7e7d6")
+        setTheme(Theme.DARK)
+        self.assertEqual(theme.link_card_fill().name(argb).lower(), "#f2272727")
+        self.assertEqual(theme.link_card_stroke().name(rgb).lower(), "#2e2e2e")
+        self.assertEqual(theme.banner_background().name(rgb).lower(), "#281711")
+
+    def test_content_panel_uses_expected_fill_radius_and_stroke(self):
+        """右侧内容层浅色 #F3F3F3、深色 LayerFillColorDefault，只圆左上角。"""
         stacked = self.window.stackedWidget
+        self.assertIsInstance(stacked, components.ContentPanel)
+        self.assertEqual(self.window.widgetLayout.count(), 1)
+        self.assertIs(self.window.widgetLayout.itemAt(0).widget(), stacked)
+        self.assertFalse(stacked.isAnimationEnabled())
         self.assertGreaterEqual(stacked.count(), 1)
         for index in range(stacked.count()):
             page = stacked.widget(index)
+            # 页面本身透明，内容层背景由 ContentPanel 绘制。
             self.assertIs(
                 page.property("isStackedTransparent"), True, page.objectName()
             )
-        self.assertIs(stacked.property("isTransparent"), True)
-        for name in ("settings", "about", "home"):
-            self.window.show_page(name)
-            self.application.processEvents()
-            self.assertIs(self.window.stackedWidget.property("isTransparent"), True)
+        self.assertEqual(theme.LAYER_FILL_LIGHT, "#F3F3F3")
+        self.assertEqual(theme.LAYER_FILL_LIGHT, theme.WINDOW_BACKGROUND_LIGHT)
+        self.assertEqual(theme.LAYER_FILL_DARK, "#4C3A3A3A")
+        panel = components.ContentPanel()
+        self.addCleanup(panel.deleteLater)
+        self.addCleanup(setTheme, Theme.LIGHT)
+
+        def render(size, ratio=1.0):
+            width, height = size
+            panel.resize(width, height)
+            image = QImage(
+                round(width * ratio),
+                round(height * ratio),
+                QImage.Format.Format_ARGB32_Premultiplied,
+            )
+            if ratio != 1.0:
+                image.setDevicePixelRatio(ratio)
+            image.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(image)
+            panel.render(
+                painter, QPoint(), panel.rect(), QWidget.RenderFlag.DrawChildren
+            )
+            painter.end()
+            return image
+
+        for mode in (Theme.LIGHT, Theme.DARK):
+            setTheme(mode)
+            image = render((240, 160))
+            # 左上角圆角外透明，圆角内是内容层填充。
+            self.assertEqual(image.pixelColor(0, 3).alpha(), 0)
+            fill = image.pixelColor(24, 24)
+            expected = theme.layer_fill()
+            self.assertEqual(fill.alpha(), expected.alpha())
+            # 半透明预乘格式会有一档舍入差异，按 1 像素容差比较。
+            for actual, channel in zip(
+                (fill.red(), fill.green(), fill.blue()),
+                (expected.red(), expected.green(), expected.blue()),
+                strict=True,
+            ):
+                self.assertLessEqual(abs(actual - channel), 1)
+            # 8 像素圆角：圆角内 (2,2) 半覆盖；半径为组件库默认 10 时该点在角外。
+            inside = image.pixelColor(2, 2)
+            self.assertGreater(inside.alpha(), 0)
+            self.assertLess(inside.alpha(), fill.alpha())
+            # 上、左边缘有 1 像素描边，颜色明显比填充暗；右、下边缘无描边。
+            left = image.pixelColor(0, 80)
+            top = image.pixelColor(80, 0)
+            self.assertGreaterEqual(fill.red() - left.red(), 8)
+            self.assertGreaterEqual(fill.red() - top.red(), 8)
+            # 描边仅占 1 像素，紧邻的内侧像素保持填充。
+            for inner in (image.pixelColor(1, 80), image.pixelColor(80, 1)):
+                self.assertEqual(inner.alpha(), fill.alpha())
+                self.assertLessEqual(abs(inner.red() - fill.red()), 1)
+            for edge in (image.pixelColor(239, 80), image.pixelColor(80, 159)):
+                self.assertEqual(edge.alpha(), fill.alpha())
+                self.assertLessEqual(abs(edge.red() - fill.red()), 1)
+            # 底边与右边保持直角，内容层填满角落。
+            corner = image.pixelColor(239, 159)
+            self.assertEqual(corner.alpha(), fill.alpha())
+            self.assertLessEqual(abs(corner.red() - fill.red()), 1)
+            if mode == Theme.DARK:
+                self.assertLess(fill.red(), 100)
+
+        # 分数缩放下右、下末列也铺满，不留半透明接缝。
+        setTheme(Theme.LIGHT)
+        scaled = render((241, 161), 1.5)
+        expected = theme.layer_fill()
+        for edge in (
+            scaled.pixelColor(scaled.width() - 1, 80),
+            scaled.pixelColor(80, scaled.height() - 1),
+        ):
+            self.assertEqual(edge.alpha(), expected.alpha())
 
     def test_mac_override_switch_is_last_debug_row_and_handles_result(self):
         settings_page = self.window.pages["settings"]
@@ -3683,7 +3940,7 @@ class GuiTests(unittest.TestCase):
         self.assertIsInstance(settings_page.theme_group, SettingsSection)
         self.assertNotIsInstance(settings_page.theme_group, SettingCardGroup)
         self.assertEqual(
-            settings_page.theme_card.borderRadius, theme.SURFACE_CORNER_RADIUS
+            settings_page.theme_card.borderRadius, theme.CONTROL_CORNER_RADIUS
         )
         self.assertEqual(
             settings_page.material_box.itemText(0),
@@ -3955,22 +4212,34 @@ class GuiTests(unittest.TestCase):
         if tray_menu is not None:
             self.assertIn(overlay, components._current_qss(tray_menu.view))
 
-        # 卡片是大容器，圆角比控件大一档；控件与列表底衬仍是 4 像素
+        # 二级标题下的首页功能卡与设置卡用 4 像素；其余卡片与大容器保持 8 像素
+        self.assertEqual(theme.CONTROL_CORNER_RADIUS, 4)
         self.assertEqual(theme.SURFACE_CORNER_RADIUS, 8)
+        self.assertEqual(theme.OVERLAY_CORNER_RADIUS, 8)
         self.assertEqual(
-            settings_page.clear_data_card.borderRadius, theme.SURFACE_CORNER_RADIUS
+            settings_page.clear_data_card.borderRadius, theme.CONTROL_CORNER_RADIUS
+        )
+        about = self.window.pages["about"]
+        self.assertEqual(about.project_card.borderRadius, theme.SURFACE_CORNER_RADIUS)
+        self.assertEqual(
+            about.findChild(QWidget, "aboutHero").borderRadius,
+            theme.SURFACE_CORNER_RADIUS,
+        )
+        home = self.window.pages["home"]
+        self.assertEqual(
+            home.shortcuts["release"].borderRadius, theme.SURFACE_CORNER_RADIUS
         )
         self.assertEqual(
-            self.window.pages["about"].project_card.borderRadius,
-            theme.SURFACE_CORNER_RADIUS,
+            home.cards["studentproc"].borderRadius, theme.CONTROL_CORNER_RADIUS
         )
         # 设备备注页的表格铺满卡片，圆角跟卡片同值，避免里外两条弧线
         aliases_page = self.window.pages["aliases"]
-        self.assertEqual(aliases_page.table_card.borderRadius, 8)
+        self.assertEqual(
+            aliases_page.table_card.borderRadius, theme.SURFACE_CORNER_RADIUS
+        )
         table_radius = aliases_page.table.styleSheet()
         self.assertIn("border-radius: 8px", table_radius)
         self.assertNotIn("border-radius: 4px", table_radius)
-        self.assertEqual(theme.CONTROL_CORNER_RADIUS, 4)
         self.assertNotEqual(theme.SURFACE_CORNER_RADIUS, theme.CONTROL_CORNER_RADIUS)
 
         # 悬停气泡按官方例外保持组件库的 4 像素，不参与覆盖
@@ -4887,6 +5156,231 @@ class GuiTests(unittest.TestCase):
             window._quit_requested = True
             window.close()
             window.deleteLater()
+
+    def test_clearing_ipv4_target_resets_shared_state_and_count(self):
+        targets = self.message.targets
+        targets.target_input.setText("192.168.1.20")
+        self.assertEqual(self.state.values["target"], "192.168.1.20")
+        for edit in targets.target_input.segments:
+            edit.clear()
+        self.application.processEvents()
+        self.assertEqual(targets.target_input.text(), "")
+        self.assertEqual(self.state.values["target"], "")
+        self.assertEqual(targets.target_count.text(), "0 个目标")
+        self.assertFalse(any(edit.isError() for edit in targets.target_input.segments))
+        shell = self.window.pages["shell"]
+        self.assertEqual(shell.targets.target_input.text(), "")
+
+    def test_file_page_busy_controls_and_empty_tree_visibility(self):
+        page = self.window.pages["file"]
+        self.assertTrue(page.tree.isHidden())
+        source = self.temp_root / "忙碌测试.txt"
+        source.write_text("内容", encoding="utf-8")
+        page.set_file(source)
+        self.application.processEvents()
+        self.assertFalse(page.tree.isHidden())
+        items = page._file_items()
+        self.assertEqual(len(items), 1)
+        items[0].setCheckState(0, Qt.Unchecked)
+        page.set_busy(True, queueable=True)
+        self.assertFalse(page.delete_button.isEnabled())
+        self.assertFalse(page.footer.send_button.isEnabled())
+        items[0].setCheckState(0, Qt.Checked)
+        self.assertTrue(page.footer.send_button.isEnabled())
+        self.assertFalse(page.delete_button.isEnabled())
+        page.set_busy(False)
+        self.assertTrue(page.delete_button.isEnabled())
+        self.assertTrue(page.footer.send_button.isEnabled())
+        page.select_all_checkbox.click()
+        page.select_all_checkbox.click()
+        for item in page._all_visible_items():
+            item.setCheckState(0, Qt.Checked)
+        page.remove_selected()
+        self.assertTrue(page.tree.isHidden())
+
+    def test_student_process_refresh_drops_stale_port_probe(self):
+        page = self.window.pages["studentproc"]
+        page.set_processes(
+            [{"pid": 17600, "name": "StudentMain.exe", "ports": [4705], "path": ""}],
+            port_owner=17600,
+        )
+        page.set_port_probe({17600: [4705]}, checked=True)
+        self.assertIn("回环监听端口", page.detail.text())
+        page.set_processes([], port_owner=0)
+        self.assertNotIn("17600", page.detail.text())
+        self.assertNotIn("回环监听端口", page.detail.text())
+
+    def test_debug_page_fits_minimum_window_and_help_dialog_centers(self):
+        self.window.resize(960, 640)
+        self.window.show()
+        self.window.show_page("debug")
+        self.application.processEvents()
+        page = self.window.pages["debug"]
+        self.assertTrue(page.input.isVisible())
+        self.assertGreaterEqual(
+            page.input.mapTo(page, QPoint(0, 0)).y(),
+            page.output.mapTo(page, QPoint(0, 0)).y() + page.output.height(),
+        )
+        for button in page.findChildren(PushButton):
+            top_left = button.mapTo(page, QPoint(0, 0))
+            self.assertGreaterEqual(top_left.x(), 0, button.text())
+            self.assertLessEqual(
+                top_left.x() + button.width(), page.width(), button.text()
+            )
+            self.assertGreaterEqual(button.width(), button.sizeHint().width())
+        captured = {}
+
+        def probe(dialog):
+            captured["dialog"] = dialog
+            captured["width"] = dialog.width()
+            captured["height"] = dialog.height()
+            captured["label_height"] = dialog.contentLabel.height()
+            captured["needed"] = dialog.contentLabel.heightForWidth(
+                dialog.contentLabel.width()
+            )
+            captured["pos"] = dialog.pos()
+            return 0
+
+        self.window.move(40, 40)
+        self.application.processEvents()
+        with patch.object(components.FluentDialog, "exec", probe):
+            page.show_help()
+        dialog = captured["dialog"]
+        self.assertEqual(captured["width"], 620)
+        self.assertGreaterEqual(captured["height"], 560)
+        self.assertGreaterEqual(captured["label_height"], captured["needed"])
+        expected = self.window.frameGeometry().center() - dialog.rect().center()
+        bounds = dialog.screen().availableGeometry()
+        expected.setX(
+            min(
+                max(expected.x(), bounds.left()),
+                bounds.right() - dialog.width() + 1,
+            )
+        )
+        expected.setY(
+            min(
+                max(expected.y(), bounds.top()),
+                bounds.bottom() - dialog.height() + 1,
+            )
+        )
+        self.assertEqual(captured["pos"], expected)
+
+    def test_scan_result_view_logs_button_opens_logs_page(self):
+        page = self.window.pages["scan"]
+        with patch.object(self.window, "show_page") as show_page:
+            page.footer.viewLogs.emit()
+        show_page.assert_called_once_with("logs")
+
+    def test_message_page_set_source_path_elides_and_shows_full_path(self):
+        page = self.window.pages["message"]
+        path = "C:/" + "很长的目录/" * 30 + "报表.txt"
+        page.set_source_path(path)
+        self.assertTrue(page.filename.isVisibleTo(page))
+        self.assertEqual(page.filename.toolTip(), path)
+        self.assertNotEqual(page.filename.text(), path)
+        page.set_source_path("")
+        self.assertTrue(page.filename.isHidden())
+        self.assertEqual(page.filename.toolTip(), "")
+
+    def test_dialog_long_command_content_wraps_within_height(self):
+        service = gui.GuiService(self.window)
+        long_plain = "很长的命令内容 " * 60
+        dialog = service._dialog("确认", long_plain)
+        try:
+            dialog.show()
+            self.application.processEvents()
+            label = dialog.contentLabel
+            self.assertEqual(dialog.width(), 520)
+            self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+            bottom = label.mapTo(dialog, QPoint(0, label.height())).y()
+            top = dialog.buttonGroup.mapTo(dialog, QPoint(0, 0)).y()
+            self.assertLessEqual(bottom, top)
+        finally:
+            dialog.deleteLater()
+        unbroken = "A" * 400
+        dialog = service._dialog("确认", unbroken)
+        try:
+            label = dialog.contentLabel
+            self.assertLessEqual(label.minimumSizeHint().width(), label.width())
+            self.assertGreaterEqual(label.heightForWidth(label.width()), 20)
+        finally:
+            dialog.deleteLater()
+
+    def test_close_is_idempotent_after_quit_finished(self):
+        self.window.show()
+        self.window.quit_application()
+        self.wait_for(lambda: self.window._quit_finished)
+        exit_count = sum(
+            1 for entry in self.window.logs.entries if entry.message == "应用退出"
+        )
+        self.window.close()
+        self.application.processEvents()
+        self.assertEqual(
+            sum(1 for entry in self.window.logs.entries if entry.message == "应用退出"),
+            exit_count,
+        )
+
+    def test_tray_disable_persists_close_behavior_and_reenable_restores_it(self):
+        with patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True):
+            window = gui.MainWindow(
+                alias_store=gui.DeviceAliasStore(
+                    settings=settings_service.portable_settings(self.data_dir)
+                ),
+                data_dir=self.data_dir,
+            )
+            try:
+                settings_page = window.pages["settings"]
+                self.assertEqual(
+                    window.close_behavior, settings_data.CLOSE_BEHAVIOR_TRAY
+                )
+                window._change_advanced_option("show_tray_icon", False)
+                self.assertEqual(
+                    window.close_behavior, settings_data.CLOSE_BEHAVIOR_QUIT
+                )
+                self.assertFalse(settings_page.close_behavior_switch.isChecked())
+                self.assertEqual(
+                    window.settings.value(settings_data.CLOSE_BEHAVIOR_SETTINGS_KEY),
+                    settings_data.CLOSE_BEHAVIOR_QUIT,
+                )
+                window._change_advanced_option("show_tray_icon", True)
+                self.assertEqual(
+                    window.close_behavior, settings_data.CLOSE_BEHAVIOR_QUIT
+                )
+                self.assertFalse(settings_page.close_behavior_switch.isChecked())
+                self.assertEqual(
+                    window.settings.value(settings_data.CLOSE_BEHAVIOR_SETTINGS_KEY),
+                    settings_data.CLOSE_BEHAVIOR_QUIT,
+                )
+            finally:
+                window._quit_requested = True
+                window.close()
+                window.deleteLater()
+
+    def test_clear_data_rebinds_crash_logging_and_relaunch(self):
+        with (
+            patch.object(gui.Crash, "close"),
+            patch.object(gui.Crash, "install"),
+            patch.object(gui.Crash, "rebind_exception_logging") as rebind,
+        ):
+            self.window.clear_data()
+        rebind.assert_called()
+        self.assertIs(rebind.call_args.args[0], self.window.logs)
+        self.assertEqual(rebind.call_args.args[1], self.window.restart_after_crash)
+
+    def test_rejected_debug_command_keeps_input_and_history(self):
+        page = self.window.pages["debug"]
+        page._clear_output()
+        page._history.clear()
+        page.input.setText("version")
+        with patch.object(self.window._classroom_service, "busy", return_value=True):
+            page._submit()
+        self.application.processEvents()
+        self.assertEqual(page.input.text(), "version")
+        self.assertEqual(page._history, [])
+        self.assertIn("课堂助手正在执行操作", page.output.toPlainText())
+        page.record_command("version")
+        self.assertEqual(page.input.text(), "")
+        self.assertEqual(page._history, ["version"])
 
 
 class UsageNoticeTests(unittest.TestCase):

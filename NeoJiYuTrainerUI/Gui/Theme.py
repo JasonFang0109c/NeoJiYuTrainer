@@ -1,19 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """界面视觉令牌：圆角、卡片填充与描边统一取 WinUI 3 的主题资源。
 
-数值来自 Windows 11 的 WinUI 3 主题资源，改动时请一并更新
+数值与圆角分级参照 Windows 11 的 WinUI 3 主题资源，改动时请一并更新
 ``Docs/Dev/Interface.md`` 的对照表：
 
-- 圆角：``ControlCornerRadius`` 4 像素用于按钮、输入框、列表底衬这类控件；
-  卡片这类大容器取 8 像素（WinUI 对大尺寸组件的圆角放大一档，Windows 11
-  设置里的卡片实测 8 像素、按钮 4 像素）；``OverlayCornerRadius`` 8 像素
-  用于对话框、菜单这类覆盖在内容之上的容器，``ToolTip`` 例外仍用 4 像素。
-- 卡片填充：浅色取内置 Windows 设置卡片实测的 50% 白 ``#80FFFFFF``
-  （与 ``LayerFillColorDefault`` 同值），压在 ``#F3F3F3`` 上合成为 ``#F9F9F9``；
-  深色 ``#0DFFFFFF``。CommunityToolkit 的 ``CardBackgroundFillColorDefault``
-  浅色为 ``#B3FFFFFF``，会合成为 ``#FBFBFB``，比内置设置偏亮一档。
+- 圆角：WinUI 的 ``ControlCornerRadius`` 4 像素，项目用于表格、文件树、
+  首页功能卡与设置卡（组件库按钮、输入框、下拉框仍沿用其 5 像素圆角）；
+  ``OverlayCornerRadius`` 8 像素用于弹出菜单（``round_menu`` 把组件库默认的
+  9 像素改为 8 像素），对话框沿用组件库/系统默认；``ToolTip`` 例外仍用
+  4 像素。大容器与其余卡片沿用 8 像素（项目令牌 ``SURFACE_CORNER_RADIUS``，
+  不是 WinUI 资源名）：导航栏右侧内容层左上角、首页横幅与快捷入口、各页面
+  卡片与关于页卡片。
+- 内容层填充：浅色固定取窗口底色 ``#F3F3F3``，不随窗口材质透出底层，实色
+  材质下与标题栏、侧边栏同色；深色沿用 WinUI ``LayerFillColorDefault``
+  ``#4C3A3A3A``，在实色底 ``#202020`` 上约呈 ``#282828``。用于导航栏右侧的
+  ``ContentPanel``；标题栏与侧边栏保持透明，露出窗口底层的 Mica、亚克力或实色底。
+- 卡片填充：浅色取内置 Windows 设置卡片实测的 50% 白 ``#80FFFFFF``，
+  深色 ``#0DFFFFFF``；压在内容层上浅色约呈 ``#F9F9F9``、深色约 ``#333333``。
+  CommunityToolkit 的 ``CardBackgroundFillColorDefault`` 浅色略高，会继续偏亮。
 - 卡片描边：``CardStrokeColorDefault``，浅色 ``#0F000000``、
-  深色 ``#19000000``。
+  深色 ``#19000000``；同一描边色也用于内容层的上、左边缘。
 - 窗口底色：``SolidBackgroundFillColorBase``，浅色 ``#F3F3F3``、
   深色 ``#202020``。
 - 文本填充：``TextFillColorPrimary`` 用于正文与标题，``TextFillColorSecondary``
@@ -23,6 +29,9 @@
   次要文字色。
 - 强调色：默认橙色 ``#F98524``、可选蓝色 ``#0067C0``，也可以跟随 Windows
   设置里的强调色；跟随系统时读注册表里的 ``AccentColorMenu``。
+- 首页画廊：链接卡与功能卡布局参考上游 Fluent Pro Gallery；横幅使用暖色
+  渐隐底色，右上角放置项目应用图标并随横幅宽度缩放、顶部略裁切；横幅内的
+  链接卡使用 95% 不透明的浅灰填充与浅灰描边。
 """
 
 from PySide6.QtCore import QSettings
@@ -36,18 +45,23 @@ from NeoJiYuTrainer.Features.Settings.Data import (
     DEFAULT_THEME_ACCENT,
 )
 
-# 控件：按钮、输入框、下拉框、表格与树的底衬。
+# 表格、文件树、首页功能卡与设置卡。
 CONTROL_CORNER_RADIUS = 4
-# 大容器：页面卡片、快捷入口与功能入口卡片。
+# 大容器与其余卡片：右侧内容层左上角、首页横幅与快捷入口、页面卡片、关于页卡片。
 SURFACE_CORNER_RADIUS = 8
-# 浮出层：对话框、菜单。
+# 弹出菜单（下拉框菜单、托盘菜单）；对话框沿用组件库默认圆角。
 OVERLAY_CORNER_RADIUS = 8
 
 # WinUI 3 字号（有效像素）：Caption 12、Body 14、Body Large 18、Subtitle 20、
 # Title 28、Title Large 40、Display 68。组件库标签已内置对应字号；直接设置
 # 字体时从这里的常用字号取值。
 CAPTION_FONT_PIXELS = 12
+CAPTION_LINE_HEIGHT = 16
 BODY_FONT_PIXELS = 14
+BODY_LINE_HEIGHT = 20
+BODY_LARGE_FONT_PIXELS = 18
+BODY_LARGE_LINE_HEIGHT = 24
+TITLE_LARGE_LINE_HEIGHT = 52
 # 页面一级标题按 WinUI Title 28 / 36 等比缩放到 24px：
 # 行高 36 × 24 ÷ 28 ≈ 30.9，取 31px。
 PAGE_TITLE_FONT_PIXELS = 24
@@ -71,13 +85,25 @@ def monospace_font(pixel_size=BODY_FONT_PIXELS):
 
 CARD_FILL_LIGHT = "#80FFFFFF"
 CARD_FILL_DARK = "#0DFFFFFF"
+# 内容层：浅色固定取窗口底色 #F3F3F3，实色材质下与侧边栏一致；
+# 深色沿用 WinUI LayerFillColorDefault。
+LAYER_FILL_LIGHT = "#F3F3F3"
+LAYER_FILL_DARK = "#4C3A3A3A"
 CARD_STROKE_LIGHT = "#0F000000"
 CARD_STROKE_DARK = "#19000000"
 
-WINDOW_BACKGROUND_LIGHT = "#f3f3f3"
+# 首页横幅：暖色渐隐底色，右上角绘制项目应用图标；链接卡沿用上游 LinkCard。
+BANNER_TOP_LIGHT = "#F7E7D6"
+BANNER_TOP_DARK = "#281711"
+LINK_CARD_FILL_LIGHT = "#F2F9F9F9"
+LINK_CARD_FILL_DARK = "#F2272727"
+LINK_CARD_STROKE_LIGHT = "#EAEAEA"
+LINK_CARD_STROKE_DARK = "#2E2E2E"
+
+WINDOW_BACKGROUND_LIGHT = "#F3F3F3"
 WINDOW_BACKGROUND_DARK = "#202020"
 
-# WinUI 3 文本填充色，顺序为浅色、深色；高对比度下跟随系统窗口文字色。
+# WinUI 3 文本填充色，顺序为浅色、深色；尚未实现系统高对比度文字色适配。
 # primary 用于正文与标题，secondary 用于说明、元数据和辅助文字；
 # tertiary 仅按压态，disabled 仅禁用态，不用于普通文本。
 TEXT_FILL_COLORS = {
@@ -151,7 +177,17 @@ def accent_color(accent):
 
 
 _CARD_FILL = {True: QColor(CARD_FILL_DARK), False: QColor(CARD_FILL_LIGHT)}
+_LAYER_FILL = {True: QColor(LAYER_FILL_DARK), False: QColor(LAYER_FILL_LIGHT)}
 _CARD_STROKE = {True: QColor(CARD_STROKE_DARK), False: QColor(CARD_STROKE_LIGHT)}
+_LINK_CARD_FILL = {
+    True: QColor(LINK_CARD_FILL_DARK),
+    False: QColor(LINK_CARD_FILL_LIGHT),
+}
+_LINK_CARD_STROKE = {
+    True: QColor(LINK_CARD_STROKE_DARK),
+    False: QColor(LINK_CARD_STROKE_LIGHT),
+}
+_BANNER_TOP = {True: QColor(BANNER_TOP_DARK), False: QColor(BANNER_TOP_LIGHT)}
 
 
 def card_fill():
@@ -159,8 +195,36 @@ def card_fill():
     return QColor(_CARD_FILL[isDarkTheme()])
 
 
+def link_card_fill(dark=None):
+    """返回首页横幅内链接卡的填充色；``None`` 表示跟随当前主题。"""
+    if dark is None:
+        dark = isDarkTheme()
+    return QColor(_LINK_CARD_FILL[dark])
+
+
+def link_card_stroke(dark=None):
+    """返回首页横幅内链接卡的描边色；``None`` 表示跟随当前主题。"""
+    if dark is None:
+        dark = isDarkTheme()
+    return QColor(_LINK_CARD_STROKE[dark])
+
+
+def banner_background(dark=None):
+    """返回首页横幅的顶部渐变色；``None`` 表示跟随当前主题。"""
+    if dark is None:
+        dark = isDarkTheme()
+    return QColor(_BANNER_TOP[dark])
+
+
+def layer_fill(dark=None):
+    """返回内容层填充色；``None`` 表示跟随当前主题。"""
+    if dark is None:
+        dark = isDarkTheme()
+    return QColor(_LAYER_FILL[dark])
+
+
 def card_stroke():
-    """返回当前主题下的卡片描边色。"""
+    """返回当前主题下的卡片与内容层描边色。"""
     return QColor(_CARD_STROKE[isDarkTheme()])
 
 
@@ -208,7 +272,7 @@ def qss_text_color(role="primary", dark=None):
         dark: 指定深色或浅色，省略时按当前主题判断。
 
     Returns:
-        str: 带透明度的 ``#AARRGGBB`` 颜色文本或 ``#RRGGBB``。
+        str: 始终为 ``#AARRGGBB`` 颜色文本，不透明色的 alpha 为 ``ff``。
     """
     return text_color(role, dark).name(QColor.NameFormat.HexArgb)
 

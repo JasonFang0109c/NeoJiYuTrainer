@@ -27,7 +27,10 @@ from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentDialog,
     SectionCard,
     card_heading,
+    center_dialog,
+    fit_dialog,
     page_heading,
+    scroll_page,
 )
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
@@ -56,19 +59,23 @@ class DebugPage(Page):
 
     def __init__(self, parent=None):
         super().__init__("debug", parent)
-        page_heading(self.vbox, "调试")
+        self.vbox.setContentsMargins(0, 0, 0, 0)
+        self.vbox.setSpacing(0)
         self._history = []
         self._history_index = None
         self._output_entries = []
-        self._build_console()
-        self._build_quick_actions()
-        self.vbox.addStretch(1)
+        scroll, host, content = scroll_page(self, (28, 24, 28, 24), 20)
+        page_heading(content, "调试")
+        self._build_console(host, content)
+        self._build_quick_actions(host, content)
+        content.addStretch(1)
+        self.vbox.addWidget(scroll)
         qconfig.themeChanged.connect(self._refresh_output_colors)
         self.append_output("info", "调试控制台已就绪；输入 help 查看全部命令。")
 
-    def _build_console(self):
+    def _build_console(self, host, content):
         """构造“程序输出和调试命令”卡片。"""
-        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
+        card = SectionCard(host, spacing=12, margins=(18, 12, 18, 12))
         card.setObjectName("debugConsoleCard")
         card_heading(
             card,
@@ -102,11 +109,11 @@ class DebugPage(Page):
         self.clear_button.clicked.connect(self._clear_output)
         row.addWidget(self.clear_button)
         card.body.addLayout(row)
-        self.vbox.addWidget(card)
+        content.addWidget(card)
 
-    def _build_quick_actions(self):
+    def _build_quick_actions(self, host, content):
         """把原来课堂防护页的应急操作迁移到调试页。"""
-        card = SectionCard(self, spacing=12, margins=(18, 12, 18, 12))
+        card = SectionCard(host, spacing=12, margins=(18, 12, 18, 12))
         card.setObjectName("debugActionsCard")
         card_heading(
             card,
@@ -122,20 +129,26 @@ class DebugPage(Page):
             button.clicked.connect(
                 lambda checked=False, key=command: self.quickCommandRequested.emit(key)
             )
-            row.addWidget(button, index // 4, index % 4)
-        row.setColumnStretch(4, 1)
+            row.addWidget(button, index // 3, index % 3)
+        row.setColumnStretch(3, 1)
         card.body.addLayout(row)
-        self.vbox.addWidget(card)
+        content.addWidget(card)
 
     def _submit(self):
-        """把输入框里的命令发出去，并记入上下键历史。"""
+        """把输入框里的命令发给服务；命令真正启动后再记入历史并清空输入。"""
         text = self.input.text().strip()
+        if text:
+            self.commandRequested.emit(text)
+
+    def record_command(self, text):
+        """命令已通过校验并启动后，记入上下键历史并清空输入框。"""
+        text = str(text or "").strip()
         if not text:
             return
-        self._history.append(text)
+        if not self._history or self._history[-1] != text:
+            self._history.append(text)
         self._history_index = None
         self.input.clear()
-        self.commandRequested.emit(text)
 
     def eventFilter(self, watched, event):
         """输入框里用上下键翻阅历史命令。"""
@@ -200,7 +213,6 @@ class DebugPage(Page):
     def show_help(self):
         """弹出与上游相同排版的调试命令帮助。"""
         dialog = FluentDialog("调试命令", "", self)
-        dialog.setFixedSize(HELP_DIALOG_WIDTH, HELP_DIALOG_HEIGHT)
         warning = html.escape(HELP_WARNING)
         body = html.escape(help_text().split("\n", 2)[2])
         dialog.contentLabel.setTextFormat(Qt.TextFormat.RichText)
@@ -213,6 +225,8 @@ class DebugPage(Page):
         )
         dialog.yesButton.setText("知道了")
         dialog.cancelButton.hide()
+        fit_dialog(dialog, HELP_DIALOG_WIDTH, min_height=HELP_DIALOG_HEIGHT)
+        center_dialog(dialog)
         dialog.exec()
 
     def set_busy(self, busy):

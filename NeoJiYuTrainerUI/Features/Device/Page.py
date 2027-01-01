@@ -7,16 +7,20 @@ from qfluentwidgets import BodyLabel, CaptionLabel
 from qfluentwidgets import FluentIcon as FIF
 
 import NeoJiYuTrainer.System.Net.Targets as system_net_targets
+from NeoJiYuTrainer.Features.Send.Data import DEVICE_ACTION_NAMES
 from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import FluentComboBox
 from NeoJiYuTrainerUI.Gui.Widgets.Page import NetworkPage, table_widget
 
-# 操作代码、显示名与图标：代码沿用发送层已有的 r/s/l，蓝屏为 b。
-DEVICE_ACTIONS = (
-    ("r", "重启", FIF.SYNC),
-    ("s", "关机", FIF.POWER_BUTTON),
-    ("l", "注销", FIF.RETURN),
-    ("b", "蓝屏", FIF.CLOSE),
+# 图标与操作代码分开维护，代码与中文名统一来自发送层的数据定义。
+DEVICE_ICONS = {
+    "r": FIF.SYNC,
+    "s": FIF.POWER_BUTTON,
+    "l": FIF.RETURN,
+    "b": FIF.CLOSE,
+}
+DEVICE_ACTIONS = tuple(
+    (key, text, DEVICE_ICONS[key]) for key, text in DEVICE_ACTION_NAMES.items()
 )
 
 _ACTION_LABELS = {key: "执行" + text for key, text, _ in DEVICE_ACTIONS}

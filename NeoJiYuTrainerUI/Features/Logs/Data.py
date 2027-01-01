@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """GUI 运行日志缓存、JSONL 写入与 Qt 通知适配。"""
 
-import json
 import threading
 from collections import deque
 from dataclasses import dataclass
@@ -46,9 +45,14 @@ class LogEntryView:
     record: object = None
 
     def as_text(self):
-        """返回可读文本；完整的多行详情保留给工具提示和导出。"""
+        """返回使用本地时间的可读文本；完整的多行详情保留给工具提示和导出。"""
         if self.record is not None:
-            return Events.render_text(self.record)
+            display = dict(self.record)
+            if "ts" in display:
+                display["ts"] = self.time
+            elif "time" in display:
+                display["time"] = self.time
+            return Events.render_text(display)
         return "%s [%s] [%s] %s - [%s] %s%s" % (
             self.time,
             self.pid,
@@ -60,11 +64,20 @@ class LogEntryView:
         )
 
 
-_SOURCE_LABELS = {
+SOURCE_LABELS = {
     "gui": "图形界面",
     "cli": "命令行",
     "host": "宿主",
-    "net": "网络库",
+    "net": "网络",
+    "guard": "课堂防护",
+    "fatal": "崩溃诊断",
+}
+
+_SOURCE_CATEGORY_DEFAULTS = {
+    "gui": "应用",
+    "cli": "命令行",
+    "host": "宿主",
+    "net": "网络",
     "guard": "课堂防护",
     "fatal": "崩溃诊断",
 }
@@ -88,7 +101,10 @@ def entry_from_record(record, uid=0):
     level = normalize_log_level(record.get("level", "INFO"))
     return LogEntryView(
         _local_time(record.get("ts", record.get("time", ""))),
-        str(record.get("category") or _SOURCE_LABELS.get(record.get("source"), "应用")),
+        str(
+            record.get("category")
+            or _SOURCE_CATEGORY_DEFAULTS.get(record.get("source"), "应用")
+        ),
         level,
         str(record.get("message") or ""),
         int(record.get("thread_id") or 0),
@@ -187,14 +203,15 @@ class LogStore(QObject):
         if value is None:
             self._disable_writer()
             return
-        self._enable_directory(Path(value).parent)
+        self._enable_directory(Path(value).parent, notify=True)
 
     @property
     def writer(self):
         return self._writer
 
-    def _enable_directory(self, directory):
+    def _enable_directory(self, directory, *, notify=False):
         directory = Path(directory)
+        changed = False
         with self._lock:
             if self._writer is not None:
                 self._writer.close()
@@ -203,7 +220,12 @@ class LogStore(QObject):
             self._factory = self._writer.factory
             self._log_path = self._writer.path
             self._closed = False
-            self._load()
+            loaded = self._load()
+            if notify and loaded:
+                self._pending_notifications.append(("cleared", None))
+                changed = True
+        if changed:
+            self._notify_changes()
 
     def _disable_writer(self):
         with self._lock:
@@ -219,7 +241,7 @@ class LogStore(QObject):
 
     def _load(self):
         if self._log_directory is None:
-            return
+            return False
         try:
             rows = Reader.recent_records(
                 self._log_directory,
@@ -227,12 +249,16 @@ class LogStore(QObject):
                 limit=self.entries.maxlen or 2000,
                 include_backups=False,
             )
-            self.entries.clear()
-            for record in rows:
-                self.entries.append(entry_from_record(record, self._next_uid))
-                self._next_uid += 1
         except (OSError, UnicodeError, ValueError) as error:
             self.storage_error = "运行日志读取失败：%s" % error
+            return False
+        self.entries.clear()
+        for record in rows:
+            self.entries.append(entry_from_record(record, self._next_uid))
+            self._next_uid += 1
+        if self._storage_error:
+            self.storage_error = ""
+        return True
 
     def _caller_location(self, skip=3):
         """返回调用模块、方法和行号。"""
@@ -420,7 +446,7 @@ class LogStore(QObject):
         )
 
     def replace_external(self, records):
-        """Replace the read-only rows loaded from other sources on a worker."""
+        """为外部来源记录分配 uid 并发出 refreshed 通知，由日志页合并只读行。"""
         entries = []
         with self._lock:
             keys = self.current_record_keys
@@ -443,24 +469,6 @@ class LogStore(QObject):
             self._next_uid += 1
             return entry
 
-    def export_text(self, entries=None):
-        if entries is None:
-            entries = self.snapshot_entries()
-        return "\n".join(entry.as_text() for entry in entries)
-
-    def export_jsonl(self, entries=None):
-        if entries is None:
-            entries = self.snapshot_entries()
-        lines = []
-        for entry in entries:
-            record = {
-                key: value
-                for key, value in entry.record.items()
-                if not key.startswith("_")
-            }
-            lines.append(json.dumps(record, ensure_ascii=False, separators=(",", ":")))
-        return "\n".join(lines)
-
     def remove_entries(self, uids):
         selected = {int(uid) for uid in uids}
         with self._lock:
@@ -479,6 +487,7 @@ class LogStore(QObject):
                     (entry for entry in self.entries if entry.uid not in removed_uids),
                     maxlen=self.entries.maxlen,
                 )
+                self.storage_error = ""
                 self._pending_notifications.append(("removed", removed))
                 self._notify_changes()
                 return removed
@@ -514,6 +523,7 @@ class LogStore(QObject):
                 )
             else:
                 self.entries.clear()
+            self.storage_error = ""
             self._clear_all_sources = not persist
             self._pending_notifications.append(("cleared", None))
         self._notify_changes()

@@ -73,25 +73,25 @@ class TrayService:
             window.show_from_tray()
 
     def show_from_tray(self):
-        """从托盘恢复窗口并置顶激活。"""
+        """恢复并激活主窗口；托盘、热键与单实例唤醒都走这里。"""
         window = self.window
         window.show()
         window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
         window.raise_()
         window.activateWindow()
-        window.logs.info("系统托盘", "从系统托盘恢复主窗口")
+        window.logs.info("系统托盘", "主窗口已恢复显示")
         if window.current_page() == "studentproc":
             window.refresh_student_processes()
             window._studentproc_timer.start()
 
     def quit_from_tray(self):
-        """托盘菜单退出：有任务在跑时等任务结束再退出。"""
+        """托盘菜单退出：取消当前任务并等待收尾后退出。"""
         window = self.window
         window.quit_application()
         if window.isVisible():
             window.logs.info(
                 "系统托盘",
-                "退出请求将在当前任务结束后执行",
+                "退出请求已发出，正在取消任务并等待收尾",
                 "任务：%s" % (window.active_kind or "无"),
             )
 
@@ -103,7 +103,7 @@ class TrayService:
             window.logs.warning(
                 "系统托盘", "托盘已不可用，取消隐藏窗口", "关闭行为已退回直接退出"
             )
-            window._apply_tray_setting(False)
+            window._apply_tray_setting(False, persist=False)
             return False
         window.tray_icon.show()
         # 真实桌面上 show() 之后图标可能仍在溢出区；只要系统托盘本身可用就

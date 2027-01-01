@@ -6,6 +6,7 @@ from itertools import pairwise
 from PySide6.QtCore import (
     QEvent,
     QRect,
+    QRectF,
     QRegularExpression,
     QSignalBlocker,
     QSize,
@@ -18,10 +19,20 @@ from PySide6.QtGui import (
     QFont,
     QIntValidator,
     QPainter,
+    QPainterPath,
+    QPen,
     QRegularExpressionValidator,
     QScreen,
 )
-from PySide6.QtWidgets import QHBoxLayout, QLayout, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLayout,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
@@ -36,6 +47,7 @@ from qfluentwidgets import (
     ScrollBar,
     ScrollBarHandleDisplayMode,
     SimpleCardWidget,
+    SmoothScrollArea,
     SpinBox,
     TitleLabel,
     ToolButton,
@@ -45,17 +57,21 @@ from qfluentwidgets import (
     qconfig,
     setCustomStyleSheet,
 )
+from qfluentwidgets.window.stacked_widget import StackedWidget
 
 import NeoJiYuTrainer.System.Net.Targets as system_net_targets
 from NeoJiYuTrainerUI.Gui.Theme import (
+    BODY_FONT_PIXELS,
     OVERLAY_CORNER_RADIUS,
     PAGE_TITLE_FONT_PIXELS,
     PAGE_TITLE_LINE_HEIGHT,
     SURFACE_CORNER_RADIUS,
+    TEXT_FILL_COLORS,
     apply_text_color,
     apply_tone,
     card_fill,
     card_stroke,
+    layer_fill,
     qss_text_color,
     refresh_tone,
     scroll_colors,
@@ -122,7 +138,7 @@ class FluentComboBox(ComboBox):
         return QSize(max(COMBO_BOX_MIN_WIDTH, hint.width()), hint.height())
 
     def setText(self, text):
-        """更新文字后同步收缩或展开宽度。"""
+        """更新文字后同步收缩或展开宽度；基类 MRO 中 QPushButton 不会自动调整。"""
         super().setText(text)
         self.adjustSize()
 
@@ -133,10 +149,11 @@ class FluentComboBox(ComboBox):
 
 
 def clear_scroll_background(scroll):
-    """让滚动区透出窗口底色，避免每个页面各画一层不透明白底。
+    """让滚动区透出主窗口绘制的内容层与底色。
 
-    窗口材质（Mica、Acrylic）与纯色底都由主窗口绘制，页面自己再刷一层白底
-    会和其它页面不一致，滚动区与承载内容的容器统一改成透明。
+    主窗口右侧由 ``ContentPanel`` 画内容层（侧栏与标题栏露出窗口底层），页面
+    自己再刷一层不透明白底会和其它页面不一致，滚动区与承载内容的容器统一
+    改成透明。
     """
     scroll.setStyleSheet("SmoothScrollArea, QScrollArea { background: transparent; }")
     scroll.viewport().setAutoFillBackground(False)
@@ -145,6 +162,41 @@ def clear_scroll_background(scroll):
     if host is not None:
         host.setAutoFillBackground(False)
         host.setAttribute(Qt.WA_StyledBackground, False)
+
+
+def scroll_page(
+    parent,
+    margins=(0, 0, 0, 0),
+    spacing=0,
+    horizontal_policy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
+):
+    """创建整页滚动脚手架，返回 ``(滚动区, 内容宿主, 内容布局)``。"""
+    scroll = SmoothScrollArea(parent)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(horizontal_policy)
+    host = QWidget(scroll)
+    scroll.setWidget(host)
+    clear_scroll_background(scroll)
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(*margins)
+    layout.setSpacing(spacing)
+    return scroll, host, layout
+
+
+def fit_dialog(dialog, width, min_height=0, max_ratio=0.85):
+    """按正文换行后的高度调整对话框尺寸，并限制在屏幕可用范围内。"""
+    dialog.setFixedWidth(width)
+    label = dialog.contentLabel
+    label.setMinimumWidth(0)
+    label.setFixedWidth(width - 48)
+    dialog.layout().activate()
+    height = max(min_height, dialog.sizeHint().height())
+    screen = dialog.screen() or QApplication.primaryScreen()
+    if screen is not None:
+        available = int(screen.availableGeometry().height() * max_ratio)
+        height = min(height, max(min_height, available))
+    dialog.setFixedHeight(height)
 
 
 def _keep_thin(bar):
@@ -316,13 +368,45 @@ def card_heading(card, title, hint=None, parent=None):
     return label
 
 
+def style_plain_label(
+    label,
+    role="primary",
+    pixels=BODY_FONT_PIXELS,
+    weight=QFont.Weight.Normal,
+    selector="QLabel",
+):
+    """按项目文字令牌设置组件库内置的普通 QLabel。"""
+    light, dark = TEXT_FILL_COLORS.get(role, TEXT_FILL_COLORS["primary"])
+    label.setFont(getFont(pixels, weight))
+    rule = selector + " { color: %s; font-size: %dpx; font-weight: %d; }"
+    setCustomStyleSheet(
+        label,
+        rule % (light, pixels, int(weight)),
+        rule % (dark, pixels, int(weight)),
+    )
+    label.setStyleSheet(rule % (qss_text_color(role), pixels, int(weight)))
+
+
+def paint_card_surface(widget, fill=None, stroke=None, radius=None):
+    """按主题卡片令牌为控件绘制圆角填充与描边。"""
+    painter = QPainter(widget)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setBrush(card_fill() if fill is None else fill)
+    painter.setPen(card_stroke() if stroke is None else stroke)
+    corner_radius = widget.borderRadius if radius is None else radius
+    painter.drawRoundedRect(
+        widget.rect().adjusted(1, 1, -1, -1), corner_radius, corner_radius
+    )
+
+
 class FluentCard(SimpleCardWidget):
     """按 WinUI 3 的卡片资源绘制圆角、填充与描边。
 
     组件库自带的 ``SimpleCardWidget`` 直接用 Qt 的默认画笔与半透明白，
     浅色主题下描边只有 4.7% 的黑。这里换成 WinUI 3 的
     ``CardBackgroundFillColorDefault`` 与 ``CardStrokeColorDefault``，
-    与 Windows 11 原生卡片的深浅一致。
+    与 Windows 11 原生卡片的深浅一致。默认按大容器卡片使用 8 像素圆角；
+    二级标题下的卡片可在子类中改用 ``CONTROL_CORNER_RADIUS``。
     """
 
     def __init__(self, parent=None):
@@ -331,12 +415,7 @@ class FluentCard(SimpleCardWidget):
 
     def paintEvent(self, event):
         """用主题令牌绘制圆角卡片。"""
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setBrush(card_fill())
-        painter.setPen(card_stroke())
-        radius = self.borderRadius
-        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), radius, radius)
+        paint_card_surface(self)
 
 
 class FluentDialog(Dialog):
@@ -357,6 +436,13 @@ class FluentDialog(Dialog):
         self._refresh_typography()
         qconfig.themeChanged.connect(self._refresh_typography)
 
+    def exec(self):
+        """模态显示对话框，结束后延迟销毁，避免对话框与主题订阅累积。"""
+        try:
+            return super().exec()
+        finally:
+            self.deleteLater()
+
     def _refresh_typography(self, *_theme):
         """按当前主题同步标题、正文与取消按钮的文字样式。"""
         color = qss_text_color("primary")
@@ -369,6 +455,54 @@ class FluentDialog(Dialog):
             "QPushButton:disabled { color: %s; }"
             % (color, qss_text_color("secondary"), qss_text_color("disabled"))
         )
+
+
+class ContentPanel(StackedWidget):
+    """导航栏右侧的主内容层，按 WinUI NavigationView Left 模式绘制。
+
+    标题栏与侧边栏保持透明露出窗口底层；这里绘制内容层、左上角 8 像素圆角
+    以及上、左 1 像素 ``CardStrokeColorDefault`` 描边。浅色内容层固定取窗口
+    底色 ``#F3F3F3``，不随窗口材质透出底层，实色材质下与侧边栏一致；深色沿用
+    ``LayerFillColorDefault``，替代组件库默认的 10 像素圆角和固定底色。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("contentPanel")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+        self.setAutoFillBackground(False)
+        qconfig.themeChanged.connect(self.update)
+
+    def paintEvent(self, event):
+        """绘制内容层背景、左上圆角与上/左边缘描边。"""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        width = float(self.width())
+        height = float(self.height())
+        if width <= 0 or height <= 0:
+            return
+        radius = float(SURFACE_CORNER_RADIUS)
+        fill = QPainterPath()
+        fill.moveTo(0.0, height + 1.0)
+        fill.lineTo(0.0, radius)
+        fill.arcTo(QRectF(0.0, 0.0, radius * 2, radius * 2), 180.0, -90.0)
+        fill.lineTo(width + 1.0, 0.0)
+        fill.lineTo(width + 1.0, height + 1.0)
+        fill.closeSubpath()
+        painter.fillPath(fill, layer_fill())
+        inside_radius = radius - 0.5
+        border = QPainterPath()
+        border.moveTo(0.5, height + 1.0)
+        border.lineTo(0.5, radius)
+        border.arcTo(
+            QRectF(0.5, 0.5, inside_radius * 2, inside_radius * 2), 180.0, -90.0
+        )
+        border.lineTo(width + 1.0, 0.5)
+        pen = QPen(card_stroke(), 1)
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(border)
 
 
 class SectionCard(FluentCard):
@@ -469,8 +603,9 @@ class Ipv4TargetInput(QWidget):
         self.setMinimumWidth(sum(self.SEGMENT_WIDTHS) + 42)
 
     def text(self):
-        """返回四段拼起来的地址文本。"""
-        return ".".join(edit.text() for edit in self.segments)
+        """返回四段拼起来的地址文本；四段全空时返回空串。"""
+        parts = [edit.text() for edit in self.segments]
+        return ".".join(parts) if any(part.strip() for part in parts) else ""
 
     def setText(self, value):
         """按输入格式拆成四段填入；单段写法支持范围与 /24 后缀。"""

@@ -526,12 +526,16 @@ class WindowService:
             material: 设置页下拉框选中的材质标识。
         """
         window = self.window
-        target = normalize_window_material(material)
-        if target not in WINDOW_MATERIALS:
+        text = str(material or "").strip().casefold()
+        if not any(
+            text in (item, WINDOW_MATERIAL_LABELS[item].casefold())
+            for item in WINDOW_MATERIALS
+        ):
             window.logs.warning(
                 "设置", "窗口材质值无效，已忽略改动", "输入：%r" % (material,)
             )
             return
+        target = normalize_window_material(material)
         if not window_material_available(target):
             window.logs.warning("设置", "当前系统不支持该窗口材质，已忽略改动")
             window.pages["settings"].set_window_material(window.window_material)

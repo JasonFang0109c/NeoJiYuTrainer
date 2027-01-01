@@ -284,7 +284,7 @@ class AliasPage(Page):
         self._log("debug", "进入设备备注编辑状态", "备注名：%s；地址：%s" % matched)
 
     def use_selected(self):
-        """把选中备注的地址设为当前发送目标。"""
+        """把选中备注的名称设为当前发送目标（发送时解析为对应地址）。"""
         name = self._selected_name()
         matched = self.store.match(name) if name else None
         if matched is None:

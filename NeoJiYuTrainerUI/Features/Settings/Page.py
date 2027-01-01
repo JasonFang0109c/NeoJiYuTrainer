@@ -4,7 +4,7 @@
 from typing import ClassVar
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
-from PySide6.QtGui import QFont, QPainter
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -25,8 +25,6 @@ from qfluentwidgets import (
     qconfig,
 )
 from qfluentwidgets import FluentIcon as FIF
-from qfluentwidgets.common.font import getFont
-from qfluentwidgets.common.style_sheet import setCustomStyleSheet
 
 from NeoJiYuTrainer.Features.Logs.Data import LOG_LEVELS, normalize_log_level
 from NeoJiYuTrainer.Features.Settings.Data import (
@@ -48,19 +46,17 @@ from NeoJiYuTrainer.Features.Settings.Data import (
 )
 from NeoJiYuTrainer.Shared.Logs.Levels import FORCED_LEVEL
 from NeoJiYuTrainerUI.Gui.Theme import (
+    CONTROL_CORNER_RADIUS,
     SUBTITLE_FONT_PIXELS,
     SUBTITLE_LINE_HEIGHT,
-    SURFACE_CORNER_RADIUS,
-    TEXT_FILL_COLORS,
-    card_fill,
-    card_stroke,
-    qss_text_color,
 )
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentComboBox,
     clear_scroll_background,
     info_button,
     page_heading,
+    paint_card_surface,
+    style_plain_label,
 )
 from NeoJiYuTrainerUI.Gui.Widgets.Page import Page
 
@@ -143,19 +139,6 @@ COMBO_TOOLTIPS = {
 }
 
 
-def _style_plain_label(label, role="primary", pixels=14, weight=QFont.Normal):
-    """按项目文字令牌设置组件库内置的普通 QLabel。"""
-    light, dark = TEXT_FILL_COLORS.get(role, TEXT_FILL_COLORS["primary"])
-    label.setFont(getFont(pixels, weight))
-    rule = "QLabel { color: %s; font-size: %dpx; font-weight: %d; }"
-    setCustomStyleSheet(
-        label,
-        rule % (light, pixels, int(weight)),
-        rule % (dark, pixels, int(weight)),
-    )
-    label.setStyleSheet(rule % (qss_text_color(role), pixels, int(weight)))
-
-
 def _set_card_tooltip(card, text, accessible=False):
     """把说明同时挂到设置卡与标题、说明标签上。"""
     card.setToolTip(text)
@@ -168,7 +151,7 @@ def _set_card_tooltip(card, text, accessible=False):
 class _SettingCardStyleMixin:
     """给组件库设置卡套用项目圆角、卡片配色与文字层级。"""
 
-    borderRadius = SURFACE_CORNER_RADIUS
+    borderRadius = CONTROL_CORNER_RADIUS
 
     def _init_setting_card_style(self, key=None):
         if key:
@@ -179,7 +162,7 @@ class _SettingCardStyleMixin:
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
         self.vBoxLayout.setAlignment(self.contentLabel, Qt.Alignment())
-        # 组件库在右侧控件后自带 16 像素固定间隔，改由四边统一内边距提供。
+        # 组件库在开关后自带 16 像素固定间隔，改由四边统一内边距提供。
         last = self.hBoxLayout.itemAt(self.hBoxLayout.count() - 1)
         trailing = last.spacerItem() if last is not None else None
         if trailing is not None and trailing.sizeHint().width() == SETTING_CARD_PADDING:
@@ -219,9 +202,9 @@ class _SettingCardStyleMixin:
         qconfig.themeChanged.connect(self._apply_setting_card_theme)
 
     def _apply_setting_card_theme(self, *_theme):
-        _style_plain_label(self.titleLabel, "primary", 14)
+        style_plain_label(self.titleLabel, "primary", 14)
         if self.contentLabel.text():
-            _style_plain_label(self.contentLabel, "secondary", 12)
+            style_plain_label(self.contentLabel, "secondary", 12)
         self._sync_description_height()
         self.update()
 
@@ -254,15 +237,7 @@ class _SettingCardStyleMixin:
 
     def paintEvent(self, event):
         """按 WinUI 卡片令牌绘制设置卡背景与描边。"""
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setBrush(card_fill())
-        painter.setPen(card_stroke())
-        painter.drawRoundedRect(
-            self.rect().adjusted(1, 1, -1, -1),
-            SURFACE_CORNER_RADIUS,
-            SURFACE_CORNER_RADIUS,
-        )
+        paint_card_surface(self, radius=self.borderRadius)
 
 
 class SettingSwitchCard(_SettingCardStyleMixin, SwitchSettingCard):
@@ -293,7 +268,6 @@ class SettingComboCard(_SettingCardStyleMixin, ComboBoxSettingCard):
         self.comboBox = FluentComboBox(self)
         self.comboBox.setAccessibleName(title)
         self.hBoxLayout.addWidget(self.comboBox, 0, Qt.AlignRight)
-        self.hBoxLayout.addSpacing(16)
         self._init_setting_card_style(key)
 
 
@@ -308,7 +282,6 @@ class SettingTextCard(_SettingCardStyleMixin, SettingCard):
         self.lineEdit.setAccessibleName(title)
         self.lineEdit.setFixedWidth(HOTKEY_EDIT_WIDTH)
         self.hBoxLayout.addWidget(self.lineEdit, 0, Qt.AlignRight)
-        self.hBoxLayout.addSpacing(16)
         self.lineEdit.editingFinished.connect(self._emit_editing_finished)
         self._init_setting_card_style(key)
 
@@ -325,13 +298,12 @@ class SettingActionCard(_SettingCardStyleMixin, PushSettingCard):
         self.button.setIcon(icon)
         self.button.setAccessibleName(button_text)
         self.hBoxLayout.addWidget(self.button, 0, Qt.AlignRight)
-        self.hBoxLayout.addSpacing(16)
         self.button.clicked.connect(self.clicked)
         self._init_setting_card_style(key)
 
 
 class SettingsSection(QWidget):
-    """WinUI 风格的设置分区：Body Strong 标题行加直排的设置卡。"""
+    """WinUI 风格的设置分区：二级标题行加直排设置卡。"""
 
     def __init__(
         self, title, parent=None, *, hint=None, object_name=None, top_spacing=None
@@ -374,7 +346,7 @@ class SettingsSection(QWidget):
         qconfig.themeChanged.connect(self._apply_theme)
 
     def _apply_theme(self, *_theme):
-        _style_plain_label(
+        style_plain_label(
             self.titleLabel,
             "primary",
             SECTION_HEADING_PIXELS,
@@ -451,7 +423,7 @@ class SettingsPage(Page):
         )
         self._build_behavior_group(close_behavior)
         content.addWidget(self.behavior_group)
-        self.log_store.levelChanged.connect(self._log_level_changed)
+        self.log_store.levelChanged.connect(self.set_log_level)
 
         self.hotkey_group = SettingsSection(
             "快捷键",
@@ -925,7 +897,8 @@ class SettingsPage(Page):
             self.logLevelRequested.emit(str(LOG_LEVELS[index]))
 
     @Slot(str)
-    def _log_level_changed(self, level):
+    def set_log_level(self, level):
+        """同步日志等级下拉框，供外部回滚或恢复等级后刷新界面。"""
         normalized = str(normalize_log_level(level))
         levels = [str(level) for level in LOG_LEVELS]
         if normalized not in levels:

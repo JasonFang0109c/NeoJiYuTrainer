@@ -341,6 +341,26 @@ class LogPageTests(unittest.TestCase):
         self.page._delete_selected()
         self.assertEqual(emitted, [])
 
+    def test_flex_column_fills_remaining_width_without_extra_scroll(self):
+        from NeoJiYuTrainerUI.Gui.Widgets.Page import LogTableWidget
+
+        self.page.resize(1500, 800)
+        self.page.show()
+        self.application.processEvents()
+        table = self.page.table
+        self.assertEqual(
+            table.horizontalHeaderItem(LogTableWidget.FLEX_COLUMN).text(), "功能"
+        )
+        fixed = sum(
+            table.columnWidth(column) for column in LogTableWidget.FIXED_COLUMNS
+        )
+        self.assertEqual(
+            table.columnWidth(LogTableWidget.FLEX_COLUMN),
+            table.viewport().width() - fixed,
+        )
+        self.assertEqual(table.horizontalScrollBar().maximum(), 0)
+        self.page.close()
+
 
 if __name__ == "__main__":
     unittest.main()

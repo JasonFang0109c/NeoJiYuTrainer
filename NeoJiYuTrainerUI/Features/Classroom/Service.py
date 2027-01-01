@@ -33,6 +33,7 @@ from NeoJiYuTrainerUI.Gui.Workers.Tasks import (
     ProbeRunner,
     ProbeWorker,
     TaskWorker,
+    start_worker,
 )
 
 CATEGORY = "课堂助手"
@@ -86,26 +87,40 @@ def _guard_stop_task(sessions, report=None, cancel_event=None):
         raise RuntimeError(
             classroom.Native.missing_message() or "原生课堂助手组件不可用"
         )
+    stopped = []
+    remaining = []
+    cancelled = False
     if classroom.Native.running():
         if not classroom.Native.unload_virus():
             raise RuntimeError("宿主未能确认卸载课堂防护，详情见 Host.log")
+        stopped = list(sessions)
     else:
         # 宿主意外不在运行时仍要把目标进程里的钩子卸掉，不能只丢本地会话。
-        for item in sessions:
-            item.stop(cancel_event=cancel_event)
+        # 取消只在两个会话之间生效，已开始的卸载必须完整做完。
+        for index, item in enumerate(sessions):
+            if cancel_event is not None and cancel_event.is_set():
+                remaining = list(sessions[index:])
+                cancelled = True
+                break
+            item.stop()
+            stopped.append(item)
     if report:
         report(
             _guard_progress(
-                "正在断开本地监控会话", 1, max(1, len(sessions)), time.monotonic()
+                "正在断开本地监控会话",
+                max(1, len(stopped)),
+                max(1, len(sessions)),
+                time.monotonic(),
             )
         )
-    for item in sessions:
+    for item in stopped:
         with suppress(Exception):
             item.detach()
     return {
-        "guard_stopped": True,
-        "cancelled": False,
-        "done": len(sessions),
+        "guard_stopped": not remaining,
+        "cancelled": cancelled,
+        "done": len(stopped),
+        "remaining": remaining,
     }
 
 
@@ -178,6 +193,7 @@ class ClassroomService:
         self._guard_missing_logged = False
         self._host_failed_pid = 0
         self._notice_callback = None
+        self._close_retry_count = 0
 
     # ---- 装配 -------------------------------------------------------------
 
@@ -185,9 +201,9 @@ class ClassroomService:
         """接上三个标签页的信号并填入已保存的设置。
 
         Args:
-            views: ``Page`` 模块的 ``ClassroomViews``，把课堂防护与解锁密码
-                两个页面合成一个对象；服务按用途调用它，不用关心当前显示的
-                是哪个标签页。
+            views: ``Page`` 模块的 ``ClassroomViews``，把课堂防护、课堂窗口与
+                解锁密码三个标签页合成一个对象；服务按用途调用它，不用关心
+                当前显示的是哪个标签页。
         """
         self.page = views
         views.set_options(self.options)
@@ -241,6 +257,7 @@ class ClassroomService:
         if runner is not None:
             runner.stop()
             if runner.isRunning() and not runner.wait(5000):
+                self._schedule_close_retry()
                 return False
             self._guard_pid_runner = None
             self._guard_pid_bridge = None
@@ -253,6 +270,7 @@ class ClassroomService:
         if remote_runner is not None:
             remote_runner.stop()
             if remote_runner.isRunning() and not remote_runner.wait(5000):
+                self._schedule_close_retry()
                 return False
             self._remote_runner = None
             self._remote_bridge = None
@@ -296,35 +314,98 @@ class ClassroomService:
             classroom.Native.detach()
         # 程序退出时再停宿主；停止防护不再影响窗口修复。
         self._stop_classroom_host()
+        self._close_retry_count = 0
         return True
 
+    def _schedule_close_retry(self):
+        """常驻查询线程等待超时后重新触发关闭流程，避免窗口永远忽略关闭。"""
+        window = self.window
+        if not getattr(window, "_quit_requested", False):
+            return
+        self._close_retry_count += 1
+        if self._close_retry_count > 5:
+            window.logs.error(
+                CATEGORY, "退出时查询线程仍未结束", "已停止重新尝试关闭窗口"
+            )
+            return
+        QTimer.singleShot(100, window.close)
+
     # ---- 动作 -------------------------------------------------------------
+
+    def _debug_busy(self):
+        """调试命令是否正在执行，执行期间不能并发操作防护会话。"""
+        service = getattr(self.window, "_debug_service", None)
+        return bool(service is not None and service.busy())
+
+    def _blocked_by_other_action(self, action):
+        """调试命令或密码读取占用原生会话时拒绝新动作并提示。"""
+        if self._debug_busy():
+            self.window.logs.warning(CATEGORY, "调试命令正在执行，%s未执行" % action)
+            self.window._notify("课堂助手", "调试命令正在执行，请稍后再试", "警告")
+            return True
+        if getattr(self, "_password_probe", None) is not None:
+            self.window.logs.warning(CATEGORY, "正在读取解锁密码，%s未执行" % action)
+            self.window._notify("课堂助手", "正在读取解锁密码，请稍后再试", "警告")
+            return True
+        return False
+
+    def _start_worker(
+        self,
+        worker,
+        *,
+        attr,
+        completed,
+        failed,
+        finished,
+        object_name,
+        cancellable=False,
+        with_progress=False,
+    ):
+        """装配并启动后台线程；未能启动时回滚引用与页面忙碌状态。"""
+        worker.setObjectName(object_name)
+        if with_progress:
+            worker.progress.connect(self._action_progress)
+        worker.completed.connect(completed)
+        worker.failed.connect(failed)
+        worker.finished.connect(lambda w=worker: finished(w))
+        worker.finished.connect(worker.deleteLater)
+        setattr(self, attr, worker)
+        if self.page is not None:
+            self.page.set_busy(True, cancellable)
+        if start_worker(worker):
+            return True
+        setattr(self, attr, None)
+        if attr == "_action":
+            self._guard_cancel = None
+        if self.page is not None:
+            self.page.set_busy(False)
+        worker.deleteLater()
+        return False
 
     def _run_action(self, worker, cancellable=False):
         """启动一个动作线程；同一时刻只跑一个，避免窗口状态互相覆盖。"""
         if self._quit or self._action is not None or self.page is None:
             return False
-        self.page.set_busy(True, cancellable)
-        worker.setObjectName("classroom-action")
-        worker.progress.connect(self._action_progress)
-        worker.completed.connect(self._action_done)
-        worker.failed.connect(self._action_failed)
-        worker.finished.connect(lambda w=worker: self._action_finished(w))
-        worker.finished.connect(worker.deleteLater)
-        self._action = worker
-        worker.start()
-        if not (worker.isRunning() or worker.isFinished()):
-            self._action = None
-            self.page.set_busy(False)
+        if self._blocked_by_other_action("课堂操作"):
+            return False
+        started = self._start_worker(
+            worker,
+            attr="_action",
+            completed=self._action_done,
+            failed=self._action_failed,
+            finished=self._action_finished,
+            object_name="classroom-action",
+            cancellable=cancellable,
+            with_progress=True,
+        )
+        if not started:
             self.window.logs.error(
                 CATEGORY,
                 "课堂助手操作线程未能启动",
                 "线程类：%s" % type(worker).__name__,
             )
             self.window._notify("课堂助手", "后台线程未能创建，操作未执行", "错误")
-            worker.deleteLater()
-            return False
-        return True
+        return started
 
     def toggle_fake_full(self):
         """翻转假全屏；只走宿主，和上游热键一样受锁屏/锁键限制。"""
@@ -337,9 +418,16 @@ class ClassroomService:
             )
         )
 
-    def _clear_guard_runtime(self):
-        """动作线程完成后清理本进程持有的监控会话与定时器。"""
-        sessions = self._guard_sessions or ([self._guard] if self._guard else [])
+    def _drop_guard_sessions(self, *, detach_host, status_message=None):
+        """断开并清空本地监控会话、定时器与页面状态。
+
+        Args:
+            detach_host: 是否同时清除宿主受控登记；仅等待宿主重新注入时保留。
+            status_message: 非 None 时把防护状态文字改为该提示。
+        """
+        sessions = self._guard_sessions or (
+            [self._guard] if self._guard is not None else []
+        )
         for item in sessions:
             if item is None:
                 continue
@@ -353,12 +441,32 @@ class ClassroomService:
         self._remote_timer.stop()
         self._heartbeat_timer.stop()
         self._remote_allow_all = False
-        classroom.Native.detach()
+        if detach_host:
+            classroom.Native.detach()
         if self.page is not None:
             self.page.set_guard_state(False)
+            if status_message is not None:
+                self.page.set_action_status(status_message)
+
+    def _render_guard_state(self):
+        """动作失败或取消后按当前会话恢复防护状态文字。"""
+        if self.page is None:
+            return
+        setter = getattr(self.page, "set_guard_state", None)
+        if not callable(setter):
+            return
+        if self._guard is None:
+            setter(False)
+        else:
+            flags = int(self.options.get("guard_flags") or 0)
+            setter(True, flags)
+
+    def _clear_guard_runtime(self):
+        """动作线程完成后清理本进程持有的监控会话与定时器。"""
+        self._drop_guard_sessions(detach_host=True)
 
     def _action_done(self, result):
-        """动作完成：更新按钮状态、写日志并刷新列表。"""
+        """动作完成：更新按钮状态并写日志。"""
         if self._quit or self.page is None:
             return
         if result.get("cancelled") and not result.get("guard_stopped"):
@@ -421,6 +529,7 @@ class ClassroomService:
         """动作失败：恢复按钮并提示原因。"""
         if self._quit or self.page is None:
             return
+        self._render_guard_state()
         self.page.set_busy(False)
         self.window.logs.error(
             CATEGORY, "课堂助手操作失败", "%s\n%s" % (message, details)
@@ -448,13 +557,13 @@ class ClassroomService:
         self.window.logs.debug(CATEGORY, message)
 
     def cancel_guard_action(self):
-        """请求停止处理剩余防护会话；正在等待的远程调用会被立即中断。"""
+        """请求取消停止防护：仅在向宿主发出卸载请求前生效。"""
         event = self._guard_cancel
         if event is None or event.is_set():
             return
         event.set()
         if self.page is not None:
-            self.page.set_action_status("正在取消，等待当前会话返回…")
+            self.page.set_action_status("正在取消，等待卸载开始前的检查…")
         self.window.logs.info(CATEGORY, "已请求取消课堂防护操作")
 
     def apply_guard(self, flags):
@@ -465,6 +574,8 @@ class ClassroomService:
             供自动看护决定是否进入重试冷却。
         """
         if self.page is None or self._quit:
+            return False
+        if self._blocked_by_other_action("启用课堂防护"):
             return False
         flags = int(flags) & guard.GUARD_ALL
         saved = classroom.save_option(SETTINGS_GUARD_FLAGS, flags, self.window.data_dir)
@@ -483,12 +594,11 @@ class ClassroomService:
             self._sync_remote_timer()
             self.window._notify("课堂助手", "课堂防护策略已更新", "成功")
             return True
-        if self._action is not None:
+        if self._action is not None or self._password_probe is not None:
             return False
         # 窗口宿主在程序启动时已经常驻；若上一次启动失败，这里补一次。
         if not classroom.Native.running():
             self._start_classroom_host()
-        self.page.set_busy(True)
         worker = TaskWorker(
             _guard_start_task,
             int(flags),
@@ -496,25 +606,22 @@ class ClassroomService:
             logs=self.window.logs,
             category=CATEGORY,
         )
-        worker.setObjectName("classroom-guard")
-        worker.completed.connect(self._guard_started)
-        worker.failed.connect(self._guard_failed)
-        worker.finished.connect(lambda w=worker: self._action_finished(w))
-        worker.finished.connect(worker.deleteLater)
-        self._action = worker
-        worker.start()
-        if not (worker.isRunning() or worker.isFinished()):
-            self._action = None
-            self.page.set_busy(False)
+        started = self._start_worker(
+            worker,
+            attr="_action",
+            completed=self._guard_started,
+            failed=self._guard_failed,
+            finished=self._action_finished,
+            object_name="classroom-guard",
+        )
+        if not started:
             self.window.logs.error(
                 CATEGORY,
                 "启用课堂防护线程未能启动",
                 "线程类：%s" % type(worker).__name__,
             )
             self.window._notify("课堂助手", "后台线程未能创建，课堂防护未启用", "错误")
-            worker.deleteLater()
-            return False
-        return True
+        return started
 
     def _start_classroom_host(self):
         """启动常驻宿主：扫描并修复课堂窗口，同时作为课堂防护的唯一注入方。"""
@@ -752,6 +859,7 @@ class ClassroomService:
         """防护加载失败：恢复按钮并提示。"""
         if self._quit or self.page is None:
             return
+        self._render_guard_state()
         self.page.set_busy(False)
         friendly = message
         if (
@@ -944,25 +1052,7 @@ class ClassroomService:
 
     def _detach_guard_monitor(self, message):
         """断开本地监控会话；宿主注入的钩子不在这里卸载。"""
-        sessions = self._guard_sessions or (
-            [self._guard] if self._guard is not None else []
-        )
-        for item in sessions:
-            if item is None:
-                continue
-            try:
-                item.detach()
-            except Exception as error:
-                self.window.logs.warning(CATEGORY, "释放防护会话失败", str(error))
-        self._guard = None
-        self._guard_sessions = []
-        self._guard_pid_timer.stop()
-        self._remote_timer.stop()
-        self._heartbeat_timer.stop()
-        self._remote_allow_all = False
-        if self.page is not None:
-            self.page.set_guard_state(False)
-            self.page.set_action_status(message)
+        self._drop_guard_sessions(detach_host=False, status_message=message)
 
     def _guard_pid_checked(self, pid):
         """PID 探测结果：发现学生端重启/退出时等待宿主重新注入。"""
@@ -1217,65 +1307,35 @@ class ClassroomService:
 
     def detach_guard(self):
         """只卸掉注入的课堂防护，保留学生端进程（退出前的“分离极域”）。"""
-        sessions = self._guard_sessions or (
-            [self._guard] if self._guard is not None else []
-        )
         try:
-            unloaded = self._unload_host_guard()
-            if not unloaded:
+            if not self._unload_host_guard():
                 return False
-            for item in sessions:
-                if item is not None:
-                    with suppress(Exception):
-                        item.detach()
+            self._drop_guard_sessions(detach_host=True)
         except Exception as error:
             self.window.logs.warning(CATEGORY, "分离极域失败", str(error))
             return False
-        self._guard = None
-        self._guard_sessions = []
-        self._guard_pid_timer.stop()
-        self._remote_timer.stop()
-        self._heartbeat_timer.stop()
-        self._remote_allow_all = False
-        classroom.Native.detach()
-        if self.page is not None:
-            self.page.set_guard_state(False)
         return True
 
     def stop_guard(self, blocking=False):
         """停止课堂防护；卸载由宿主完成，Python 只释放监控句柄。"""
         if self._guard is None or self._action is not None or self.page is None:
             return
+        if self._blocked_by_other_action("停止课堂防护"):
+            return
         sessions = self._guard_sessions or (
             [self._guard] if self._guard is not None else []
         )
         if blocking:
-            self._guard = None
-            self._guard_sessions = []
-            self._guard_pid_timer.stop()
-            self._remote_timer.stop()
-            self._heartbeat_timer.stop()
-            self._remote_allow_all = False
-            if self.page is not None:
-                self.page.set_guard_state(False)
             try:
                 self._unload_host_guard()
-                for item in sessions:
-                    if item is None:
-                        continue
-                    try:
-                        item.detach()
-                    except Exception as error:
-                        self.window.logs.warning(
-                            CATEGORY, "释放防护会话失败", str(error)
-                        )
+                self._drop_guard_sessions(detach_host=True)
             except Exception as error:
                 self.window.logs.error(
                     CATEGORY,
                     "停止课堂防护失败",
                     "%s\n%s" % (error, traceback.format_exc().rstrip()),
                 )
-            classroom.Native.detach()
+                self._drop_guard_sessions(detach_host=True)
             return
         # 非阻塞停止：会话状态等动作线程真正完成后再清，失败时页面仍显示
         # 防护存在，不会出现“显示已停止但实际还在跑”。
@@ -1294,9 +1354,12 @@ class ClassroomService:
             ),
             cancellable=True,
         )
-        if not started and not self._quit and self._guard is not None:
-            self._guard_pid_timer.start()
-            self._sync_remote_timer()
+        if not started:
+            if self._guard_cancel is cancel_event:
+                self._guard_cancel = None
+            if not self._quit and self._guard is not None:
+                self._guard_pid_timer.start()
+                self._sync_remote_timer()
 
     def pause_guard_monitoring(self):
         """调试命令操作会话期间暂停界面定时器，避免并发访问原生句柄。"""
@@ -1318,25 +1381,8 @@ class ClassroomService:
         return [item for item in sessions if item is not None]
 
     def debug_clear_guard(self):
-        """调试命令结束防护后清掉窗口侧的监控状态。"""
-        sessions = self._guard_sessions or (
-            [self._guard] if self._guard is not None else []
-        )
-        for item in sessions:
-            if item is None:
-                continue
-            try:
-                item.detach()
-            except Exception as error:
-                self.window.logs.warning(CATEGORY, "释放防护会话失败", str(error))
-        self._guard = None
-        self._guard_pid_timer.stop()
-        self._guard_sessions = []
-        self._remote_timer.stop()
-        self._heartbeat_timer.stop()
-        self._remote_allow_all = False
-        if self.page is not None:
-            self.page.set_guard_state(False)
+        """调试命令结束防护后清掉窗口侧的监控状态与宿主受控登记。"""
+        self._drop_guard_sessions(detach_host=True)
 
     # ---- 密码 -------------------------------------------------------------
 
@@ -1346,29 +1392,31 @@ class ClassroomService:
             return
         if self.page is None:
             return
-        self.page.set_busy(True)
+        if self._debug_busy():
+            self.window.logs.warning(CATEGORY, "调试命令正在执行，读取解锁密码未执行")
+            self.window._notify("课堂助手", "调试命令正在执行，请稍后再试", "警告")
+            return
         force = self.page.force_knock
         worker = ProbeWorker(
             partial(classroom.read_password, force, data_dir=self.window.data_dir),
             logs=self.window.logs,
             category=CATEGORY,
         )
-        worker.completed.connect(self._password_done)
-        worker.failed.connect(self._password_failed)
-        worker.finished.connect(lambda w=worker: self._password_finished(w))
-        worker.finished.connect(worker.deleteLater)
-        self._password_probe = worker
-        worker.start()
-        if not (worker.isRunning() or worker.isFinished()):
-            self._password_probe = None
-            self.page.set_busy(False)
+        started = self._start_worker(
+            worker,
+            attr="_password_probe",
+            completed=self._password_done,
+            failed=self._password_failed,
+            finished=self._password_finished,
+            object_name="classroom-password",
+        )
+        if not started:
             self.window.logs.error(
                 CATEGORY,
                 "读取解锁密码线程未能启动",
                 "线程类：%s" % type(worker).__name__,
             )
             self.window._notify("课堂助手", "后台线程未能创建，密码未读取", "错误")
-            worker.deleteLater()
 
     def _password_finished(self, worker):
         """密码查询线程结束后释放引用。"""

@@ -4,6 +4,7 @@
 from math import isfinite
 
 from NeoJiYuTrainer.Features.Scan import Service as scan_service
+from NeoJiYuTrainer.Features.Send.Data import DEVICE_ACTION_CODES
 from NeoJiYuTrainer.Packets.BlueScreen import blue_screen_packets
 from NeoJiYuTrainer.Packets.Codec import pkg_sendlist, split_message
 from NeoJiYuTrainer.Packets.Constants import LOGOFF_COMMAND, basicCMD
@@ -31,7 +32,7 @@ def validate_options(options):
         raise ValueError("消息不能为空")
     if options.command and not str(options.command).strip():
         raise ValueError("命令不能为空")
-    if options.extra not in {"", "r", "s", "l", "b"}:
+    if options.extra and options.extra not in DEVICE_ACTION_CODES:
         raise ValueError("网络发送仅支持 r、s、l 或 b 扩展操作")
     if not options.message and not options.command and not options.extra:
         raise ValueError("至少填写消息、命令或选择设备操作")

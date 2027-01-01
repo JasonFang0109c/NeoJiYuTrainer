@@ -10,7 +10,11 @@ from PySide6.QtWidgets import QFileDialog
 import NeoJiYuTrainer.Features.Files.Service as files_service
 import NeoJiYuTrainer.System.Net.Targets as system_net_targets
 from NeoJiYuTrainerUI.Gui.Window.Data import CATEGORIES
-from NeoJiYuTrainerUI.Gui.Workers.Tasks import TaskWorker
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import (
+    TaskWorker,
+    is_cancelled_message,
+    start_worker,
+)
 
 
 def _collect_transfer_task(paths, report=None):
@@ -71,8 +75,7 @@ class FileService:
         )
         worker.finished.connect(lambda w=worker: self._add_paths_finished(w))
         self._add_worker = worker
-        worker.start()
-        if not (worker.isRunning() or worker.isFinished()):
+        if not start_worker(worker):
             self._add_worker = None
             window.logs.error(
                 CATEGORIES["file"],
@@ -299,7 +302,7 @@ class FileService:
         window = self.window
         page = window.pages["file"]
         page.reset_progress()
-        cancelled = message == "操作已取消" or message.startswith("管理员授权已取消")
+        cancelled = is_cancelled_message(message)
         page.footer.set_result(message, "neutral" if cancelled else "error")
         window._report_failure(
             CATEGORIES["file"], message, details, ("传送已取消", "文件传送失败")

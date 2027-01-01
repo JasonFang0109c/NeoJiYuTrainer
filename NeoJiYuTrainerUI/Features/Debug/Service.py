@@ -8,7 +8,7 @@ from PySide6.QtGui import QDesktopServices
 
 from NeoJiYuTrainer.Features.Debug import Service as debug
 from NeoJiYuTrainer.Features.Debug.Data import COMMAND_BY_NAME, DANGEROUS_COMMANDS
-from NeoJiYuTrainerUI.Gui.Workers.Tasks import TaskWorker
+from NeoJiYuTrainerUI.Gui.Workers.Tasks import TaskWorker, start_worker
 
 CATEGORY = "调试"
 # 这些命令会从后台线程操作 GuardSession 的句柄与共享内存，执行期间必须暂停
@@ -65,16 +65,6 @@ class DebugGuiService(QObject):
             return
         name = str(line or "").strip().split(maxsplit=1)
         name = name[0].casefold() if name else ""
-        if quick and name in DANGEROUS_COMMANDS:
-            command = COMMAND_BY_NAME.get(name)
-            title = command.help if command is not None else name
-            if not window._confirm(
-                "调试操作",
-                "即将执行调试命令：%s\n该命令可能存在危险，确定继续吗？" % title,
-                "执行",
-            ):
-                window.logs.info(CATEGORY, "用户取消了危险调试命令", title)
-                return
         if self._worker is not None:
             window.logs.warning(CATEGORY, "调试命令被忽略", "上一条命令仍在执行")
             page.append_output("warning", "上一条调试命令还在执行，请稍候")
@@ -85,6 +75,16 @@ class DebugGuiService(QObject):
             window.logs.warning(CATEGORY, "调试命令被忽略", "课堂助手正在执行操作")
             page.append_output("warning", "课堂助手正在执行操作，请等它完成后再试")
             return
+        if quick and name in DANGEROUS_COMMANDS:
+            command = COMMAND_BY_NAME.get(name)
+            title = command.help if command is not None else name
+            if not window._confirm(
+                "调试操作",
+                "即将执行调试命令：%s\n该命令可能存在危险，确定继续吗？" % title,
+                "执行",
+            ):
+                window.logs.info(CATEGORY, "用户取消了危险调试命令", title)
+                return
         context = debug.DebugContext(
             data_dir=window.data_dir,
             guard_sessions=tuple(window._classroom_service.debug_guard_sessions()),
@@ -119,8 +119,7 @@ class DebugGuiService(QObject):
         if paused:
             window._classroom_service.pause_guard_monitoring()
             self._guard_monitoring_paused = True
-        worker.start()
-        if not (worker.isRunning() or worker.isFinished()):
+        if not start_worker(worker):
             self._worker = None
             page.set_busy(False)
             if self._guard_monitoring_paused:
@@ -133,6 +132,11 @@ class DebugGuiService(QObject):
             )
             page.append_output("error", "后台线程未能创建，命令未执行")
             worker.deleteLater()
+            return
+        if not quick:
+            record = getattr(page, "record_command", None)
+            if callable(record):
+                record(line)
 
     def _done(self, line, result):
         """命令完成：把结果写进调试页并记录日志。"""

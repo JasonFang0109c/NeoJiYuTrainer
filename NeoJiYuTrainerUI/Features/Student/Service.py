@@ -4,10 +4,7 @@
 from pathlib import Path
 
 import NeoJiYuTrainer.Features.Student.Service as student_service
-from NeoJiYuTrainer.Features.Student.Data import (
-    STUDENT_PORT,
-    process_snapshot_signature,
-)
+from NeoJiYuTrainer.Features.Student.Data import STUDENT_PORT
 from NeoJiYuTrainerUI.Gui.Workers.Tasks import (
     ProbeBridge,
     ProbeJob,
@@ -21,7 +18,6 @@ class StudentService:
 
     def __init__(self, window):
         self.window = window
-        self._snapshot_signature = None
         self._exit_restart_path = ""
         # 学生端服务在窗口日志初始化之前构造，常驻查询线程等到首次查询再建。
         self._probe_runner = None
@@ -73,11 +69,7 @@ class StudentService:
             running = getattr(window._student_probe_thread, "purpose", None)
             if purpose == "poll" or purpose == running:
                 return
-            if purpose == "debug" and window._student_probe_queued in (
-                "toggle",
-                "stop",
-                "start",
-            ):
+            if purpose == "debug" and window._student_probe_queued is not None:
                 return
             window._student_probe_queued = purpose
             return
@@ -134,11 +126,6 @@ class StudentService:
         elif purpose is not None:
             window._probe_student_processes(purpose)
 
-    @staticmethod
-    def _signature(snapshot):
-        """比较页面实际展示的进程字段与快照状态。"""
-        return process_snapshot_signature(snapshot)
-
     def _student_processes_ready(self, purpose, snapshot):
         """拿到状态：轮询只在集合变化时重绘，动作前先核对再执行。"""
         window = self.window
@@ -147,13 +134,12 @@ class StudentService:
         page = window.pages["studentproc"]
         snapshot = snapshot or {}
         processes = list(snapshot.get("processes") or [])
-        signature = self._signature(snapshot)
         if purpose == "poll":
             window._poll_ok("student-poll", "课堂助手", "学生端状态查询已恢复")
-            if page.loaded and signature == self._snapshot_signature:
+            was_loaded = page.loaded
+            changed = page.set_snapshot(snapshot)
+            if was_loaded and not changed:
                 return
-            page.set_snapshot(snapshot)
-            self._snapshot_signature = signature
             window.logs.debug(
                 "课堂助手",
                 "学生端状态变化",
@@ -162,7 +148,6 @@ class StudentService:
             )
             return
         page.set_snapshot(snapshot)
-        self._snapshot_signature = signature
         if purpose == "toggle":
             if window.thread is not None:
                 page.set_busy(False)
@@ -171,6 +156,7 @@ class StudentService:
                     "已有任务在运行，本次启停未执行",
                     "任务：%s" % (window.active_kind or "无"),
                 )
+                window._notify("已有任务在运行", "请等当前任务结束后再试", "警告")
                 return
             if processes:
                 self._stop(snapshot)
@@ -202,6 +188,7 @@ class StudentService:
         """单按钮入口：先确认最新状态，再决定启动还是结束。"""
         window = self.window
         if not window._claim_task("课堂助手", "启停学生端"):
+            window._notify("已有任务在运行", "请等当前任务结束后再试", "警告")
             return
         window.pages["studentproc"].set_busy(True)
         window._probe_student_processes("toggle")
@@ -461,7 +448,7 @@ class StudentService:
         """把进程表格里的完整路径复制到剪贴板。"""
         window = self.window
         text = str(path or "").strip()
-        if not text or text == "不可读（需要管理员权限）":
+        if not text:
             window.logs.warning("课堂助手", "复制学生端路径失败", "路径不可读或为空")
             window._notify("无法复制路径", "该进程路径不可读，需要管理员权限", "警告")
             return

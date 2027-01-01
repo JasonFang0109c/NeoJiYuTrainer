@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """文本消息页：编辑消息正文并统计会被拆成几条报文。"""
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy
 from qfluentwidgets import BodyLabel, CaptionLabel, PlainTextEdit, qconfig
@@ -68,6 +70,17 @@ class MessagePage(NetworkPage):
         self.filename.setText(text)
         self.filename.setToolTip(text)
         self.filename.setVisible(bool(text))
+
+    def set_source_path(self, path):
+        """显示来源或保存文件的路径：标签省略文件名，悬停显示完整路径。"""
+        path = str(path or "")
+        if not path:
+            self.set_filename("")
+            return
+        self.set_filename(
+            self.filename.fontMetrics().elidedText(Path(path).name, Qt.ElideMiddle, 300)
+        )
+        self.filename.setToolTip(path)
 
     def _request_import(self):
         self.importRequested.emit()

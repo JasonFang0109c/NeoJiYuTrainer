@@ -45,6 +45,7 @@ class FilePage(Page):
         self._total_size = 0
         self._syncing = False
         self._busy = False
+        self._queueable = False
         page_heading(self.vbox, "文件传送")
         self.target_card = SectionCard(self)
         self.target_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
@@ -172,7 +173,6 @@ class FilePage(Page):
         for _, relative, _ in added:
             states[relative.casefold()] = True
         self._rebuild_tree(states)
-        self.tree.show()
         self.footer.set_status("已添加 %d 个文件" % len(added))
         return len(added), sum(size for _, _, size in added)
 
@@ -238,8 +238,6 @@ class FilePage(Page):
         for _, relative, _ in removed:
             states.pop(relative.casefold(), None)
         self._rebuild_tree(states)
-        if not self.items:
-            self.tree.hide()
         self.footer.set_status("已移除 %d 个文件" % len(removed))
         return removed
 
@@ -477,8 +475,9 @@ class FilePage(Page):
             header_state = Qt.Unchecked
         with QSignalBlocker(self.select_all_checkbox):
             self.select_all_checkbox.setCheckState(header_state)
-        self.select_all_checkbox.setEnabled(bool(file_items))
-        self.delete_button.setEnabled(any_selected)
+        self.select_all_checkbox.setEnabled(bool(file_items) and not self._busy)
+        self.delete_button.setEnabled(any_selected and not self._busy)
+        self.tree.setVisible(bool(self.items))
         self.count_label.setText(
             "%d 个文件，共 %s | 已选 %d 个，%s"
             % (
@@ -488,22 +487,23 @@ class FilePage(Page):
                 files_service.format_size(selected_size),
             )
         )
-        if not self._busy:
-            self.footer.send_button.setEnabled(bool(checked))
+        self.footer.send_button.setEnabled(
+            bool(checked) and (not self._busy or self._queueable)
+        )
         self.tree.header().position_checkbox()
 
-    def set_progress(self, percent):
-        """显示并更新当前目标的下载进度条。
+    def set_progress(self, percent, label=None):
+        """显示并更新下载进度条，多目标时可附带当前目标的文字说明。
 
         Args:
             percent: 进度百分比，超出 0~100 时按边界截断。
+            label: 进度文字；省略时使用单目标的“目标下载进度”格式。
         """
+        value = max(0, min(100, int(percent)))
         self.progress.show()
         self.progress_text.show()
-        self.progress.setValue(max(0, min(100, int(percent))))
-        self.progress_text.setText(
-            "目标下载进度：%d%%" % max(0, min(100, int(percent)))
-        )
+        self.progress.setValue(value)
+        self.progress_text.setText(label or "目标下载进度：%d%%" % value)
 
     def reset_progress(self):
         """清空并隐藏进度条，任务结束后恢复初始状态。"""
@@ -514,14 +514,13 @@ class FilePage(Page):
     def set_busy(self, busy, cancellable=False, queueable=False):
         """切换忙碌状态：锁定目标输入与文件操作，结束时刷新按钮可用性。"""
         self._busy = bool(busy)
+        self._queueable = bool(queueable)
         self.targets.setEnabled(not busy)
         for button in (
             self.choose_files_button,
             self.choose_folder_button,
-            self.delete_button,
             self.tree,
         ):
             button.setEnabled(not busy)
         self.footer.set_busy(busy, cancellable, queueable)
-        if not busy:
-            self._update_selection_controls()
+        self._update_selection_controls()

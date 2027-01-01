@@ -108,7 +108,7 @@ NeoJiYuTrainer/
 - `Gui/Window/Main.py` 的 `MainWindow` 创建页面和服务，连接信号。窗口显示、状态变化和关闭分别从 `showEvent`、`changeEvent`、`closeEvent` 进入。
 - `Gui/Service.py` 协调通用交互。`Gui/Window/Service.py` 管理外观和位置，`Gui/Window/Tray.py` 处理托盘操作。
 - `Gui/Window/Data.py` 定义导航项。`Gui/Menu/Sidebar.py` 绘制侧边栏，`Gui/Menu/Service.py` 处理路由和返回。组内导航由 `TabbedPage` 和 `Pivot` 承载。
-- `Gui/Widgets/Common.py` 提供 `FluentCard`、`FluentDialog`、`FluentComboBox` 和标题控件。`Gui/Widgets/Page.py` 定义页面基类和表格等控件。视觉常量见[界面规范](Interface.md)。
+- `Gui/Widgets/Common.py` 提供 `FluentCard`、`FluentDialog`、`FluentComboBox`、滚动页脚手架、卡片绘制与标题控件。`Gui/Widgets/Page.py` 定义页面基类和表格等控件。视觉常量见[界面规范](Interface.md)。
 - `Gui/Workers/Tasks.py` 定义后台线程。`Gui/Workers/Service.py` 管理排队、取消与线程收尾。
 - `Gui/Data.py` 的 `ConnectionState` 共享连接参数。设备备注见 `Features/Names/`，日志存储见 `Features/Logs/Data.py` 的 `LogStore`，设置页见 `Features/Settings/Page.py`。
 

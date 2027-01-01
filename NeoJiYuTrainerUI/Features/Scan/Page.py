@@ -147,7 +147,8 @@ class ScanPage(Page):
     def add_host(self, host):
         """实时追加一条扫描发现的主机，按地址插入到对应行。
 
-        扫描线程每发现一台在线主机就调用一次；重复回调直接忽略。
+        扫描线程每发现一台在线主机就发射信号，经队列连接在界面线程调用本方法；
+        重复回调直接忽略。
         """
         ip = str(host.get("ip") or "").strip()
         if not ip or ip in self._host_keys:

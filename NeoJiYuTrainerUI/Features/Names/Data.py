@@ -12,8 +12,6 @@ class DeviceAliasStore(QObject):
     changed = Signal()
     renamed = Signal(str, str)
     removed = Signal(str)
-    SETTINGS_KEY = DeviceAliasService.SETTINGS_KEY
-    MAX_NAME_LENGTH = DeviceAliasService.MAX_NAME_LENGTH
 
     def __init__(self, settings=None, parent=None):
         super().__init__(parent)
@@ -26,26 +24,8 @@ class DeviceAliasStore(QObject):
         """返回备注读取错误。"""
         return self._service.load_error
 
-    @load_error.setter
-    def load_error(self, value):
-        self._service.load_error = value
-
-    def _load(self):
-        return self._service._load()
-
-    @classmethod
-    def _normalize_name(cls, name):
-        return DeviceAliasService._normalize_name(name)
-
-    @staticmethod
-    def _normalize_address(address):
-        return DeviceAliasService._normalize_address(address)
-
     def items(self):
         return self._service.items()
-
-    def _find_name(self, name):
-        return self._service._find_name(name)
 
     def match(self, target):
         return self._service.match(target)
@@ -55,9 +35,6 @@ class DeviceAliasStore(QObject):
 
     def format_target(self, target):
         return self._service.format_target(target)
-
-    def _save(self, aliases):
-        return self._service._save(aliases)
 
     def add(self, name, address):
         return self._service.add(name, address)

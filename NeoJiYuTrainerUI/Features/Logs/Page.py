@@ -2,6 +2,7 @@
 """运行日志页：筛选、勾选、导出与删除运行日志。"""
 
 import json
+import time
 
 from PySide6.QtCore import QSignalBlocker, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QTableWidgetItem
@@ -11,7 +12,7 @@ from qfluentwidgets import FluentIcon as FIF
 from NeoJiYuTrainer.Features.Logs.Data import LOG_CATEGORY_NAMES, LOG_LEVELS
 from NeoJiYuTrainer.Shared.Logs import Reader
 from NeoJiYuTrainer.Shared.Logs.Events import record_key
-from NeoJiYuTrainerUI.Features.Logs.Data import LogEntryView
+from NeoJiYuTrainerUI.Features.Logs.Data import SOURCE_LABELS, LogEntryView
 from NeoJiYuTrainerUI.Gui.Theme import apply_text_color
 from NeoJiYuTrainerUI.Gui.Widgets.Common import (
     FluentComboBox,
@@ -26,17 +27,12 @@ from NeoJiYuTrainerUI.Gui.Widgets.Page import (
     table_widget,
 )
 
-_SOURCE_OPTIONS = (
-    ("图形界面", "gui"),
-    ("命令行", "cli"),
-    ("宿主", "host"),
-    ("网络库", "net"),
-    ("课堂防护", "guard"),
-    ("崩溃诊断", "fatal"),
-    ("全部来源", "all"),
-)
-
-_SOURCE_LABELS = {value: label for label, value in _SOURCE_OPTIONS}
+_SOURCE_OPTIONS = [
+    (SOURCE_LABELS[source], source)
+    for source in ("gui", "cli", "host", "net", "guard", "fatal")
+]
+_SOURCE_OPTIONS.append(("全部来源", "all"))
+_SOURCE_OPTIONS = tuple(_SOURCE_OPTIONS)
 
 
 class _RecordReader(QThread):
@@ -78,6 +74,7 @@ class LogPage(Page):
     exportSelectedRequested = Signal(object)
     deleteSelectedRequested = Signal(object)
     cancelRequested = Signal()
+    readError = Signal(str)
 
     def __init__(self, store, parent=None):
         super().__init__("logs", parent)
@@ -158,7 +155,7 @@ class LogPage(Page):
         self.select_all_checkbox = header.select_all_checkbox
         self.select_all_checkbox.toggled.connect(self._toggle_visible_rows)
         header.setMinimumSectionSize(40)
-        # 初始宽度之后列宽可以拖动；内容列仍随窗口宽度自适应。
+        # 初始宽度之后列宽可以拖动；功能列仍随窗口宽度自适应。
         for column, width in (
             (0, 42),
             (1, 190),
@@ -219,6 +216,8 @@ class LogPage(Page):
 
     @Slot(object)
     def _append_entry(self, entry, row=None):
+        if row is None and self._source not in ("gui", "all"):
+            return
         if self.category.findText(entry.category) < 0:
             self.category.addItem(entry.category)
         self._trim_rows()
@@ -240,7 +239,7 @@ class LogPage(Page):
             values = [
                 entry.time,
                 str(entry.level),
-                _SOURCE_LABELS.get(entry.source, entry.source),
+                SOURCE_LABELS.get(entry.source, entry.source),
                 entry.category,
                 entry.message,
                 "%s (%d)" % (entry.thread_name, entry.thread_id),
@@ -308,7 +307,8 @@ class LogPage(Page):
         super().showEvent(event)
         if self._follow_latest:
             self.table.scrollToBottom()
-        if self._source != "gui" and not self._external_loaded:
+        needs_external = self._source != "gui" or self.include_backups.isChecked()
+        if needs_external and not self._external_loaded and not self._reader_threads:
             self.refresh_external()
 
     @Slot(int)
@@ -329,6 +329,7 @@ class LogPage(Page):
         include_backups = self.include_backups.isChecked()
         self._reader_generation += 1
         generation = self._reader_generation
+        self._external_loaded = False
         if directory is None or (source == "gui" and not include_backups):
             self._replace_external_entries([])
             self._external_loaded = True
@@ -354,9 +355,9 @@ class LogPage(Page):
         if generation != self._reader_generation:
             return
         if error:
-            self.store.storage_error = "日志读取失败：%s" % error
+            self._external_loaded = False
+            self.readError.emit("日志读取失败：%s" % error)
             return
-        self.store.storage_error = ""
         self._external_loaded = True
         self.store.replace_external(records)
 
@@ -366,6 +367,24 @@ class LogPage(Page):
         if self._reader_thread is worker:
             self._reader_thread = None
         self.refresh_button.setEnabled(not self._reader_threads)
+        window = self.window()
+        if (
+            not self._reader_threads
+            and getattr(window, "_quit_requested", False)
+            and getattr(window, "close_after_task", False)
+        ):
+            QTimer.singleShot(0, window.close)
+
+    def shutdown(self, timeout_ms=5000):
+        """丢弃在途读取并等待读取线程退出；返回线程是否已全部结束。"""
+        self._reader_generation += 1
+        deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
+        for thread in tuple(self._reader_threads):
+            if not thread.isRunning():
+                continue
+            remaining = max(0, int((deadline - time.monotonic()) * 1000))
+            thread.wait(remaining)
+        return not any(thread.isRunning() for thread in self._reader_threads)
 
     @Slot(object)
     def _replace_external_entries(self, records):
@@ -396,7 +415,12 @@ class LogPage(Page):
         limit = self.store.entries.maxlen
         if limit:
             combined = combined[-limit:]
-        self._external_entries = [entry for entry in combined if entry.source != "gui"]
+        store_keys = self.store.current_record_keys
+        self._external_entries = [
+            entry
+            for entry in combined
+            if entry.record is None or record_key(entry.record) not in store_keys
+        ]
         self._rebuild_rows(combined)
 
     def _rebuild_rows(self, entries):
@@ -639,7 +663,7 @@ class LogPage(Page):
         self._refresh_selection_controls()
 
     def export_text(self, entries=None):
-        """把指定记录转成导出文本，None 表示导出全部记录。
+        """把指定记录转成导出文本，None 表示导出当前勾选的记录。
 
         Args:
             entries: 待导出的日志记录列表。

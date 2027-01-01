@@ -80,16 +80,20 @@ class LogService:
             return
         removed = window.logs.remove_entries(uids)
         if window.logs.storage_error:
+            reason = window.logs.storage_error
+            if removed:
+                message = "已从界面删除 %d 条记录，但同步日志文件失败：%s" % (
+                    len(removed),
+                    reason,
+                )
+            else:
+                message = "删除日志失败，界面记录未改动：%s" % reason
             window.logs.error(
                 "运行日志",
-                "删除选中日志后同步文件失败",
-                "删除记录数：%d；原因：%s" % (len(removed), window.logs.storage_error),
+                "删除选中日志失败" if not removed else "删除选中日志后同步文件失败",
+                "删除记录数：%d；原因：%s" % (len(removed), reason),
             )
-            window._notify(
-                "运行日志",
-                "已从界面删除记录，但同步日志文件失败：%s" % window.logs.storage_error,
-                "错误",
-            )
+            window._notify("运行日志", message, "错误")
             return
         window.logs.info("运行日志", "已删除选中日志", "删除记录数：%d" % len(removed))
 
@@ -103,7 +107,7 @@ class LogService:
         if window.settings.status() != STATUS_NO_ERROR:
             # 先落盘再切换，写盘失败时恢复原阈值与下拉框，避免界面与实际不一致。
             window.settings.set_value(LOG_LEVEL_SETTINGS_KEY, str(previous))
-            window.pages["settings"]._log_level_changed(str(previous))
+            window.pages["settings"].set_log_level(str(previous))
             window.logs.error(
                 "运行日志",
                 "运行日志等级保存失败",

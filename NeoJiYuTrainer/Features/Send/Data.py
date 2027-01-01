@@ -5,6 +5,16 @@ from dataclasses import dataclass
 from threading import Event
 from typing import Optional
 
+# 设备扩展操作代码与中文名，界面与校验共用同一份映射。
+DEVICE_ACTIONS = (
+    ("r", "重启"),
+    ("s", "关机"),
+    ("l", "注销"),
+    ("b", "蓝屏"),
+)
+DEVICE_ACTION_NAMES = dict(DEVICE_ACTIONS)
+DEVICE_ACTION_CODES = frozenset(DEVICE_ACTION_NAMES)
+
 
 @dataclass
 class SendOptions:

@@ -1,11 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """MessageService 的界面协调逻辑。"""
 
-from pathlib import Path
-
-from PySide6.QtCore import (
-    Qt,
-)
 from PySide6.QtWidgets import QFileDialog
 
 
@@ -29,12 +24,7 @@ class MessageService:
                 text = source.read()
             page = window.pages["message"]
             page.editor.setPlainText(text)
-            page.set_filename(
-                page.filename.fontMetrics().elidedText(
-                    Path(filename).name, Qt.ElideMiddle, 300
-                )
-            )
-            page.filename.setToolTip(filename)
+            page.set_source_path(filename)
             window.logs.info(
                 "文本消息",
                 "消息文本已导入",
@@ -55,11 +45,6 @@ class MessageService:
         if filename:
             page = window.pages["message"]
             if window._save_text(filename, page.editor.toPlainText()):
-                page.set_filename(
-                    page.filename.fontMetrics().elidedText(
-                        Path(filename).name, Qt.ElideMiddle, 300
-                    )
-                )
-                page.filename.setToolTip(filename)
+                page.set_source_path(filename)
         else:
             window.logs.info("文本消息", "用户取消了消息保存")

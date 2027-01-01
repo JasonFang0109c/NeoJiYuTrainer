@@ -9,6 +9,18 @@ from threading import Event, Thread
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 
+def is_cancelled_message(message):
+    """判断任务失败消息是否表示用户取消或授权取消。"""
+    text = str(message or "")
+    return text == "操作已取消" or text.startswith("管理员授权已取消")
+
+
+def start_worker(worker):
+    """启动 QThread；极短任务可能在 start 返回前就已结束，同样视为成功。"""
+    worker.start()
+    return worker.isRunning() or worker.isFinished()
+
+
 class _LoggingWorker(QThread):
     """后台线程公共部分：进度、结果、失败信号与可选日志通道。
 
@@ -66,11 +78,23 @@ class SendWorker(_LoggingWorker):
             outcome = self.runner(self.options, report=self.progress.emit)
         except RuntimeError as error:
             details = traceback.format_exc()
-            self._log(
-                "debug",
-                "发送线程因取消结束",
-                "耗时：%.3f 秒；异常：%s" % (time.monotonic() - started, error),
-            )
+            if is_cancelled_message(str(error)):
+                self._log(
+                    "debug",
+                    "发送线程因取消结束",
+                    "耗时：%.3f 秒；异常：%s" % (time.monotonic() - started, error),
+                )
+            else:
+                self._log(
+                    "debug",
+                    "发送线程因异常结束",
+                    "耗时：%.3f 秒；异常类型：%s\n%s"
+                    % (
+                        time.monotonic() - started,
+                        type(error).__name__,
+                        details.rstrip(),
+                    ),
+                )
             self.failed.emit(str(error), details)
         except Exception as error:
             details = traceback.format_exc()
