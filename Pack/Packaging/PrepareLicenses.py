@@ -10,10 +10,9 @@ from shutil import copyfile
 
 ROOT = Path(__file__).resolve().parents[2]
 NOTICES = Path(__file__).with_name("Licenses")
+# 打包时排除了 rich 的 Markdown 与语法高亮分支，对应的 pygments、
+# markdown-it-py 与 mdurl 不随 EXE 分发，许可快照也不再收集。
 COMMON_PACKAGES = (
-    "markdown-it-py",
-    "mdurl",
-    "Pygments",
     "PyInstaller",
     "pyinstaller-hooks-contrib",
     "rich",

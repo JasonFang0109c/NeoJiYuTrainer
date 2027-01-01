@@ -1,7 +1,7 @@
 @echo off
 @REM SPDX-License-Identifier: MIT
 rem Build the Rust native network DLL inside a Windows container.
-rem Usage: Build.bat <x64^|x86> [source dir] [output dir]
+rem Usage: Build.bat <x64^|x86> [source dir] [output dir] [target dir]
 setlocal
 if "%~1"=="" goto usage
 set "ARCH=%~1"
@@ -10,6 +10,9 @@ if "%SRC%"=="" set "SRC=%~dp0"
 set "OUT=%~3"
 if "%OUT%"=="" set "OUT=%~dp0..\Build\Native\Net"
 
+rem VsDevCmd 默认在后台启动遥测 PowerShell；无控制台容器里它会崩溃并让
+rem docker exec 多等约 8 秒，这里直接跳过遥测。
+set "VSCMD_SKIP_SENDTELEMETRY=1"
 if /I "%ARCH%"=="x64" (
     set "TARGET=x86_64-pc-windows-msvc"
     set "NAME=NeoJiYuTrainerNetX64.dll"
@@ -31,7 +34,9 @@ if not exist "%CARGO%" (
     echo MISSING_RUST "%CARGO%"
     exit /b 1
 )
-set "TARGET_DIR=%SRC%\target"
+rem 默认 target 放在工作目录；传入第 4 个参数时复用容器内的持久缓存。
+set "TARGET_DIR=%~4"
+if "%TARGET_DIR%"=="" set "TARGET_DIR=%SRC%\target"
 pushd "%SRC%"
 "%CARGO%" build --locked --release --target %TARGET% --target-dir "%TARGET_DIR%"
 if errorlevel 1 (
@@ -50,5 +55,5 @@ echo BUILD_OK %ARCH%
 exit /b 0
 
 :usage
-echo Usage: Build.bat ^<x64^|x86^> [source dir] [output dir]
+echo Usage: Build.bat ^<x64^|x86^> [source dir] [output dir] [target dir]
 exit /b 1

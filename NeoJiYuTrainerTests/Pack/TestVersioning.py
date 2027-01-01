@@ -154,6 +154,8 @@ class VersionTests(unittest.TestCase):
         self.assertNotIn("NeoJiYuTrainer_Debug", script)
         self.assertNotIn("NeoJiYuTrainer_Gui", script)
         self.assertIn("JY_BUILD_EDITION", script)
+        self.assertIn("JY_BUILD_ASSET_DIR", script)
+        self.assertIn("Start-Job", script)
         spec = (project_root / "Pack" / "Packaging" / "NeoJiYuTrainer.spec").read_text(
             encoding="utf-8"
         )
@@ -163,6 +165,29 @@ class VersionTests(unittest.TestCase):
         self.assertNotIn('"NeoJiYuTrainerUI" / "Gui" / "__main__.py"', spec)
         self.assertIn("console=is_cli", spec)
         self.assertIn("optimize=2", spec)
+
+    def test_spec_disables_pefile_gc_and_excludes_unused_rich_features(self):
+        project_root = Path(__file__).resolve().parents[2]
+        spec = (project_root / "Pack" / "Packaging" / "NeoJiYuTrainer.spec").read_text(
+            encoding="utf-8"
+        )
+        # 提前关闭 pefile 的全量 GC 必须在 Analysis 之前执行。
+        self.assertIn("bindepend._no_op_pefile_gc()", spec)
+        self.assertLess(
+            spec.index("bindepend._no_op_pefile_gc()"),
+            spec.index("Analysis("),
+        )
+        self.assertIn('target_assets_dir / "variant.txt"', spec)
+        self.assertIn('target_assets_dir / "edition.txt"', spec)
+        for token in (
+            '"pygments"',
+            '"rich.traceback"',
+            '"rich.syntax"',
+            '"rich.markdown"',
+            '"rich.logging"',
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, spec)
 
     def test_spec_filters_unused_openssl_tls_and_plugins(self):
         project_root = Path(__file__).resolve().parents[2]

@@ -27,7 +27,7 @@ docker compose up -d
 - Rust 官方分发源较慢时，可在镜像构建参数中加 `--build-arg RUSTUP_DIST_SERVER=https://rsproxy.cn`。
 - 两个 Rust 工程的 `Cargo.lock` 都锁定 [windows](https://crates.io/crates/windows) 0.101.0 和 [parking_lot](https://crates.io/crates/parking_lot) 0.13.0。网络库还使用 [httparse](https://crates.io/crates/httparse) 1.10.1 解析 HTTP 请求。
 - 各项目的 `.cargo/config.toml` 配置静态 CRT 和 rsproxy 稀疏镜像。改回 crates.io 时，移除 `[source.crates-io]` 替换段，构建仍用 `--locked`。
-- 首次编译 `windows` 绑定耗时较长。`Pack/Native/BuildCommon.ps1` 把源码复制到容器本地的 `C:\work`，排除宿主机 `target/` 缓存，避免在挂载目录中留下不完整的编译产物。
+- 首次编译 `windows` 绑定较慢。两个 Rust 项目的 Cargo 中间产物持久缓存于容器内 `C:\work\cache\<项目>\target`；每次构建由 `Pack/Native/BuildCommon.ps1` 复制源码到 `C:\work`（排除宿主机 `target/`，避免挂载目录残留不完整编译产物），仅重编改动过的代码。容器重建（改 `Dockerfile.native` 或 `compose.yaml`、`docker compose down` 等）会清空缓存并全量重编一次，也可手动删除该目录。
 
 检查容器工具（应输出 `True` 或版本号）：
 

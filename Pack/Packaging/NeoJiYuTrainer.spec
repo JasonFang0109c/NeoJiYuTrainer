@@ -6,6 +6,15 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import copy_metadata
 
+# pefile 每次关闭 PE 文件都会调用全堆 gc.collect()。PyInstaller 到依赖分类阶段
+# 才关闭它，此时 Qt 钩子与 PE 扫描已经付出代价。提前调用其内部开关，失败时保持默认。
+try:
+    from PyInstaller.depend import bindepend
+
+    bindepend._no_op_pefile_gc()
+except (ImportError, AttributeError):
+    pass
+
 
 root = Path(SPECPATH).parent.parent
 icon = root / "NeoJiYuTrainer" / "Resources" / "Icons" / "App.ico"
@@ -28,11 +37,15 @@ ICON_SIZES = (
     256,
     512,
 )
-build_time = root / "Build" / "Assets" / "build_time.txt"
-version_file = root / "Build" / "Assets" / "version.txt"
-version_info = root / "Build" / "Assets" / "version_info.txt"
-variant_file = root / "Build" / "Assets" / "variant.txt"
-edition_file = root / "Build" / "Assets" / "edition.txt"
+assets_dir = root / "Build" / "Assets"
+# 并发构建时各目标在独立目录存放可变的变体标记、形态标记与版本资源，
+# 许可、构建时间与版本号仍由全部目标共用。
+target_assets_dir = Path(os.environ.get("JY_BUILD_ASSET_DIR", str(assets_dir)))
+build_time = assets_dir / "build_time.txt"
+version_file = assets_dir / "version.txt"
+version_info = target_assets_dir / "version_info.txt"
+variant_file = target_assets_dir / "variant.txt"
+edition_file = target_assets_dir / "edition.txt"
 # 构建脚本通过环境变量声明日志变体、产物形态与产物名：
 # full 同时含 CLI/GUI，cli 只含命令行且不含 Qt。
 variant = os.environ.get("JY_BUILD_VARIANT", "release").strip().lower()
@@ -40,7 +53,7 @@ edition = os.environ.get("JY_BUILD_EDITION", "full").strip().lower()
 if edition not in ("full", "cli"):
     edition = "full"
 is_cli = edition == "cli"
-license_directory = root / "Build" / "Assets" / "Licenses" / edition
+license_directory = assets_dir / "Licenses" / edition
 base_names = {
     "full": "NeoJiYuTrainer",
     "cli": "NeoJiYuTrainer_Cli",
@@ -101,6 +114,14 @@ excludes = [
     # 本项目窗口材质由 DWM 绘制，不使用这些控件。排除 image_utils 后，
     # acrylic_label 的 try/except 会把 isAcrylicAvailable 置为 False。
     "qfluentwidgets.common.image_utils",
+    # 命令行只使用 rich 的文字、表格、面板与进度条；异常排版、语法高亮、
+    # Markdown 和日志适配器仅由函数内或 __main__ 示例的惰性导入进入依赖图，
+    # 连同其依赖 pygments 与 markdown-it-py 一起排除，省去数百个未用模块。
+    "pygments",
+    "rich.traceback",
+    "rich.syntax",
+    "rich.markdown",
+    "rich.logging",
     # Windows 版只用 Windows 检测器，排除 macOS ctypes 模块。
     "darkdetect._mac_detect",
 ]

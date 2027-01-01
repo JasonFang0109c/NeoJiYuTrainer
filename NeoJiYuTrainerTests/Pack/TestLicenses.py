@@ -47,6 +47,11 @@ class DistributionLicenseTests(unittest.TestCase):
             self.assertTrue(
                 (full_packages / "PySide6-Fluent-Widgets" / "LICENSE").is_file()
             )
+            # 未打包的 rich 可选依赖不再附带许可文件。
+            for name in ("Pygments", "markdown-it-py", "mdurl"):
+                with self.subTest(excluded=name):
+                    self.assertFalse((cli_packages / name).exists())
+                    self.assertFalse((full_packages / name).exists())
 
     def test_rust_notice_covers_both_lockfiles(self):
         notice = (NOTICES / "Rust.txt").read_text(encoding="utf-8")

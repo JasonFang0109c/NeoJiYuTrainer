@@ -54,7 +54,9 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Edition cli
 
 脚本按自身路径定位仓库，可从其他目录用绝对路径调用。哈希取自已提交的 `HEAD`，本地未提交的代码也会参与构建。
 
-`Pack/Packaging/NeoJiYuTrainer.spec` 根据 `JY_BUILD_EDITION`、`JY_BUILD_VARIANT` 和 `JY_BUILD_NAME` 选择入口、依赖、控制台类型与文件名。生成资源位于 `Build/Assets/`。
+`Pack/Packaging/NeoJiYuTrainer.spec` 用 `JY_BUILD_EDITION`、`JY_BUILD_VARIANT`、`JY_BUILD_NAME` 决定入口、依赖、控制台类型与文件名，用 `JY_BUILD_ASSET_DIR` 指定目标资源目录。各目标并发运行 PyInstaller；失败目标清理工作目录后重试一次，仍失败则汇总报错并以非零退出。日志写入 `Build/<目录名>.log`，重试日志为 `Build/<目录名>.retry.log`；`-Clean` 在并发前只清一次共享缓存。
+
+`Build/Assets/` 存放共用的许可、构建时间和版本号；各目标子目录 `<目录名>/` 另存 `variant.txt`、`edition.txt`、`version_info.txt`，避免并发覆盖。spec 在分析前关闭 pefile 关闭文件触发的全量 GC（PyInstaller 后续也会关闭），仅缩短耗时。
 
 - `version.txt` 保存不带 `v` 的显示版本，`version_info.txt` 用于 Windows 版本资源。
 - `edition.txt` 标识 `full` 或 `cli`，`variant.txt` 标识 `release` 或 `debug`。同一形态的正常版和调试版共用代码，日志等级不同。
@@ -71,7 +73,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\Build.ps1 -Edition cli
 | `Output/NeoJiYuTrainer-v<显示版本>_debug.exe` | 完整版调试版，`DEBUG` 起全量记录 |
 | `Output/NeoJiYuTrainer_Cli-v<显示版本>.exe` | 纯 CLI 版（不含 Qt/界面），正常版默认 `INFO` 起记录 |
 | `Output/NeoJiYuTrainer_Cli-v<显示版本>_debug.exe` | 纯 CLI 版调试版，`DEBUG` 起全量记录 |
-| `Build/` | 四个独立工作目录 `FullRelease/`、`FullDebug/`、`CliRelease/`、`CliDebug/` |
+| `Build/` | 四个独立工作目录 `FullRelease/`、`FullDebug/`、`CliRelease/`、`CliDebug/` 及同名 `.log` 日志 |
 | `Build/Assets/`、`Build/Native/` | 生成资源、原生重建产物 |
 | `Build/TestData/`、`Build/VerifyGuiData/` | 测试和截图临时数据 |
 
@@ -101,6 +103,7 @@ powershell -ExecutionPolicy Bypass -File .\Pack\CleanBuild.ps1 -KeepExecutables
 | `UNUSED_OPENSSL_BINARIES` | `libcrypto-3-x64.dll`、`libssl-3-x64.dll`、`libssl-3.dll` | 避免从构建机 PATH 误收 OpenSSL 副本。保留 Python 的 `libcrypto-3.dll` 供 `hashlib` 校验 |
 | `UNUSED_PYTHON_EXTENSIONS` | `_ssl.pyd`、`pyexpat.pyd` | 没有 HTTPS/TLS 与 XML 解析需求；`http.client` 对 `ssl` 的导入在 `ImportError` 时自动跳过 |
 | `excludes` | `ssl`、`urllib.request/error/response`、`http.cookiejar`、`ftplib`、`netrc` | 运行时不需要 HTTPS 和 FTP。保留 `email` 供 `http.server` 和 `http.client` 解析报文头 |
+| `excludes`（rich 可选功能） | `pygments`、`rich.traceback`、`rich.syntax`、`rich.markdown`、`rich.logging` | CLI 只用 rich 的文字、表格、面板和进度条；语法高亮、Markdown、异常排版及其 pygments、markdown-it-py 子模块不再收集 |
 | `excludes`（XML） | `xml`、`xml.parsers`、`xml.parsers.expat`、`xml.sax`、`xmlrpc`、`xmlrpc.client` | 未使用 XML 解析及 `multiprocessing.connection` 的 XML-RPC 分支 |
 | `optimize=2` | 收集字节码中的 docstring 与 assert | 项目没有运行期断言或 `__doc__` 依赖，可减小 PYZ 体积 |
 | `ICU_UNUSED` | PATH 混入的 ICU DLL | PySide6 使用 Windows 自带 ICU |

@@ -16,6 +16,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $projectRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.FullName
+$jobs = @()
 Push-Location -LiteralPath $projectRoot
 try {
     if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
@@ -114,6 +115,15 @@ try {
     $cleanupScript = Join-Path $PSScriptRoot "CleanBuild.ps1"
     & $cleanupScript -ProjectRoot $projectRoot
 
+    if ($Clean) {
+        # --clean 会清空共享的 PyInstaller 缓存目录；并发构建前统一清理一次。
+        $cleanCacheScript = "import shutil; from PyInstaller.configure import get_config; shutil.rmtree(get_config()['cachedir'], ignore_errors=True)"
+        & $pythonExe -X utf8 -c $cleanCacheScript
+        if ($LASTEXITCODE -ne 0) {
+            throw "清理 PyInstaller 缓存失败，退出码：$LASTEXITCODE"
+        }
+    }
+
     New-Item -ItemType Directory -Path (Join-Path $buildRoot "Assets") -Force | Out-Null
     $licenseDirectory = Join-Path $buildRoot "Assets\Licenses"
     $licenseEditions = @($targets.Edition | Select-Object -Unique)
@@ -132,47 +142,123 @@ try {
         throw "版本号写入失败，退出码：$LASTEXITCODE"
     }
 
-    $variantPath = Join-Path $buildRoot "Assets\variant.txt"
-    $editionPath = Join-Path $buildRoot "Assets\edition.txt"
+    $specPath = Join-Path $PSScriptRoot "Packaging\NeoJiYuTrainer.spec"
+    $workerScript = {
+        param(
+            $ProjectRoot, $PythonExe, $DistPath, $WorkPath, $SpecPath,
+            $AssetDirectory, $Variant, $Edition, $BuildName, $LogPath
+        )
+        Set-Location -LiteralPath $ProjectRoot
+        $env:JY_BUILD_VARIANT = $Variant
+        $env:JY_BUILD_EDITION = $Edition
+        $env:JY_BUILD_NAME = $BuildName
+        $env:JY_BUILD_ASSET_DIR = $AssetDirectory
+        # Windows PowerShell 5.1 在 Stop 偏好下合并原生命令 stderr 会抛异常。
+        $ErrorActionPreference = "Continue"
+        & $PythonExe -m PyInstaller --noconfirm --distpath $DistPath --workpath $WorkPath $SpecPath 2>&1 |
+            ForEach-Object { $_.ToString() } |
+            Out-File -FilePath $LogPath -Encoding utf8
+        [pscustomobject]@{ ExitCode = $LASTEXITCODE }
+    }
+    $receiveResult = {
+        param($Job)
+        $null = Wait-Job -Job $Job
+        $exitCode = -1
+        try {
+            $workerResult = @(Receive-Job -Job $Job -ErrorAction Stop)
+            if ($workerResult.Count -gt 0 -and $null -ne $workerResult[-1].ExitCode) {
+                $exitCode = $workerResult[-1].ExitCode
+            }
+        } catch {
+            $exitCode = -1
+        }
+        Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue
+        return $exitCode
+    }
+    $startJob = {
+        param($Entry)
+        Start-Job -Name $Entry.Target.Dir -ScriptBlock $workerScript -ArgumentList @(
+            $projectRoot, $pythonExe, $outputRoot, (Join-Path $buildRoot $Entry.Target.Dir),
+            $specPath, $Entry.AssetDirectory, $Entry.Target.Variant, $Entry.Target.Edition,
+            $Entry.ExeName, $Entry.LogPath
+        )
+    }
     foreach ($target in $targets) {
+        # 每个目标使用独立的资源目录，避免并发构建互相覆盖变体与形态标记。
+        $assetDirectory = Join-Path $buildRoot ("Assets\" + $target.Dir)
+        New-Item -ItemType Directory -Path $assetDirectory -Force | Out-Null
         # 变体与形态标记随产物一起打包，运行时据此决定日志等级和入口能力；
         # 不带 BOM，免得读回来的文本多出不可见字符导致判定失败。
-        [System.IO.File]::WriteAllText($variantPath, $target.Variant)
-        [System.IO.File]::WriteAllText($editionPath, $target.Edition)
-        $env:JY_BUILD_VARIANT = $target.Variant
-        $env:JY_BUILD_EDITION = $target.Edition
+        [System.IO.File]::WriteAllText((Join-Path $assetDirectory "variant.txt"), $target.Variant)
+        [System.IO.File]::WriteAllText((Join-Path $assetDirectory "edition.txt"), $target.Edition)
         # 版本资源随产物形态区分许可与原始文件名。
-        & $pythonExe -X utf8 (Join-Path $PSScriptRoot "Packaging\GenVersionInfo.py") $displayVersion (Join-Path $buildRoot "Assets\version_info.txt") $target.Edition
+        & $pythonExe -X utf8 (Join-Path $PSScriptRoot "Packaging\GenVersionInfo.py") $displayVersion (Join-Path $assetDirectory "version_info.txt") $target.Edition
         if ($LASTEXITCODE -ne 0) {
             throw "版本资源生成失败，退出码：$LASTEXITCODE"
         }
         # 产物名带上版本号，PyInstaller 直接写出最终文件名，不再另存固定名副本。
         $exeName = $target.Name + "-" + $fileNameVersion + $target.Suffix
-        $env:JY_BUILD_NAME = $exeName
-        # 每个目标用独立 workpath：共用会命中上一次的缓存，产物名字与形态对不上。
-        $buildArguments = @(
-            "-m", "PyInstaller", "--noconfirm",
-            "--distpath", $outputRoot,
-            "--workpath", (Join-Path $buildRoot $target.Dir)
-        )
-        if ($Clean) {
-            $buildArguments += "--clean"
+        $jobs += [pscustomobject]@{
+            Job = $null
+            Target = $target
+            AssetDirectory = $assetDirectory
+            ExeName = $exeName
+            ExePath = Join-Path $outputRoot ($exeName + ".exe")
+            LogPath = Join-Path $buildRoot ($target.Dir + ".log")
+            Retried = $false
         }
-        $buildArguments += (Join-Path $PSScriptRoot "Packaging\NeoJiYuTrainer.spec")
-        & $pythonExe @buildArguments
-        if ($LASTEXITCODE -ne 0) {
-            throw ("PyInstaller 构建 " + $target.Edition + "/" + $target.Variant + " 版本失败，退出码：" + $LASTEXITCODE)
+    }
+    # 每个目标用独立 workpath：共用会命中上一次的缓存，产物名字与形态对不上。
+    foreach ($entry in $jobs) {
+        $entry.Job = & $startJob $entry
+    }
+
+    $failures = @()
+    $retryQueue = @()
+    foreach ($entry in $jobs) {
+        $exitCode = & $receiveResult $entry.Job
+        if ($exitCode -eq 0 -and (Test-Path -LiteralPath $entry.ExePath -PathType Leaf)) {
+            Write-Host ("构建完成：" + $entry.ExePath + "（版本 " + $displayVersion + "，" + $entry.Target.Edition + "/" + $entry.Target.Variant + "）") -ForegroundColor Green
+            continue
         }
-        $exePath = Join-Path $outputRoot ($exeName + ".exe")
-        if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-            throw "未找到构建产物：$exePath"
+        if ($exitCode -ne 0) {
+            if (-not $entry.Retried) {
+                # 并发时 PyInstaller 进程偶发异常退出；其余目标结束后串行重试一次。
+                $entry.Retried = $true
+                Write-Warning ("目标构建失败（退出码：" + $exitCode + "），清理工作目录后单独重试一次：" + $entry.Target.Edition + "/" + $entry.Target.Variant)
+                $entry.LogPath = Join-Path $buildRoot ($entry.Target.Dir + ".retry.log")
+                Remove-Item -LiteralPath (Join-Path $buildRoot $entry.Target.Dir) -Recurse -Force -ErrorAction SilentlyContinue
+                $entry.Job = & $startJob $entry
+                $retryQueue += $entry
+                continue
+            }
+            $failures += ("PyInstaller 构建 " + $entry.Target.Edition + "/" + $entry.Target.Variant + " 版本失败，退出码：" + $exitCode + "（日志：" + $entry.LogPath + "）")
+            continue
         }
-        Write-Host ("构建完成：" + $exePath + "（版本 " + $displayVersion + "，" + $target.Edition + "/" + $target.Variant + "）") -ForegroundColor Green
+        $failures += ("未找到构建产物：" + $entry.ExePath + "（日志：" + $entry.LogPath + "）")
+    }
+    foreach ($entry in $retryQueue) {
+        $exitCode = & $receiveResult $entry.Job
+        if ($exitCode -eq 0 -and (Test-Path -LiteralPath $entry.ExePath -PathType Leaf)) {
+            Write-Host ("构建完成：" + $entry.ExePath + "（版本 " + $displayVersion + "，" + $entry.Target.Edition + "/" + $entry.Target.Variant + "）") -ForegroundColor Green
+            continue
+        }
+        if ($exitCode -ne 0) {
+            $failures += ("PyInstaller 构建 " + $entry.Target.Edition + "/" + $entry.Target.Variant + " 重试后仍失败，退出码：" + $exitCode + "（日志：" + $entry.LogPath + "）")
+        } else {
+            $failures += ("未找到构建产物：" + $entry.ExePath + "（日志：" + $entry.LogPath + "）")
+        }
+    }
+    if ($failures.Count -gt 0) {
+        throw ($failures -join "；")
     }
 }
 finally {
-    Remove-Item Env:\JY_BUILD_VARIANT -ErrorAction SilentlyContinue
-    Remove-Item Env:\JY_BUILD_EDITION -ErrorAction SilentlyContinue
-    Remove-Item Env:\JY_BUILD_NAME -ErrorAction SilentlyContinue
+    foreach ($entry in $jobs) {
+        if ($entry.Job -and ($entry.Job.State -eq "Running" -or $entry.Job.State -eq "NotStarted")) {
+            Stop-Job -Job $entry.Job -ErrorAction SilentlyContinue
+            Remove-Job -Job $entry.Job -Force -ErrorAction SilentlyContinue
+        }
+    }
     Pop-Location
 }

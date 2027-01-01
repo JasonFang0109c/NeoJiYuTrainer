@@ -6,6 +6,9 @@ setlocal
 if "%1"=="" exit /b 2
 if "%2"=="" exit /b 2
 if "%3"=="" exit /b 2
+rem VsDevCmd 默认在后台启动遥测 PowerShell；无控制台容器里它会崩溃并让
+rem docker exec 多等约 8 秒，这里直接跳过遥测。
+set "VSCMD_SKIP_SENDTELEMETRY=1"
 call C:\BuildTools\VC\Auxiliary\Build\vcvarsall.bat %1 >nul || exit /b 1
 cd /d "%~2" || exit /b 1
 set "GUARD_NAME=GuardX64.dll"
